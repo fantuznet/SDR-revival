@@ -712,7 +712,7 @@ def test_rubbish_stores_nothing_and_is_asked_less_and_less_often(broken, said):
         {"time": None}, {"time": "now"}, {"time": True}, {"time": math.nan}, {"time": -5},
         {"time": NOW + 4000}, {"time": 4e9}, {"time": 5.0}, {"time": NOW - 8 * DAY},
         {"station": None}, {"station": ["x"]}, {"data": None}, {"data": "text"}, {"data": [1]},
-        {"data": {"x": "y" * 9000}}, {"data": {"x": math.inf}}, {"data": {"x": "\ud800"}},
+        {"data": {"x": "y" * 33_000}}, {"data": {"x": math.inf}}, {"data": {"x": "\ud800"}},
         {"data": {"x": json.loads("[" * 50 + "]" * 50)}},
     ],
 )  # fmt: skip

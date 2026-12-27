@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from sdrdsp import sigmf_io
+from sdrdsp.inventions import tetra_monitor
 from sdrdsp.tetra import coding, mac, mle, phy, receiver, scan, synth
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -163,6 +164,47 @@ def test_scan_finds_neighbouring_carriers_and_networks():
     assert ppm and all(abs(p - 1700 / 420e6 * 1e6) < 0.2 for p in ppm)
 
 
+@pytest.mark.parametrize("ppm", [67.3, -41.0])
+def test_a_stick_that_is_far_off_is_noticed_from_two_cells(ppm):
+    # A real RTL-SDR: 28 kHz at 420 MHz, more than a channel, so no carrier was where its
+    # cell said, and the watch never knew.
+    cells = [
+        (_cell(la=7), 0.0),
+        (synth.Cell(mcc=228, mnc=12, colour=7, dl_hz=420.3375e6, la=7), -3.0),
+    ]
+    x = synth.scene(cells, 420e6, rate=2.048e6, seconds=2.5, snr_db=30)
+    x = x * np.exp(2j * np.pi * ppm * 420 * np.arange(len(x)) / 2.048e6)
+    res = scan.scan_iq(x, 2.048e6, 420e6)
+    assert res["radio_error_ppm"] == pytest.approx(ppm, abs=0.3)
+    assert [c["cell"]["is_main_carrier"] for c in res["carriers"] if c.get("cell")] == [True] * 2
+    # The dashboard gets where they really are, or it would list each of them beside itself.
+    rows = tetra_monitor._compact(res)["carriers"]
+    assert sorted(r["frequency_hz"] for r in rows) == pytest.approx(
+        [420.1125e6, 420.3375e6], abs=200
+    )
+
+
+def _told(*rows):
+    return [
+        {"frequency_hz": hz, "cell": {"main_carrier_hz": main, "is_main_carrier": False}}
+        for hz, main in rows
+    ]
+
+
+def test_traffic_carriers_are_no_error_of_the_radio():
+    # One cell alone, two cells with different distances, and two that are both one channel
+    # away, as their traffic carriers may be.
+    a, b = 420_112_500, 421_237_500
+    assert scan.far_off([]) is None and scan.far_off(_told((a + 28_000, a))) is None
+    assert scan.far_off(_told((a + 28_000, a), (a + 53_000, a))) is None
+    assert scan.far_off(_told((a + 28_000, a), (b - 50_000, b))) is None
+    assert scan.far_off(_told((a + 25_000, a), (b + 25_000, b))) is None
+    c = 422_012_500
+    three = _told((a + 25_000, a), (b + 25_000, b), (c + 25_000, c), (c + 75_000, c))
+    assert scan.far_off(three) == pytest.approx(59.4, abs=0.2)
+    assert [t["cell"]["is_main_carrier"] for t in three] == [True, True, True, False]
+
+
 def test_carrier_under_the_spike_of_a_zero_if_radio():
     """The live monitor tunes the middle of the slice, where such a radio adds a constant."""
     cells = [(synth.Cell(mcc=228, dl_hz=420e6), 0.0), (synth.Cell(mcc=208, dl_hz=420.05e6), 0.0)]
@@ -248,6 +290,36 @@ def test_cli_synth_decode_scan_and_demo(tmp_path):
     assert bad.returncode == 2 and "error" in json.loads(bad.stdout)
 
 
+def test_a_full_slice_can_go_to_another_box():
+    """Sixteen cells of one network, the most that are read, each with seven neighbours."""
+    from sdrdsp.inventions import tetra_monitor
+
+    net = {"mcc": 901, "mnc": 9999, "country": "international / test", "colour_code": 12}
+    channel = lambda k: 390_012_500 + 25_000 * k  # noqa: E731
+    carriers = [
+        {
+            "frequency_hz": channel(6 * i) + 0.4, "level_db": 23.4, "tetra": True, "network": net,
+            "cell": {
+                "location_area": 1000 + i, "is_main_carrier": True, "air_encryption": True,
+                "main_carrier_hz": channel(6 * i), "security": {"text": "class 3, " * 5},
+            },
+            "neighbours": [
+                {"cell_id": k, "main_carrier_hz": channel(k), "location_area": 1000 + k,
+                 "network": "901-9999", "load": "unknown"} for k in range(7)
+            ],
+            "granted": [{"carrier_hz": channel(100 + k), "times": 12} for k in range(6)],
+            "encryption": "encrypted", "traffic_share": 0.333, "radio_error_ppm": -0.12,
+        }
+        for i in range(scan.MAX_CARRIERS)
+    ]  # fmt: skip
+    found = {**net, "carriers": carriers, "location_areas": [*range(1000, 1016)], "security": []}
+    line = tetra_monitor._compact(
+        {"radio_error_ppm": -0.1, "carriers": carriers, "networks": [found], "tetra_carriers": 16,
+         "candidates": 40, "capped": True}
+    )  # fmt: skip
+    assert len(json.dumps(line)) < 24_000  # with what a watch adds under store.MAX_FOLLOWED_DATA
+
+
 def test_invention_run_and_demo(tmp_path):
     from sdrdsp.inventions import tetra_monitor
 
@@ -260,7 +332,8 @@ def test_invention_run_and_demo(tmp_path):
     row = next(c for c in demo["carriers"] if c["neighbours"])
     assert len(row["neighbours"]) == 2 and row["security"] is None
     assert [c["security"][:7] for c in demo["carriers"] if c["security"]] == ["class 3"]
-    assert set(row["neighbours"][0]) == {"main_carrier_hz", "location_area", "network", "load"}
+    # A neighbour of the same network does not name it once more.
+    assert set(row["neighbours"][0]) == {"main_carrier_hz", "location_area", "load"}
     with pytest.raises(ValueError, match=r"1\.1 s"):
         tetra_monitor.run(str(sigmf_io.write_samples(tmp_path / "s", x[:100_000], 250e3, 0)), {})
     with pytest.raises(ValueError, match="max"):

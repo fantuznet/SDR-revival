@@ -30,7 +30,18 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import fleet, fleetdemo, fleetnode, health, kiosk, remotes, tdoa, tdoa_node, tlspin
+from sdrbox import (
+    fleet,
+    fleetdemo,
+    fleetnode,
+    health,
+    kiosk,
+    origin,
+    remotes,
+    tdoa,
+    tdoa_node,
+    tlspin,
+)
 
 TOKEN = "fleet-test-token"
 KEY = "k" * 43
@@ -354,6 +365,22 @@ def test_decodes_become_plain_words():
     assert fleetnode.decode_row({"station": "x", "data": {"t": "a\nb\u202ec"}})["text"] == "t=a b c"
 
 
+def test_a_block_of_a_network_watch_becomes_one_short_line():
+    def said(**data):
+        head = {"event": "invent", "block": 0, "name": "dmr", "t": 1.0, "freq": 461675000}
+        return fleetnode.decode_row({"station": "w", "data": {**head, **data}})["text"]
+
+    found = {"channels": [{}, {}], "networks": [{}], "candidates": 5, "capped": False}
+    watch = {"slice": "461.675M", "search": False}
+    assert said(watch=watch, result=found) == "DMR at 461.675 MHz: 2 channels, 1 network"
+    assert said(name="tetra", result={"carriers": []}) == "TETRA at 461.675 MHz: 0 carriers"
+    assert said(error="too short") == "DMR at 461.675 MHz: too short"
+    assert said(state="paused", why="transmitting") == "DMR at 461.675 MHz: transmitting"
+    # Other experiments have results of their own, and a wrong line must not end the report.
+    assert "score" in said(name="echo", result={"score": 3})
+    assert said(name="dmr", freq="x", result=None).startswith("event=invent")
+
+
 def test_messages_of_the_last_hour():
     now = [0.0]
     c = fleetnode.HourCount(clock=lambda: now[0])
@@ -440,6 +467,19 @@ def watch(answers, now, remote=None):
     return w, news
 
 
+def test_a_slow_answer_is_no_clock_that_is_off():
+    w, _ = watch([answer()], [1000.0])
+    w._answered(answer(time=1000.03)[1], 1000.0, 0.02)
+    assert w.view().offset_s == 0.02
+    # The box took a second to answer and looked at its clock at the end of it.
+    w._answered(answer(time=1001.0)[1], 1000.0, 1.0)
+    assert w.view().offset_s == 0.02
+    w._answered(answer(time=1004.0)[1], 1000.0, 1.0)  # more than the waiting explains
+    assert w.view().offset_s == 3.5
+    w._answered(answer(time=1000.0)[1], 1000.0, 0.02)
+    assert w.view().offset_s == -0.01
+
+
 def test_states_of_a_box():
     now, answers = [1000.0], [answer()]
     w, news = watch(answers, now)
@@ -517,6 +557,45 @@ def test_start_and_stop_over_there():
     assert w.act("x", "start") == (502, "timed out")
     said[0] = (401, b'{"detail": "no"}')
     assert w.act("x", "start")[0] == 502  # not our own login: the page must not ask for it
+
+
+def test_a_question_from_over_there_comes_with_its_answer():
+    """The box says what a start would cut short; the page asks and sends the answer on."""
+    asked = []
+    kept = {"radio": "rtl", "until": "2026-12-26T21:30:00+01:00", "after": True, "x": "y" * 999}
+    body = json.dumps({"detail": "rtl records a pass", "kept": kept}).encode()
+
+    def ask(method, path, timeout):
+        asked.append(path)
+        return 409, body
+
+    w = fleet.Watcher(Remote("a", "h"), lambda: None, ask=ask)
+    with origin.by("person") as who:
+        assert w.act("x", "start") == (409, "rtl records a pass")
+    assert who.kept == {
+        "radio": "rtl", "until": "2026-12-26T21:30:00+01:00", "after": True, "later": False,
+    }  # fmt: skip
+    with origin.by("person", radio="after"):
+        w.act("x", "start")
+    assert asked[-1] == "/api/fleet/box/stations/x/start?radio=after"
+
+
+def test_another_box_is_asked_before_it_takes_a_radio(example_config_path, tmp_path):
+    app, _, m = make_app(example_config_path, tmp_path)
+    (tmp_path / "fleet.key").write_text(f"control:{KEY}\n")
+    path = "/api/fleet/box/stations/explore/start"
+    device = m.config.stations["explore"].device
+    other = next(s.name for s in m.config.stations_for(device) if s.name != "explore")
+    boot = m.config.autostart_station(device)
+    assert boot is None or boot.name != other
+    with TestClient(app, headers={"X-Sdrbox": "1", "Authorization": f"Bearer {KEY}"}) as c:
+        m.start_station(other)
+        r = c.post(path)
+        assert r.status_code == 409 and f"{device} runs {other} since" in r.json()["detail"]
+        assert r.json()["kept"]["radio"] == device and r.json()["kept"]["after"] is False
+        assert c.post(path + "?radio=nonsense").status_code == 409
+        assert c.post(path + "?radio=take").status_code == 200
+        assert m.started_by["explore"].kind == "box"
 
 
 class Fake:

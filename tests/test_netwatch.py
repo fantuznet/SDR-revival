@@ -50,7 +50,7 @@ def test_tetra_allocation_is_read_behind_any_address_but_not_the_address(to):
     seen = []
     for fill in (0, 1):
         pdu = mac.resource_header(0, length_ind=33, address_type=to)
-        pdu += [fill] * mle._ADDRESS_BITS[to] + [0, 0, 1] + mle.allocation(1069, band=4, offset=3)
+        pdu += [fill] * mle.ADDRESS_BITS[to] + [0, 0, 1] + mle.allocation(1069, band=4, offset=3)
         a = mle.Assembler()
         assert a.push(1, 0, pdu + [0] * (bits - len(pdu))) == []
         seen.append(dict(a.granted))
@@ -262,10 +262,105 @@ def test_radio_error_moves_dmr_channels_until_it_is_old():
     e.learn(_tetra())  # a block without a main carrier keeps it
     e.correct(fresh)
     assert fresh["channels"][0]["frequency_hz"] == 438_700_000 and fresh["radio_error_ppm"] == 2.0
+    # A TETRA slice with traffic carriers only, and one that knows the error itself:
+    alone = {"carriers": [{"frequency_hz": 420_000_840}], "radio_error_ppm": None}
+    e.correct(alone)
+    assert alone["carriers"][0]["frequency_hz"] == 420_000_000
+    known = {"carriers": [{"frequency_hz": 420_000_840}], "radio_error_ppm": 0.1}
+    e.correct(known)
+    assert known["carriers"][0]["frequency_hz"] == 420_000_840
     now[0] = netwatch.ERROR_VALID_S + 1
     late = _dmr(hz=438_700_877)
     e.correct(late)
     assert late["channels"][0]["frequency_hz"] == 438_700_877
+
+
+def _sites(*channels, trunked=True):
+    """A DMR slice: (frequency, how far off the radio is in ppm) per channel."""
+    site = {"model": "small", "net": 31, "site": 5}
+    rows = [
+        _dmr(hz=round(hz * (1 + ppm * 1e-6)), system=site if trunked else None)["channels"][0]
+        for hz, ppm in channels
+    ]
+    heard = [row["frequency_hz"] for row in rows]
+    return {"channels": rows, "networks": [{"channels": heard, "control_channels": heard[:1]}]}
+
+
+def test_trunked_dmr_sites_tell_the_radio_error_too():
+    now = [0.0]
+    e = RadioError(lambda: now[0])
+    places = 440_012_500, 444_987_500, 448_500_000
+    hour = _sites(*zip(places, (1.35, 1.26, 1.39), strict=True))
+    e.correct(hour, e.learn_grid("dmr", hour))
+    assert hour["radio_error_ppm"] == pytest.approx(1.35, abs=0.02)
+    found = [c["frequency_hz"] for c in hour["channels"]]
+    assert found == pytest.approx(places, abs=60)
+    # The networks of the slice list the same channels:
+    assert hour["networks"] == [{"channels": found, "control_channels": found[:1]}]
+    # It follows a radio that warms up, one other network does not change that, and a slice
+    # with conventional channels gets what was learned.
+    warm = [(places[0], 1.6), (places[1], 1.62), (places[1] + 25_000, 1.58), (places[2], 0.4)]
+    e.learn_grid("dmr", _sites(*warm))
+    assert e.ppm == pytest.approx(1.6, abs=0.02)
+    e.learn_grid("dmr", _sites((places[0], 0.3), (places[1], 0.3), trunked=False))
+    assert e.ppm == pytest.approx(1.6, abs=0.02)
+
+
+def test_tetrapol_carriers_tell_it_as_well():
+    e = RadioError(lambda: 0.0)
+    places = 391_050_000, 391_250_000, 391_350_000
+    off = [round(hz * (1 - 0.8e-6)) for hz in places]
+    radio = {"frequency_hz": 381_051_000, "direction": "from the radios"}
+    slice_ = {"carriers": [{"frequency_hz": hz} for hz in off] + [radio]}
+    e.correct(slice_, e.learn_grid("tetrapol", slice_))
+    assert slice_["radio_error_ppm"] == pytest.approx(-0.8, abs=0.02)
+    assert [c["frequency_hz"] for c in slice_["carriers"][:3]] == pytest.approx(places, abs=10)
+    # A network on steps of 12.5 kHz has only some carriers on that grid, and says nothing.
+    e = RadioError(lambda: 0.0)
+    other = {"carriers": [{"frequency_hz": 392_012_500 + k * 12_500} for k in (0, 1, 3, 5)]}
+    e.learn_grid("tetrapol", other)
+    assert e.ppm in (None, 0.0)
+    # Nor do carriers that nobody can read: they may be another system.
+    e = RadioError(lambda: 0.0)
+    unread = [{"frequency_hz": round(hz * (1 + 2e-6)), "repeats": True} for hz in places]
+    assert e.learn_grid("tetrapol", {"carriers": unread}) is None and e.ppm is None
+
+
+def test_the_slice_itself_knows_its_error_best():
+    """A tuner's steps differ by some tenths of a ppm. Two sites move the rest half the way."""
+    e = RadioError(lambda: 0.0)
+    e.learn_grid("dmr", _sites((440_012_500, 1.3), (444_987_500, 1.3), (448_500_000, 1.3)))
+    other = _sites((441_112_500, 0.9), (441_312_500, 0.9))
+    e.correct(other, e.learn_grid("dmr", other))
+    assert other["radio_error_ppm"] == pytest.approx(0.9, abs=0.02)
+    assert e.ppm == pytest.approx(1.1, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    "channels",
+    [
+        [(440_012_500, 1.3)],  # one alone can be off itself
+        [(440_012_500, 1.3), (444_987_500, 0.2)],  # they do not agree
+        [(440_012_500, 12.0), (444_987_500, 12.0)],  # so far off, the next channel may be meant
+        [(155_752_500, 0.1), (155_760_000, 0.1)],  # a raster of 7.5 kHz
+        [],
+    ],
+)
+def test_dmr_sites_that_say_nothing_about_the_radio(channels):
+    e = RadioError(lambda: 0.0)
+    e.learn_grid("dmr", _sites(*channels))
+    assert e.ppm is None
+
+
+def test_tetra_has_the_last_word_about_the_radio_error():
+    now = [0.0]
+    e = RadioError(lambda: now[0])
+    e.learn(_tetra(radio_error_ppm=5.0))
+    e.learn_grid("dmr", _sites((440_012_500, 1.3), (444_987_500, 1.3)))
+    assert e.ppm == 5.0
+    now[0] = netwatch.ERROR_VALID_S + 1  # that was long ago
+    e.learn_grid("dmr", _sites((440_012_500, 1.3), (444_987_500, 1.3)))
+    assert e.ppm == pytest.approx(1.3, abs=0.02)
 
 
 def test_watch_pauses_near_a_transmission_and_survives_a_bad_block(monkeypatch):
@@ -352,10 +447,78 @@ def test_radio_rate_tuning_and_reading(kind, offered, rate):
     tuned = [c[-1] for c in soapy.log if c[0] == "setFrequency"]
     assert tuned == [438.8e6, 440e6]
     assert ("setFrequencyCorrection", 0, 0, 1.5) in soapy.log
-    assert (radio.read(2500) == 1).all()
+    assert np.allclose(radio.read(2500), 1)
     radio.skip(70_000)
     radio.close()
     assert soapy.log[-1][0] == "closeStream"
+
+
+def test_an_rtl_sdr_keeps_its_correction_when_it_is_tuned_again():
+    """SoapySDR's driver takes the correction for a part of the frequency: `setFrequency` alone
+    sets it to 0. On a real stick every slice was 28 kHz off."""
+    soapy, now = FakeSoapy(), {}
+
+    class Device(soapy.Device):
+        def setFrequency(self, d, c, hz):
+            now.update(hz=hz, ppm=0.0)
+
+        def setFrequencyCorrection(self, d, c, ppm):
+            now["ppm"] = ppm
+
+    soapy.Device = Device
+    radio = netwatch.SoapyRadio(_spec("rtlsdr"), 438.8e6, {**HF, "ppm": 67.0}, soapy=soapy)
+    assert now == {"hz": 438.8e6, "ppm": 67.0}
+    radio.tune(425e6)
+    assert now == {"hz": 425e6, "ppm": 67.0}
+
+
+def _carriers(soapy, *offsets):
+    """A fake radio that hears steady carriers this far from the middle, and counts its samples."""
+    count = [0]
+
+    class Device(soapy.Device):
+        def readStream(self, s, bufs, n, timeoutUs=0):
+            n = min(n, 5001)
+            t = (count[0] + np.arange(n)) / self.rate
+            bufs[0][:n] = sum(np.exp(2j * np.pi * hz * t) for hz in offsets)
+            count[0] += n
+            return SimpleNamespace(ret=n)
+
+    soapy.Device = Device
+    return count
+
+
+def _level(x, rate, hz):
+    return 20 * np.log10(abs(np.mean(x * np.exp(-2j * np.pi * hz * np.arange(len(x)) / rate))))
+
+
+def test_a_strong_station_beside_the_slice_does_not_fold_into_a_hackrf():
+    """At 4 MS/s its own filter let a station 2.4 MHz off through, 8 dB weaker, 4 MHz away
+    from where it is: the watch followed channels that do not exist."""
+    soapy = FakeSoapy()
+    count = _carriers(soapy, 1.6e6, 2.4e6, -2.7e6)
+    radio = netwatch.SoapyRadio(_spec("hackrf"), 438.8e6, dict(HF), soapy=soapy)
+    assert radio.rate == 4e6 and radio.dev.rate == 8e6
+    assert ("setBandwidth", 0, 0, 3.5e6) in soapy.log
+    x = radio.read(200_000)  # several reads long: no seam between them
+    assert x.dtype == np.complex64 and len(x) == 200_000
+    assert abs(_level(x, 4e6, 1.6e6)) < 0.1
+    assert _level(x, 4e6, -1.6e6) < -40 and _level(x, 4e6, 1.3e6) < -60
+    assert np.ptp(abs(x)) < 0.05
+    before = count[0]
+    radio.skip(100_000)
+    assert count[0] - before == 200_000
+
+
+def test_a_hackrf_at_a_rate_somebody_chose_gets_a_narrower_filter():
+    """For a computer that cannot take 8 MS/s. The filter is the radio's own, so less is kept out."""
+    soapy = FakeSoapy()
+    radio = netwatch.SoapyRadio(_spec("hackrf"), 438.8e6, {**HF, "rate": 4e6}, soapy=soapy)
+    assert radio.rate == radio.dev.rate == 4e6
+    assert ("setBandwidth", 0, 0, 2.5e6) in soapy.log
+    other = FakeSoapy()
+    netwatch.SoapyRadio(_spec("rtlsdr"), 438.8e6, dict(HF), soapy=other)
+    assert "setBandwidth" not in [c[0] for c in other.log]
 
 
 def test_a_stopped_job_does_not_wait_for_the_rest_of_a_block(monkeypatch):

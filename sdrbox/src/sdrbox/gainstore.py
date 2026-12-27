@@ -26,14 +26,13 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-import os
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import gainmodel
+from . import fileio, gainmodel
 from .config import ConfigError
 from .paths import native
 
@@ -146,26 +145,23 @@ class Store:
         if self._cache and self._cache[0] == seen:
             return self._cache[1]
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError
-        except (OSError, ValueError):
-            data = _empty()
-        for k, v in _empty().items():
-            data.setdefault(k, v)
-        self._cache = (seen, data)
-        return data
+            data = fileio.read_json(self.path)
+        except OSError:  # it is there, so ask again the next time
+            return self._cache[1] if self._cache else _empty()
+        except ValueError:
+            data = None
+        self._cache = (seen, _whole(data))
+        return self._cache[1]
 
     @contextlib.contextmanager
     def edit(self) -> Iterator[dict]:
         """Read, change and write back under the lock."""
         with self._locked():
-            self._cache = None
-            data = json.loads(json.dumps(self.read()))  # a private copy
+            data = _whole(fileio.json_to_change(self.path))
             yield data
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-            os.replace(tmp, self.path)
+            fileio.replace(tmp, self.path)
             self._cache = None
 
     # -- records --------------------------------------------------------------
@@ -190,6 +186,10 @@ class Store:
 
 def _empty() -> dict:
     return {"version": 1, "policy": {}, "radios": {}, "applied": {}}
+
+
+def _whole(data: Any) -> dict:
+    return _empty() | (data if isinstance(data, dict) else {})
 
 
 def _rec(data: dict, radio: str, driver: str, bkey: str) -> dict:

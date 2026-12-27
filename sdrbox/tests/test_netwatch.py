@@ -4,6 +4,7 @@ import dataclasses
 import io
 import json
 import time
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -13,6 +14,7 @@ from sdrbox.commands import Settings, build
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
+from sdrbox.scheduler import Run, Scheduler, SchedulerExtension
 from sdrbox.store import Store
 from sdrbox.supervisor import Supervisor
 from sdrbox.txguard import GuardConfig, TxGuard, station_ranges
@@ -111,6 +113,22 @@ def test_radios_divide_the_networks_as_they_learn(box):
     assert box.ext.status() == {"watching": RADIOS}
     assert sorted(box.post("/api/netwatch/stop").json()["stopped"]) == sorted(RADIOS)
     assert box.get("/api/netwatch").json()["watch"] is None and box.ext.status() is None
+
+
+def test_a_new_watch_shows_nothing_of_the_one_before(box):
+    """The last look of an earlier watch is stored under the same station."""
+    ask = {"radios": ["nesdr"]}
+    latest = lambda: box.get("/api/netwatch").json()["watch"]["radios"][0]["latest"]  # noqa: E731
+    box.post("/api/netwatch/start", json=ask)
+    assert latest() is None
+    listen(box)
+    before = latest()
+    assert before["time"] < box.now[0]
+    box.post("/api/netwatch/stop")
+    box.post("/api/netwatch/start", json=ask)
+    assert latest() is None
+    listen(box)
+    assert latest()["time"] > before["time"]
 
 
 def test_a_new_plan_reaches_the_running_radios(box):
@@ -216,6 +234,17 @@ def test_a_channel_nobody_listens_to_is_a_gap_and_two_radios_on_one_are_compared
     assert ch[420_512_500]["state"] == "covered" and ch[420_512_500]["looks"] == 2
 
 
+def test_a_cell_stays_a_cell_when_the_last_look_missed_its_message(box):
+    store, now = box.manager.message_store, box.now[0]
+    main = {**netdemo.CARRIERS[0], "level_db": 12.0, "granted": [], "neighbours": []}
+    mute = {**main, "location_area": None, "main_carrier": False, "cell_hz": None}
+    store.add("a", _line("tetra", 420.4e6, carriers=[main]), now - 60)
+    store.add("a", _line("tetra", 420.4e6, carriers=[mute]), now - 5)
+    (net,) = box.get("/api/netwatch").json()["networks"]
+    assert [(c["frequency_hz"], c["role"]) for c in net["channels"]] == [(MAIN, "control")]
+    assert [(s["id"], s["heard"]) for s in net["sites"]] == [(MAIN, True)]
+
+
 def test_a_neighbour_out_of_reach_is_given_up_but_stays_in_the_view(box):
     store, now = box.manager.message_store, box.now[0]
     main = {**netdemo.CARRIERS[0], "level_db": 12.0, "granted": []}
@@ -258,6 +287,12 @@ def test_a_radio_taken_away_is_not_taken_back(box):
     spans = [x for r in watch["radios"] for x in r["looks"]]
     for hz in (420.1e6, 425e6, 430.9e6, 438.3e6):
         assert any(x["low_hz"] <= hz <= x["high_hz"] for x in spans), hz
+    m.stop_station("watch-2m")  # free again: the watch says so, and how to use it
+    later(box, 1)
+    (left,) = box.get("/api/netwatch").json()["watch"]["left"]
+    assert "free again" in left["why"] and "now" not in left["why"]
+    assert m.supervisor.get("netwatch@nesdr").state == "stopped"
+    m.start_station("watch-2m")
     m.stop_station("netwatch@rtl-3")
     later(box, 1)
     m.free_device("hackrf")
@@ -290,6 +325,29 @@ def test_a_radio_comes_back_from_a_scheduled_run(box, radios):
     assert sorted(box.post("/api/netwatch/stop").json()["stopped"]) == sorted(radios)
 
 
+@pytest.mark.parametrize("radios", [["nesdr", "hackrf"], ["nesdr"]])
+def test_a_watch_waits_for_the_radio_of_a_run_in_progress(box, radios):
+    """A pass that is being recorded is not cut short: its radio joins afterwards."""
+    m = box.manager
+    now = datetime.now().astimezone()
+    sch = Scheduler(m.config, m, clock=lambda: now)
+    SchedulerExtension(sch).attach(m)
+    run = Run("pass", "watch-2m", "nesdr", now, now + timedelta(minutes=10))
+    sch._begin(run, now)
+    r = box.post("/api/netwatch/start", json={"radios": radios, "bands": ["tetra-420"]})
+    assert r.status_code == 200 and r.json()["started"] == [n for n in radios if n != "nesdr"]
+    until = f"{run.end:%H:%M}"
+    assert r.json()["problems"]["nesdr"].endswith(f"starts at {until}, when the schedule pass ends")
+    (device,) = [d for d in m.snapshot()["devices"] if d["name"] == "nesdr"]
+    assert device["active"] == "watch-2m"
+    later(box, 1)
+    sch._finish(run, now + timedelta(minutes=10))
+    later(box, 1)
+    watch = box.get("/api/netwatch").json()["watch"]
+    assert watch["left"] == [] and {r["device"] for r in watch["radios"]} == set(radios)
+    assert m.supervisor.get("netwatch@nesdr").state in netwatch.LIVE
+
+
 def test_stop_also_ends_a_job_that_just_came_back(box):
     m = box.manager
     box.post("/api/netwatch/start", json={"radios": ["nesdr"]})
@@ -318,11 +376,13 @@ def test_a_watch_stopped_during_a_scheduled_run_stays_stopped(box):
 def test_a_job_that_failed_leaves_the_plan_and_comes_back(box):
     box.post("/api/netwatch/start", json={"radios": RADIOS})
     job = box.manager.supervisor.get("netwatch@nesdr")
-    was, job.state = job.state, "failed"
+    # Its own thread writes "running" once it has started, over what stands there.
+    assert wait_for(lambda: job.state == "running", timeout=20)
+    job.state = "failed"
     later(box, 1)
     watch = box.get("/api/netwatch").json()["watch"]
     assert "its job ended" in watch["left"][0]["why"] and len(watch["radios"]) == 2
-    job.state = was if was != "starting" else "running"
+    job.state = "running"
     later(box, 1)
     watch = box.get("/api/netwatch").json()["watch"]
     assert watch["left"] == [] and len(watch["radios"]) == 3
@@ -453,7 +513,7 @@ def test_a_busy_hour_is_read_whole(box, monkeypatch):
     search = store.search
     monkeypatch.setattr(store, "search", lambda **k: calls.append(k) or search(**k))
     assert box.get("/api/netwatch").json()["scans"] == 60
-    assert len(calls) == 4  # for each system: the hour that runs, and one that just ended
+    assert len(calls) == 6  # for each system: the hour that runs, and one that just ended
 
 
 def test_commands(box, example_config_path, tmp_path, monkeypatch):
@@ -464,7 +524,7 @@ def test_commands(box, example_config_path, tmp_path, monkeypatch):
 
     db = ["--db", str(tmp_path / "messages.db")]
     code, text = run("netwatch", "show", *db)
-    assert code == 1 and "No DMR or TETRA network" in text
+    assert code == 1 and "No DMR, TETRA or TETRAPOL network" in text
     box.post("/api/netwatch/start", json={"radios": RADIOS})
     listen(box, rounds=3)
     code, text = run("netwatch", "show", *db)
@@ -518,6 +578,24 @@ def test_the_view_says_how_a_number_got_its_frequency(box, example_config_path, 
     }  # fmt: skip
 
 
+def test_radios_follow_a_tetrapol_network_by_its_channel_numbers(box):
+    """One band to search. The cell names channels by number: the box works out where they
+    are, and hears a cell that lies in a part it had not searched yet."""
+    box.now[0] -= 1000
+    given = {"radios": ["rtl-3", "hackrf"], "bands": ["tetrapol-390"]}
+    assert box.post("/api/netwatch/start", json=given).status_code == 200
+    for _ in range(3):
+        listen(box, rounds=2)
+        later(box)
+    view = box.get("/api/netwatch").json()
+    (net,) = view["networks"]
+    assert (net["system"], net["id"]) == ("tetrapol", "99-1") and net["numbers"]["placed"] == 7
+    assert {c["state"] for c in net["channels"]} == {"heard", "covered"}
+    stays = [x for r in view["watch"]["radios"] for x in r["looks"] if x["role"] == "stay"]
+    assert len(stays) == 1 and stays[0]["systems"] == ["tetrapol"]
+    assert any(x["low_hz"] <= netdemo.POL_CELL <= x["high_hz"] for x in stays)
+
+
 def test_your_own_channel_list_places_a_number(box, monkeypatch):
     store, now = box.manager.message_store, box.now[0]
     five = {**netdemo.CHANNELS[1], "level_db": 12.0, "neighbours": []}
@@ -541,7 +619,9 @@ def test_your_own_channel_list_places_a_number(box, monkeypatch):
 def test_history_over_the_api_and_the_command(box, example_config_path, tmp_path):
     got = box.get("/api/netwatch/history?days=30").json()  # the demo has a past
     assert got["store"] and got["step_h"] == 24 and got["note"] is None
-    assert {n["id"] for n in got["networks"]} == {"901-9999", "901-8888", "31 (small)", ""}
+    assert {n["id"] for n in got["networks"]} == {
+        "901-9999", "901-8888", "31 (small)", "99-1", "",
+    }  # fmt: skip
     assert box.get("/api/netwatch/history?days=0").json()["days"] == 1
     assert box.get("/api/netwatch/history?days=9999").json()["days"] == nethistory.MAX_DAYS
     assert box.get("/api/netwatch/history?days=x").status_code == 422
@@ -555,7 +635,7 @@ def test_history_over_the_api_and_the_command(box, example_config_path, tmp_path
     assert code == 1 and "No history yet" in text
     kept = nethistory.History(tmp_path / "networks.db")
     code, text = run()
-    assert code == 1 and "No DMR or TETRA network" in text
+    assert code == 1 and "No DMR, TETRA or TETRAPOL network" in text
     netdemo.fill_history(kept, time.time())
     kept.close()
     code, text = run("--days", "30")

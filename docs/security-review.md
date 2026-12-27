@@ -14,7 +14,7 @@ detail-free fallback for requesting contact when that form is unavailable.
 
 | Boundary | Remediation | Regression evidence |
 | --- | --- | --- |
-| Root-run backup, restore and removable profiles | One immutable input snapshot; descriptor-anchored, no-follow traversal; atomic publication; root-owned automatic-profile spool; restored owner/mode policy; hardlink, FIFO and symlink refusal | Archive replacement, path-swap, PAX/GNU expansion, SQLite ABA, hardlink and ownership tests in `sdrbox/tests/test_backup.py`, `test_profile.py`, `test_storage.py` and `test_clean.py` |
+| Root-run backup, restore and removable profiles | One immutable input snapshot; descriptor-anchored, no-follow traversal; atomic publication; root-owned automatic-profile spool; restored owner/mode policy; hardlink, FIFO and symlink refusal | Archive replacement, path-swap, PAX/GNU expansion, SQLite ABA, hardlink and ownership tests in `sdrbox/tests/test_backup.py`, `test_backup_sources.py`, `test_profile.py`, `test_storage.py` and `test_clean.py` |
 | Root cleanup and recording actions | Bounded descriptor traversal and inode-checked `unlinkat`/replacement; malformed metadata fails closed; operations cannot escape the selected data root | Parent-swap, external-victim, hardlink, malformed metadata and entry-budget tests in `test_clean.py` and `test_sensors_calls_recordings.py` |
 | Dashboard credentials and browser boundary | Packaged HTTPS with a managed self-signed certificate; explicit plaintext escape hatch; token required on the packaged network listener; trusted-Host, same-origin, session-age, login-attempt, body, connection, SSE and viewer limits; security and no-store headers | CLI/TLS/certificate tests, hostile Host/origin/body tests, full Chromium regressions and focused Firefox/WebKit compatibility smoke in `test_certificates.py`, `test_web.py` and `sdrbox/tests_ui/` |
 | Direct remote radio access | SoapyRemote disabled by default, separated from the web allowlist and limited to explicit `/32` or `/128` peers; service lifecycle is bound to the firewall; unguarded distribution units are disabled | Parser, guard, migration, unit and network-namespace checks in `scripts/ci/config-parser-test.sh`, `edge-test.sh` and `firewall-test.sh` |
@@ -45,6 +45,14 @@ All 16 open alerts were checked against the code on 2026-12-26
 | 14, `basemap.py` | an incomplete check of an address | False: it only picks the credit line for map tiles the operator chose |
 | 17, `tdoa_node.py` | a stack trace sent to a visitor | False: it is one line that says why `chronyc` could not start |
 | 10, `nav.js` | only the first `&` of a label is escaped | Right, without effect: the labels are fixed text. Now every `&` is escaped |
+
+Two more came up on 2026-12-27, before 0.25.0
+([#446](https://github.com/fantuznet/SDR-revival/pull/446)). Both were right and are repaired:
+
+| Place | What CodeQL says | Result |
+| --- | --- | --- |
+| `satpictures.py`, "decode again" | a path made from the address of a request | Right in one case: a link in the folder of the passes was followed. Now the name is taken from the folders that are there |
+| `satplan.py`, the list of passes | the text of an exception sent to a visitor | Right: such a text can name files of the box. The page now gets fixed sentences, and the text goes to the log |
 
 From 300 changed files on, GitHub seems unable to tell old alerts from new ones,
 and an open alert on `main` then stops the pull request.

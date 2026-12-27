@@ -15,6 +15,7 @@ synthetic recordings. Hardware checks are a separate, manual step
 | Mondays | [firmware-pins.yml](../.github/workflows/firmware-pins.yml), [base-images.yml](../.github/workflows/base-images.yml) | pinned firmware still matches the vendors' files; a newer Raspberry Pi OS, Ubuntu or Debian base image opens an issue labelled `base-image` |
 | Mondays and pushes to main | [perf.yml](../.github/workflows/perf.yml) | full benchmarks ([benchmarks.md](benchmarks.md)) |
 | Weekly | [links.yml](../.github/workflows/links.yml) | external links in the docs |
+| Weekly | [field-tests.yml](../.github/workflows/field-tests.yml) | the list of [field tests](field-tests.md#how-the-list-stays-true) still says what the GitHub issues say |
 
 Heavy work runs on GitHub's runners, not on the box: the nightly suites
 take about an hour of runner time spread over a dozen parallel jobs.
@@ -42,6 +43,7 @@ Test files are named after the module they test (`test_store.py` for
 | `test_properties.py`, `tests/test_properties_dsp.py` | correctness for any input | any stations file is accepted or refused with a message, never a traceback; frequencies round-trip; captures read back what was written |
 | `test_faults.py` | stability | decoders that crash, hang, flood, print raw bytes, ignore SIGTERM or fork; start/stop churn leaks no threads, processes or files |
 | `test_integrity.py` | integrity | the message database after a killed writer, two processes on one file, an old schema; backups that are edited, truncated, bit-flipped or full of symlinks |
+| `test_backup_sources.py` | integrity | what a backup leaves out, refuses and names: links, pipes, files and databases that change or are replaced while they are read, a full disk, every size limit |
 | `test_consistency.py` (both suites) | consistency | every command shown in the docs exists and every command is shown; help texts render; stations files in the docs parse; versions agree |
 | `test_soak.py` | stability over time | the real server for minutes to hours under churn |
 

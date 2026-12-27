@@ -22,9 +22,11 @@ from typing import Any
 from . import coverage
 from .positions import FT_TO_M, heard_direct, position_of
 
-KINDS = ("adsb", "ais", "aprs", "ism", "acars", "other")
+STORED = ("adsb", "ais", "aprs", "ism", "acars", "other")  # kinds of the message store
+KINDS = ("adsb", "ground", *STORED[1:])  # aircraft on the ground say little about the sky
 LABELS = {
     "adsb": "Aircraft (ADS-B 1090 MHz)",
+    "ground": "On the ground at airports (1090 MHz)",
     "ais": "Ships (AIS 162 MHz)",
     "aprs": "APRS (2 m)",
     "ism": "Sensors with a position (ISM)",
@@ -34,13 +36,14 @@ LABELS = {
 # Used for the Fresnel zone when neither the decode nor its station says.
 FREQS = {
     "adsb": 1090e6,
+    "ground": 1090e6,
     "ais": 162e6,
     "aprs": 144.8e6,
     "ism": 433.92e6,
     "acars": 131.7e6,
     "other": 403e6,
 }
-GROUND_KINDS = ("ais", "aprs", "ism")  # on the ground unless they say they fly
+GROUND_KINDS = ("ground", "ais", "aprs", "ism")  # on the ground unless they say they fly
 LEVEL_KINDS = {"adsb": "rssi", "ais": "signalpower"}  # a real level in dB
 PATHS = ("direct", "edge", "beyond", "unknown")
 
@@ -101,7 +104,7 @@ class Sight:
     or a smooth earth around the antenna when there is no terrain."""
 
     def __init__(self, lines: list | None, agl: float):
-        self.terrain = bool(lines)
+        self.terrain, self.agl = bool(lines), agl
         if not lines:
             far = math.sqrt(2 * KR_KM * max(agl, 0.5) / 1000)
             steps = [far * k / 12 for k in range(1, 13)]
@@ -157,24 +160,27 @@ def classify(sight: Sight, azimuth: float, km: float, deg: float, freq: float) -
 
 def received(kind: str, data: dict) -> dict | None:
     """What the map needs of one decode, or None when it says nothing about
-    this antenna (no position, a relayed one, an aircraft without height)."""
+    this antenna (no position, a relayed one, an aircraft without height).
+    `kind` in the answer: one of KINDS, aircraft on the ground on their own."""
     pos = position_of(kind, data)
     if pos is None or not heard_direct(kind, data):
         return None
     alt = pos.get("alt_m")
-    if kind == "adsb" and alt is None:
+    taxiing = kind == "adsb" and bool(pos.get("ground"))
+    if kind == "adsb" and alt is None and not taxiing:
         return None
     level = coverage._num(data.get(LEVEL_KINDS[kind])) if kind in LEVEL_KINDS else None
     from .tracks import freq_of
 
     out = {
+        "kind": "ground" if taxiing else kind,
         "lat": pos["lat"],
         "lon": pos["lon"],
-        "alt_m": None if alt is None else float(alt),
+        "alt_m": None if alt is None or taxiing else float(alt),
         "level": level,
         "freq": freq_of(data),
     }
-    if kind == "adsb":  # both heights as sent, for airheight.AirHeights
+    if kind == "adsb" and not taxiing:  # both heights as sent, for airheight.AirHeights
         for name, key in (("baro_m", "alt_baro"), ("geom_m", "alt_geom")):
             feet = coverage._num(data.get(key))
             out[name] = None if feet is None else feet * FT_TO_M

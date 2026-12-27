@@ -52,16 +52,16 @@ CTCSS = [
 ]  # fmt: skip
 
 
-def occupied_bw(iq: np.ndarray, rate: float, share: float = 0.99) -> float:
-    """Bandwidth holding `share` of the power (Hz), from the averaged spectrum."""
+def occupied(iq: np.ndarray, rate: float, share: float = 0.99) -> tuple[float, float]:
+    """(bandwidth holding `share` of the power, its middle) in Hz, from the averaged spectrum."""
     nfft = 4096
     frames = max(1, len(iq) // nfft)
     x = iq[: frames * nfft].reshape(frames, nfft) * np.hanning(nfft)
     p = np.fft.fftshift((np.abs(np.fft.fft(x, axis=1)) ** 2).mean(axis=0))
     p = np.maximum(p - np.median(p) * 0.5, 0)  # take the noise floor off
-    c = np.cumsum(p) / p.sum()
-    lo, hi = np.searchsorted(c, (1 - share) / 2), np.searchsorted(c, 1 - (1 - share) / 2)
-    return float((hi - lo) * rate / nfft)
+    c = np.cumsum(p) / max(p.sum(), 1e-30)
+    lo, middle, hi = np.searchsorted(c, ((1 - share) / 2, 0.5, 1 - (1 - share) / 2))
+    return float((hi - lo) * rate / nfft), float((middle - nfft / 2) * rate / nfft)
 
 
 def fm_demod(iq: np.ndarray, rate: float) -> np.ndarray:
@@ -126,6 +126,49 @@ def levels(
     )
 
 
+def has_tetra_clock(iq: np.ndarray, rate: float) -> bool:
+    """The power of a TETRA signal goes up and down 18 000 times a second, once a symbol. That
+    line stays visible in noise as strong as the signal. Bursts have lines at every multiple of
+    their own rate, so it must stand above its neighbours, not above the noise."""
+    if rate < 40_000:
+        return False
+    p = np.abs(iq) ** 2
+    spec = np.abs(np.fft.rfft((p - p.mean()) * np.hanning(len(p))))
+    away = np.abs(np.fft.rfftfreq(len(p), 1 / rate) - 18_000)
+    near = away <= max(5.0, 1.5 * rate / len(p))
+    return bool(spec[near].max() > 3 * spec[~near & (away < 500)].max())
+
+
+def has_msk_clock(iq: np.ndarray, rate: float, baud: float) -> bool:
+    """Minimum shift keying turns the carrier by a quarter to one side or the other with each
+    bit. Squared, that is half a turn whatever the bit was: seen once a bit, at the right
+    moment, the square is a steady tone, and between the bits it is not. A plain carrier is
+    steady at any moment. This also holds for a channel at rest that repeats one frame."""
+    y, step = iq**2, rate / baud
+    n = int((len(y) - 1) / step) - 1
+    m = min(n, 2000)  # a quarter of a second at 8000 baud: the carrier may drift after that
+    if m < 100:
+        return False
+    window = np.hanning(m)
+    steady = []
+    for phase in np.arange(8) / 8 * step:
+        at = phase + np.arange(n // m * m) * step
+        i = at.astype(int)
+        seen = (y[i] * (1 - at + i) + y[i + 1] * (at - i)).reshape(-1, m) * window
+        tone = np.abs(np.fft.fft(seen, axis=1)).max(axis=1)
+        steady.append(float(np.median(tone / (np.abs(seen).sum(axis=1) + 1e-30))))
+    return max(steady) > 0.35 and max(steady) > 1.4 * min(steady)
+
+
+def is_plain_carrier(iq: np.ndarray, rate: float) -> bool:
+    """One steady tone holds nearly all the power: nobody speaks, or it comes from a clock."""
+    m = min(len(iq), int(rate / 4))
+    parts = iq[: len(iq) // m * m].reshape(-1, m) * np.hanning(m)
+    p = np.abs(np.fft.fft(parts, axis=1)) ** 2
+    k = p.argmax(axis=1)[:, None] + np.arange(-2, 3)
+    return float(np.median(np.take_along_axis(p, k % m, axis=1).sum(axis=1) / p.sum(axis=1))) > 0.7
+
+
 SYMBOL_RATES = (2400.0, 4800.0, 8000.0)  # NXDN48/dPMR, DMR/P25, TETRAPOL
 
 
@@ -133,7 +176,9 @@ def symbol_rate(f: np.ndarray, rate: float, mask: np.ndarray | None = None) -> f
     """Symbol rate from the spectral line of |d f / dt| (transitions at symbol edges).
 
     Only the rates of the systems we know are tried, and the lowest one with
-    a clear line wins (a rate's harmonics also show lines).
+    a clear line wins (a rate's harmonics also show lines). Data that repeats has
+    lines at every multiple of how often it does, so a line must also stand above
+    those beside it.
     """
     lp = fft_filter(f - np.median(f if mask is None else f[mask]), rate, 0, 10000)
     d = np.abs(np.diff(lp))
@@ -144,9 +189,13 @@ def symbol_rate(f: np.ndarray, rate: float, mask: np.ndarray | None = None) -> f
     fr = np.fft.rfftfreq(len(d), 1 / rate)
     floor = np.median(spec[(fr > 1000) & (fr < 10000)]) + 1e-30
     for cand in SYMBOL_RATES:
-        near = np.abs(fr - cand) < 0.02 * cand
+        away = np.abs(fr - cand)
+        near = away < 0.02 * cand
         if near.any() and spec[near].max() > 8 * floor:
-            return float(fr[near][int(np.argmax(spec[near]))])
+            line = float(fr[near][int(np.argmax(spec[near]))])
+            beside = (np.abs(fr - line) > max(20.0, 3 * rate / len(d))) & (away < 400)
+            if spec[near].max() > 1.5 * spec[beside].max():
+                return line
     return None
 
 
@@ -172,11 +221,32 @@ def ctcss(f: np.ndarray, rate: float) -> float | None:
     k = int(np.argmax(np.where(band, spec, 0)))
     if spec[k] < 10 * np.median(spec[band]):
         return None
+    others = band & (np.abs(fr - fr[k]) > max(3.0, 3 * rate / n))
+    if spec[k] < 1.5 * spec[others].max(initial=0.0):
+        return None  # data that repeats has many such lines, a radio sends one tone
     return min(CTCSS, key=lambda c: abs(c - fr[k]))
 
 
+NARROW_HZ = 12_500.0  # all but TETRA and the widest analogue FM fit in here
+FFSK_RATIO = 5.0  # voice stays near 1
+WEAK = 0.17  # an FM signal's envelope varies like this at 12 dB over the noise in NARROW_HZ
+
+
+def _unclear(why: str) -> dict:
+    return {"system": f"unclear: {why}", "confidence": "low"}
+
+
+def _roughness(iq: np.ndarray, k: int, on: np.ndarray) -> float:
+    """How much the envelope varies within k samples: noise does that, fading is slower."""
+    amp = np.abs(iq)
+    if not on.any():
+        return 1.0
+    even = (amp / np.sqrt(np.convolve(amp**2, np.ones(k) / k, "same") + 1e-30))[on]
+    return float(np.std(even) / np.mean(even))
+
+
 def identify(iq: np.ndarray, rate: float) -> dict:
-    bw = occupied_bw(iq, rate)
+    bw, middle = occupied(iq, rate)
     amp = np.abs(iq)
     bt = burst_timing(iq, rate)
     k = max(1, int(rate * 0.001))
@@ -184,20 +254,30 @@ def identify(iq: np.ndarray, rate: float) -> dict:
     on = smooth > 0.3 * np.percentile(smooth, 95)
     # drop 1 ms at each burst edge
     on = np.convolve(on, np.ones(2 * k + 1), "same") >= 2 * k + 1
-    env_var = float(np.std(amp[on]) / np.mean(amp[on]))
-    f = fm_demod(iq, rate)
-    f_on = f[on[1:]] if on[1:].sum() > rate * 0.05 else f
+    env_var = float(np.std(amp[on]) / max(np.mean(amp[on]), 1e-30)) if on.any() else 0.0
     feats = {"bandwidth_hz": bw, "envelope_variation": env_var, **bt}
-    if env_var > 0.25 and bw > 15e3:
+    if env_var > 0.2 and has_tetra_clock(iq, rate):
         return feats | {
             "system": "TETRA (pi/4-DQPSK, 25 kHz)",
             "confidence": "high"
             if bt["period_ms"] is None or abs(bt["period_ms"] - 56.67) < 3
             else "medium",
         }
+    if env_var > 0.1:  # noise: keep out what is beside the signal
+        iq = fft_filter(iq, rate, middle - NARROW_HZ / 2, middle + NARROW_HZ / 2)
+    if has_msk_clock(iq, rate, 8000.0):
+        return feats | {
+            "levels": 2,
+            "symbol_rate": 8000.0,
+            "system": "TETRAPOL (GMSK 8 kbit/s, 12.5 kHz)",
+            "confidence": "medium",
+        }
+    f = fm_demod(iq, rate)
+    f_on = f[on[1:]] if on[1:].sum() > rate * 0.05 else f
     ratio = ffsk_ratio(f_on, rate)
     feats["ffsk_ratio"] = ratio
-    if ratio > 30:
+    tones = fft_filter(f_on.astype(complex), rate, 600, 2400)  # one side: it turns one way
+    if ratio > FFSK_RATIO and has_msk_clock(tones, rate, 1200.0):
         return feats | {"system": "MPT1327 or FFSK data (1200 baud)", "confidence": "high"}
     mask = on[1:] if on[1:].sum() > rate * 0.05 else None
     sr = symbol_rate(f, rate, mask)
@@ -214,7 +294,13 @@ def identify(iq: np.ndarray, rate: float) -> dict:
         return feats | {"system": "TETRAPOL (GMSK 8 kbit/s, 12.5 kHz)", "confidence": "medium"}
     if lv == 4 and sr and abs(sr - 2400) < 150:
         return feats | {"system": "NXDN48 or dPMR (6.25 kHz)", "confidence": "medium"}
+    if sr:
+        return feats | _unclear(f"data at {sr:.0f} symbols/s, too weak for its name")
     tone = ctcss(f_on, rate)
+    if tone is None and is_plain_carrier(iq, rate):
+        return feats | {"system": "a carrier without modulation", "confidence": "medium"}
+    if tone is None and _roughness(iq, k, on) > WEAK:
+        return feats | _unclear("noise, or too weak")
     return feats | {
         "system": "analogue FM" + (f" with CTCSS {tone} Hz" if tone else ""),
         "ctcss_hz": tone,

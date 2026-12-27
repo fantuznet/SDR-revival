@@ -29,6 +29,7 @@ from typing import Any
 
 import yaml
 
+from . import fileio
 from .paths import native
 
 DEFAULT_FILE = "/var/lib/sdrbox/location.yaml"
@@ -183,7 +184,7 @@ def write(lat, lon, alt=None, where: Path | None = None) -> dict:
         fh.write(text)
         fh.flush()
         os.fsync(fh.fileno())  # or a power failure may leave an empty file
-    os.replace(tmp, p)
+    fileio.replace(tmp, p)
     return entry
 
 

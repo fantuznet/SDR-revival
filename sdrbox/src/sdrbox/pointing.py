@@ -47,7 +47,6 @@ import io
 import itertools
 import json
 import math
-import os
 import re
 import statistics
 import threading
@@ -56,7 +55,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import boxconf, regions
+from . import boxconf, fileio, regions
 from .coverage import angle_diff, compass
 
 GRID = 5  # degrees between the points of a pattern
@@ -607,7 +606,7 @@ class Sweeps:
             sweep = {"id": sid, **sweep}
             tmp = self._file(sid).with_suffix(".tmp")
             tmp.write_text(json.dumps(sweep))
-            os.replace(tmp, self._file(sid))
+            fileio.replace(tmp, self._file(sid))
             for old in self._ids()[KEEP:]:
                 self._file(old).unlink(missing_ok=True)
         return sweep
@@ -696,20 +695,24 @@ class Checks:
 
     def all(self) -> list[dict]:
         try:
-            rows = json.loads(self.file.read_text())
+            return self._good(fileio.read_json(self.file))
         except (OSError, ValueError):
             return []
+
+    @staticmethod
+    def _good(rows: Any) -> list[dict]:
+        rows = rows if isinstance(rows, list) else []
         return [r for r in rows if isinstance(r, dict) and "error" in r and "by" in r]
 
     def _write(self, rows: list[dict]) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.file.with_suffix(".tmp")
         tmp.write_text(json.dumps(rows))
-        os.replace(tmp, self.file)
+        fileio.replace(tmp, self.file)
 
     def add(self, check: dict) -> None:
         with self._lock:
-            rows = self.all()
+            rows = self._good(fileio.json_to_change(self.file))
             if "key" in check and any(r.get("key") == check["key"] for r in rows):
                 return
             check = {"id": max([0, *(r.get("id", 0) for r in rows)]) + 1, **check}
@@ -717,7 +720,7 @@ class Checks:
 
     def drop(self, cid: int) -> bool:
         with self._lock:
-            rows = self.all()
+            rows = self._good(fileio.json_to_change(self.file))
             left = [r for r in rows if r.get("id") != cid]
             if len(left) == len(rows):
                 return False
@@ -735,14 +738,10 @@ class Checks:
 def sun(lat: float, lon: float, when: datetime) -> dict:
     """Azimuth and elevation of the sun (Astronomical Almanac, low precision:
     about 0.01 degree), without refraction."""
-    from .satpass import gmst
+    from .satpass import gmst, sun_direction
 
-    n = (when - datetime(2000, 1, 1, 12, tzinfo=UTC)).total_seconds() / 86400
-    g = math.radians(357.528 + 0.9856003 * n)
-    along = math.radians(280.460 + 0.9856474 * n + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
-    tilt = math.radians(23.439 - 4e-7 * n)
-    ra = math.atan2(math.cos(tilt) * math.sin(along), math.cos(along))
-    dec = math.asin(math.sin(tilt) * math.sin(along))
+    x, y, z = sun_direction(when)
+    ra, dec = math.atan2(y, x), math.asin(z)
     ha = gmst(when) + math.radians(lon) - ra
     la = math.radians(lat)
     el = math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha))

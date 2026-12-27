@@ -88,6 +88,10 @@ def reception(doc: dict, index: int) -> dict:
         try:
             answers = {
                 "/api/reception": box.answer(30),
+                # The squares say where something was heard, not how often it was missed.
+                "/api/reception/space": box.space(30) | {"watched": None},
+                # One antenna: the chapter says what a second one takes, not the demo's numbers.
+                "/api/reception/two": next(p for p in box.parts if p.name == "two").answer(30),
                 "/api/reception/site": box.site(),
                 "/api/reception/trend": box.trend(),
             }

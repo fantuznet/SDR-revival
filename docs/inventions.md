@@ -960,34 +960,47 @@ bandwidth, modulation, symbol rate and timing.
 | DMR (Tier II, III) | companies, airports, amateur repeaters | 4FSK at 4800 symbols/s, 30 ms time slots (bursts every 60 ms with one slot on) |
 | P25 Phase 1 | rare in Europe | C4FM, 4800 symbols/s, continuous |
 | NXDN48, dPMR | hire radios, dPMR446 | 4FSK at 2400 symbols/s, 6.25 kHz |
-| TETRA | airports, public transport, French and other national networks | pi/4-DQPSK, 25 kHz, envelope not constant, 14.17 ms slots |
-| TETRAPOL | Swiss Polycom, French police and gendarmerie | GMSK 8000 bit/s, 12.5 kHz |
+| TETRA | airports, public transport, French and other national networks | pi/4-DQPSK, 25 kHz, envelope not constant, 18 000 symbols/s, 14.17 ms slots |
+| TETRAPOL | Swiss Polycom, French police and gendarmerie | GMSK 8000 bit/s, 10 or 12.5 kHz |
 | MPT1327 | old trunked systems' control channels | FFSK data, 1200 baud, tones 1200 and 1800 Hz |
 
 ```mermaid
 flowchart TD
-    iq["IQ around one channel"] --> bw["occupied bandwidth<br/>envelope variation"]
-    bw -->|"varies, 25 kHz"| tetra["TETRA"]
-    bw -->|"constant"| fm["FM demodulator"]
+    iq["IQ around one channel"] --> p{"power has a line<br/>at 18 000 Hz?"}
+    p -->|yes| tetra["TETRA"]
+    p -->|no| sq{"square steady when seen<br/>8000 times a second?"}
+    sq -->|yes| tp["TETRAPOL"]
+    sq -->|no| fm["FM demodulator"]
     fm --> ffsk{"1200/1800 Hz tones?"}
     ffsk -->|yes| mpt["MPT1327 / FFSK"]
-    ffsk -->|no| sr["symbol rate line<br/>2400 · 4800 · 8000"]
-    sr -->|"8000, 2 levels"| tp["TETRAPOL"]
+    ffsk -->|no| sr["symbol rate line<br/>2400 · 4800"]
     sr -->|"4800, 4 levels"| burst{"60 ms bursts?"}
     burst -->|yes| dmr["DMR"]
     burst -->|no| p25["P25 (or a DMR repeater, both slots)"]
     sr -->|"2400"| nx["NXDN / dPMR"]
-    sr -->|"none"| ana["analogue FM + CTCSS"]
+    sr -->|"none"| noisy{"steady envelope,<br/>or a CTCSS tone?"}
+    noisy -->|yes| ana["analogue FM + CTCSS,<br/>or a carrier alone"]
+    noisy -->|no| unclear["unclear"]
 ```
 
-**Analysis.** The occupied bandwidth (99 % of the power) and the spread
-of the envelope separate TETRA's linear modulation from the FM family.
-After an FM demodulator, the square of the derivative shows a spectral
-line at the symbol rate; the demodulated levels at the symbol centres
-cluster in 2 (GMSK) or 4 (4FSK) groups; the power envelope shows DMR's
-60 ms burst rhythm. MPT1327's FFSK puts its energy on two audio tones, and
-an analogue channel's CTCSS tone is read to the nearest standard value.
-The demo simulates all seven kinds at 20 dB SNR and names each correctly.
+**Analysis.** Each system is asked for its own clock. The power of a TETRA
+signal has a spectral line at its symbol rate of 18 000 Hz. A TETRAPOL signal turns by a
+quarter with each bit, so its square, seen 8000 times a second at the right moment, is a
+steady tone, and between the bits it is not. Both show on made-up signals
+that are only 5 dB (TETRA) or 8 dB (TETRAPOL, in 8 kHz) stronger than the noise. After an
+FM demodulator, the size of the derivative shows a line at the symbol rate of
+the 4FSK systems, whose levels at the symbol centres cluster in 4 groups; the
+power envelope shows DMR's 60 ms burst rhythm. MPT1327's FFSK puts its energy
+on two audio tones and passes the same test at 1200 bit/s, and an analogue channel's CTCSS tone is read to the
+nearest standard value. An idle digital channel repeats itself, which gives lines at
+every multiple of how often it does. So a line counts only if it stands above those beside
+it, and a CTCSS tone only if it is alone.
+The demo simulates all seven kinds at 20 dB SNR and names each correctly. The tests
+go down to -5 dB in 25 kHz: a channel is named right or called `unclear`, and so is noise.
+A continuous DMR repeater and P25 look alike here: `dmr` tells them apart. Mobitex sends
+at the same rate as TETRAPOL and would get its name.
+On 2026-12-27 it named 38 of 45 real TETRAPOL carriers right with an RTL-SDR and called the 7
+others, all weak, `unclear`. The other systems have only been tried on made-up signals.
 
 **Use cases.** Map who uses what around the house ("that 460 MHz channel
 is a DMR repeater, that one a TETRA base"), find the right decoder before
@@ -1032,8 +1045,9 @@ flowchart LR
 
 It never decodes voice or messages, never reads who is talking (addresses
 are skipped) and contains no decryption. In Switzerland and France the
-380-400 MHz public-safety networks are TETRAPOL (Polycom), not TETRA:
-`trunk-id` names them, this monitor does not read them.
+380-400 MHz public-safety networks are TETRAPOL (Polycom, INPT), not TETRA:
+`trunk-id` names the waveform, and the box has [a reader](tetrapol.md) for what their
+cells announce.
 
 ```sh
 python3 -m sdrdsp invent demo tetra
@@ -1042,8 +1056,8 @@ python3 -m sdrdsp invent run tetra /srv/sdr/tetra.sigmf-meta
 python3 -m sdrdsp invent live tetra hackrf --freq 420M     # one scan per 2.5 s block
 ```
 
-With two radios or more, the box can divide a network between them, DMR and
-TETRA together: [network-watch.md](network-watch.md).
+With two radios or more, the box can divide a network between them, DMR, TETRA
+and TETRAPOL together: [network-watch.md](network-watch.md).
 
 **References.** [ETSI EN 300 392-2 (TETRA air interface)](https://www.etsi.org/technologies/tetra) · [osmo-tetra (reference decoder used in CI)](https://osmocom.org/projects/tetra/wiki)
 
@@ -1124,7 +1138,9 @@ RS41 adds the number of satellites, the battery voltage, the humidity, and the
 pressure when it carries that sensor. The M20 adds the pressure and the newer
 DFM the battery voltage. A live watch keeps the calibration, and the halves of
 a DFM's serial number, from block to block. A DFM is listed without a name
-until its serial number is complete, which takes up to 15 seconds. Each
+until its serial number is complete, which takes up to 15 seconds. A live
+watch also counts the frames it read and those that were sent meanwhile, which the
+[3D reception map](reception-3d.md#weather-balloons) uses to judge the antenna. Each
 position goes to the [Map](traffic-map.md) and to [Tracks](tracks.md) like any
 other decode.
 
@@ -2003,8 +2019,10 @@ communications code). So here:
   counts are kept, on the box;
 - professional and trunked radio (DMR, TETRA, TETRAPOL, P25, NXDN, PMR446)
   is only identified from its waveform and counted from control-channel
-  metadata: no voice is decoded or recorded, encrypted traffic stays
-  encrypted, radio IDs are hashed;
+  metadata: no experiment decodes or records voice, encrypted traffic stays
+  encrypted, radio IDs are hashed. Recording clear DMR and TETRA calls and texts is a job of its
+  own, outside the inventions, with its own permission
+  ([clear-traffic.md](clear-traffic.md));
 - nothing is decrypted, jammed, spoofed or retransmitted, and nothing here
   transmits. Where a self-test uses the HackRF as a signal source, it goes
   through attenuators into the other radio, never an antenna, behind the

@@ -8,7 +8,8 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 from . import coverage
-from .reach3d import FREQS, LOSS, Place, classify, elevation, ground_key, merge, slant_km
+from .reach3d import FREQS, LEVELS, LOSS, Place, classify, elevation, ground_key, merge, slant_km
+from .reachmiss import AFTER
 
 if TYPE_CHECKING:
     from .reception import History
@@ -29,6 +30,10 @@ class Demo:
         self.home, self.place, self.devices, self.now = home, place, devices, now
         self.heights = heights
         self.rng = random.Random(seed)
+        # Every minute of every aircraft: (setup, aircraft, time, reception, heard)
+        self.minutes: dict[tuple[int, str], list[tuple[float, dict, bool]]] = {}
+        # (serial number, start, direction, drift) of each balloon, for reachballoon.py
+        self.balloons: list[tuple[str, float, float, float]] = []
 
     @staticmethod
     def pattern(setup: int, az: float, deg: float) -> float:
@@ -87,6 +92,9 @@ class Demo:
                 if ts >= end or km < 2:
                     continue
                 heard = self.aircraft(setup, device, az, km, alt, rng)
+                lat, lon = coverage.destination(*self.home, az, km)
+                there = {"lat": lat, "lon": lon, "alt_m": alt, "level": None, "freq": None}
+                self.minutes.setdefault((setup, ident), []).append((ts, there, bool(heard)))
                 if heard:
                     yield setup, "adsb", device, ident, ts, heard, None
         # APRS stations on the ground: some in sight, some behind the hills.
@@ -111,6 +119,7 @@ class Demo:
             for hour in (0, 12):
                 t0 = first + day * 86400 + hour * 3600
                 az, km, drift = 231 + rng.uniform(-3, 3), 38.0, rng.uniform(0.2, 1.1)
+                self.balloons.append((f"RS{day:02d}{hour:02d}", t0, az, drift))
                 for minute in range(0, 95, 3):
                     alt = 600 + minute * 310
                     az2 = az - drift * minute * 0.8
@@ -124,7 +133,17 @@ class Demo:
                     ts = t0 + minute * 60
                     yield int(ts >= moved), "other", second, f"RS{day:02d}{hour:02d}", ts, r, None
 
-    def fill(self, history: History) -> None:
+    def watched(self) -> Iterable[tuple[int, str, float, dict, bool]]:
+        """The minutes a real box would know of: between two receptions of an
+        aircraft, and the few before the first and after the last one."""
+        for (setup, ident), minutes in self.minutes.items():
+            heard = [i for i, m in enumerate(minutes) if m[2]]
+            if heard:
+                for ts, r, was in minutes[max(0, heard[0] - AFTER) : heard[-1] + AFTER + 1]:
+                    yield setup, ident, ts, r, was
+
+    def fill(self, history: History) -> list[int]:
+        """Both antenna setups; returns their numbers."""
         history.clear()
         ids = [
             history.add_setup(self.now - self.DAYS * 86400, self.LABELS[0], self.home),
@@ -136,6 +155,14 @@ class Demo:
             if got:
                 merge(batch[ids[setup]], (int(ts // 86400), *got[0]), got[1])
         history.add(batch, {"last_ts": self.now})
+        batch = {i: {} for i in ids}
+        for setup, ident, ts, r, heard in self.watched():
+            got = self.place.cell(r, "adsb", self.devices[0], ident, ts, None)
+            if got:
+                got[1][LEVELS] = int(heard)
+                merge(batch[ids[setup]], (int(ts // 86400), *got[0]), got[1])
+        history.add(batch, table="watched")
+        return ids
 
 
 # (heading, passes that far to the side in km, metres up, km/h, minutes ahead,

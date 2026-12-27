@@ -19,6 +19,9 @@
              slices: [tetra:420M, dmr:438.8M], search: [tetra:427M], dwell: 10}
             (`sdrdsp netwatch`: DMR and TETRA networks on several band slices;
             the dashboard's "Networks across radios" panel plans them)
+    calls: {device: rtl, run: sdrdsp, command: calls, channels: [438.5125M, 438.7M]}
+            (`sdrdsp calls live`: keeps the clear DMR and TETRA calls and texts of up to 16
+            channels in <data dir>/calls, where the box may; docs/clear-traffic.md)
 
 `source: file:<path>.sigmf-meta` replaces the radio with a recording (replay
 and tests); a relative path is taken from the data directory.
@@ -37,7 +40,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import biastee, edgeiq, netplan, shared
+from . import biastee, callchannels, edgeiq, netplan, shared
 from .paths import native
 from .units import parse_hz
 
@@ -46,7 +49,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .config import DeviceSpec, Station
     from .inventory import Device
 
-COMMANDS = ("rx", "record", "multi", "hunt", "invent", "netwatch", "edge-iq")
+COMMANDS = ("rx", "record", "multi", "hunt", "invent", "netwatch", "calls", "edge-iq")
 # Inventions that run on live IQ from a radio, with their default frequency
 # (None: the station gives freq), analysis rate and block length. The same
 # table as sdrdsp/inventions/live.py LIVE (kind "iq"); a test keeps them equal.
@@ -185,6 +188,12 @@ def validate(raw: dict[str, Any]) -> None:
             raise ValueError("sdrdsp netwatch needs a radio: a recording has one slice only")
         if raw.get("freq") is not None:
             raise ValueError("sdrdsp netwatch takes slices: [tetra:420M], not freq")
+    if command == "calls":
+        callchannels.parse_channels(raw.get("channels"))
+        if source is not None:
+            raise ValueError("use `sdrdsp calls read` for a recording")
+        if raw.get("freq") is not None:
+            raise ValueError("sdrdsp calls takes channels: [438.5125M], not freq")
     if command == "invent":
         name = str(raw.get("name", ""))
         if name in INVENT_NO_RADIO:
@@ -323,6 +332,12 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
         return assert_receive_only(_invent_argv(prefix, target, st, spec, s.country))
     if command == "netwatch":
         return assert_receive_only(_netwatch_argv(prefix, target, st, spec, dev.driver))
+    if command == "calls":
+        argv = [*prefix, "calls", "live", target, "--leased", "--folder"]
+        argv += [str(callchannels.folder(s.data_dir)), *hardware_flags(st, spec, dev.driver)]
+        for wanted in callchannels.parse_channels(x.get("channels")):
+            argv += ["--freq", str(wanted)]
+        return assert_receive_only(argv)
     argv = [*prefix, command, target, str(st.freq)]
     if command == "rx":
         argv.append(x["mode"])
@@ -437,6 +452,8 @@ def assert_receive_only(argv: Iterable[str]) -> list[str]:
         raise NeverTransmit(f"not an sdrdsp command: {argv}") from None
     if sub == "gadget":  # of the gadgets only the hunter, which only listens
         sub = argv[i + 2] if len(argv) > i + 2 else ""
+    if sub == "calls" and (len(argv) <= i + 2 or argv[i + 2] != "live"):
+        sub = ""  # the switches are not a station's to turn
     if sub == "invent" and (len(argv) <= i + 2 or argv[i + 2] != "live"):
         sub = ""  # of the inventions only `live`, which only listens
     if bad or sub not in (*COMMANDS, *PIPE_COMMANDS):
@@ -460,6 +477,8 @@ def demo_code(st: Station, s: Settings) -> str:
     if x.get("command") == "netwatch":
         given = {**{k: x.get(k) for k in ("slices", "search", "dwell")}, "rate": st.rate}
         return f"from sdrbox import netdemo; netdemo.run({st.device!r}, {given!r})"
+    if x.get("command") == "calls":
+        return f"from sdrbox import callsdemo; callsdemo.run({x['channels']!r})"
     if x.get("command") == "invent":
         res = {"event": "invent", "name": x.get("name"), "freq": st.freq, "result": {"count": 1}}
         return (

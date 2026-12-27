@@ -280,6 +280,72 @@ window.sdrboxTable = (el, heads, rows) => {
   el.replaceChildren(...(rows.length ? [line("th", heads), ...rows.map((r) => line("td", r))] : []));
 };
 
+// A ResizeObserver whose work waits for the next frame, once for all elements that
+// changed. A callback that changes the layout at once can change the size of something
+// else that is watched, and the browser then reports a "ResizeObserver loop" (issue 457).
+window.sdrboxResized = (work) => {
+  const changed = new Set();
+  return new ResizeObserver((entries) => {
+    if (!changed.size) requestAnimationFrame(() => { const now = [...changed]; changed.clear(); work(now); });
+    for (const e of entries) changed.add(e.target);
+  });
+};
+
+// Tables on a phone. One that is wider than its place, or fits only with its
+// words broken into tall narrow columns, turns each row into a small block
+// (base.css, table.stack), so that nothing is cut off at the right edge. Every
+// table of a page gets this by itself, whichever way its panel draws it. Left as
+// they are: tables that fit, the ones with class="wide" (a chart in the form of a
+// table), those without a row of headings on top, and those that a page lays out
+// for a phone itself (the stations).
+(() => {
+  const phone = matchMedia("(max-width: 600px)"), MOST = 12;  // columns base.css has a name for
+  const sizes = sdrboxResized((tables) => tables.forEach(check));
+
+  function check(table) {
+    if (!table.isConnected) { sizes.unobserve(table); return; }
+    if (!phone.matches) { table.classList.remove("stack"); return; }
+    const head = table.rows[0], cells = head ? [...head.cells] : [];
+    if (!table.classList.contains("stack")) {
+      const tall = [...table.rows].slice(1, 6).some((r) => r.offsetHeight > 96);
+      const fits = !table.offsetWidth || (table.offsetWidth <= table.parentElement.clientWidth + 1 && !tall);
+      if (fits || cells.length < 3 || cells.length > MOST || table.classList.contains("wide")) return;
+      if (table.rows.length < 2 || getComputedStyle(table.rows[1]).display !== "table-row") return;
+      if (!cells.every((c) => c.tagName === "TH" && c.colSpan === 1) || table.querySelector("tr:not(:first-child) > th:not([colspan])")) return;
+      table.classList.add("stack");
+    }
+    if (cells.length && cells.every((c) => c.tagName === "TH")) {
+      cells.forEach((c, i) => {
+        const name = c.textContent.trim().replace(/\s+/g, " "), text = name ? JSON.stringify(name + " ") : '""';
+        if (i && table.style.getPropertyValue(`--h${i + 1}`) !== text) table.style.setProperty(`--h${i + 1}`, text);
+      });
+    }
+  }
+  const found = new WeakSet();
+  function look(root) {
+    for (const t of root.matches?.("table") ? [root] : root.querySelectorAll?.("table") || []) {
+      if (!found.has(t)) { found.add(t); sizes.observe(t); } else if (phone.matches) check(t);
+    }
+  }
+  function start() {
+    const main = document.querySelector("main");
+    if (!main) return;
+    new MutationObserver((changes) => {
+      const again = new Set();
+      for (const c of changes) {
+        // Words that change in their place matter in a heading only ("km" that becomes "NM").
+        const words = c.type === "characterData", at = words ? c.target.parentElement?.closest("th") : c.target;
+        const table = at?.closest?.("table");
+        if (table) again.add(table); else if (!words) c.addedNodes.forEach(look);
+      }
+      if (phone.matches) again.forEach(check);
+    }).observe(main, {childList: true, characterData: true, subtree: true});
+    phone.addEventListener("change", () => main.querySelectorAll("table").forEach((t) => { t.classList.remove("stack"); check(t); }));
+    look(main);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+})();
+
 // What an update of an experiment does not show, as one line of plain text: blocks
 // left out by a slow analysis, samples the radio lost. "" when nothing is missing.
 window.sdrboxMissing = (d) => {
@@ -343,6 +409,11 @@ window.sdrboxMonitor = (() => {
   }
   return {show, stop};
 })();
+
+// What a station's state is called on the Overview, the Fleet page and the kiosk.
+// "held": the job keeps the radio for a page or a program, but has not opened it.
+window.sdrboxState = (state) => (state === "held" ? "ready" : state);
+window.sdrboxStateHint = (state) => (state === "held" ? "The radio is kept for it. It opens when somebody uses it." : "");
 
 // One date format for the panels: "Dec 19, 15:41" (the year only when it is not
 // this one, seconds on request). t is Unix seconds or an ISO string; none gives

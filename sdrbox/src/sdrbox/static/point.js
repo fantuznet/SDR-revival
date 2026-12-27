@@ -1005,9 +1005,11 @@
     refresh().then(() => {
       passes = null;
       if (mode === "sat") { loadPasses(); if (sat) pick(sat.name); } else sat = null;
-      if (fox) hunt(); else choices();
+      seen();
     });
   }
+  // What is drawn from the place and the time: the hunt's distances and what to aim at.
+  const seen = () => { if (fox) hunt(); else choices(); };
   function whereabouts() {
     const me = here();
     if (!$("w-info").classList.contains("err")) say("w-info", !me ? box?.why || "" : `${me.where === "box" ? "At the box" : me.where === "phone" ? "This phone's position" : "Typed"}: ${sdrboxPlace.locator(me.lat, me.lon)} (${me.lat.toFixed(4)}, ${me.lon.toFixed(4)}).`);
@@ -1051,9 +1053,11 @@
   }
   document.querySelector(".tabs").onclick = (e) => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
 
+  let lost = false;  // the box did not answer the last time, and the page says so
   async function refresh() {
     let got;
-    try { got = await ask(from("/api/point")); } catch (e) { say("w-info", e.message, true); return; }
+    try { got = await ask(from("/api/point")); } catch (e) { say("w-info", e.message, true); lost = true; return; }
+    if (lost) { lost = false; say("w-info", ""); }
     box = got;
     skew = got.time * 1000 - Date.now();
     units.use(got.units);
@@ -1084,13 +1088,13 @@
   async function begin() {
     timers.forEach(clearInterval);
     await Promise.all([refresh(), radios(), loadHunt(prefs.hunt), ask("/api/point/aims").then((a) => { aims = a; }).catch(() => {})]);
-    if (fox) hunt(); else choices();  // the hunt may have come before the place it is seen from
+    seen();  // the hunt may have come before the place it is seen from
     if (link?.aim) { $("a-what").value = "typed"; aimed(); }
     if (link?.sat) await pick(link.sat);
     link = null;
     setMode(mode);
     timers = [
-      setInterval(() => { if (!document.hidden && !sweep) refresh().then(aimed); }, 60000),  // the sun moves
+      setInterval(() => { if (!document.hidden && !sweep) refresh().then(seen); }, 60000),  // the sun moves, rises and sets
       setInterval(() => {
         if (outbox.length && Date.now() - tried > 10000) { tried = Date.now(); send(); }
         if (document.hidden) return;

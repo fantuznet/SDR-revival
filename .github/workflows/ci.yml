@@ -262,7 +262,7 @@ jobs:
     # update and responsive-map boundaries without tripling the full suite.
     name: Dashboard in a browser
     runs-on: ubuntu-24.04
-    timeout-minutes: 25  # 6 to 7 minutes in December 2026
+    timeout-minutes: 35  # 16 to 18 minutes at the end of December 2026
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -285,11 +285,14 @@ jobs:
         working-directory: sdrbox
         run: python -m pytest -q tests_ui/test_dashboard.py::test_page_budget
       - name: Full Chromium browser tests
+        id: chromium
         working-directory: sdrbox
         run: >-
           python -m pytest -q tests_ui -n auto --dist loadgroup --durations=10
           --deselect tests_ui/test_dashboard.py::test_page_budget
       - name: Firefox and WebKit smoke tests
+        # Also after a failure in Chromium: one run then tells both.
+        if: ${{ !cancelled() && steps.chromium.conclusion != 'skipped' }}
         working-directory: sdrbox
         env:
           SDRBOX_SMOKE_BROWSERS: firefox,webkit
@@ -449,7 +452,9 @@ jobs:
   tetra-reference:
     # The TETRA monitor's encoder against an independent decoder: osmo-tetra's
     # tetra-rx (pinned commit, built here) reads sdrdsp's synthetic TETRA bit
-    # stream and must agree on the network, SYSINFO and encryption modes.
+    # stream and must agree on the network, SYSINFO and encryption modes, and
+    # find the same speech as the call recorder. scripts/13-voice-codecs.sh
+    # builds ETSI's speech decoder, which must agree with the recorder too.
     name: TETRA vs osmo-tetra (${{ matrix.image }})
     strategy:
       fail-fast: false
@@ -465,14 +470,19 @@ jobs:
           persist-credentials: false
       - name: Harden against mirror and registry outages
         uses: ./.github/actions/harden
-      - name: Build tetra-rx and compare
+      - name: Build tetra-rx and ETSI's speech code, and compare
         run: scripts/ci/tetra-reference.sh
+      # In this job because it is as short: gcc and two tests.
+      - name: The TETRAPOL monitor's made-up control channel, read by TETRAPOL-kit
+        run: scripts/ci/tetrapol-reference.sh
 
   dmr-reference:
     # The DMR monitor against two independent decoders: DSDcc (the
     # distribution's package) reads sdrdsp's made-up signal, and both agree on
     # the off-air sample in DSDcc's source package; dsd-fme (pinned commit,
     # built here without a voice codec) reads the made-up control channel.
+    # scripts/13-voice-codecs.sh builds the voice decoder, and dsd-fme with it
+    # reads the same speech as sdrdsp's recorder.
     # Then the weather balloon and RDS decoders against published recordings
     # of real signals.
     name: DMR vs DSDcc and dsd-fme, published recordings (${{ matrix.image }})
@@ -494,6 +504,8 @@ jobs:
         run: scripts/ci/dmr-reference.sh
       - name: Build dsd-fme and compare the control channel
         run: scripts/ci/dmr-control-reference.sh
+      - name: Build the voice decoder and compare recorded speech
+        run: scripts/ci/voice-codecs.sh
       - name: Read published recordings
         run: scripts/ci/recordings.sh
 

@@ -16,6 +16,7 @@
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
     python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
     python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
+    python3 -m sdrdsp steady  rtlsdr --freq 1090M      # noise, and carriers that never stop
     python3 -m sdrdsp autotune airspy 144.8M            # best gain for the band (quick)
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
@@ -30,7 +31,9 @@
     python3 -m sdrdsp gps     snap hackrf --out /srv/sdr/gps   # GPS satellites, radio clock (ppm)
     python3 -m sdrdsp dmr     networks rec.sigmf-meta    # DMR channels, slot use, encryption flags
     python3 -m sdrdsp tetra   scan rec.sigmf-meta        # TETRA networks, cells, load, encryption flags
+    python3 -m sdrdsp tetrapol scan rec.sigmf-meta       # TETRAPOL (Polycom, INPT): cells, load
     python3 -m sdrdsp netwatch hackrf --slice tetra+dmr:460M  # both, on several slices in turn
+    python3 -m sdrdsp calls   live rtlsdr --freq 438.5125M    # record clear DMR, TETRA calls
     python3 -m sdrdsp hub     fetch swpc-xray            # public data in, your data out (opt-in)
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
@@ -630,8 +633,8 @@ def cmd_tx_test(args):
         if guarded:
             try:
                 back = txguard.end(args.sdrbox)
-                resumed = ", ".join(back.get("resumed") or []) or "none"
-                print(f"TX guard: resumed {resumed}", file=sys.stderr)
+                for line in txguard.told(back):
+                    print(f"TX guard: {line}", file=sys.stderr)
             except txguard.GuardUnavailable as exc:
                 print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
 
@@ -890,6 +893,10 @@ def build_parser() -> argparse.ArgumentParser:
     sat.add_argument("--json", action="store_true")
     sat.set_defaults(fn=cmd_downlink)
 
+    from .doppler import add_parser as add_doppler
+
+    add_doppler(sub)
+
     iq = sub.add_parser("iq", help="stream a slice of the band as ci16_le IQ to a decoder (fd:3)")
     hw(iq)
     iq.add_argument("--channel", required=True, help="output sample rate (slice width), e.g. 288k")
@@ -952,11 +959,13 @@ def build_parser() -> argparse.ArgumentParser:
     from .listen import add_parser as add_listen
     from .mlat import add_parser as add_adsb_sync
     from .noisemap import add_parser as add_noisemap
+    from .steady import add_parser as add_steady
     from .tdoa import add_parser as add_tdoa
 
     add_calibrate(sub)
     add_listen(sub)
     add_noisemap(sub)
+    add_steady(sub)
     from .autotune import add_parser as add_autotune
 
     add_autotune(sub)
@@ -981,11 +990,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_gps(sub)
 
+    from .calls.cli import add_parser as add_calls
     from .dmr.cli import add_parser as add_dmr
     from .tetra.cli import add_parser as add_tetra
+    from .tetrapol.cli import add_parser as add_tetrapol
 
     add_dmr(sub)
     add_tetra(sub)
+    add_tetrapol(sub)
+    add_calls(sub)
 
     from .netwatch import add_parser as add_netwatch
 

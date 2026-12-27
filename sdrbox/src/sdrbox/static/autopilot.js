@@ -7,6 +7,7 @@
     <div class="card" id="ap-card">
       <div class="row small">
         <label title="Start failed stations again (1 min, 5 min, 15 min, then hourly) and start-at-boot stations of radios plugged in later"><input type="checkbox" id="ap-recover"> Recover failed stations</label>
+        <label title="Reset the USB of a radio that is plugged in and does not answer, a few times with growing pauses. Not tried on a real radio yet, so it is off until you switch it on"><input type="checkbox" id="ap-usb"> USB resets</label>
         <label title="React to decodes as the rules: section says"><input type="checkbox" id="ap-rules"> Rules</label>
         <button class="small" id="ap-test" hidden title="Send a test message to every alert target">Test alert</button>
       </div>
@@ -25,11 +26,12 @@
       const r = await sdrbox.api(url, {method: "POST", json});
       if (!r.ok) { say((await r.json().catch(() => ({}))).detail || r.statusText, true); return null; }
       say("");
-      return r.json();
+      return await r.json();
     } catch (e) { return null; }
   }
 
   $("ap-recover").addEventListener("change", (e) => send("/api/autopilot", {recover: e.target.checked}));
+  $("ap-usb").addEventListener("change", (e) => send("/api/autopilot", {usb_reset: e.target.checked}));
   $("ap-rules").addEventListener("change", (e) => send("/api/autopilot", {rules: e.target.checked}));
   $("ap-test").addEventListener("click", async () => {
     const res = await send("/api/alerts/test");
@@ -63,15 +65,19 @@
       const alerts = status.alerts;
       if (document.activeElement !== $("ap-recover")) $("ap-recover").checked = a.recover;
       if (document.activeElement !== $("ap-rules")) $("ap-rules").checked = a.rules_on;
+      if (document.activeElement !== $("ap-usb")) $("ap-usb").checked = a.usb_reset > 0;
       $("ap-test").hidden = !alerts?.can_test;
       const rec = a.recovering.map((r) => `<div><span class="dot ${r.restarted_at ? "ok" : "warn"}" style="display:inline-block"></span>
         <b>${esc(r.station)}</b> ${r.restarted_at ? `running again since ${esc(clock(r.restarted_at))}` :
-        `${r.attempts ? `${esc(r.attempts)} tries, ` : ""}next ${esc(clock(r.next_at))}
+        `${r.gave_up ? "given up after " + esc(r.attempts) + " tries" : r.waits ? "waits for its radio" :
+          (r.attempts ? esc(r.attempts) + " tries, " : "") + "next " + esc(clock(r.next_at))}
          <button class="small" data-retry="${esc(r.station)}">Try now</button>`}
         <div class="muted">${esc(r.last_error || r.reason)}</div></div>`).join("");
       const open = alerts && alerts.open && alerts.open.length ? `<div>Alerts open: ${alerts.open.map((o) =>
         `<span class="tag" title="${esc(o.status)} since ${esc(clock(o.since))}">${esc(o.device)} ${esc(o.check)}</span>`).join(" ")}</div>` : "";
       sdrbox.patch($("ap-recovering"), (rec || `<div class="muted">${a.recover ? "All stations that should run are running." : "Recovery is off."}</div>`) + open +
+        `<div class="muted">A station is started again at most ${esc(a.tries)} times, then the box gives up and says so. ${a.usb_reset ?
+          `A radio that does not answer gets ${esc(a.usb_reset)} USB resets at most.` : "USB resets of a radio that does not answer are off: nobody has tried them on a real one yet."}</div>` +
         (alerts ? `<div class="muted">Alerts go to ${esc(alerts.targets.join(", "))}.</div>` : `<div class="muted">No alerts: section, so problems are not sent anywhere (docs/maintenance.md).</div>`));
       const runs = a.runs.map((r) => `<div class="small">Rule <b>${esc(r.rule)}</b> runs ${esc(r.station)} until ${esc(clock(r.until))}</div>`).join("");
       sdrbox.patch($("ap-rule-list"), a.rules.length ? runs + `<table class="small"><tr><th></th><th>Rule</th><th>Fired</th><th>Last</th></tr>` +

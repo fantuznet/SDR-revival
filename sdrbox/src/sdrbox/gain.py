@@ -63,7 +63,19 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import Any
 
-from . import biastee, dccal, gainmodel, gainstore, netplan, oscompat, regions, sdrdsp_jobs
+from . import (
+    biastee,
+    callchannels,
+    dccal,
+    fileio,
+    gainmodel,
+    gainstore,
+    netplan,
+    origin,
+    oscompat,
+    regions,
+    sdrdsp_jobs,
+)
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device, SimulatedBackend
@@ -111,6 +123,9 @@ def station_freq(st: Station, config: Any = None) -> float | None:
         if cmd == "netwatch":  # tuned for the slice it visits first
             slices = netplan.station_slices(st.extra)
             return slices[0].hz if slices else None
+        if cmd == "calls":
+            channels = callchannels.frequencies(st.extra.get("channels"))
+            return sum(channels) / len(channels)
         if cmd == "invent":
             name = str(st.extra.get("name"))
             if config is not None and (hz := regions.experiment_hz(config, name)):
@@ -285,7 +300,7 @@ def write_plan(folder: Path, plan: dict) -> Path:
     path = folder / f"{safe}.json"
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(_jsonable(plan), indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    fileio.replace(tmp, path)
     return path
 
 
@@ -690,8 +705,13 @@ class Gain(Extension):
         st = m.station(station)
         if st is None or st.run == "recorder" or st.extra.get("command") == "record":
             return  # a recording is not cut in two: the next one has the new gain
+        run = m.planned(st.device)
         try:
-            m.restart_station(station)
+            if run is not None and run.station != station:
+                m.put_back(station, "gain tuning")  # after the run
+                return
+            with origin.by("back", "gain tuning"):
+                m.restart_station(station)
         except Exception as exc:  # the station keeps its old setting
             m.feed.append(
                 {"station": "sdrbox", "received": time.time(), "data": {"error": str(exc)}}
@@ -865,6 +885,8 @@ class Gain(Extension):
         if any(job.edge_iq for job in active):
             raise GainError(f"{device} is busy with edge-iq. Stop the transfer before tuning.")
         busy = [j.name for j in active]
+        if kept := m.kept(device):  # a recording is not cut in two
+            raise GainError(f"{device} is busy: it {kept}")
         if busy and not pause:
             raise GainError(
                 f"{device} is busy with {', '.join(busy)}: tick 'pause the station' to tune now"
@@ -929,6 +951,8 @@ class Gain(Extension):
                     raise GainError("receiver changed, refresh the panel")
                 if tx or resolved.device.get("in_use") or self.slot.busy():
                     raise GainError(f"{device} is busy")
+                if kept := m.kept(device):
+                    raise GainError(f"{device} is busy: it {kept}")
                 active = m.supervisor.active_on(key)
                 if active:
                     current = active[0]
@@ -964,7 +988,7 @@ class Gain(Extension):
                     and m.station(job.name) == station
                     and m.resolved.get(device) == resolved
                     and m.supervisor.get(job.name) is job
-                    and not m.leases.holder(key)
+                    and (not m.leases.holder(key) or m.planned(device))
                 ):
                     self._restart(job.name)
                     if any(j.name == job.name for j in m.supervisor.active_on(key)):

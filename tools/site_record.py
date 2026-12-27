@@ -18,6 +18,7 @@ panel's questions belong in ONCE or TIMED.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -31,6 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import site_day
@@ -57,10 +59,13 @@ OWN_FILES = {"/api/reception/land": "reception-land.json"}
 HERE = f"lat={site_day.HOME[0]}&lon={site_day.HOME[1]}"
 ONCE = [
     "/api/auth",
+    "/api/guide",
+    "/api/fieldtests",
     "/api/config",
     "/api/kiosk",
     "/api/autopilot",
     "/api/schedule",
+    "/api/radioplan?hours=24",
     "/api/captures",
     "/api/runs?limit=40",
     "/api/perf",
@@ -75,6 +80,7 @@ ONCE = [
     "/api/dmr/files",
     "/api/netwatch?hours=24",
     "/api/netwatch/history?days=7",
+    "/api/calls",
     "/api/satpictures",
     "/api/satplan",
     "/api/fm?hours=24",
@@ -111,6 +117,17 @@ ONCE = [
     # 3D reception map: its first questions (made-up receptions), and the one
     # comparison and search the planner's form starts with.
     "/api/reception?days=30",
+    "/api/reception/space?days=30",
+    "/api/reception/two?days=30",  # the two radios of the demo, and one before and after
+    "/api/reception/two?days=30&a=1.rtl-v3&b=2.rtl-v3",
+    "/api/reception/hours?days=30",
+    "/api/reception/day",
+    # Weather balloons with the newest made-up flight, and senders that never move.
+    "/api/reception/balloons?days=30",
+    "/api/reception/balloon?id=28",
+    "/api/reception/fixed?days=30",
+    "/api/reception/count?days=30",
+    "/api/reception/never?days=30",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",
@@ -139,6 +156,7 @@ ONCE = [
     "/api/system/biastee",
     "/api/system/alerts",
     "/api/system/host",
+    "/api/checkup",
     # Transmit: switched off, as on every box until its owner turns it on.
     "/api/tx",
     "/api/tx/console",
@@ -162,6 +180,7 @@ class Box:
     def ask(self, url: str, body: dict | None = None, timeout: float = 60):
         """(status, answer) of a GET, or of a POST with `body`."""
         headers = {"X-Sdrbox": "1", "Origin": self.base, "Content-Type": "application/json"}
+        headers["X-Sdrbox-Radio"] = "take"  # also while a schedule records a pass just now
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + url, data=data, headers=headers)
         try:
@@ -177,6 +196,11 @@ class Box:
 
     def get(self, url: str):
         return self.ask(url)[1]
+
+    def picture(self, url: str) -> str:
+        """An image as text, for the recording; tools/make_site.py makes it a file again."""
+        with urllib.request.urlopen(self.base + url, timeout=60) as r:
+            return base64.b64encode(r.read()).decode()
 
     def post(self, url: str, body: dict | None = None):
         """The answer of something that must work: a recording without it would
@@ -284,6 +308,7 @@ def demo_box(tmp: Path, port: int | None = None) -> Iterator[Box]:
         "--spacewx-from-dir": SPACEWX,
         **site_day.seed(tmp, tmp / "data"),
     }
+    site_day.satellite_pass(tmp / "data" / "satellites", tmp / "elements.json", time.time())
     port = port or _free_port()
     argv = [sys.executable, "-m", "sdrbox.cli", "--config", str(stations), "--simulate", "demo"]
     argv += ["serve", "--host", "127.0.0.1", "--port", str(port), "--no-openwebrx-bridge"]
@@ -364,9 +389,18 @@ def first_evening(box: Box, tmp: Path) -> tuple[dict, list[str]]:
         time.sleep(0.5)
     for freq in ("145M", "1090M"):
         box.post("/api/gain/tune", {"device": "airspy", "freq": freq, "mode": "quick"})
+    for _ in range(2):  # the second one has something to compare with
+        box.post("/api/checkup/run", {"device": "airspy", "freq": 145e6})
+        for _ in range(120):
+            if not (box.get("/api/checkup") or {}).get("running"):
+                break
+            time.sleep(0.5)
     # Back to work: what these radios did before.
     for station in ("wide", "explore"):
         box.ask(f"/api/stations/{station}/start", {})
+    booking = {"radio": "hackrf", "minutes": 90, "note": "antenna test with SDR++"}
+    tonight = datetime.now(UTC) + timedelta(hours=3)
+    box.post("/api/radioplan/book", {**booking, "start": tonight.isoformat()})
     return posts, surveys
 
 
@@ -414,15 +448,40 @@ def land_around(got: dict | None) -> str:
     return f"/api/reception/land?height={(got or {}).get('antenna_m') or 5:g}&other=10"
 
 
+def flown_hours(day: dict | None, hours: dict | None) -> list[int]:
+    """Hours since 1970 that "Play a day" of the 3D reception map can play in
+    the replay: a few from where it starts by itself, and those around the
+    last hours that are named as worse."""
+    if not day or not day["radios"]:
+        return []
+    radio = day["radios"][0]
+    wanted = set(range(radio["start"], radio["start"] + 5))
+    for w in (hours or {}).get("worse", [])[:1]:
+        first = int(w["last"] // 3600)
+        wanted |= set(range(first - 1, first + (w["to"] - w["from"]) % 24 + 1))
+    return sorted(wanted & {h[0] for h in radio["hours"]})
+
+
 def _details(box: Box, once: dict, status: dict, surveys: list[str]) -> Iterator[str]:
     """What opens on a click, for the first few of each list."""
     if way := clearest_way(once.get("/api/reception?days=30")):  # "Show the clearest one"
         yield way
     yield land_around(once.get("/api/reception?days=30"))
+    hours = once.get("/api/reception/hours?days=30")
+    for h in flown_hours(once.get("/api/reception/day"), hours):
+        yield f"/api/reception/day?hour={h}"
     for sid in surveys:
         yield f"/api/survey/{sid}"
     for p in (once.get("/api/point/passes") or {}).get("passes", []):
         yield "/api/point/pass?" + urllib.parse.urlencode({"sat": p["name"]})
+    # "Details" of the passes that are listed at first, and the Doppler curves of one.
+    for p in (once.get("/api/satplan") or {}).get("passes", []):
+        if p["status"] in ("best", "planned", "running", "done"):
+            name, start = (urllib.parse.quote(p[k], safe="") for k in ("satellite", "start"))
+            yield f"/api/satplan/pass?satellite={name}&start={start}"
+    for p in (once.get("/api/satpictures") or {}).get("passes", []):
+        yield f"/api/satpictures/{p['id']}/doppler"
+        yield f"/api/satpictures/{p['id']}/doppler.png"
     # Record details and one full waterfall per synthetic recording.
     for c in (once.get("/api/captures") or {}).get("items", [])[:3]:
         yield f"/api/captures/{c['id']}"
@@ -452,7 +511,7 @@ def record(seconds: float, tick: float) -> dict:
             once = first | {u: box.get(u) for u in ONCE}
             status = frames[-1]["get"]["/api/status"] or {}
             for u in _details(box, once, status, surveys):
-                once[u] = box.get(u)
+                once[u] = box.picture(u) if u.endswith(".png") else box.get(u)
             stream = spectrum(box, 80)
         missing = [u for u, v in once.items() if v is None]
         # An empty answer (204) is one too: no terrain on this box, no tiles.

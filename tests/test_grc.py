@@ -193,10 +193,18 @@ sys.path.insert(0, {folder!r})
 sys.argv = [{name!r}, "--dummy-load", "yes", *{args!r}]
 import {name} as flowgraph
 start = flowgraph.{name}.start
+def move():  # as the dashboard does it: a new file in place of the old one, never half of one
+    new = Path({place!r} + ".new")
+    new.write_text({then!r})
+    while True:
+        try:
+            return new.replace({place!r})
+        except PermissionError:  # Windows, while somebody reads the old one
+            time.sleep(0.01)
 def started(tb, *args):
     print("on the air", flush=True)
     if {then!r}:
-        threading.Timer(1.0, lambda: Path({place!r}).write_text({then!r})).start()
+        threading.Timer(1.0, move).start()
     start(tb, *args)
 flowgraph.{name}.start = started
 began = time.monotonic()

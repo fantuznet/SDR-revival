@@ -12,7 +12,13 @@ too.
 | **Satellite** | Shows where to point through a pass, live, with the Doppler shift |
 | **Check** | Compares what you read with directions that are known, and says how far your antenna, phone and hand are off |
 
-You turn the antenna. Nothing here drives a rotor, and nothing transmits.
+Outside in the dark, choose **Night** at the top of the page: it then gives off red
+light only, and your eyes stay used to the dark
+([colours](dashboard.md#light-dark-and-night)). For a satellite pass or a hunt after
+sunset, choose it before you go out.
+
+You turn the antenna. Nothing here drives a rotor, and nothing transmits. New to
+it? The [Guide page](guide.md) leads through a hunt step by step.
 
 > The page is tested with simulated radios, a made-up antenna and made-up
 > compass readings. It has not been tried with a real Yagi and a real phone yet:

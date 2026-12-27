@@ -5,10 +5,11 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.24.0 priorities
+## v0.25.0 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
-checks from observations on a named radio and clock.
+checks from observations on a named radio and clock. Every check on a real
+radio that is still open is in [Field tests](field-tests.md).
 
 | Priority | Acceptance evidence |
 | --- | --- |
@@ -16,18 +17,24 @@ checks from observations on a named radio and clock.
 | P1 · Clock qualification | Compare settings and flags on the [LBE-1418](https://github.com/fantuznet/SDR-revival/issues/191) and [142x family](bodnar-142x.md) with independent reads. Physical writes need a separate isolated bench decision. |
 | P1 · bladeRF flashing | Update the FX3 firmware and store an FPGA on a [real x115](https://github.com/fantuznet/SDR-revival/issues/241). Writes now [finish before Ctrl-C or a closed terminal](firmware.md#bladerf-fx3-firmware-and-fpga-images) ends sdrbox. |
 | P1 · Images | Start the [Raspberry Pi images](raspberry-pi.md) on a [real Pi 3 and 4](https://github.com/fantuznet/SDR-revival/issues/324). So far they have booted on an emulated Pi 3 only. |
-| P1 · Windows | Receive aircraft, ships and APRS, and try the Airspy, HackRF and bladeRF on [a real Windows PC](https://github.com/fantuznet/SDR-revival/issues/336). One RTL-SDR has been through the setup, sensors and FM. |
+| P1 · Windows | Receive ships and APRS, run a station for days, and try the Airspy, HackRF and bladeRF on [a real Windows PC](https://github.com/fantuznet/SDR-revival/issues/336). One RTL-SDR has been through the setup, sensors, FM and an hour of aircraft. Find out why [one run of the aircraft decoder](https://github.com/fantuznet/SDR-revival/issues/421) did not end. |
 | P1 · Transmit | Run the first [beacon](transmit.md#repeat-it-a-beacon) into a [dummy load](https://github.com/fantuznet/SDR-revival/issues/340), with a second radio that listens. |
 | P1 · Rules by country | Confirm the [open points in the country files](https://github.com/fantuznet/SDR-revival/issues/371), and see a real GPS fix in another country [stop the transmitter](countries.md#when-the-gps-says-something-else). Try a [receive region](https://github.com/fantuznet/SDR-revival/issues/373) on the air. |
 | P1 · bladeRF reception | Keep the [DC offset off the signal](https://github.com/fantuznet/SDR-revival/issues/268) in OpenWebRX+ bands and recordings, checked on the radio. |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
-| P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live. A call is still open. |
-| P2 · Networks across radios | Repeat the [network watch](network-watch.md#how-far-it-is-proven) with [three or more of the box's radios](https://github.com/fantuznet/SDR-revival/issues/354) in busy hours. Check the [channel numbers, neighbour sites and history](https://github.com/fantuznet/SDR-revival/issues/416) on a real DMR network. |
-| P2 · Several boxes | Pair a [real Raspberry Pi](https://github.com/fantuznet/SDR-revival/issues/349) with the PC on the [Fleet page](fleet.md). |
+| P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. An idle repeater passed on 2026-12-24, recorded and live, and two calls on 2026-12-26, one in each time slot. The time slot still has to be compared with a DMR radio. |
+| P2 · Clear calls | Record [calls of a real network](clear-traffic.md#how-far-it-is-proven) with the box's own radios and listen to them, and read a text message from the air: [DMR](https://github.com/fantuznet/SDR-revival/issues/441), [TETRA](https://github.com/fantuznet/SDR-revival/issues/443). |
+| P2 · Networks across radios | Repeat the [network watch](network-watch.md#how-far-it-is-proven) with [three or more of the box's radios](https://github.com/fantuznet/SDR-revival/issues/354) in busy hours. Compare [DMR channel numbers with a certain source, and look at the history](https://github.com/fantuznet/SDR-revival/issues/416) after some days. |
+| P2 · TETRAPOL networks | Let the box's radios [watch real ones](https://github.com/fantuznet/SDR-revival/issues/461) with two radios and over days. One radio has [watched them for an hour](tetrapol.md#how-far-it-is-proven). |
+| P2 · Several boxes | Pair a [real Raspberry Pi](https://github.com/fantuznet/SDR-revival/issues/349) with the PC on the [Fleet page](fleet.md). Two PCs, one with Windows and one with Debian, have done it. |
 | P2 · New decoders | Receive a [weather balloon, distant FM stations and the GPS interference watch](https://github.com/fantuznet/SDR-revival/issues/294) on the box's own antennas. Compare [TETRA neighbour cells and DMR neighbour sites](https://github.com/fantuznet/SDR-revival/issues/296) with real networks. |
 | P2 · Satellite pictures | Decode a [pass on 137.1 MHz](https://github.com/fantuznet/SDR-revival/issues/389) (one on 137.9 MHz became pictures by itself on 2026-12-26). |
-| P2 · Amateur satellites | Record and decode [real passes](https://github.com/fantuznet/SDR-revival/issues/422), first the [pictures from the ISS](amateur-satellites.md#which-satellites) between 2026-12-31 and 2027-01-06. |
-| P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274), and its land colours with [stations on the air](https://github.com/fantuznet/SDR-revival/issues/382). |
+| P2 · Amateur satellites | Record and decode [real passes](https://github.com/fantuznet/SDR-revival/issues/422), first the [pictures from the ISS](amateur-satellites.md#which-satellites) between 2026-12-31 and 2027-01-06. Check their [Doppler curves](amateur-satellites.md#the-doppler-shift) on [more passes and radios](https://github.com/fantuznet/SDR-revival/issues/454). |
+| P2 · Point page | Take bearings, a pattern and a satellite pass with a [real Yagi and a phone's compass](https://github.com/fantuznet/SDR-revival/issues/414) on the [Point page](pointing.md). |
+| P2 · Night and phones | See whether the [night colours](dashboard.md#light-dark-and-night) keep eyes used to the dark, and use the pages with one hand on an [iPhone and an Android phone](https://github.com/fantuznet/SDR-revival/issues/450). |
+| P2 · Guide | Follow the paths of the [Guide page](guide.md) on [the real box and a phone](https://github.com/fantuznet/SDR-revival/issues/424). |
+| P2 · Sharing radios | Watch radios [change hands](radio-plan.md) between a planned run, a booking and a program of your own on [the real radios](https://github.com/fantuznet/SDR-revival/issues/451). |
+| P2 · 3D reception map | Compare the picture with [what the real antenna hears](https://github.com/fantuznet/SDR-revival/issues/274), its land colours with [stations on the air](https://github.com/fantuznet/SDR-revival/issues/382), and the [new chapters](https://github.com/fantuznet/SDR-revival/issues/473) with aircraft, balloons and transmitters. |
 
 ## v0.19.0 hardware reliability and precision timing
 
@@ -53,7 +60,19 @@ tracks receiver and endurance records. Mobile geolocation, bearings from
 a real direction finder, conducted band-edge measurements and the voltage
 checks that remain need field evidence.
 
-## Baseline in v0.24.0
+## Baseline in v0.25.0
+
+[SDR box v0.25.0](releases/v0.25.0.md) records and decodes [amateur
+satellites and the ISS](amateur-satellites.md), adds a [Point page](pointing.md)
+for an antenna turned by hand and a [Guide](guide.md) through the tools, plans
+[which radio does what](radio-plan.md), draws the
+[antenna's coverage in space](reception-3d.md), follows
+[DMR, TETRA and TETRAPOL networks](network-watch.md) to neighbour sites and over days,
+[records clear DMR and TETRA calls](clear-traffic.md) and reads
+[aircraft](adsb.md#with-the-boxs-own-decoder) from weaker signals. The gain search on FM
+broadcast, the Meteor pictures, the network watch and the aircraft were checked on real
+signals on 26 and 27 December 2026. Everything else new still needs the checks in the
+table above.
 
 [SDR box v0.24.0](releases/v0.24.0.md) holds transmissions to the
 [rules of 14 countries](countries.md), shows several boxes on one
@@ -62,7 +81,7 @@ between several radios, colours [the land to 200 km around](reception-3d.md#the-
 by how signals get to the antenna, makes [pictures of satellite
 passes](satellite-pictures.md) and adds a [setup program for
 Windows](windows.md). An Airspy uses all its gain stages, checked on an R2 on
-2026-12-26. Everything else new still needs the checks in the table above.
+2026-12-26.
 
 [SDR box v0.23.0](releases/v0.23.0.md) picks an FPGA image that keeps a
 bladeRF 1 receiving, checks the 10 MHz of each radio against DAB+ and adds
@@ -224,8 +243,6 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 
 ### Remaining field work
 
-- Try the [Point page](pointing.md) with a real Yagi, a phone's compass and a
-  satellite pass ([#414](https://github.com/fantuznet/SDR-revival/issues/414)).
 - The fox hunt takes [bearings from a direction finder](tracks.md#bearings-from-a-direction-finder)
   ([#288](https://github.com/fantuznet/SDR-revival/issues/288)). No real unit
   has been tried yet.
@@ -279,8 +296,8 @@ for any restore test.
   (up to 10 minutes). Revisit live additions when an upstream interface
   supports them.
 - **Several boxes.** The [Fleet page](fleet.md) shows the PC and its nodes
-  together, and the traffic map what the others hear. It needs a check with
-  [real Pis](https://github.com/fantuznet/SDR-revival/issues/349);
+  together, and the traffic map what the others hear. Two real PCs have used it;
+  it still needs a check with [real Pis](https://github.com/fantuznet/SDR-revival/issues/349);
   nodes without a VPN
   [come later](https://github.com/fantuznet/SDR-revival/issues/351).
 - **Transmit safety.** Conducted band-edge measurements take priority over

@@ -9,6 +9,7 @@
 (() => {
   const PAGES = [
     ["home", "Overview", "Radios, stations, health and the newest decodes"],
+    ["guide", "Guide", "Step by step to a goal: what to do, what it takes, and what you have done already"],
     ["decode", "Decoders", "Message log, pagers, sensors"],
     ["track", "Tracking", "Aircraft, GPS, direction finding and hunting"],
     ["spectrum", "Spectrum & RF", "Live spectrum, RF map, antennas, gain, calibration, clock reference"],
@@ -59,6 +60,7 @@
       reveal(links[next]);
     });
     new ResizeObserver(() => reveal(strip.querySelector("a[aria-current]"))).observe(strip);
+    edges(strip);
   }
   if (nav) {
     nav.setAttribute("aria-label", "Pages");
@@ -67,7 +69,7 @@
   }
 
   if (nav) shortcuts(nav);
-  // Fade the edge the tab strip can still scroll to (base.css, data-more).
+  // Fade the edge a strip can still scroll to (base.css, data-more).
   function edges(strip) {
     const more = () => {
       const left = strip.scrollLeft > 2, right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2;
@@ -76,9 +78,9 @@
     };
     strip.addEventListener("scroll", more, {passive: true});
     new ResizeObserver(more).observe(strip);
+    new MutationObserver(more).observe(strip, {childList: true});  // links of panels that load later
     more();
   }
-  if (nav) edges(nav);
 
   window.sdrboxNav = {
     current,
@@ -98,6 +100,12 @@
       a.textContent = txc.on_air ? `ON AIR ${txc.freq}` : txc.beacon ? "Transmit · beacon on" : txc.enabled ? "Transmit" : "Transmit (off)";
     },
   };
+  // On the way through a guided path (guide.js): its strip goes along to every page.
+  if (current !== "guide" && new URLSearchParams(location.search).has("guide")) {
+    const script = document.createElement("script");
+    script.src = document.currentScript.src.replace("nav.js", "guidebar.js");
+    addEventListener("DOMContentLoaded", () => document.body.append(script));
+  }
   // The map and Point pages have no status stream: ask once whether to show Transmit.
   if (current === "map" || current === "point") {
     fetch("/api/tx").then((r) => r.ok ? r.json() : null).then((j) => j && window.sdrboxNav.transmit(j.console)).catch(() => {});

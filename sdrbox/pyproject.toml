@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdrbox"
-version = "0.24.0"
+version = "0.25.0"
 description = "Assign several SDRs to supervised jobs and show their state in one dashboard"
 requires-python = ">=3.11"
 license = "MIT"
@@ -22,7 +22,7 @@ sdrbox = "sdrbox.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sdrbox = ["static/*", "regions/*.yaml", "satellites.yaml", "components.txt", "decoder-pins.txt", "geoid.dat"]
+sdrbox = ["static/*", "regions/*.yaml", "satellites.yaml", "fieldtests.yaml", "components.txt", "decoder-pins.txt", "geoid.dat"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

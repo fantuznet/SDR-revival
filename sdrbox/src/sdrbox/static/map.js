@@ -6,7 +6,8 @@
 // locator square, coloured by the best SNR), satellites (footprint, ground track), the box and
 // its edge/TDOA nodes, and, when those features exist, measured antenna
 // coverage (/api/survey/layer), ADS-B range per receiver
-// (/api/adsb/compare) and every place heard in the last 30 days, coloured by
+// (/api/adsb/compare), the aircraft it misses (/api/adsb/online: asks an
+// online service while somebody wants it, off at first) and every place heard in the last 30 days, coloured by
 // how the signal came past the terrain (/api/reception/layer, off at first),
 // and the bearings of a fox hunt with the place where they cross
 // (/api/fox/layer; /map?hunt=NAME opens on one). Overlays: range rings, Maidenhead grid, day/night.
@@ -33,11 +34,17 @@
     nodes: {label: "Receivers (box, nodes)", colour: "#343a40"},
     survey: {label: "Measured antenna coverage", colour: "#1a9850", optional: true},
     adsbrange: {label: "ADS-B range per receiver", colour: "#1864ab", optional: true},
+    online: {label: "Missed aircraft (online data)", colour: "#c92a2a", optional: true, off: true},
     reception: {label: "Received points (30 days)", colour: "#2a78d6", optional: true, off: true},
     fox: {label: "Fox hunt bearings", colour: "#a61e4d", optional: true},
   };
   const SQUARES = ["wspr", "ft8"]; // locator squares from a log, not tracks
   // The same names and colours as the 3D reception map (reception.js).
+  // Colours for a light map: sdrboxTheme makes the dark ones among them lighter in the dark.
+  for (const layer of Object.values(LAYERS)) {
+    const light = layer.colour;
+    Object.defineProperty(layer, "colour", {get: () => sdrboxTheme.line(light)});
+  }
   const PATHS = {direct: ["direct line of sight", "#2a78d6"], unknown: ["height unknown", "#7d8594"], edge: ["over an edge (bent)", "#d98200"], beyond: ["beyond the terrain", "#c4287a"]};
   const OVERLAYS = {
     rings: "Range rings around the box",
@@ -92,7 +99,7 @@
   }
   async function getJSON(url) { const r = await api(url); return r.ok ? r.json() : null; }
   // 204 No Content (nothing measured yet) or an error: no layer.
-  async function optional(url) { try { const r = await api(url); return r.status === 200 ? r.json() : null; } catch { return null; } }
+  async function optional(url) { try { const r = await api(url); return r.status === 200 ? await r.json() : null; } catch { return null; } }
 
   // ---- view: Web Mercator, fractional zoom ----
   const cv = $("map"), ctx = cv.getContext("2d");
@@ -132,7 +139,7 @@
     if (cv.height !== h) cv.height = h;
     queue();
   }
-  new ResizeObserver(resize).observe(cv);
+  sdrboxResized(resize).observe(cv);
   window.addEventListener("resize", resize);
   const expand = $("map-expand");
   expand.onclick = () => {
@@ -202,13 +209,13 @@
     // A completion requests a redraw. Skip work for offscreen tiles when
     // panning faster than the tile server or image decoder can keep up.
     if (loading >= TILE_REQUESTS) return null;
-    if (tiles.size >= TILE_CACHE) {
-      for (const [oldKey, old] of tiles) {
-        if (old.state === "loading") continue;
-        old.img?.close();
-        tiles.delete(oldKey);
-        break;
-      }
+    // In the dark a tile is kept twice (sdrboxTheme.tile), so half as many.
+    const most = sdrboxTheme.dark ? TILE_CACHE / 2 : TILE_CACHE;
+    for (const [oldKey, old] of tiles) {
+      if (tiles.size < most) break;
+      if (old.state === "loading") continue;
+      old.img?.close();
+      tiles.delete(oldKey);
     }
     loading++;
     t = {state: "loading"};
@@ -245,7 +252,7 @@
       const t = tile(zi, ((x % n) + n) % n, y);
       if (!t || t.state === "loading") { waiting++; continue; }
       if (t.state !== "ok") continue;
-      ctx.drawImage(t.img, W / 2 + (x * 256 - cx) * scale, H / 2 + (y * 256 - cy) * scale, size + 0.5, size + 0.5);
+      ctx.drawImage(sdrboxTheme.tile(t.img), W / 2 + (x * 256 - cx) * scale, H / 2 + (y * 256 - cy) * scale, size + 0.5, size + 0.5);
       got++;
     }
     ctx.restore();
@@ -255,8 +262,8 @@
   }
 
   // ---- data ----
-  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null;
-  const avail = {survey: false, adsbrange: false, reception: false, fox: false};
+  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null, online = null, meter = null;
+  const avail = {survey: false, adsbrange: false, reception: false, fox: false, online: false};
   let replay = null; // null = live, else unix time
   let playing = false, follow = false, fullPath = true;
   let focusPending = !!selected;
@@ -303,7 +310,7 @@
     queue();
   }
   async function loadExtras() {
-    const [loc, s, sv, ac, rc, fx] = await Promise.all([
+    const [loc, s, sv, ac, rc, fx, ol] = await Promise.all([
       getJSON("/api/location").catch(() => null),
       on.sats ? getJSON("/api/map/satellites").catch(() => null) : null,
       // Other features' layers: asked only when the box has them (traffic.extras).
@@ -311,6 +318,7 @@
       traffic?.extras?.adsbrange ? optional("/api/adsb/compare") : null,
       traffic?.extras?.reception && on.reception ? optional("/api/reception/layer?days=30") : null,
       traffic?.extras?.fox ? optional("/api/fox/layer" + (hunt ? "?hunt=" + encodeURIComponent(hunt) : "")) : null,
+      traffic?.extras?.online && on.online ? optional("/api/adsb/online") : null,
     ]);
     if (loc) {
       nodes = (loc.stations || []).filter((n) => Number.isFinite(n.lat) && Number.isFinite(n.lon));
@@ -322,6 +330,8 @@
     avail.survey = !!survey; avail.adsbrange = !!adsbcmp;
     if (traffic?.extras?.reception && on.reception) heard = heardPoints(rc);
     avail.reception = !!traffic?.extras?.reception;
+    online = ol || online;
+    avail.online = !!traffic?.extras?.online;
     fox = fx?.bearings?.length ? fx : null;
     avail.fox = !!fox;
     renderSide();
@@ -375,12 +385,13 @@
 
   // ---- drawing ----
   let queued = false;
+  window.addEventListener("sdrbox-theme", () => { renderSide(); queue(); });
   function queue() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }
 
   const altColour = (m) => {
     if (m == null) return "#868e96";
     const t = Math.max(0, Math.min(1, m / 12000));
-    return `hsl(${Math.round(30 + t * 250)} 75% 45%)`;
+    return `hsl(${Math.round(30 + t * 250)} 75% ${sdrboxTheme.dark ? 65 : 45}%)`;
   };
   const snrColour = (snr) => `hsl(${Math.round(Math.max(0, Math.min(1, (snr + 30) / 30)) * 120)} 70% 45%)`;
 
@@ -424,7 +435,7 @@
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.font = "11px system-ui, sans-serif";
-    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.fillStyle = "#1d2330";
+    ctx.lineWidth = 3; ctx.strokeStyle = sdrboxTheme.halo; ctx.fillStyle = sdrboxTheme.ink;
     ctx.strokeText(text, x + 9, y + 4); ctx.fillText(text, x + 9, y + 4);
     ctx.restore();
   }
@@ -445,7 +456,7 @@
     }
     const pole = dec > 0 ? -85 : 85; // the dark pole
     ctx.save();
-    ctx.fillStyle = "rgba(10,20,50,.28)";
+    ctx.fillStyle = sdrboxTheme.dark ? "rgba(0,0,0,.45)" : "rgba(10,20,50,.28)";
     ctx.beginPath();
     for (const wrap of [-360, 0, 360]) {
       ctx.moveTo(sx(-180 + wrap), sy(pole));
@@ -466,7 +477,7 @@
     const tl = unproject(0, 0), br = unproject(W, H);
     ctx.save();
     ctx.strokeStyle = "rgba(200,40,40,.45)"; ctx.lineWidth = 1;
-    ctx.fillStyle = "rgba(160,20,20,.8)"; ctx.font = "11px ui-monospace, monospace";
+    ctx.fillStyle = sdrboxTheme.dark ? "rgba(255,150,150,.85)" : "rgba(160,20,20,.8)"; ctx.font = "11px ui-monospace, monospace";
     const lon0 = Math.floor((tl.lon + 180) / step[0]) * step[0] - 180, lat0 = Math.floor((br.lat + 90) / step[1]) * step[1] - 90;
     let n = 0;
     for (let lo = lon0; lo <= br.lon && n < 400; lo += step[0], n++) { ctx.beginPath(); ctx.moveTo(sx(lo), 0); ctx.lineTo(sx(lo), H); ctx.stroke(); }
@@ -488,8 +499,8 @@
     const nice = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
     const step = nice.find((s) => span / s <= 5) || 5000;
     ctx.save();
-    ctx.strokeStyle = "rgba(52,58,64,.55)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
-    ctx.fillStyle = "rgba(52,58,64,.9)"; ctx.font = "11px system-ui, sans-serif";
+    ctx.strokeStyle = sdrboxTheme.dark ? "rgba(230,233,239,.5)" : "rgba(52,58,64,.55)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+    ctx.fillStyle = sdrboxTheme.dark ? sdrboxTheme.ink : "rgba(52,58,64,.9)"; ctx.font = "11px system-ui, sans-serif";
     for (let k = 1; k <= 6; k++) {
       const km = k * step * unit;
       if (km > 15000) break;
@@ -533,11 +544,36 @@
       if (!r.sectors_km?.some((v) => v > 0)) return;
       const pts = [];
       r.sectors_km.forEach((km, s) => { pts.push(dest(home[0], home[1], km || 0, s * step)); pts.push(dest(home[0], home[1], km || 0, (s + 1) * step)); });
-      ctx.strokeStyle = palette[i % palette.length];
+      ctx.strokeStyle = sdrboxTheme.line(palette[i % palette.length]);
       pathLatLon(pts, true); ctx.stroke();
       const far = pts.reduce((a, p) => (distKm(home, p) > distKm(home, a) ? p : a), pts[0]);
       label(sx(far[1]), sy(far[0]), `${r.name} ${u.dist(r.max_km)}`);
     });
+    ctx.restore();
+  }
+
+  // Share of the aircraft in sight that are heard, from none to all.
+  const SHARES = [[0.1, "#a50026", "under 10 %"], [0.3, "#f46d43", "10 to 30 %"], [0.6, "#fdae61", "30 to 60 %"], [0.85, "#a6d96a", "60 to 85 %"], [1.01, "#1a9850", "more"]];
+  const shareColour = (v) => SHARES.find(([top]) => v < top)[1];
+  function drawOnline() {
+    const centre = home;
+    if (!on.online || !centre || !online?.report) return;
+    ctx.save();
+    for (const c of online.report.cells) {
+      const [from, to] = c.bearing, [near, far] = c.km, pts = [];
+      for (let b = from; b <= to; b += 2) pts.push(dest(centre[0], centre[1], far, b));
+      if (near) for (let b = to; b >= from; b -= 2) pts.push(dest(centre[0], centre[1], near, b)); else pts.push(centre);
+      ctx.fillStyle = c.share === null ? "#868e96" : shareColour(c.share);
+      ctx.globalAlpha = c.share === null ? 0.07 : 0.22;
+      pathLatLon(pts, true); ctx.fill();
+    }
+    ctx.globalAlpha = 0.9; ctx.lineWidth = 1.5; ctx.strokeStyle = LAYERS.online.colour;
+    if (online.running) for (const p of online.report.now) {
+      const x = sx(p.lon), y = sy(p.lat);
+      if (p.heard || x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+      ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * Math.PI); ctx.moveTo(x - 3, y - 3); ctx.lineTo(x + 3, y + 3); ctx.moveTo(x + 3, y - 3); ctx.lineTo(x - 3, y + 3); ctx.stroke();
+      hits.push([x, y, {kind: "missed", p}]);
+    }
     ctx.restore();
   }
 
@@ -559,7 +595,7 @@
       pathLatLon(heard.polygon, true); ctx.stroke();
     }
     // How far the terrain lets aircraft at a height be seen from the antenna.
-    ctx.globalAlpha = 0.85; ctx.strokeStyle = LIMIT_INK; ctx.setLineDash([]); ctx.lineWidth = 1.2;
+    ctx.globalAlpha = 0.85; ctx.strokeStyle = sdrboxTheme.line(LIMIT_INK); ctx.setLineDash([]); ctx.lineWidth = 1.2;
     heard.limits.forEach(({alt_m, polygon}, i) => {
       pathLatLon(polygon, true); ctx.stroke();
       // Its height where the line is in view, each to its own side.
@@ -733,6 +769,7 @@
     if (over.rings) drawRings();
     drawSurvey();
     drawAdsbRange();
+    drawOnline();
     drawHeard();
     drawSats();
     for (const layer of SQUARES) drawSquares(layer);
@@ -770,6 +807,7 @@
     c.sats = (sats?.satellites || []).filter((s) => s.track).length;
     c.nodes = nodes.length || (home ? 1 : 0);
     if (heard && on.reception) c.reception = heard.rows.length;
+    if (online?.running && on.online) c.online = (online.report?.now || []).filter((p) => !p.heard).length;
     if (fox) c.fox = fox.bearings.length;
     return c;
   }
@@ -779,18 +817,59 @@
     const found = !e ? "one bearing so far" : !e.ok ? esc(e.why) : e.ellipse ? `crossing within ${u.near(e.ellipse.a_m)} by ${u.near(e.ellipse.b_m)}` : "crossing";
     return `<div class="muted small" id="fox-key">${names} · ${found} · <a href="/point?hunt=${encodeURIComponent(fox.hunt)}">point at it</a></div>`;
   }
+  function onlineKey() {
+    if (!online) return '<div class="muted small" id="online-key">loading…</div>';
+    const r = online.report, pct = (v) => (v == null ? "too few to say" : `${Math.round(100 * v)} %`);
+    const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    const before = online.earlier.filter((e) => online.running || e.from !== Math.round(online.from)).at(-1);
+    const source = `<a href="${esc(online.service.url)}" target="_blank" rel="noopener">${esc(online.service.name)}</a>`;
+    const buttons = online.running ? `<button data-online="stop">Stop</button> until ${clock(online.until)}`
+      : online.place ? `<button data-online="10">Compare 10 min</button> <button data-online="60">1 hour</button>`
+        : `Set the antenna’s position on the <a href="/spectrum#p-rf-map">RF map</a> first.`;
+    return `<div class="muted small" id="online-key">${buttons}
+      ${online.problem ? `<br><span class="err">${esc(online.problem)}</span>` : ""}
+      ${r && !r.aircraft.all ? "<br>An aircraft counts once it was there for half a minute." : r ? `<br><b>${r.aircraft.heard} of ${r.aircraft.all}</b> aircraft in sight heard, ${pct(r.total.share)} of the time${r.furthest_km ? `, furthest ${u.dist(r.furthest_km)}` : ""}<br>${r.advice.map(esc).join("<br>")}
+        <br>${SHARES.map(([, c, name]) => `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ")}` : ""}
+      ${before ? `<br>Before, ${new Date(before.from * 1000).toLocaleDateString()} ${clock(before.from)}: ${before.aircraft.heard} of ${before.aircraft.all}, ${pct(before.total.share)}` : ""}
+      <br>${online.running || r ? "Online data" : "Asks an online service for the aircraft around this place, given to 0.1°. Online data"}: ${source}</div>${meterKey()}`;
+  }
+  // The meter reads senders that stand still, so it moves with the antenna only.
+  function meterKey() {
+    if (!meter) return '<div class="muted small" id="meter-key"><button data-meter="on">Antenna meter</button> for turning and moving it</div>';
+    const s = meter.senders, heard = s.filter((x) => x.level != null), best = heard[0], dB = (v, n = 1) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(n)}`;
+    const big = !s.length ? "–" : !best ? "silent" : meter.change != null ? `${dB(meter.change)} dB` : `${dB(best.level)} dBFS`;
+    const said = !s.length ? `Waiting for a ground station, a vehicle or a parked aircraft. It takes ${meter.needs_s} s to recognise one, and not every place hears one.`
+      : !best ? `Nothing for ${Math.min(...s.map((x) => x.silent_s))} s. It was heard before, so the antenna is worse here.`
+        : `${heard.length > 1 ? `${heard.length} senders that stand still, the strongest` : "A sender that stands still"}: ${dB(best.level)} dBFS, ${best.a_minute} messages a minute. ${meter.change != null ? "Compared with zero" : "Set to zero, then move the antenna"}; wait 10 s at each place and leave the gain as it is.`;
+    return `<div class="muted small" id="meter-key"><b style="font-size:1.8em;color:var(--text)" role="status">${big}</b><br>${said}
+      <br><button data-meter="zero" ${best ? "" : "disabled"}>Set to zero</button> <button data-meter="off">Close</button></div>`;
+  }
+  async function setMeter(what) {
+    if (what === "off") meter = null;
+    else if (what === "zero") {
+      const r = await api("/api/adsb/meter/zero", {method: "POST"});
+      if (r.ok) meter = await r.json();
+    } else meter = await optional("/api/adsb/meter");
+    renderSide();
+  }
+  async function setOnline(what) {
+    const r = await api(what === "stop" ? "/api/adsb/online/stop" : "/api/adsb/online", {method: "POST", json: what === "stop" ? undefined : {minutes: +what}});
+    const got = await r.json().catch(() => null);
+    if (r.ok) online = got; else if (online) online.problem = got?.detail || "That did not work.";
+    renderSide(); queue();
+  }
   function heardKey() {
     const used = new Set((heard?.rows || []).map((p) => p.path));
     return `<div class="muted small" id="heard-key">${Object.entries(PATHS).filter(([k]) => used.has(k)).map(([, [name, c]]) => `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ") || (heard ? "nothing yet with the antenna as it is now" : "loading…")}
-      ${heard?.limits.length ? `<br><span style="display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:4px;background:${LIMIT_INK}"></span>an aircraft at that height is behind the ${heard.terrain ? "terrain" : "horizon"} beyond this line<br>` : "· "}<a href="/spectrum#p-3d-reception-map">open in 3D</a></div>`;
+      ${heard?.limits.length ? `<br><span style="display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:4px;background:${sdrboxTheme.line(LIMIT_INK)}"></span>an aircraft at that height is behind the ${heard.terrain ? "terrain" : "horizon"} beyond this line<br>` : "· "}<a href="/spectrum#p-3d-reception-map">open in 3D</a></div>`;
   }
   function renderSide() {
     const c = counts();
     sdrboxPatch($("layers"), Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
-      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>${k === "reception" && on[k] ? heardKey() : k === "fox" && layerOn(k) ? foxKey() : ""}`).join(""));
+      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>${k === "reception" && on[k] ? heardKey() : k === "fox" && layerOn(k) ? foxKey() : k === "online" && on[k] ? onlineKey() : ""}`).join(""));
     sdrboxPatch($("overlays"), Object.entries(OVERLAYS).filter(([k]) => k !== "boxes" || traffic?.extras?.fleet).map(([k, l]) =>
       `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join(""));
-    const total = Object.entries(c).filter(([k]) => !["nodes", "sats", "reception", "fox"].includes(k)).reduce((a, [, v]) => a + v, 0);
+    const total = Object.entries(c).filter(([k]) => !["nodes", "sats", "reception", "fox", "online"].includes(k)).reduce((a, [, v]) => a + v, 0);
     $("summary").textContent = traffic ? `${total} positioned in the ${$("window").selectedOptions[0].text}` : "loading…";
     renderList();
     renderDetail();
@@ -868,9 +947,11 @@
     if (k === revealed) revealed = null;
     on[k] = e.target.checked;
     save();
-    if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard)) loadExtras();
+    if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard) || (k === "online" && on.online)) loadExtras();
     renderSide(); queue();
   });
+  $("layers").addEventListener("click", (e) => { const b = e.target.closest("[data-online]"); if (b) { b.disabled = true; setOnline(b.dataset.online).catch(() => { b.disabled = false; }); } });
+  $("layers").addEventListener("click", (e) => { const b = e.target.closest("[data-meter]"); if (b) setMeter(b.dataset.meter).catch(() => {}); });
   $("overlays").addEventListener("change", (e) => { const k = e.target.dataset.overlay; if (k) { over[k] = e.target.checked; save(); if (k === "boxes") loadTraffic(); queue(); } });
   $("list-body").addEventListener("click", (e) => {
     const tr = e.target.closest("tr[data-id]");
@@ -1012,6 +1093,7 @@
       const s = h.s;
       return `<b>${esc(s.name)}</b> <span class="muted">satellite</span><br>${u.dist(s.alt_km, 0)} up · footprint ${u.dist(s.footprint_km)}${s.visible != null ? `<br>${s.visible ? "above the box's horizon now" : "below the horizon"}` : ""}`;
     }
+    if (h.kind === "missed") return `<b>${esc(h.p.flight || h.p.hex)}</b> <span class="muted">in the air, not heard here</span><br>${u.dist(h.p.km)} away, ${h.p.bearing}°, ${u.tall(h.p.alt_m, whole)} high<br>${h.p.up.toFixed(1)}° over the horizon of flat ground`;
     if (h.kind === "heard") {
       const p = h.p;
       return `<b>${esc(p.kind)}</b> <span class="muted">on ${esc(p.device)}, received earlier</span><br>${PATHS[p.path][0]}${p.lost != null ? `, ${Math.max(0, Math.round(p.lost))} dB lost on the way` : ""}<br>${u.tall(p.alt, whole)} above the sea<br><span class="muted">${p.n.toLocaleString()} reception${p.n === 1 ? "" : "s"}, last ${ago(Date.now() / 1000 - p.ts)}</span>`;
@@ -1094,6 +1176,16 @@
     timers = [
       setInterval(() => { if (replay == null && !document.hidden) loadTraffic(); }, 10000),
       setInterval(() => { if (!document.hidden) loadExtras(); }, 60000),
+      setInterval(async () => {
+        if (document.hidden || !on.online || !online?.running) return;
+        online = await optional("/api/adsb/online") || online;
+        renderSide(); queue();
+      }, 15000),
+      setInterval(async () => {
+        if (document.hidden || !on.online || !meter) return;
+        const got = await optional("/api/adsb/meter");
+        if (meter && got) { meter = got; renderSide(); }
+      }, 2000),
       setInterval(() => { if (replay == null && on.sats && sats) queue(); }, 5000),
     ];
   }

@@ -17,7 +17,7 @@ from sdrbox.cli import main
 from sdrbox.satpictures import MAX_NOTE, Decoder, PictureError
 from sdrbox.scheduler import Run, Schedule
 
-from sdrbox import satcatalog, satpass, satpictures, satsignals
+from sdrbox import satcatalog, satdoppler, satpass, satpictures, satsignals
 
 np = pytest.importorskip("numpy")
 pytest.importorskip("sgp4")
@@ -47,13 +47,13 @@ def flight(orbit):
     return max(found, key=lambda p: p.max_elevation)
 
 
-def sky(orbit, start, tuned, parts, seed=1):
+def sky(orbit, start, tuned, parts, seed=1, length=SECONDS):
     """What the box records: each part (second, frequency, kind, audio) with the Doppler
     shift of the orbit, in noise."""
     rng = np.random.default_rng(seed)
-    n, fm = SECONDS * RATE, 48_000
-    t, at = np.arange(n) / RATE, np.arange(SECONDS * fm) / fm
-    seconds = np.arange(0, SECONDS + 1.0)
+    n, fm = length * RATE, 48_000
+    t, at = np.arange(n) / RATE, np.arange(length * fm) / fm
+    seconds = np.arange(0, length + 1.0)
     share = np.array([orbit.doppler(PLACE, start + timedelta(seconds=float(s))) for s in seconds])
     path = np.cumsum(np.interp(at, seconds, share)) / fm
     x = 0.5 * (rng.normal(size=n) + 1j * rng.normal(size=n))
@@ -291,6 +291,83 @@ def test_the_scheduler_hands_the_pass_over(decoder, heard, orbit, tmp_path):
         assert web.post(f"/api/satpictures/{one['id']}/decode").json() == {"ok": True}
 
 
+def test_the_doppler_curves_of_a_pass(decoder, heard, orbit, tmp_path):
+    """Measured with the decoding, kept with the orbits of its day, and served."""
+    _, tuned, middle, _ = heard
+    start = middle - timedelta(seconds=30)
+    burst = g3ruh.modulate(FRAMES, 48_000)
+    parts = [(at, 436.0252e6, "fm", burst) for at in range(2, 82, 8)]
+    samples = sky(orbit, start, tuned.freq, parts, length=84)
+    meta = record(tmp_path / "recordings" / "lasarsat", samples, start, tuned.freq, "lasarsat")
+    elements = tmp_path / "sky.json"
+    elements.write_text(json.dumps([orbit_elements("LASARSAT", 62391, 3, EPOCH)]))
+    section = {"add": [{"name": "LASARSAT", "norad": 62391,
+                        "downlinks": [{"freq": "436.025M", "modes": ["fsk", "cw"]}]}]}  # fmt: skip
+    conf = SimpleNamespace(sections={"location": {"lat": 46.5, "lon": 7.0}, "satellites": section})
+    decoder.sky = satsignals.sky(conf, satpass.ElementSource(file=elements))
+    got = decoder.decode(satsignals.add(decoder, meta, job(heard, orbit)))
+    (track,) = got["doppler"]
+    assert track["satellite"] == "LASARSAT" and track["expected"]
+    assert track["freq"] == pytest.approx(436.0252e6, abs=400)
+    assert "looks" not in track and "curve" not in track
+    folder = decoder.folder(got["id"])
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "orbits.json", "pass.json", "plan.json", "signals",
+    ]  # fmt: skip
+
+    ext = satpictures.make_extension(SimpleNamespace(), conf, SimpleNamespace(
+        settings=SimpleNamespace(data_dir=tmp_path, demo=False), subscribe=lambda *a: None,
+        scheduler=None))  # fmt: skip
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as web:
+        base = f"/api/satpictures/{got['id']}/doppler"
+        doc = web.get(base).json()
+        assert doc["tracks"][0]["looks"] and doc["tracks"][0]["said"] and doc["compared"] == 1
+        image = web.get(f"{base}.png")
+        assert image.headers["content-type"] == "image/png" and image.content[:4] == b"\x89PNG"
+        for bad in ("nosuch", "..%2f..", "20200101T000000Z_x"):
+            assert web.get(f"/api/satpictures/{bad}/doppler").status_code == 404
+            assert web.get(f"/api/satpictures/{bad}/doppler.png").status_code == 404
+        listed = web.get("/api/satpictures").json()
+        assert listed["passes"][0]["doppler"][0]["satellite"] == "LASARSAT"
+
+    # Next week's orbits would not fit this pass: those of its day stay with it.
+    decoder.sky = lambda *a: pytest.fail("asked for the orbits again")
+    kept = satsignals._orbits(decoder, decoder.note(got["id"]), folder, meta)
+    assert kept["known"] == 1 and kept["sky"]
+    # A pass from before there were curves has the plan of its own satellite.
+    (folder / "orbits.json").unlink()
+    decoder.sky = None
+    kept = satsignals._orbits(decoder, decoder.note(got["id"]), folder, meta)
+    looks = {k: doc[k] for k in ("middle", "seconds")}
+    looks["looks"] = [[*look, 4000] for look in doc["tracks"][0]["looks"]]
+    (track,) = satdoppler.report(looks, kept)["tracks"]
+    assert track["satellite"] == "LASARSAT" and "orbit_km" not in track
+
+
+def test_no_curve_costs_no_decoding(decoder, heard, orbit, tmp_path):
+    _, tuned, start, samples = heard
+    meta = record(tmp_path / "recordings" / "lasarsat", samples, start, tuned.freq, "lasarsat")
+
+    def silent(*_):
+        raise satpass.SatError("no orbits today")
+
+    decoder.sky = silent
+    got = decoder.decode(satsignals.add(decoder, meta, job(heard, orbit)))
+    assert got["packets"] == 3 and got["doppler"] == []
+
+
+def test_a_satellite_nobody_expected_is_named(decoder):
+    note = {"state": "empty", "downlinks": [{"signal_s": 0}], "satellite": "RS90S"}
+    note["doppler"] = [
+        {"satellite": "RS90S", "expected": True},
+        {"satellite": "OTHER", "expected": False},
+        {"satellite": None, "expected": False},
+    ]
+    assert "also OTHER" in satsignals.summary(note)
+
+
 def test_pictures_of_an_amateur_satellite_are_served(decoder):
     folder = decoder.root / "20261231T200000Z_iss"
     (folder / "signals").mkdir(parents=True)
@@ -371,7 +448,9 @@ def test_command_line(heard, orbit, tmp_path, monkeypatch, capsys):
     stations.write_text(yaml.safe_dump(doc))
     meta = record(tmp_path / "mine", samples, start, tuned.freq, "lasarsat")
     data = tmp_path / "data"
-    argv = ["--config", str(stations), "satpictures", "decode", str(meta), "--data", str(data)]
+    # Paths from the folder somebody is in; the helper programs run in another one.
+    monkeypatch.chdir(meta.parent)
+    argv = ["--config", str(stations), "satpictures", "decode", meta.name, "--data", "../data"]
     assert main([*argv, "--tle-file", str(elements)]) == 0, capsys.readouterr().out
     assert "3 packets, 1 Morse text" in capsys.readouterr().out
     assert main(["satpictures", "list", "--data", str(data)]) == 0

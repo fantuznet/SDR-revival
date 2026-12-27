@@ -10,7 +10,7 @@ send to, and the rules, which you write.
 | `sdrbox clean` | Frees disk space before it runs out; gives files that `sudo` runs left behind back to sdrbox | `sdrbox-clean.timer`, hourly |
 | Alerts | A message (phone push, chat, e-mail) when a station fails, a radio goes away or the disk fills, and when it is fixed | `alerts:` in the stations file |
 | Watchdogs | sdrbox is restarted when it hangs, not only when it crashes; a Raspberry Pi reboots when its kernel hangs | `sdrbox.service`, Pi images |
-| Recovery | A station that failed is started again (1 min, 5 min, 15 min, then hourly); a radio missing at boot gets its start-at-boot station once it shows up | on by default; `autopilot:` in the stations file, Automation panel |
+| Recovery | A station that failed is started again (1 min, 5 min, 15 min, then hourly, 10 times); a radio missing at boot gets its start-at-boot station once it shows up | on by default; `autopilot:` in the stations file, Automation panel |
 | Rules | React to decodes: an alert when a callsign comes back or an aircraft squawks 7700, a station started for a while when a pager says so | `rules:` in the stations file, Automation panel |
 | Schedules | Orbital elements are fetched again every 12 h; a run that cannot start (radio off the bus) is tried again every 30 s until its window ends | `schedules:` ([sdrbox/README.md](../sdrbox/README.md#schedules-and-satellite-passes)) |
 
@@ -144,8 +144,8 @@ Recovery also skips the following jobs and radios.
   until a station is started on it;
 - a program that is not installed (the job says which: `sdrbox extras`);
 - one-shot jobs such as timed recordings;
-- a radio a schedule is using at the moment (the schedule tries again on
-  its own, see below).
+- a radio that a schedule or a [booking](radio-plan.md) is using at the moment
+  (a schedule tries again on its own, see below).
 
 While a station waits, the health check shows a WARN line `recovery` with
 the number of tries and the last error, so alerts at `level: WARN` report
@@ -159,7 +159,23 @@ a failed radio; the two work together.
 autopilot:
   recover: true                 # default; false turns recovery off
   retry: [1m, 5m, 15m, 1h]      # waits between tries (the last one repeats)
+  tries: 10                     # default, about 7 hours; then it gives up
+  usb_reset: false              # default; true: 3 USB resets of a radio that does not
+                                # answer, or a number of your own (at most 10)
 ```
+
+**It does not try for ever.** After `tries` starts that did not last, the box gives up, writes a
+FAIL line `recovery`, sends one alert and leaves the station to you. **Try now** or **Start**
+gives all tries back. So does half an hour on the air. A station that fails sooner goes on with
+the tries it had left, so a radio that comes and goes is not started again and again. A radio
+that is plugged in again after the box gave up gets one more try, at most three times.
+
+Only starts count. While a radio is missing, does not answer, or is open in another program, its
+stations wait and keep their tries. The dashboard says which program has it. When the radio is
+back, they start at once and not at the next try.
+
+A radio that is on USB but answers nothing, such as an Airspy that lost its 10 MHz, has a
+[chapter of its own](clock-reference.md#when-the-10-mhz-goes-away), with the switch **USB resets**.
 
 The dashboard switches are kept in `/var/lib/sdrbox/autopilot.json`
 (`--autopilot-state`), so they survive a restart; the stations file gives
@@ -218,8 +234,8 @@ once a minute).
 Limits that keep a chatty decoder from flooding anything: at most 50 rules,
 30 alert messages an hour from rules in all (more are counted as dropped),
 20 alerts waiting to be sent, 16 station starts waiting, and a rule's
-`start` never takes a radio a schedule is using, nor (without `preempt`) a
-radio someone started a station on. Stations only receive: no rule can
+`start` never takes a radio a schedule or a booking is using, nor (without
+`preempt`) a radio someone started a station on. Stations only receive: no rule can
 make the box transmit. A bad rule is refused when the stations file is
 loaded, like any other mistake in it (`sdrbox check`).
 
@@ -229,7 +245,9 @@ rule and one for all of them, and the recent automation events.
 
 ## Schedules on a box left alone
 
-Two things made long unattended runs go wrong, both fixed:
+Which run gets a radio that two of them want, and what happens to the station that had it:
+[Who gets which radio](radio-plan.md). Three things made long unattended runs go wrong, all
+fixed:
 
 - **Orbital elements.** They were fetched once when sdrbox started and kept
   until it restarted, so after weeks a satellite pass started minutes off.
@@ -242,6 +260,9 @@ Two things made long unattended runs go wrong, both fixed:
   time, the run was marked failed and lost. It is now tried again every
   30 seconds until its window ends (the Schedule panel shows "retrying" and
   why; the health check WARNs `schedule`), and only marked failed then.
+- **A run whose program broke off.** It counted as done although it had stopped
+  recording. It is now started again every 30 seconds while its window is open, at
+  most 20 times, and a run that somebody ended is called "cut short" with the reason.
 
 ## Transmitting unattended
 

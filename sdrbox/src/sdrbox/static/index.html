@@ -5,12 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sdrbox</title>
 <link rel="icon" href="data:,">
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/base.css">
 <style>
   /* Dashboard layout; colours, type and controls come from base.css. */
   main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
   #overview > .card, #hw-card .cols > div { overflow-x: auto; }
+  /* Serial numbers and errors are long words: they break, beside the dot and not under it. */
+  #health td:last-child { overflow-wrap: anywhere; position: relative; padding-left: 14px; }
+  #health td:last-child > .dot:first-child { position: absolute; left: 0; top: 12px; }
   #gn-card input[type=range] { min-width: 0; }
   #devices .card { overflow-wrap: anywhere; }
   /* A page with nothing in the side column uses the whole width. */
@@ -50,7 +54,9 @@
   .err { min-height: 1.2em; margin-top: 8px; }
   /* Both rows stay reachable when the map or a long table fills the screen. */
   html { scroll-padding-top: calc(var(--nav-height, 72px) + 8px); }
-  #navigation { position: sticky; top: 0; z-index: 5; }
+  #navigation { position: sticky; top: 0; z-index: 5; background: var(--card); }
+  /* A phone held sideways has no height to spare for them. */
+  @media (max-height: 480px) { html { scroll-padding-top: 8px; } #navigation { position: static; } }
   #jump a { font-size: 12px; padding: 7px 10px; white-space: nowrap; }
   #jump a[aria-current] { background: var(--bg); color: var(--text); }
   #jump a:hover { text-decoration: underline; }
@@ -121,6 +127,12 @@
   #overview > h2 ~ h2 { margin-top: 22px; }
   h2 .h-action, .panel h2 .fold { margin-left: 8px; font-size: 11px; padding: 1px 7px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
   .panel.folded > :not(h2) { display: none !important; }
+  /* Phones: Hide at the right edge, in reach of the thumb and never on a line of its own. */
+  @media (max-width: 680px) {
+    #panels-main > * > h2, #panels-side > * > h2 { position: relative; padding-right: 74px; min-height: 34px; margin-bottom: 6px; }
+    .panel h2 .fold { position: absolute; right: 0; top: -7px; margin: 0; min-width: 62px; min-height: 34px; font-size: 12px; }
+    h2 .h-action { min-height: 34px; font-size: 12px; padding: 1px 12px; }
+  }
   .busy-note { color: var(--muted); font-size: 12px; }
   #notice:empty { display: none; }
   /* Fleet: one card per box; what an unreachable box said last is dimmed. */
@@ -133,6 +145,47 @@
   #fl-sum { margin-bottom: 10px; }
   .fl-filter { margin: 0 0 6px; align-items: center; flex-wrap: wrap; }
   .fl-filter select { flex: 0 1 220px; }
+  /* Guide: goals as cards, the steps of one goal as a numbered line. */
+  #gu-goals, #gu-steps { list-style: none; margin: 12px 0 0; padding: 0; }
+  #gu-goals { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+  .gu-goal { display: flex; flex-direction: column; gap: 6px; height: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; }
+  .gu-goal:hover { border-color: var(--muted); }
+  .gu-goal[aria-current] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .gu-bar { height: 5px; margin-top: auto; border-radius: 3px; overflow: hidden; background: var(--line); }
+  .gu-bar i { display: block; height: 100%; background: var(--ok); }
+  #gu-steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 0 10px; padding-bottom: 14px; position: relative; }
+  #gu-steps li:not(:last-child)::before { content: ""; position: absolute; left: 12px; top: 26px; bottom: 0; width: 2px; background: var(--line); }
+  .gu-n { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--idle); font-size: 12px; font-weight: 600; }
+  li[data-state="done"] .gu-n { background: var(--ok); border-color: var(--ok); color: var(--card); }
+  li[aria-current] .gu-n { border: 2px solid var(--accent); color: var(--accent); }
+  li[data-state="blocked"] .gu-n { color: var(--muted); border-style: dashed; }
+  #gu-steps summary { padding: 3px 0; }
+  #gu-steps p { margin: 6px 0 0; max-width: 80ch; }
+  .gu-said { display: block; margin-top: 2px; }
+  .gu-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+  /* Phones: what a goal is about only at the chosen one, so that the steps are not far down. */
+  @media (max-width: 480px) { .gu-goal:not([aria-current]) .gu-about { display: none; } }
+  /* Field tests: one line per test, its points inside. */
+  #ft-sum { margin: 12px 0 10px; }
+  #ft-sum .gu-bar { margin-bottom: 6px; }
+  .ft-filter { flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; }
+  #ft-list summary { padding: 4px 0; }
+  .ft-checks { list-style: none; margin: 8px 0 12px; padding: 0; }
+  .ft-checks li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .ft-checks li > div > div { max-width: 90ch; overflow-wrap: anywhere; }
+  .ft-mark { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--idle); font-size: 11px; font-weight: 600; }
+  li[data-state="done"] > .ft-mark { background: var(--ok); border-color: var(--ok); color: var(--card); }
+  li[data-state="partly"] > .ft-mark { border-color: var(--warn); color: var(--warn); }
+  li[data-state="failed"] > .ft-mark { border-color: var(--fail); color: var(--fail); }
+  .ft-res { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 3px; }
+  .ft-form { display: grid; gap: 8px; margin: 8px 0 4px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .ft-form fieldset { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+  .ft-form legend { float: left; padding: 0; margin-right: 14px; }
+  .ft-note input { display: block; width: 100%; margin-top: 3px; }
+  .ft-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ft-report { margin: 8px 0 14px; }
+  .ft-report textarea { display: block; width: 100%; margin-top: 6px; }
+  .ft-checks button.link { margin-top: 3px; }
   .fl-steps { margin: 0 0 10px; padding-left: 20px; }
   .fl-steps li { margin-bottom: 6px; }
   /* Stations: the buttons keep their places; a row without a log keeps an
@@ -144,21 +197,23 @@
      name and state on top, device and job under them, the buttons below. */
   @media (max-width: 600px) {
     .stations tr:has(th) { display: none; }
-    .stations tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "job job" "act act"; border-bottom: 1px solid var(--line); padding: 4px 0; }
+    .stations tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "job act"; align-items: center; border-bottom: 1px solid var(--line); padding: 6px 0; }
     .stations td { border: 0; padding: 2px 4px; }
     .stations .st-name { grid-area: name; }
     .stations .st-state { grid-area: state; text-align: right; }
     .stations .st-dev { display: none; }
     .stations .st-on { display: inline; }
     .stations .st-job { grid-area: job; }
-    .stations .st-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
+    .stations .st-act { grid-area: act; display: flex; gap: 6px; }
     .stations .st-act .slot { display: none; }
-    #fl-stations tr { grid-template-areas: "name state" "on hour" "job job" "act act"; }
+    #fl-stations tr { grid-template-areas: "name state" "on hour" "job act"; }
+    #fl-stations .st-act { justify-content: flex-end; }
     .fl-on { grid-area: on; color: var(--muted); }
     .fl-hour { grid-area: hour; text-align: right; }
     #clk-radios tr:has(th), #clk-proof tr:has(th), #sv-radios tr:has(th) { display: none; }
     #clk-radios tr, #clk-proof tr, #sv-radios tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
     #sv-radios td { display: block; border: 0; padding: 3px 4px; }
+    #sv-radios td:first-child > div.muted { display: inline; margin-right: 8px; }
     #sv-radios td[data-label] { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 6px; align-items: center; }
     #sv-radios td[data-label]::before { content: attr(data-label); color: var(--muted); }
     #sv-radios td[data-label] > * { grid-column: 2; }
@@ -173,7 +228,8 @@
 <body>
 <header>
   <h1>sdrbox</h1>
-  <span class="muted small" id="summary"></span>
+  <!-- As long as what follows, so that on a phone the tabs below do not jump when it comes. -->
+  <span class="muted small" id="summary">waiting for the list of receivers…</span>
   <span class="sp"></span>
   <span id="error" class="small" role="status"></span>
   <span id="live" class="muted" title="How the page gets updates">connecting</span>
@@ -230,7 +286,7 @@
       <option value="">As the radio says (off unless bias_tee: true on it)</option>
       <option value="on">On: power the LNA / active antenna while this runs</option>
       <option value="off">Off for this station</option></select>
-    <label for="f-autostart">Start at boot</label><input id="f-autostart" type="checkbox" style="width:auto;justify-self:start">
+    <label for="f-autostart">Start at boot</label><input id="f-autostart" type="checkbox" style="justify-self:start">
     <label for="f-more">More keys (YAML)</label><textarea id="f-more" placeholder="mode: nbfm&#10;squelch: -45"></textarea>
   </form>
   <div class="muted small" id="edit-note"></div>
@@ -252,9 +308,18 @@
 </div>
 <script src="/static/login.js"></script>
 <script src="/static/dom.js"></script>
+<script src="/static/radioask.js"></script>
 <script src="/static/meter.js"></script>
 <script src="/static/svgtiles.js"></script>
 <script src="/static/landways.js"></script>
+<script src="/static/reachshape.js"></script>
+<script src="/static/reachcount.js"></script>
+<script src="/static/reachday.js"></script>
+<script src="/static/reachtwo.js"></script>
+<script src="/static/reachballoon.js"></script>
+<script src="/static/reachfixed.js"></script>
+<script src="/static/reachnever.js"></script>
+<script src="/static/reachsolid.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -270,7 +335,7 @@ $("overview").hidden = $("overview-side").hidden = !HOME;
 if (HOME) $("jump").innerHTML = '<a href="#top-receivers">Receivers</a><a href="#top-stations">Stations</a><a href="#top-health">Health</a><a href="#top-feed">Decoded</a>';
 $("jump").hidden = !HOME;
 sdrboxNav.shortcuts($("jump"));
-new ResizeObserver(() => {
+sdrboxResized(() => {
   document.documentElement.style.setProperty("--nav-height", $("navigation").offsetHeight + "px");
 }).observe($("navigation"));
 function layout() {
@@ -346,6 +411,16 @@ function showFragment() {
   if (heading.matches("h2")) heading.tabIndex = -1;
   heading.focus({preventScroll: true});
   target.scrollIntoView({block: "start"});
+  holdUntil = performance.now() + 6000;
+}
+// The panels above it fill in after that, and would push the target out of
+// sight. Keep it at the top until they have, or until the reader moves.
+let holdUntil = 0;
+sdrboxResized(() => {
+  if (performance.now() < holdUntil) fragmentTarget()?.scrollIntoView({block: "start"});
+}).observe($("main-col"));
+for (const moved of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+  addEventListener(moved, () => { holdUntil = 0; }, {capture: true, passive: true});
 }
 window.addEventListener("hashchange", showFragment);
 document.addEventListener("click", (e) => {
@@ -440,6 +515,8 @@ async function api(url, opts = {}) {
   if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
   const r = await fetch(url, {method, headers, body: opts.body, signal: opts.signal});
   if (r.status === 401 && !url.startsWith("/api/login")) { showLogin(); throw new Error("login required"); }
+  const answer = await sdrboxAskFirst(r, opts);  // the radio may have work that must not be cut short
+  if (answer) return api(url, {...opts, headers: {...opts.headers, "X-Sdrbox-Radio": answer}});
   return r;
 }
 async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
@@ -547,8 +624,9 @@ function render(s) {
     const opts = own && more ? `<optgroup label="Stations">${own}</optgroup>${more}` : own + more;
     return `<div class="card">
       <div class="dev-head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
-      <div class="muted small">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
-      <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
+      <div class="small ${d.silent ? "warn-text" : "muted"}">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
+      ${d.present && d.trouble ? `<div class="small warn-text">${esc(d.trouble)}</div>` : ""}
+      <div class="job">${st ? `<span class="state muted" title="${sdrboxStateHint(st.state)}">${esc(sdrboxState(st.state))}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
       <div class="row">
         <select class="device-choice" data-device="${esc(d.name)}" aria-label="What ${esc(d.name)} runs" ${d.present && opts ? "" : "disabled"}>${opts}</select>
         <button class="primary" ${d.present && opts ? "" : "disabled"} data-action="start" data-device="${esc(d.name)}">Start</button>
@@ -562,7 +640,7 @@ function render(s) {
     s.stations.map((x) => `<tr>
       <td class="st-name"><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee</span>` : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
       <td class="st-dev">${esc(x.device)}</td><td class="st-job">${esc(describe(x))}<span class="muted small st-on"> · ${esc(x.device)}</span></td>
-      <td class="st-state"><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}${stationPolicy(x)}</td>
+      <td class="st-state" title="${sdrboxStateHint(x.state)}"><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(sdrboxState(x.state))}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}${stationPolicy(x)}</td>
       <td class="st-act">${["running", "held", "restarting", "starting"].includes(x.state)
             ? `<button data-action="stop" data-station="${esc(x.name)}">Stop</button>`
             : `<button data-action="start" data-station="${esc(x.name)}">Start</button>`}

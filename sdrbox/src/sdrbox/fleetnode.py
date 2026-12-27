@@ -43,8 +43,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, oscompat
+from . import __version__, origin, oscompat
 from .paths import native
+from .store import MAX_FOLLOWED_DATA as MAX_DATA_BYTES
 from .units import format_hz
 
 DEFAULT_KEY_FILE = native("/etc/sdrbox/fleet.key")
@@ -77,6 +78,7 @@ MAX_STATIONS = 64
 MAX_PROBLEMS = 20
 MAX_DECODES = 20
 MAX_TEXT = 200
+MAX_ADVICE = 600  # what is wrong with a radio, and what to do
 # Several main boxes, or one that asks fast: the report is built this often at most.
 REPORT_TTL = 2.0
 
@@ -100,7 +102,6 @@ PLACE_FLAGS = ("ground", "digipeated")
 # The message log for another box: one page of it per question.
 MAX_PAGE_ROWS = 500
 MAX_PAGE_BYTES = 512 << 10  # tdoa.http reads answers up to 1 MiB
-MAX_DATA_BYTES = 8 << 10  # a longer message goes without its details
 MAX_DEPTH = 20  # lists and mappings inside one another in a message
 MAX_LABEL = 200
 MAX_ID = 2**63 - 1  # SQLite's largest row number
@@ -236,14 +237,31 @@ def what(st: dict) -> str:
     return f"{job} @ {format_hz(st['freq'])}" if st.get("freq") else job
 
 
+FOUND = ("channels", "carriers", "networks")  # what a network watch counts
+
+
+def _experiment(data: dict) -> str:
+    """A block of an experiment or a network watch in short: "DMR at 461.675 MHz: 2 channels".
+    Empty for what has no such short form."""
+    if data.get("event") != "invent" or not isinstance(data.get("freq"), int | float):
+        return ""
+    result, said = data.get("result"), data.get("error") or data.get("why")
+    if not said and isinstance(result, dict):
+        found = {k: len(v) for k, v in result.items() if k in FOUND and isinstance(v, list)}
+        said = ", ".join(f"{n} {k.removesuffix('s') if n == 1 else k}" for k, n in found.items())
+    name = str(data.get("name"))
+    name = name.upper() if name in ("dmr", "tetra", "tetrapol") else name
+    return f"{name} at {format_hz(data['freq'])}: {said}" if said else ""
+
+
 def decode_row(item: dict) -> dict:
     """A decode of the live feed as plain words: who sent it and what it said."""
     meta = item.get("meta") or {}
     data = item.get("data") or {}
     facts = [f"{k} {v}" for k, v in meta.get("facts") or []]
     own = data.get("text")  # what a decoder or job says in its own words
-    text = own if isinstance(own, str) and own else "  ".join(f"{k}={v}" for k, v in data.items())
-    text = " · ".join(facts) or text
+    own = own if isinstance(own, str) and own else _experiment(data)
+    text = " · ".join(facts) or own or "  ".join(f"{k}={v}" for k, v in data.items())
     return {
         "station": clip(item.get("station"), 80),
         "received": item.get("received"),
@@ -448,7 +466,9 @@ class Reporter:
                     "name": clip(d["name"], 80),
                     "driver": clip(d["driver"], 40),
                     "present": bool(d["present"]),
-                    "problem": clip(d["problem"] or ""),
+                    "problem": clip(d["problem"] or "", MAX_ADVICE),
+                    "silent": bool(d.get("silent")),
+                    "trouble": clip(d.get("trouble") or "", MAX_ADVICE),
                     "active": clip(d["active"] or "", 80),
                     "in_use": bool(d.get("in_use")),
                 }
@@ -475,9 +495,10 @@ class Reporter:
 
 def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
     from fastapi import HTTPException, Query, Request
+    from fastapi.responses import JSONResponse
 
     from .leases import DeviceBusy
-    from .manager import StationError
+    from .manager import RadioKept, StationError
 
     def may(request: Request, what: str) -> bool:
         # Whoever got this far holds the dashboard's login or a key (web.py says
@@ -525,7 +546,7 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
         except TimeoutError as exc:
             raise HTTPException(503, str(exc)) from None
 
-    def act(name: str, verb: str, request: Request):
+    def act(name: str, verb: str, request: Request, radio: str = ""):
         if verb not in ("start", "stop"):
             raise HTTPException(404, "start or stop")
         if not may(request, "look"):
@@ -537,11 +558,15 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
                 "allow it there with `sudo sdrbox fleet share --control`",
             )
         manager = reporter.manager
+        if radio in origin.CHOICES:  # what the person over there answered
+            origin.current().radio = radio
         try:
             if verb == "start":
                 manager.start_station(name, manual=True)
             else:
                 manager.stop_station(name)
+        except RadioKept as kept:
+            return JSONResponse({"detail": kept.text, "kept": kept.info}, status_code=409)
         except StationError as exc:
             raise HTTPException(404 if "unknown" in str(exc) else 409, str(exc)) from None
         except DeviceBusy as exc:

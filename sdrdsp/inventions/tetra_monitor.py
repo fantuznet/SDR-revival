@@ -35,23 +35,31 @@ META = {
 }
 
 
-def _near(rows: list[dict]) -> list[dict]:
-    keys = ("main_carrier_hz", "location_area", "network", "load")
-    return [{k: row[k] for k in keys} for row in rows if row["main_carrier_hz"]]
+def _near(rows: list[dict], own: str | None) -> list[dict]:
+    """The neighbour cells, with their network only where it is not the cell's own."""
+    keys = ("main_carrier_hz", "location_area", "load")
+    return [
+        {k: row[k] for k in keys} | ({} if row["network"] == own else {"network": row["network"]})
+        for row in rows
+        if row["main_carrier_hz"]
+    ]
 
 
 def _compact(scan: dict) -> dict:
-    """What a live block keeps: one line per carrier, the networks, no raw details."""
+    """What a live block keeps: one row per carrier, the networks, no raw details. All of it is
+    one line for the dashboard, and for other boxes at most 32 kB."""
     rows = []
+    off = 1 + (scan["radio_error_ppm"] or 0) * 1e-6  # the radio's error is not the carrier's
     for c in scan["carriers"]:
         net = c.get("network") or {}
         cell = c.get("cell") or {}
+        own = f"{net['mcc']}-{net['mnc']}" if net else None
         rows.append(
             {
-                "frequency_hz": round(c["frequency_hz"]),
+                "frequency_hz": round(c["frequency_hz"] / off),
                 "level_db": c.get("level_db"),
                 "tetra": c.get("tetra", False),
-                "network": f"{net['mcc']}-{net['mnc']}" if net else None,
+                "network": own,
                 "country": net.get("country"),
                 "colour_code": net.get("colour_code"),
                 "location_area": cell.get("location_area"),
@@ -59,7 +67,7 @@ def _compact(scan: dict) -> dict:
                 "air_encryption": cell.get("air_encryption"),
                 "security": (cell.get("security") or {}).get("text"),
                 "cell_hz": cell.get("main_carrier_hz"),
-                "neighbours": _near(c.get("neighbours", [])),
+                "neighbours": _near(c.get("neighbours", []), own),
                 "granted": c.get("granted", []),
                 "encryption": c.get("encryption"),
                 "traffic_share": c.get("traffic_share"),
@@ -67,6 +75,7 @@ def _compact(scan: dict) -> dict:
             }
         )
     return {
+        "radio_error_ppm": scan["radio_error_ppm"],
         "carriers": rows,
         "networks": [
             {
@@ -76,7 +85,6 @@ def _compact(scan: dict) -> dict:
                 "location_areas": n["location_areas"],
                 "air_encryption": n.get("air_encryption", False),
                 "security": n["security"],
-                "neighbours": _near(n["neighbours"]),
             }
             for n in scan["networks"]
         ],

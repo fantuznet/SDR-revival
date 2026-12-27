@@ -1160,7 +1160,8 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
     ]
     if conf.serial or any(conf.feeds.values()):
         if not matches:
-            return [("WARN", "Configured GPS clock missing or unsupported; check USB and serial")]
+            text = "The configured GPS clock is not on this box's USB, or not a supported one. "
+            return [("WARN", text + "On another supply it can still give its 10 MHz, unseen")]
         if len(matches) > 1:
             return [
                 ("WARN", "Multiple GPS clocks match the configured feeds; select a unique serial")

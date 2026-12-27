@@ -24,6 +24,9 @@ combinations, not an automatic guarantee for them.
 
 ## Current project evidence
 
+[Field tests](field-tests.md) names single points that were seen to work on a real radio, with
+the day and what was seen, and those that nobody has tried. The dashboard shows the same list.
+
 This table is a project snapshot, not a permanent compatibility promise. The
 [hardware bring-up milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
 and linked records are authoritative for physical results.
@@ -34,7 +37,7 @@ and linked records are authoritative for physical results.
 | Debian 13 / Ubuntu 26.04 packages | implemented | clean install, upgrade and purge in containers | initial Debian 13 host operation; full workstation record pending ([#8](https://github.com/fantuznet/SDR-revival/issues/8)) |
 | Live USB images | implemented | build and configuration checks; boot in QEMU, on amd64 also install | boot, installer and device records required |
 | Raspberry Pi images | implemented | build and image-configuration checks, first boot on an emulated Pi 3 | Pi 3/4 boot, thermal and USB records required ([#324](https://github.com/fantuznet/SDR-revival/issues/324)) |
-| Windows setup program and zip | implemented | build; install, update and uninstall; headless smoke tests; the driver step on a made-up device; aircraft on made-up signals | initial Windows 11 record with one RTL-SDR (setup, update, driver, sensors, FM, live spectrum, changing stations); aircraft, ships, APRS and the other radios required ([#336](https://github.com/fantuznet/SDR-revival/issues/336)) |
+| Windows setup program and zip | implemented | build; install, update and uninstall; headless smoke tests; the driver step on a made-up device; aircraft on made-up signals | initial Windows 11 record with one RTL-SDR (setup, update, driver, sensors, FM, live spectrum, changing stations, an hour of aircraft, a Debian box on the Fleet page); ships, APRS, a run over days and the other radios required ([#336](https://github.com/fantuznet/SDR-revival/issues/336)) |
 | RTL-SDR paths | implemented | synthetic/recorded paths in CI | initial Debian 13 evidence; complete [#9](https://github.com/fantuznet/SDR-revival/issues/9) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 | Airspy R2 paths | implemented | synthetic/recorded paths in CI | initial Debian 13 evidence; complete [#10](https://github.com/fantuznet/SDR-revival/issues/10), [#115](https://github.com/fantuznet/SDR-revival/issues/115) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 | HackRF One paths | implemented | simulated RX/TX guard tests | initial Debian 13 receive and 10 MHz clock evidence, no transmit; complete [#12](https://github.com/fantuznet/SDR-revival/issues/12), [#124](https://github.com/fantuznet/SDR-revival/issues/124) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
@@ -59,12 +62,14 @@ qualification records: antenna, gain and firmware were not noted.
 | Sensors on 433 MHz | rtl_433 | Airspy R2, HackRF One | 155 messages from 17 sensors in 6 minutes, and 87 from six in 12 minutes ([#329](https://github.com/fantuznet/SDR-revival/issues/329)) |
 | FM station names (RDS) | `fm-stations` | HackRF One, Airspy R2 | three stations by name on six frequencies; none matched to a transmitter |
 | Digital radio networks | `tetra`, `dmr` | bladeRF x115 | see [TETRA](tetra.md) and [DMR](dmr.md) |
+| TETRAPOL networks | `sdrdsp tetrapol` | Airspy R2 | four of five carriers read in short recordings, and an hour of the network watch without lost samples ([tetrapol.md](tetrapol.md#how-far-it-is-proven)) |
 | Weather satellite pictures (Meteor-M2-4) | SatDump | Airspy R2 | 1,680 frames from a pass up to 29°, decoded by hand, and 2,483 from one up to 88°, decoded by itself; 19 pictures each ([satellite-pictures.md](satellite-pictures.md)) |
+| Doppler curves of amateur satellites at 437 MHz | `sdrdsp doppler`, sdrbox | Airspy R2 | four satellites in three recordings, 0.1 to 0.3 ppm from their listed frequencies ([amateur-satellites.md](amateur-satellites.md#the-doppler-shift)) |
 
 These experiments ran on the radios and found nothing yet: `gps-tof`,
 `faraday` and `meteors`. Ships (AIS), WSPR, weather balloons and
-[amateur satellites](amateur-satellites.md#how-well-the-decoders-work) have no real
-reception on record.
+the [decoders for amateur satellites](amateur-satellites.md#how-well-the-decoders-work)
+have no real reception on record.
 
 ## Hardware snapshot
 

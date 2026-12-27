@@ -224,7 +224,7 @@ def test_start_stop_and_log(page):
     log_in(page)
     row = page.locator("#stations tr", has_text="airband")
     row.get_by_role("button", name="Start").click()
-    expect(row).to_contain_text("held")
+    expect(row).to_contain_text("ready")
     row.get_by_role("button", name="Stop").click()
     expect(row).to_contain_text("stopped")
     # (airband shares the NESDR with ism, which it stopped; adsb has its own stick.)
@@ -539,7 +539,7 @@ def test_kiosk_start_stop_by_touch(page, server):
     card = page.locator("#receivers .card", has_text="nesdr")
     row = card.locator(".st", has_text="airband")
     row.get_by_role("button", name="Start").click()
-    expect(row).to_contain_text("held")
+    expect(row).to_contain_text("ready")
     row.get_by_role("button", name="Stop").click()
     expect(row).to_contain_text("stopped")
 
@@ -1083,7 +1083,7 @@ def test_click_survives_live_update_between_press_and_release(page):
     row = page.locator("#stations tr", has_text="airband")
     button = row.get_by_role("button", name="Start")
     press_slowly(page, button)
-    expect(row).to_contain_text("held")
+    expect(row).to_contain_text("ready")
     row.get_by_role("button", name="Stop").click()
     expect(row).to_contain_text("stopped")
 
@@ -1094,7 +1094,7 @@ def test_kiosk_tap_survives_live_update(page, server):
     button = card.get_by_role("button", name="Start")
     expect(button).to_be_visible()
     press_slowly(page, button)
-    expect(card).to_contain_text("held", timeout=10000)
+    expect(card).to_contain_text("ready", timeout=10000)
     card.get_by_role("button", name="Stop").click()
     expect(card).to_contain_text("stopped", timeout=10000)
 
@@ -1627,15 +1627,20 @@ LOOK = """() => {
 }"""
 
 
-@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("scheme", ["light", "dark", "night"])
 def test_panels_share_one_look(server, scheme):
     """Every panel heading keeps its Hide button and jump link after live
     updates (two panels lost theirs when they rewrote the heading), and fields,
-    links and sub-headings follow base.css in light and dark."""
+    links and sub-headings follow base.css in light, dark and night."""
     with playwright.sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
-        pg = browser.new_page(viewport={"width": 1400, "height": 900}, color_scheme=scheme)
+        pg = browser.new_page(
+            viewport={"width": 1400, "height": 900},
+            color_scheme="light" if scheme == "light" else "dark",
+        )
         pg.add_init_script("window.SDRBOX_EAGER = true")  # every panel draws at once
+        if scheme == "night":  # chosen on the page, the device knows light and dark only
+            pg.add_init_script("localStorage.setItem('sdrbox.theme', 'night')")
         pg.goto(server["url"])
         log_in(pg)
         expect(pg.locator("#live")).to_have_text("live", timeout=15000)
@@ -1650,7 +1655,8 @@ def test_panels_share_one_look(server, scheme):
             )
             wait_for_updates(pg, 3)
             look = pg.evaluate(LOOK)
-            assert look["accent"] == ("#7aa2ff" if scheme == "dark" else "#2457c5")
+            accents = {"light": "#2457c5", "dark": "#7aa2ff", "night": "#e4e4e4"}
+            assert look["accent"] == accents[scheme]
             assert look["fold"] == [], f"{name}: panels without Hide button or jump link"
             assert look["inputs"] == [], f"{name}: fields not styled by base.css: " + "; ".join(
                 look["inputs"]

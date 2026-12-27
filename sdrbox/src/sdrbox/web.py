@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import capabilities, health, regions
+from . import capabilities, health, origin, regions
 from .commands import DECODERS
 from .config import RUN_TYPES
 from .editor import EditError, StationsFile
@@ -34,6 +34,11 @@ STATIC = Path(__file__).parent / "static"
 
 
 CSRF_HEADER = "X-Sdrbox"
+# A start that would cut something short is answered with a question (manager.RadioKept):
+# what it is about stands in KEPT_HEADER, and the same request with RADIO_HEADER, one of
+# origin.CHOICES, is the answer.
+KEPT_HEADER = "X-Sdrbox-Kept"
+RADIO_HEADER = "X-Sdrbox-Radio"
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 COOKIE = "sdrbox_session"
 # Reachable without the token: the pages themselves (they show the login form).
@@ -396,6 +401,7 @@ def create_app(
     secure_cookie: force Secure cookies behind an HTTPS reverse proxy."""
     state: dict = {"health": []}
     stop = threading.Event()
+    due = getattr(manager, "health_due", None) or threading.Event()
 
     def run_health() -> None:
         results = health.check(manager)
@@ -408,7 +414,11 @@ def create_app(
                 health.append_log(results, health_log)
 
     def health_loop() -> None:
-        while not stop.wait(health_interval):
+        while True:
+            due.wait(health_interval)
+            due.clear()
+            if stop.is_set():
+                return
             run_health()
 
     @asynccontextmanager
@@ -430,6 +440,7 @@ def create_app(
             dog.cancel()
         watchdog.notify("STOPPING=1")
         stop.set()
+        due.set()  # wakes the health loop, so it ends
         for ext in reversed(extensions):
             with contextlib.suppress(Exception):
                 ext.stop()
@@ -440,6 +451,7 @@ def create_app(
     login_budget = ClientBudget(MAX_LOGIN_FAILURES)
     app.state.event_budget = event_budget
     app.state.login_budget = login_budget
+    app.state.login_required = token is not None  # for what is not for everybody (calls.py)
 
     def authorized(request: Request) -> bool:
         if token is None:
@@ -461,6 +473,22 @@ def create_app(
         asked = request.method, request.scope["path"], bearer[7:].strip()
         request.state.by_key = any(ext.grants(*asked) for ext in extensions)
         return request.state.by_key
+
+    def whose(request: Request):
+        """Who sent a request that changes something (origin.py)."""
+        cookie = token is not None and valid_session(token, request.cookies.get(COOKIE, ""))
+        if getattr(request.state, "by_key", False):
+            kind = "box"
+        elif cookie or "sec-fetch-site" in request.headers or "origin" in request.headers:
+            kind = "person"
+        else:
+            kind = "program"
+        radio = request.headers.get(RADIO_HEADER, "")
+        return origin.by(
+            kind,
+            where=request.client.host if request.client else "",
+            radio=radio if radio in origin.CHOICES else "",
+        )
 
     @app.middleware("http")
     async def same_origin_only(request: Request, call_next):
@@ -486,7 +514,14 @@ def create_app(
             or granted(request)
         ):
             return JSONResponse({"detail": "login required"}, status_code=401)
-        return await call_next(request)
+        if not path.startswith("/api/") or request.method in SAFE_METHODS:
+            return await call_next(request)
+        with whose(request) as asked:
+            response = await call_next(request)
+        if response.status_code == 409 and asked.kept is not None:
+            # A question, not a failure: the radio has work the asker may not know of.
+            response.headers[KEPT_HEADER] = json.dumps(asked.kept)
+        return response
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.add_middleware(

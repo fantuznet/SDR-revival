@@ -61,10 +61,11 @@ from typing import Any
 
 import yaml
 
-from . import __version__, fleetlog, fleetnode, remotes
+from . import __version__, fleetlog, fleetnode, origin, remotes
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
+    MAX_ADVICE,
     MAX_DECODES,
     MAX_PROBLEMS,
     MAX_RADIOS,
@@ -153,7 +154,9 @@ def tidy(raw: Any) -> dict:
                 "name": clip(r.get("name"), 80),
                 "driver": clip(r.get("driver"), 40),
                 "present": r.get("present") is True,
-                "problem": clip(r.get("problem")),
+                "problem": clip(r.get("problem"), MAX_ADVICE),
+                "silent": r.get("silent") is True,
+                "trouble": clip(r.get("trouble"), MAX_ADVICE),
                 "active": clip(r.get("active"), 80),
                 "in_use": r.get("in_use") is True,
             }
@@ -470,11 +473,14 @@ class Watcher:
                 b.state, b.since = "up", now
             b.message, b.seen, b.report = "", now, report
             b.rtt_ms = round(took * 1000)
-            b.offset_s = (
-                round(report["time"] - (began + took / 2), 2)
-                if report["time"] is not None
-                else None
-            )
+            if report["time"] is None:
+                b.offset_s = None
+            else:
+                off = round(report["time"] - (began + took / 2), 2)
+                # When it looked at its clock is known to half the waiting time, so a slow
+                # answer says nothing against what a fast one said before.
+                if b.offset_s is None or abs(off - b.offset_s) > took / 2:
+                    b.offset_s = off
         self.changed()
 
     def _failed(self, state: str, message: str) -> None:
@@ -495,6 +501,9 @@ class Watcher:
             return 409, "still waiting for this box's last answer"
         try:
             path = f"{REPORT_PATH}/stations/{urllib.parse.quote(station, safe='')}/{verb}"
+            asked = origin.current()
+            if asked.radio:
+                path += f"?radio={asked.radio}"
             began, tick = self.clock(), time.monotonic()
             try:
                 status, body = self.ask("POST", path, ACT_TIMEOUT)
@@ -505,13 +514,27 @@ class Watcher:
                 return 200, ""
             detail = ""
             with contextlib.suppress(ValueError, RecursionError):
-                detail = clip(_dict(json.loads(body)).get("detail"))
+                said = _dict(json.loads(body))
+                detail = clip(said.get("detail"))
+                if status == 409 and (kept := _dict(said.get("kept"))):
+                    asked.kept = _question(kept)  # for the page here to ask (web.py)
             if status in (403, 404, 409) and detail:
                 return status, detail
             return 502, explain(status, body, self.box.remote)[1]
         finally:
             self._asking.release()
             self._soon.set()
+
+
+def _question(kept: dict) -> dict:
+    """What another box says about a radio in use (manager.RadioKept), checked."""
+    until = kept.get("until")
+    return {
+        "radio": clip(kept.get("radio"), 80),
+        "until": clip(until, 40) if isinstance(until, str) else None,
+        "after": kept.get("after") is True,
+        "later": kept.get("later") is True,
+    }
 
 
 def read_remotes(path: str | Path) -> list[Remote]:

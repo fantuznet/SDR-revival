@@ -1,9 +1,11 @@
 """Which passes are worth recording, and the schedule that tunes for each of them."""
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
@@ -305,7 +307,10 @@ def planner(conf, state=None, real=True, **more):
 
 def test_the_list_without_a_schedule(sky):
     plan = planner(config(sky))
+    asked, read = threading.Event(), plan.elements.orbits
+    plan.elements.orbits = lambda names: asked.wait(10) and read(names)
     assert plan.rows()["loading"]  # orbits are read in the background
+    asked.set()
     assert wait_for(lambda: not plan.rows()["loading"])
     got = plan.rows()
     best = [p for p in got["passes"] if p["status"] == "best"]
@@ -388,6 +393,14 @@ def test_the_web_side(sky, tmp_path):
         assert web.post("/api/satplan/choose", json={**body, "record": "x"}).status_code == 422
         rows = web.get("/api/satplan?hours=9999").json()
         assert rows["hours"] == 48 and any(p["picked"] for p in rows["passes"])
+        # What Python says about a number that is none stays in the log.
+        got = web.get("/api/satplan?hours=nan").json()
+        assert got == {"error": satplan.NO_LIST, "passes": []}
+        broken = satpass.SatError("cannot safely read element file /home/somebody/tle.txt")
+        for error, said in ((broken, satplan.NO_LIST), (satpass.NoSgp4("x"), satpass.NEEDS_SGP4)):
+            with pytest.MonkeyPatch.context() as m:
+                m.setattr(ext.planner, "rows", Mock(side_effect=error))
+                assert web.get("/api/satplan").json() == {"error": said, "passes": []}
     assert set(manager.satellite_orbits()) == set(sch.orbits())
     # A changed stations file counts at once.
     conf2 = config(sky, amateur(), skip=["ISS"])
@@ -395,6 +408,39 @@ def test_the_web_side(sky, tmp_path):
     assert ext.planner.catalog.find("ISS") is None
     ext.start()
     ext.stop()
+
+
+def test_one_pass_second_by_second(sky, tmp_path):
+    conf = config(sky, amateur())
+    ext = satplan.make_extension(
+        SimpleNamespace(satplan_file=str(tmp_path / "p")), conf, SimpleNamespace(
+            scheduler=scheduler(conf), settings=SimpleNamespace(data_dir=tmp_path, demo=False),
+            subscribe=lambda event, fn: None),
+    )  # fmt: skip
+    planner = ext.planner
+    planner.clock, planner.reports.enabled = lambda: T0, False
+    listed = planner.rows(24, wait=True)["passes"][0]
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as web:
+        ask = {"satellite": listed["satellite"], "start": listed["start"]}
+        got = web.get("/api/satplan/pass", params=ask).json()
+        for bad in ({"start": "x"}, {"start": "2020-01-01T00:00:00+00:00"}, {"satellite": "X"}):
+            assert web.get("/api/satplan/pass", params={**ask, **bad}).status_code == 404
+        late = (datetime.fromisoformat(listed["start"]) + timedelta(minutes=40)).isoformat()
+        assert web.get("/api/satplan/pass", params={**ask, "start": late}).status_code == 404
+    rows = [dict(zip(got["columns"], r, strict=True)) for r in got["rows"]]
+    assert 40 < len(rows) <= satplan.MAX_STEPS + 1
+    assert got["downlinks"][0]["freq"] > 1e8
+    top = max(rows, key=lambda r: r["elevation"])
+    assert top["elevation"] == pytest.approx(listed["max_elevation"], abs=0.6)
+    # Nearest where it is highest, and there the shift goes from plus to minus.
+    near = min(rows, key=lambda r: r["km"])
+    assert abs(near["s"] - top["s"]) < 20 and abs(near["share"]) < 2e-6
+    assert rows[0]["share"] > 1.5e-5 and rows[-1]["share"] < -1.5e-5
+    assert rows[0]["elevation"] == pytest.approx(0, abs=0.5)
+    assert all(300 < r["height_km"] < 1600 for r in rows)
+    assert 7 < got["speed_kms"] < 7.8 and 88 < got["period_min"] < 120
 
 
 def test_the_point_page_leads_through_a_pass_of_the_plan(sky, tmp_path):

@@ -121,6 +121,7 @@ next to the launchers with the zip.
 | --- | --- |
 | `/etc/sdrbox/stations.yaml` | `etc\sdrbox\stations.yaml` |
 | `/etc/sdrbox/token` | `etc\sdrbox\token` |
+| `/etc/sdrdsp/clear-traffic.toml` | `etc\sdrdsp\clear-traffic.toml`, the permanent switch for [clear calls](clear-traffic.md#on-windows) |
 | `/var/lib/sdrbox/messages.db` | `var\lib\sdrbox\messages.db` |
 | `/var/log/sdr-box/health.log` | `var\log\sdr-box\health.log` |
 | `/srv/sdr` (recordings) | `srv\sdr` |
@@ -138,19 +139,25 @@ Set `SDRBOX_ROOT` yourself to keep them elsewhere. Without the launchers
 ## What works
 
 CI checks all of this on a Windows runner without radios. With a real one there
-is a single record so far, an RTL-SDR on Windows 11 with a small stick antenna on
-2026-12-26. These worked:
+is a record of one RTL-SDR on Windows 11, on 2026-12-26. These worked:
 
 - the setup program, its update of an older copy, the driver step and **Find radios**;
 - FM reception, and sensors: eight messages in five minutes, 22 to 31 dB over the noise;
 - starting, stopping and switching between the sensor, aircraft, ship and APRS stations;
+- aircraft, with an antenna for 1090 MHz: three times five minutes without a lost sample, and
+  a station for an hour without a restart. That was 135,744 messages from 65 aircraft with
+  83 % of one core of a Ryzen 5 3500U, and its memory did not grow (213 MB at the end);
+- the dashboard beside it: 105 MB, 2 % of one core;
+- watching a Debian box on the [Fleet page](fleet.md), with a copy of its message log;
+- the [network watch](network-watch.md) in 40 slices of 10 s from 146 to 470 MHz, without a lost
+  sample: seven TETRA cells and more than ten DMR channels read, with the aircraft antenna. The
+  stick was 67 ppm off, and the watch lost its correction at every change of slice until 0.25.0
+  ([#460](https://github.com/fantuznet/SDR-revival/issues/460));
 - the live spectrum at 2.4 MS/s for a minute without a gap, and the radio free again
   after it is closed;
 - Ctrl-C in the dashboard's window, also after an APRS station.
 
-Nothing came in on the aircraft station in five minutes at night, and the ship
-and APRS stations ran only briefly. An Airspy, a HackRF and a
-bladeRF have not been tried on Windows
+The ship and APRS stations ran only briefly. An Airspy, a HackRF and a bladeRF have not been tried on Windows
 ([#336](https://github.com/fantuznet/SDR-revival/issues/336), [docs/bringup.md](bringup.md) applies).
 
 | Part | Windows | Notes |
@@ -167,6 +174,7 @@ bladeRF have not been tried on Windows
 | Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
 | Recorder stations (`run: recorder`) | yes | `sdrdsp record` instead of `record-iq.sh`: the same kind of file, in `srv\sdr\recordings\<station>`; one that a schedule started is in `recordings\<schedule>` |
 | [Amateur satellites and the ISS](amateur-satellites.md) | yes | recorded, decoded and planned as on Linux; gr-satellites is not in the bundle |
+| [Clear DMR and TETRA calls](clear-traffic.md#on-windows), text messages | without sound | calls are recorded and their quality is measured. There is no voice decoder for Windows yet ([#466](https://github.com/fantuznet/SDR-revival/issues/466)) |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |
@@ -174,7 +182,8 @@ bladeRF have not been tried on Windows
 | readsb, dump1090-fa | no | no Windows builds. A station with either runs sdrdsp's decoder. The Windows port of `dump1090` is there to run by hand (it serves its own map) |
 | GNU Radio Companion (`gnuradio-companion`, `grcc`) | yes | with an accented letter in the folder's path, as in a user name, it needs the short names that Windows keeps on its own drive; on a drive without them choose a folder without such letters. The rest of SDR box works in any folder |
 | Firmware flashing (`sdrbox firmware`) | not yet | the vendor tools are in the bundle (`hackrf_spiflash`, `bladeRF-cli`) |
-| Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration; the dashboard's System page shows free space and says the rest is Linux only (backups and `sdrbox doctor` too) |
+| Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration; the dashboard's System page shows free space and says the rest is Linux only (backups too) |
+| `sdrbox doctor`, the report for an issue | yes, on the command line | without the parts about the kernel, packages and services. The button on the System page is Linux only |
 | Starting by itself | when you sign in | an option of the setup program; with the zip, a shortcut to `sdrbox-dashboard.cmd --no-open` in `shell:startup` |
 
 ## Samples for the decoders
@@ -203,7 +212,19 @@ receivers work as usual.
   may be 2.4M to 12M; without it each radio uses a rate that suits it.
 - Several stations do not merge into one Beast stream for tar1090 or a feeder.
   The box's own map shows them together.
-- It leaves out what readsb also does: Mode A/C, MLAT, TIS-B details.
+- It leaves out what readsb also does: Mode A/C, MLAT, and coarse TIS-B positions. What a ground
+  station repeats (TIS-B, ADS-R) is marked as such and never counts for the antenna.
+- **A place from one message.** A position comes in two halves, and a weak aircraft often gets only
+  one of them through. One is enough near the aircraft's own last place, or for an aircraft up to
+  5000 ft, which cannot be far away. Of an aircraft whose speed is known, two different halves
+  may be up to a minute apart, when both agree within 3 km. On real signals the gain is small so
+  far: nine recordings of a minute gave 1,159 places instead of 1,141, of the same 56 aircraft, and
+  none off its track. It should help most where few messages come through: on made-up traffic of
+  which one message in a hundred arrived, aircraft had a place in 81 % of their minutes instead of
+  15 %, and none of 90,000 places was wrong. A longer count with weak aircraft is still to come
+  ([#464](https://github.com/fantuznet/SDR-revival/issues/464)).
+- **Aircraft on the ground** get a place, speed and heading too, and the GPS height is reported
+  beside the pressure altitude.
 - **Weak messages** are read along the phase of their carrier, where only half of the noise
   counts. The preamble is looked for against the noise of all samples, whatever phase it
   has: some aircraft send it with another one than the data.
@@ -219,9 +240,10 @@ receivers work as usual.
   One whose altitude or squawk is far from the last one counts when it comes twice. A
   repaired one must say what the aircraft said before.
 - All of that comes from the antenna alone. Nothing is asked online.
-- On a PC with four cores or more, two helper processes read the samples in turn. They end
-  with the station. A PC that still cannot keep up leaves the weakest messages out for a
-  minute, then for longer, and says so in the station's log.
+- One process does it all. When it needs more than half a core and the PC has four or more,
+  two helper processes start and read the samples in turn. They end with the station. A PC that
+  still cannot keep up leaves the weakest messages out for a minute, then for longer, and says
+  so in the station's log.
 - An aircraft is shown from its second message on, as with readsb.
 
 How it compares, on made-up signals at 2.4 MS/s in 8 bits, of 400 messages with a position
@@ -240,9 +262,9 @@ DF 17 and 18, which carry the positions:
 
 | | sdrdsp | dump1090x | dump1090x, steady carrier taken out for it |
 | --- | --- | --- | --- |
-| First place of the antenna | 11892 (1891) | 6291 (1262) | 7987 (1715) |
-| Second place | 7444 (1337) | 5069 (1118) | 5621 (1230) |
-| Second place, weaker carrier | 5962 (723) | 3742 (641) | 3880 (658) |
+| First place of the antenna | 12534 (1906) | 6291 (1262) | 7987 (1715) |
+| Second place | 7749 (1350) | 5069 (1118) | 5621 (1230) |
+| Second place, weaker carrier | 6143 (730) | 3742 (641) | 3880 (658) |
 
 - A reference clock near by sent that carrier, with up to 61 % of all the noise, and about
   10 % in the last row.
@@ -250,12 +272,13 @@ DF 17 and 18, which carry the positions:
 - About a third of sdrdsp's messages had a repaired bit. Of the repaired positions, 448
   could be compared with the aircraft's track, and none was off it. Where both decoders read
   a message of DF 17 or 18 or an answer at the same moment, it was always the same.
-- The first three recordings played backwards gave no message that would be counted.
+- Four recordings played backwards, over four minutes, gave no message that would be counted.
 - sdrdsp needs far more computing: dump1090x takes 3 s for a minute of these signals.
 
 The measurements are in [#413](https://github.com/fantuznet/SDR-revival/issues/413) and
 [#336](https://github.com/fantuznet/SDR-revival/issues/336). On Linux readsb stays the
-decoder. By hand, on any system:
+decoder, unless the station asks for [this one](adsb.md#with-the-boxs-own-decoder). By hand, on
+any system:
 
 ```text
 sdrdsp adsb rtlsdr                       what the radio hears, listed on Ctrl-C

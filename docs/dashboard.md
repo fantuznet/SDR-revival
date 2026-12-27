@@ -21,14 +21,15 @@ the demo website is this page fed a recording of
 
 | Tab | Address | Panels |
 | --- | --- | --- |
-| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
+| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, [Who gets which radio](radio-plan.md), Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
+| **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps; [Field tests](field-tests.md): what was tried on real radios and what was not |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
-| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Point** | `/point` | [Point a directional antenna by hand](pointing.md): meter with a tone, compass rose, bearings, antenna pattern, satellite passes; made for a phone |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
@@ -39,7 +40,7 @@ and a slow PC does not run every panel at once. A panel that a box does not
 have (its feature is not installed or not configured) is simply missing
 from its page. Links to a panel work from anywhere:
 `https://<box>:8080/track#p-tdoa` opens the Tracking page at the TDOA panel,
-unfolded.
+unfolded. It stays at the top while the panels above it fill in.
 
 Use Left and Right to move focus along the tab bar, Home or End to reach
 the edges and Enter to follow a link. Section links open folded panels.
@@ -51,7 +52,8 @@ OpenWebRX+ keeps the receiver, the map and the settings apart; tar1090 is a
 page for aircraft only; Home Assistant and Grafana dashboards put each area
 or topic on its own view, as tabs. Usability guidance for top navigation is
 a handful of task-named sections (about five to nine), each one screen or a
-few long. The Overview answers "is everything running?", the next pages
+few long. The Overview answers "is everything running?", and **Guide** "what
+can I do here?": its paths lead through the other pages. The next pages
 follow what you do with the radios: read decodes, follow things that move,
 look at the RF itself, ham operating, and experiments. **Fleet** answers
 "is everything running?" for the other boxes. **System** looks
@@ -61,9 +63,55 @@ A panel names its page in its extension (`page = "track"`, one of
 `PAGES` in `sdrbox/extensions.py`); the tabs are in `static/nav.js`, and a
 test checks the two agree.
 
-On a phone the tab row scrolls sideways; a fade at its edge shows that more
-tabs follow. The Stations table turns into one block per station, with its
-buttons under it.
+### On a phone
+
+Every page is made to fit a phone held in one hand:
+
+- The tab row and the jump bar scroll sideways. A fade at the edge shows that more follows.
+- What you press is at least 40 pixels high (34 for minor buttons), and fields have
+  letters of 16 pixels, because an iPhone zooms into the page at anything smaller.
+- A table that is wider than the screen turns each row into a small block, with the
+  name of the column before each value. Turn the phone on its side, and it is a table
+  again when there is room.
+- The [Point page](pointing.md) keeps the meter, the compass rose and the large button
+  on one screen, also on a small phone and with the phone on its side.
+
+These rules also hold for a tablet and any other touch screen, except that tables turn
+into blocks only on screens up to 600 pixels wide.
+
+### Light, dark and night
+
+The choice at the right of every page's header sets its colours:
+
+| Choice | Colours |
+| --- | --- |
+| **Auto** | Light or dark, as your device says. This is the default |
+| **Light**, **Dark** | Always that one, whatever the device says |
+| **Night** | Red on black, for eyes that are used to the dark: a hunt with the [Point page](pointing.md), a satellite pass, field day |
+
+The choice belongs to the browser: it holds for every page and after a restart, other
+open tabs follow at once, and other people see their own.
+
+At **Night** the page gives off red light only, as in the astronomy program Stellarium.
+After a bright light, eyes need up to 40 minutes to get used to the dark again, and dim
+red light [hardly disturbs them](https://stellarium.com/blog/nightmode). Maps, pictures
+and waterfalls are red too, so there:
+
+- the RF map goes from dark (quiet) to bright (noisy) instead of from green to red
+- the dots of the stations tell their state by shape as well: full is good, a ring is a
+  warning, a diamond is a fault
+
+Turn the brightness of the phone down as well: a bright red screen dazzles too. The page
+cannot colour what the phone itself draws, such as the keyboard, the list that opens
+from a choice, and the browser's own bars. An iPhone can turn all of that red by itself:
+**Settings**, **Accessibility**, **Display & Text Size**, **Colour Filters**, **Colour
+Tint**, with both sliders to the right
+([British Astronomical Association](https://britastro.org/?p=372959)). No phone outdoors
+has tried the page yet
+([#450](https://github.com/fantuznet/SDR-revival/issues/450)).
+
+Street maps are made for daylight. In dark and at night the box turns their light and
+dark around and keeps the colours, so water stays blue.
 
 ### Kilometres or miles
 
@@ -107,7 +155,7 @@ values stay in km and m. These are not converted:
   nothing). Restoring stays on the command line (`sudo sdrbox restore
   FILE`), because it overwrites settings.
 - **Diagnostics report**: the [`sdrbox doctor`](#diagnostics-sdrbox-doctor)
-  report, secrets redacted, to copy or download. All probes share one time
+  report, without secrets, positions and names, to copy or download. All probes share one time
   limit, so a stuck tool cannot hang the dashboard. **Download hardware JSON**
   saves a smaller [hardware snapshot](support-levels.md#hardware-snapshot)
   from existing readings without running any probes. Review both files
@@ -120,6 +168,8 @@ values stay in km and m. These are not converted:
 - **Host**: the `sdrbox tune` checks, the board and Raspberry Pi power, and
   NVIDIA GPUs ([system-tuning.md](system-tuning.md)); apply and revert stay
   on the command line.
+- **Station check-up**: noise and carriers that never stop at one radio, and what to do about
+  them ([checkup.md](checkup.md)).
 
 Each panel shows its command-line equivalent. **Back up now**, **Verify**
 and **Send test alert** need `--allow-edit`. The dashboard allows one test
@@ -202,9 +252,10 @@ numbers in the job summary of "Dashboard in a browser".
 ## One look on every page
 
 The dashboard's pages, the map (`/map`) and the transmit page (`/tx`) share
-the row of tabs (`static/nav.js`) and one stylesheet, `static/base.css`: colours (light and dark follow the
-computer's setting), type, cards, tables, buttons and fields. Every panel
-uses the same parts, so a new panel needs no styles of its own:
+the row of tabs (`static/nav.js`), the [choice of colours](#light-dark-and-night)
+(`static/theme.js`) and one stylesheet, `static/base.css`: colours, type, cards,
+tables, buttons and fields. Every panel uses the same parts, so a new panel needs
+no styles of its own:
 
 | Part | How a panel writes it |
 | --- | --- |
@@ -213,11 +264,18 @@ uses the same parts, so a new panel needs no styles of its own:
 | A part inside a card | `<h3>` |
 | Nothing to show yet | `<tr><td class="empty">…</td></tr>` or `<div class="empty">…</div>` |
 | Error, note, notice | `class="err"`, `class="muted small"`, `<div class="note warn">` |
-| Buttons and fields | plain `<button>`, `<select>`, `<input>` (13 px everywhere); `class="primary"` for the main action, `class="small"` for minor ones |
-| Colours | only the variables in `base.css` (`--accent`, `--ok`, `--warn`, `--fail`, `--muted`, `--line`…), also in drawings (`style="stroke:var(--line)"`), so dark mode works |
+| Buttons and fields | plain `<button>`, `<select>`, `<input>`, without a height or font size of their own (13 px letters, larger on a touch screen); `class="primary"` for the main action, `class="small"` for minor ones |
+| A table | a plain `<table>` with the names of the columns in its first row, as `<th>`. On a phone it turns into blocks by itself (`static/dom.js`); `class="wide"` keeps a chart in the form of a table as it is |
+| Colours | only the variables in `base.css` (`--accent`, `--ok`, `--warn`, `--fail`, `--muted`, `--line`…), also in drawings (`style="stroke:var(--line)"`). Letters on a filled button: `--on-fill` on `--fill`. Then dark and night work too |
+| A drawing on a canvas or a map | `sdrboxTheme.ink` and `.halo` for lines and words, `sdrboxTheme.tile(image)` for a street map's tile, and draw again at the window's `sdrbox-theme` event |
+| A key to a drawing | tell the marks apart by shape as well (thick and thin, filled, outlined, striped), because all colours are red at night |
+| A drawing that follows the size of its place | `sdrboxResized(work).observe(element)` (`dom.js`): the work waits for the next frame, so the browser reports no "ResizeObserver loop" |
 
-The "Dashboard in a browser" CI job checks this in light and dark
-(`test_panels_share_one_look`). The touch kiosk (`/kiosk`) keeps its own
+State is never told by colour alone, because at night all colours are red.
+
+The "Dashboard in a browser" CI job checks this in light, dark and night
+(`test_panels_share_one_look`), and that no page gives off green or blue light at
+night and nothing is cut off on a phone (`test_theme_phone.py`). The touch kiosk (`/kiosk`) keeps its own
 larger, dark style on purpose.
 
 ## Every radio's menu
@@ -668,16 +726,29 @@ talkgroup numbers. Details, limits and the API: [dmr.md](dmr.md).
 
 ## Networks across radios panel
 
-The **Networks across radios** panel lets several radios watch DMR and TETRA
-networks together. Tick the radios and the bands: **Show the plan** says who
+The **Networks across radios** panel lets several radios watch DMR, TETRA and
+[TETRAPOL](tetrapol.md) networks together. Tick the radios and the bands: **Show the plan** says who
 would do what, **Start** begins and **Stop** ends it on all of them. A strip per
 band shows which radio listens where and which channels are known. Below stands one
 card per network with its cells or sites and which of them announce each other,
 control and traffic channels, who hears each one, and which announced channels no
-radio covers yet. DMR channels carry their number and how its frequency was found.
+radio covers yet. DMR and TETRAPOL channels carry their number and how its frequency was found.
 **Over days** draws how full each cell or site was, and marks new and silent ones. How the
 radios are divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
+
+## Clear calls panel
+
+The **Clear calls** panel (Decoders page) records DMR and TETRA calls that are not encrypted,
+on up to 16 channels of one radio (a TETRA carrier counts as two), and lists them with
+their share of wrong bits. Clear text messages are listed below them. **Play** needs a voice decoder for each system, which you
+build on the box yourself. Channels outside the amateur bands need **test mode**, for at
+most 24 hours, or the permanent switch, which is turned on by a command on the box: the panel
+shows it whole. Both name who answers for it and why. Test mode, playing and reading what
+came from outside the amateur bands need a [login](#login-token), or a dashboard that only its
+own computer reaches. On Windows calls are recorded and measured but not heard, for there is
+no voice decoder for it yet. Encrypted calls and messages are never kept. What the law
+says, the settings, the files and the API: [clear-traffic.md](clear-traffic.md).
 
 ## Satellites worth recording panel
 
@@ -686,7 +757,8 @@ satellites and the ISS in the next 24 hours: when, how high, on which frequency,
 sent, one to three stars and the reasons for them. Passes that a schedule will record
 are marked. **Record** adds a pass and **Leave out** drops one, and **Undo** takes either
 back. These buttons need a schedule with `satellites: amateur`; without one the panel is
-a list to look at. How passes are rated and how to switch the recording on:
+a list to look at. **Details** shows a pass by itself: its way across the sky, where to tune
+from its rise to its end and right now, distance, height, sun or shadow. How passes are rated and how to switch the recording on:
 [amateur-satellites.md](amateur-satellites.md).
 
 ## Satellite pictures panel
@@ -695,8 +767,11 @@ The **Satellite pictures** panel (Decoders page) lists the satellite passes that
 recorded and decoded afterwards, with the highest elevation and the result. **Show**
 opens a pass. For a weather satellite the menu above the picture holds all of its
 pictures, and a click on it opens the full size. For an amateur satellite there are its
-pictures, packets and Morse text, and how strong the signal was. **Decode again** repeats
-a pass that gave nothing. What is needed, the settings and the files:
+pictures, packets and Morse text, how strong the signal was, and its
+[Doppler shift](amateur-satellites.md#the-doppler-shift): the whole recording as a picture,
+with the measured curve and the one from the orbit. From that the box names the
+satellites in it and says how far off their frequencies are. **Decode again** repeats a pass
+that gave nothing. What is needed, the settings and the files:
 [satellite-pictures.md](satellite-pictures.md) for the weather satellites and
 [amateur-satellites.md](amateur-satellites.md#what-happens-after-a-pass) for the others.
 
@@ -1177,8 +1252,10 @@ wedges from the box. Details: [antenna-survey.md](antenna-survey.md).
 ## 3D reception map panel
 
 The **3D reception map** panel shows the space this antenna covers as a
-shaded shape over the terrain, with a point for every place a signal came
-from. It fills itself from the positions in all stored decodes, keeps them
+body over the terrain, in three shells: as far as anything was ever heard, where
+half of the aircraft are heard, and where 9 of 10 are. It counts which aircraft were
+missed and why, says what 3, 6 or 10 dB more signal would bring, and has a point for every
+place a signal came from. It fills itself from the positions in all stored decodes, keeps them
 longer than the message store does, and tells a direct line of sight from a
 signal that bent over a ridge or was reflected. The antenna positioning
 helper compares every direction with an antenna that hears evenly and says
@@ -1186,7 +1263,14 @@ what to change; the planner works out what another height or place would
 bring and finds the best places nearby. The land up to 200 km around can show
 how a signal gets here from every place, direct, bent, reflected or scattered,
 and which bands should be open from there. Live traffic, a cut through any
-direction and the level over time are there too. Details: [reception-3d.md](reception-3d.md).
+direction and the level over time are there too.
+
+Below the picture are chapters that open on a click, listed under **Look closer** beside it:
+how many of the messages of aircraft and ships arrive, the hours of the day in which the
+antenna hears less than usual, two antennas in one picture, weather balloons, and transmitters
+that never move. **play a day** lets the aircraft of the last seven days fly through the picture,
+and **File for a 3D printer or Blender** saves the covered space. Details:
+[reception-3d.md](reception-3d.md).
 
 ## Job logs
 
@@ -1366,7 +1450,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/events` | server-sent events: `status` with `{status, feed}` when either changes; with `?delta=1`, `status` once and then `delta` with `{status: changed keys, gone, feed_new or feed}` |
 | `GET /api/feed?station=&limit=` | newest decodes first |
 | `GET /api/stations/{name}/log?lines=` | the job's last output lines |
-| `POST /api/stations/{name}/start` / `stop` | start or stop a station |
+| `POST /api/stations/{name}/start` / `stop` | start or stop a station; 409 with the header `X-Sdrbox-Kept` when that would cut a planned run, a booking or somebody else's station short ([the question before a start](radio-plan.md#a-question-before-a-start)) |
+| `GET /api/radioplan?hours=24`, `POST /api/radioplan/book`, `POST` / `DELETE /api/radioplan/book/{id}` | who has each radio, what is planned and left out; book a radio, move the end of a booking, end it ([for scripts](radio-plan.md#for-scripts)) |
 | `POST /api/devices/{name}/free` | stop everything on a device (for SDR++ or GNU Radio) |
 | `GET /api/features` | every radio's menu: hardware facts and each feature with `ok` or `why` ([menus](#every-radios-menu)) |
 | `POST /api/devices/{name}/features/{id}/start` | start a menu entry as the station `<id>@<name>`; 409 with the reason when the radio cannot |
@@ -1395,8 +1480,10 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
-| `GET /api/satplan?hours=24` (1 to 48), `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
-| `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
+| `GET /api/satplan?hours=24` (1 to 48), `GET /api/satplan/pass?satellite=&start=`, `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; one pass every few seconds (direction, distance, Doppler shift, sun); record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
+| `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `GET /api/satpictures/{id}/doppler`, `GET /api/satpictures/{id}/doppler.png`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); the [Doppler curves](amateur-satellites.md#the-doppler-shift) in a pass and the recording as a picture; decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
+| `GET /api/adsb/online`, `POST /api/adsb/online` (`{"minutes": 10}`), `POST /api/adsb/online/stop` | Aircraft that the antenna misses, against online data; asks the service only after the POST ([adsb.md](adsb.md#what-the-antenna-misses)) |
+| `GET /api/adsb/meter`, `POST /api/adsb/meter/zero` | Level of senders that stand still, and the change since zero, for moving the antenna ([adsb.md](adsb.md#a-meter-for-turning-and-moving-it)) |
 | `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, state of the merged readsb and the map, ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
@@ -1419,7 +1506,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
 | `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |
 | `GET /api/autopilot` | recovery (stations waiting, tries, next try), rules (fired, last, result), rule runs, recent automation events ([maintenance](maintenance.md#rules-react-to-what-the-box-hears)) |
-| `POST /api/autopilot` | `{"recover": true/false, "rules": true/false}`: the Automation panel's switches |
+| `POST /api/autopilot` | `{"recover": true/false, "rules": true/false, "usb_reset": true/false}`: the Automation panel's switches |
+| `POST /api/devices/{name}/usb-reset` | reset the USB of a radio that does not answer, once ([clock reference](clock-reference.md#when-the-10-mhz-goes-away)) |
 | `POST /api/autopilot/rules/{name}` | `{"enabled": true/false}`: one rule on or off |
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
@@ -1430,6 +1518,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/fleet/box`, `GET /api/fleet/box/places`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it, and where the senders are that it heard in the last hour. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the last two |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
+| `GET /api/checkup`, `POST /api/checkup/run`, `/checkup/cancel` | the [station check-up](checkup.md): radios, the check that runs, results with advice; start one (`{"device", "freq", "take_over"}`), stop it |
 | `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |
 | `POST /api/recordings/preview`, `POST /api/recordings/delete`, `POST /api/recordings/keep` | what `{"folders", "older_than", "larger_than", "ids"}` would delete and its `token`; delete with the same choices and token; set or clear a Keep mark |
 
@@ -1449,5 +1538,12 @@ limit, `SoapySDRUtil --info` and `--find`, `rtl_test -t`, `airspy_info`,
 `hackrf_info`, `bladeRF-cli`, kernel modules that grab SDRs, USB lines of the
 kernel log, sdrbox and package versions, service state and log, containers,
 time sync, the health log and the stations file (checked). Missing tools are
-listed in the summary at the top. Tokens and passwords are redacted. Run it
-with sudo for the kernel log.
+listed in the summary at the top. Run it with sudo for the kernel log. On
+Windows it asks for less: the drivers, the CPU, the tools of the radios, the
+clock, the health log and the stations file.
+
+A report is meant for an issue, so it leaves out tokens and passwords, positions,
+the user's name in paths, and the names, addresses and fingerprints of this box and
+of the paired ones. Still read it before you post it: station names and callsigns
+are in it. The tools of the radios open a free one for a moment. One that a station
+uses cannot be opened: they then find none or ask for permissions, and nothing is wrong.

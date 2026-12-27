@@ -147,8 +147,8 @@
     return `<div class="small">${esc(unit)}</div><svg viewBox="0 0 ${w} ${h + 4}" style="width:100%;max-width:560px;height:auto" role="img" aria-label="Signal level per station ${esc(unit)}">
       ${names.map((n, i) => `<g style="stroke:${COLORS[i % COLORS.length]};fill:${COLORS[i % COLORS.length]}">${series[n].map((p) =>
         `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="1.8"><title>${esc(n)} ${p[1]} ${esc(unit)} at ${when(p[0])}</title></circle>`).join("")}</g>`).join("")}
-      <text x="2" y="10" font-size="10" style="fill:var(--muted)">${hi.toFixed(1)}</text>
-      <text x="2" y="${h}" font-size="10" style="fill:var(--muted)">${lo.toFixed(1)}</text>
+      <text x="2" y="10" font-size="10" style="fill:var(--muted)">${hi.toFixed(1)} ${esc(unit)}</text>
+      <text x="2" y="${h}" font-size="10" style="fill:var(--muted)">${lo.toFixed(1)} ${esc(unit)}</text>
       <text x="${w}" y="${h}" font-size="10" text-anchor="end" style="fill:var(--muted)">${esc(when(start))} – now</text></svg>
       <div class="small">${names.map((n, i) => `<span style="color:${COLORS[i % COLORS.length]}">●</span> ${esc(n)}`).join(" &nbsp; ")}</div>`;
   }

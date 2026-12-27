@@ -103,6 +103,14 @@ no more than two jobs from one release compete for the publication lock.
    python3 scripts/ci/release.py notes --tag vX.Y.Z --repo fantuznet/sdr-revival
    ```
 
+   Compare the list of [field tests](field-tests.md#how-the-list-stays-true), which this
+   release will show on every box, with the GitHub issues. It asks GitHub and changes
+   nothing. Put right what it names, in the issue or in the list, before you go on:
+
+   ```sh
+   python3 scripts/ci/field_tests.py compare
+   ```
+
 6. After the push CI on `main` succeeds, choose **Actions → Start release
    → Run workflow** on `main` and enter the stable tag, including the `v`.
    This checks the version and changelog, verifies that the protected branch

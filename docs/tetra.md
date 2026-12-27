@@ -41,15 +41,17 @@ Only one kind of message is opened: the network broadcast, and only when it
 is sent in the clear to the address that means everybody. Of a clear message that
 sends radios to another carrier, the carrier number is counted. Who is sent there
 is stepped over.
-Traffic slots are counted and not decoded at all. There is **no
+Traffic slots are counted and not decoded at all. Recording the speech and text
+messages of clear traffic is a separate job with its own permission, `sdrdsp calls`: see
+[clear-traffic.md](clear-traffic.md). This monitor does not use it. There is **no
 decryption** in the box, and a test fails if decryption or speech
 functions appear in `sdrdsp/tetra/`. Decrypting with keys you hold
 yourself (your own lab network) is out of scope for now: it would need a
 TETRA lab base station, which needs its own licence.
 
 In Switzerland and France the 380-400 MHz public-safety networks are
-TETRAPOL (Polycom, INPT), not TETRA. The monitor does not read TETRAPOL;
-the `trunk-id` experiment names it from the waveform. TETRA in these
+TETRAPOL (Polycom, INPT), not TETRA. Those have a reader of their own with the same
+limits: [tetrapol.md](tetrapol.md). TETRA in these
 countries is mostly civil: transport, airports, utilities, industry, in
 410-430 and 450-470 MHz.
 
@@ -212,10 +214,10 @@ stations file does the same:
 | Project | What it does | Why the box does not use it directly |
 | --- | --- | --- |
 | [osmo-tetra](https://osmocom.org/projects/tetra/wiki) (Osmocom, AGPL) | Reference lower and upper MAC, GNU Radio demodulators, MM/CMCE parsing; recent versions include TEA ciphers and a key file | Packaged only in Debian testing; prints subscriber addresses, can dump voice, ships cipher code. Used in CI as the reference decoder |
-| telive / osmo-tetra-sq5bpf | Live voice and SDS listening on top of osmo-tetra, neighbour cell lists | Voice and messages are out of scope |
+| telive / osmo-tetra-sq5bpf | Live voice and SDS listening on top of osmo-tetra, neighbour cell lists | Built around content. The box records the speech and texts of clear traffic in a job of its own, with its own permission ([clear-traffic.md](clear-traffic.md)) |
 | [tetra-bluestation](https://github.com/MidnightBlueLabs/tetra-bluestation) (Apache-2.0) | A TETRA base station in Rust, for your own lab network | It transmits. Its PDU definitions served as a second source for the security class |
 | [TETRA-Kit](https://www.rtl-sdr.com/tetra-kit-a-new-open-source-tetra-decoder) | C++ decoder with a recorder for calls and SDS | Same: built around content |
-| [sdrtrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Trunked radio on a pool of radios; its README now lists TETRA (and TETRAPOL) decoders with audio | A desktop application built around calls |
+| [sdrtrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Trunked radio on a pool of radios; its README lists TETRA (and TETRAPOL) decoders with audio | A desktop application built around calls |
 | SDR# / SDR++ TETRA plugins | Demodulator and network info inside a GUI | Windows/GUI-bound, not scriptable on a headless box |
 
 Ideas taken: osmo-tetra's soft bit stream format for interoperability

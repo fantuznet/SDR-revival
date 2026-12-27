@@ -59,7 +59,7 @@ from typing import Any
 
 import yaml
 
-from . import bodnar, clockproof, gpsdo, oscompat, qualification
+from . import bodnar, clockproof, fileio, gpsdo, oscompat, qualification, usbport
 from . import firmware as fw
 from .extensions import Extension
 from .inventory import NOT_ANSWERING, Device
@@ -361,7 +361,7 @@ class Cache:
                 try:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     tmp.write_bytes(body)
-                    os.replace(tmp, path)
+                    fileio.replace(tmp, path)
                 except OSError:
                     with contextlib.suppress(OSError):
                         tmp.unlink()
@@ -609,6 +609,7 @@ def cmd_clock(
     now: Callable[[], float] = time.time,
     bodnar_reader: Callable[[], list[dict]] = bodnar.snapshot,
     calibration_log: Path | None = None,
+    ask: Callable[[Path], bool | None] = usbport.answers,
 ) -> int:
     from . import calibration
 
@@ -618,7 +619,17 @@ def cmd_clock(
     target, bad = _target(args, conf)
     if bad:
         notes.append(bad)
-    since = plugged_in(fw.usb_devices(sysfs), now())
+    usb = fw.usb_devices(sysfs)
+    since = plugged_in(usb, now())
+    for u in usb:
+        # The vendors' tools do not list a radio that stands still.
+        if not (u["busnum"] and u["devnum"]) or usbport.claimed(u["port"], sysfs):
+            continue
+        if ask(usbport.node(u["busnum"], u["devnum"])) is False:
+            notes.append(
+                f"{u['kind']} {u['serial'][-8:]} is on USB but does not answer. An Airspy that "
+                "lost its 10 MHz does that: unplug its USB cable and plug it in again"
+            )
     if args.cached:
         readings = cached_readings(cache)
         for r in readings:
@@ -804,6 +815,7 @@ class ClockExtension(Extension):
     def attach(self, manager: Any) -> None:
         self.manager = manager
         manager.clock_evidence = self.cached_evidence
+        manager.clock_reference = self
         preempt = getattr(manager, "preempt", None)
         if preempt is not None:
             preempt.append(self.give_way)
@@ -894,6 +906,8 @@ class ClockExtension(Extension):
 
     def _busy(self, r: Any) -> str:
         dev = r.device
+        if r.spec.name in getattr(self.manager, "silent", ()):
+            return "does not answer on USB"
         if dev is None:
             return r.problem or "not connected"
         jobs = self.manager.supervisor.active_on(dev.key)
@@ -1002,6 +1016,8 @@ class ClockExtension(Extension):
                 row.update(agrees=None, note="No current verification.")
             row["measure"] = self._why_not_measure(r, busy)
             row["connected"] = r.device is not None
+            watch = getattr(self.manager, "radio_watch", None)
+            row["watch"] = watch.row(name) if watch else None
             row["editable"] = self._can_edit(name, r)
             devices.append(row)
         rep = report(readings, devices, self.gnss(), now, resolved=True)

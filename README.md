@@ -150,11 +150,11 @@ permanent install or Raspberry Pi card. Import from a data disk is opt-in
 On a Debian 13 or Ubuntu 26.04 PC, install from a reviewed release tag rather
 than mutable `main`. Check the latest stable tag on the
 [Releases page](https://github.com/fantuznet/SDR-revival/releases); replace
-`v0.24.0` below when a newer release is available. On Ubuntu, enable universe
+`v0.25.0` below when a newer release is available. On Ubuntu, enable universe
 first with `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.24.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.25.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box
@@ -167,7 +167,7 @@ to that tag, then rerun the installer:
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.24.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.25.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs
@@ -281,7 +281,7 @@ Start with the page for the task at hand:
 | --- | --- |
 | See current priorities and follow-up issues | [Project roadmap](docs/roadmap.md) |
 | Choose a platform and understand what has actually been tested | [Support and qualification levels](docs/support-levels.md), then [Platforms and radios](docs/platforms.md) |
-| Install or update a Linux PC | [Installation](docs/install.md) |
+| Install or update a Linux PC | [Installation](docs/install.md), then [Your first evening with the box](docs/first-evening.md) |
 | Boot a live system, prepare a Pi or use Windows | [USB images](image/README.md), [Raspberry Pi](docs/raspberry-pi.md), [Windows](docs/windows.md) |
 | Configure and operate the controller | [Dashboard](docs/dashboard.md), [Controller reference](sdrbox/README.md), [Troubleshooting](docs/troubleshooting.md) |
 | Bring up a physical radio | [Bring-up plan](docs/bringup.md), [Hardware reference](docs/hardware.md), [Inventory](docs/inventory.md) |
@@ -300,12 +300,15 @@ Detailed reference:
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [docs/storage-and-profiles.md](docs/storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
-| [docs/dashboard.md](docs/dashboard.md) | The dashboard: pages by theme (Overview, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Fleet, System, Map, Point, Transmit), live view, job logs, editing stations, login token, API |
+| [docs/dashboard.md](docs/dashboard.md) | The dashboard: pages by theme (Overview, Guide, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Fleet, System, Map, Point, Transmit), light, dark and red night colours, live view, job logs, editing stations, login token, API |
+| [docs/guide.md](docs/guide.md) | **Guide page** (`/guide`): nine goals, from the first aircraft to a clock calibration, each with its steps; a strip goes along to the tools, and the box sees which steps are done |
 | [docs/fleet.md](docs/fleet.md) | **Several boxes on one page** (`/fleet`): the PC and its Pi nodes with health, radios, stations and decodes; pairing with a code, what a node lets the main box do, TDOA recordings with a key that opens nothing else, what the other boxes hear on the map and, if both sides want it, in one message log |
 | [docs/traffic-map.md](docs/traffic-map.md) | **Map page** (`/map`): APRS, aircraft, ships, sensors, sondes, WSPR spots, satellites, receivers and fox hunt bearings on one map, with trails, a time slider and replay |
 | [docs/pointing.md](docs/pointing.md) | **Point page** (`/point`): a Yagi or another directional antenna turned by hand, with a phone as its instrument panel: signal meter with a tone, compass, bearings that cross on the map, the antenna's pattern, where to point through a satellite pass, and a check against known directions. Tested on simulated radios only so far |
 | [docs/transmit.md](docs/transmit.md) | **TX page** (`serve --allow-tx`): CW beacon, test tone, APRS, playback of your recordings from the HackRF or bladeRF; band allowlist, callsign ID, arm and confirm, STOP, audit log |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
+| [docs/first-evening.md](docs/first-evening.md) | **Your first evening with the box**: seven things to do, from the update to aircraft on a Windows PC, with what came out on real radios |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios, and for reception that is weak, silent or wrong; `sdrbox doctor` |
+| [docs/field-tests.md](docs/field-tests.md) | **Field tests**: every check on a real radio, which ones passed, when and with which radio, and which are still open; the same list as in the dashboard (Guide page), where you note your own |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
 | [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver and TX sequence (Mermaid) |
@@ -322,14 +325,17 @@ Detailed reference:
 | [docs/wireguard.md](docs/wireguard.md) | **Remote TDOA nodes over WireGuard**: nodes record at an agreed time and send the file; WireGuard, chrony and pairing |
 | [docs/gain.md](docs/gain.md) | **Gain and sensitivity**: every radio's real gain stages, auto-tuning per radio and band before a station starts, learning from decoded traffic, pins from the dashboard |
 | [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
+| [docs/checkup.md](docs/checkup.md) | **Station check-up** (`sdrbox checkup`, System page): noise and carriers that never stop at one radio, a leaking 10 MHz clock among them, compared with the check before, and what to do |
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
 | [docs/clock-reference.md](docs/clock-reference.md) | **Clock reference**: which radio runs from the 10 MHz GPSDO and which from its crystal (`sdrbox clock`), compared with `clock:`; the 10 MHz checked against DAB+ transmitters; GPSDO fix, satellites and PPS from gpsd; kernel PPS; Leo Bodnar GPS clock status, guarded settings, [passive and on-demand satellite readings](docs/bodnar-telemetry.md) and [read-only LBE-142x checks](docs/bodnar-142x.md) |
 | [Field checklist](docs/field-checklist.md) | Verify GPSDO identity and lock flags, OpenWebRX+ listener continuity, TETRA frequency measurements and the DMR channel scan. |
 | [docs/dmr.md](docs/dmr.md) | **DMR networks** (`sdrdsp dmr`, dashboard Decoders page): every DMR channel in a band slice, live or in a recording, with colour code, Tier III network, site and announced neighbour sites, vendor systems by name, use of both time slots and encryption flags; no voice, no addresses, no decryption; tested on synthetic signals and against DSDcc, including one public off-air sample, and on one idle amateur repeater received by the box |
 | [docs/tetra.md](docs/tetra.md) | **TETRA network monitor** (`sdrdsp tetra`, dashboard Decoders page): which TETRA networks and cells are on the air, location areas, neighbour cells, load, security class and encryption flags from the broadcast signalling only; no voice, no addresses, no decryption; tested on synthetic signals, against osmo-tetra and on real networks received with a bladeRF |
 | [docs/satellite-pictures.md](docs/satellite-pictures.md) | **Pictures from weather satellites** (`sdrbox satpictures`, dashboard Decoders page): Meteor-M passes are recorded, cut down to the satellite's channel (`sdrdsp reduce`), decoded with SatDump and shown with their number of frames |
-| [docs/amateur-satellites.md](docs/amateur-satellites.md) | **Amateur satellites and the ISS** (`sdrbox satplan`, `sdrdsp downlink`, dashboard Decoders page): which of some thirty satellites are worth recording tonight and why, one station tuned for each pass, then pictures (SSTV), packets (1200 and 9600 baud) and Morse beacons without the Doppler shift. Tested on made-up signals and published recordings, not on a real pass yet |
-| [docs/network-watch.md](docs/network-watch.md) | **DMR and TETRA networks across several radios** (`sdrbox netwatch`, dashboard Decoders page): some radios stay on the control channels, the others visit the channels those hand out and search the bands; one view per network with who hears what; the plan follows the networks to their neighbour sites, DMR channel numbers get their frequencies, and the load of each site is kept for a year. Tested on made-up networks and with two real radios on TETRA |
+| [docs/amateur-satellites.md](docs/amateur-satellites.md) | **Amateur satellites and the ISS** (`sdrbox satplan`, `sdrdsp downlink`, dashboard Decoders page): which of some thirty satellites are worth recording tonight and why, one station tuned for each pass, then pictures (SSTV), packets (1200 and 9600 baud) and Morse beacons without the Doppler shift. The Doppler curve of a pass names every satellite in the recording and says how far off its frequency is. On the first real passes the curves worked; nothing was decoded from one yet |
+| [docs/tetrapol.md](docs/tetrapol.md) | **TETRAPOL networks** (Polycom, INPT; `sdrdsp tetrapol`, and in the network watch): which cells are on the air, their channels, neighbours and load, and whether calls are marked as encrypted, from what a cell tells every radio; no speech, no messages, no radio or group numbers, no decryption; tested on synthetic signals, against TETRAPOL-kit and for an hour on real networks |
+| [docs/network-watch.md](docs/network-watch.md) | **DMR, TETRA and TETRAPOL networks across several radios** (`sdrbox netwatch`, dashboard Decoders page): some radios stay on the control channels, the others visit the channels those hand out and search the bands; one view per network with who hears what; the plan follows the networks to their neighbour sites, DMR and TETRAPOL channel numbers get their frequencies, and the load of each site is kept for a year. Tested on made-up networks, and with two real radios on TETRA and one DMR network |
+| [docs/clear-traffic.md](docs/clear-traffic.md) | **Clear DMR and TETRA calls** (`sdrdsp calls`, dashboard Decoders page): records calls that are not encrypted, with the share of wrong bits, and makes sound of them with voice decoders that you build yourself; keeps clear text messages too. Amateur bands at any time, other channels only in test mode or with a switch of the box's administrator; nothing encrypted is ever kept. Tested on made-up signals and, for DMR speech, one public off-air sample, not yet with the box's own radios |
 | [docs/inventions.md](docs/inventions.md) | **Inventions**: 40 receive-only experiments (one is a fuzzer for the box's own parsers) with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification, TETRA and DMR network monitors, weather balloons on the map, FM stations by name with distant reception, GPS interference seen through aircraft, trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
 | [docs/data-sharing.md](docs/data-sharing.md) | **Data hub** (`sdrdsp hub`): fetch space weather, WSPR, OpenSky, SatNOGS, SondeHub, aprs.fi and APRS-IS data; export your decodes as JSON lines, GeoJSON or CSV; share with WSPRnet and APRS-IS (opt-in, off by default) |
 | [docs/tracks.md](docs/tracks.md) | **Tracking**: every sender over time across radios and decoders, links (aircraft and its ACARS, several radios, hunter bursts decoded, senders heard together), the live feed's details, and a **fox hunt** panel with a level meter, bearings and where they cross |
@@ -340,7 +346,7 @@ Detailed reference:
 | [docs/gps.md](docs/gps.md) | **GPS** (`sdrdsp gps`, dashboard panel): satellites on L1 with any Airspy, HackRF, bladeRF or RTL-SDR, each radio's clock error against GPS (parts per billion, no 10 MHz input), position fix with GNSS-SDR, snapshots whenever a radio is idle |
 | [docs/ham-info.md](docs/ham-info.md) | **Ham info** (`sdrdsp spacewx`, dashboard panel): solar flux, sunspots, Kp, flares, protons, NOAA scales and alerts, 3-day forecast, band outlook and MUF, grey line, aurora odds, satellite passes with optional SatNOGS downlinks, nearby repeaters with shift and tone from HearHam, the ÖVSV (Austria) and local directories, a scan list for CHIRP, HF beacons sending now (`sdrdsp beacons`), APRS and WSPR matches, local noise readings, and checked references (IARU R1 band plans, Swiss rules, SWPC) |
 | [docs/antenna-survey.md](docs/antenna-survey.md) | **Antenna survey**: coverage per antenna and direction from ADS-B, AIS and APRS positions, gaps, horizon, composite of all radios, before/after; noise check on ticked bands (satellite downlinks too) and a GPS sky view |
-| [docs/reception-3d.md](docs/reception-3d.md) | **3D reception map**: the space the antenna really covers over the terrain, every place a signal came from in the kept history, direct against bent or reflected per point, the land up to 200 km around by how a signal gets here and which bands should be open, live traffic, antenna positioning advice, what another height or place would bring, the best places nearby, a file for Google Earth, before/after an antenna change and over time |
+| [docs/reception-3d.md](docs/reception-3d.md) | **3D reception map**: the space the antenna really covers over the terrain, how often aircraft are heard in it, what is missed and why, what more signal would bring, every place a signal came from in the kept history, direct against bent or reflected per point, the land up to 200 km around by how a signal gets here and which bands should be open, live traffic, antenna positioning advice, what another height or place would bring, the best places nearby, how many messages of aircraft and ships arrive, reception by the hour, a day played back, two antennas in one picture, weather balloons and fixed senders as tests, files for Google Earth, a 3D printer and Blender, before/after an antenna change and over time |
 | [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, the transmitter registers of Switzerland, Austria, France, Italy, the UK, the USA and Canada (Australia: not tried on the real file yet), your own lists, OpenCelliD and WiFi counts, got from the panel; zoom, move and pick any spot; [automatic repeater overlays](docs/rf-map.md#find-nearby-repeaters-without-a-csv); measured points from a radio on a walk; quiet sites and TDOA node layouts |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
@@ -352,6 +358,7 @@ Detailed reference:
 | [Station health](docs/station-health.md) and [resource limits](docs/station-limits.md) | Opt-in progress checks, bounded restart attempts and Linux cgroup budgets |
 | [Shared capture](docs/shared-capture.md) and [edge IQ](docs/edge-iq.md) | Multiple receive channels on one radio or a fixed stream to a restricted SSH reader |
 | [Dashboard backups](docs/security.md#dashboard-backups) | Request a private snapshot from the System page and check it on the host |
+| [docs/radio-plan.md](docs/radio-plan.md) | **Who gets which radio** (dashboard Overview, `sdrbox plan`): what holds each radio now, what is planned, who wins and why, warnings ahead of time; book a radio for a while or for one program |
 | [docs/maintenance.md](docs/maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, recovery of failed stations and radios plugged in late, rules that react to decodes (alert, start a station), schedules that retry and refresh orbital elements, the sdrbox and Raspberry Pi watchdogs |
 | [docs/monitoring.md](docs/monitoring.md) | Lost samples and what they mean for each radio, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |

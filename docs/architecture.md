@@ -98,8 +98,8 @@ flowchart LR
    checks for dropped samples. Results also go to the existing
    `/var/log/sdr-box/health.log`.
 7. **API and dashboard.** FastAPI (Python). One page shell with tabs
-   (Overview, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Fleet,
-   System, Map, Transmit; [dashboard.md](dashboard.md#pages)): the Overview has a card
+   (Overview, Guide, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Fleet,
+   System, Map, Point, Transmit; [dashboard.md](dashboard.md#pages)): the Overview has a card
    per device with its job, status, health and a menu, the decoded-messages
    feed and a link to OpenWebRX+; feature panels sit on the page of their
    theme.
@@ -133,6 +133,13 @@ flowchart LR
     the device meanwhile. The clock is injected, so tests step through
     time without waiting. API: `/api/schedule`,
     `/api/schedule/{name}/run-now`; CLI: `sdrbox schedule list`.
+    **Who gets which radio** (`radioplan.py`) adds no second timetable: a
+    booking is a run above all others in the same plan, and the panel shows that
+    plan with who holds each radio now. `origin.py` carries who asked for a start
+    (a person, another box, a schedule, a rule) down to the manager. The manager
+    answers a start that would cut a run short with `RadioKept`: status 409 and
+    the header `X-Sdrbox-Kept`, which `static/radioask.js` turns into a question.
+    API: `/api/radioplan`; CLI: `sdrbox plan` ([radio-plan.md](radio-plan.md)).
     The manager's `run_finished` event tells the **satellite pictures**
     (`satpictures.py`) that a pass is recorded. One worker thread reduces the
     recording (`sdrdsp reduce`) and runs SatDump on it, both at the lowest
@@ -143,7 +150,9 @@ flowchart LR
     `satellites.yaml` (`satcatalog.py`). The **pass planner** (`satplan.py`)
     rates every pass, the scheduler takes the best ones and tunes the station
     for each. `satsignals.py` then has `sdrdsp downlink` take the Doppler shift
-    off the recording and decode it, in the same worker thread. API:
+    off the recording and decode it, in the same worker thread. `sdrdsp doppler`
+    measures every moving signal in the recording, and `satdoppler.py` compares
+    them with the orbits of all satellites that were up. API:
     `/api/satplan`; CLI: `sdrbox satplan`
     ([amateur-satellites.md](amateur-satellites.md)).
 11. **Metrics** (`metrics.py`). Subscribes to `line` and `message` events,
@@ -186,6 +195,12 @@ flowchart LR
     the rest of the EEPROM (bias-tee flag). readsb itself is an ordinary decoder station that
     serves Beast on 30005 ([adsb.md](adsb.md)). Devices may be marked
     `clock: external` (10 MHz reference); `bench` then checks the lock.
+
+17. **Field tests** (`fieldtests.py`, list in `fieldtests.yaml`). What was tried on real
+    radios, one test for each GitHub issue, in a panel of the Guide page and as `sdrbox
+    fieldtests`. Results of the box are kept in `fieldtests.json` and sent nowhere.
+    `scripts/ci/field_tests.py` compares the list with the issues, outside of the box
+    ([field-tests.md](field-tests.md#how-the-list-stays-true)).
 
 ### Which radio runs which decoder
 

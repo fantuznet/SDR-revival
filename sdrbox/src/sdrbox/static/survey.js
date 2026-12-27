@@ -68,6 +68,8 @@
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
+  // A question for each radio fills several screens of a phone: there the form waits to be opened.
+  if (matchMedia("(max-width: 600px)").matches) $("sv-wizard").open = false;
   let ov = null, shown = null, shownId = null, radiosKey = "", last = 0, before = null, compareChosen = "auto";
   const mappedRadios = () => shown.receivers.filter((r) => !$("sv-receiver").value || r.device === $("sv-receiver").value);
 
@@ -281,7 +283,7 @@
       if (t.state === "loading") { waiting++; continue; }
       if (t.state !== "ok") continue;
       const x0 = p.x(tileLon(x, tz)), x1 = p.x(tileLon(x + 1, tz)), y0 = p.y(tileLat(y, tz)), y1 = p.y(tileLat(y + 1, tz));
-      ctx.drawImage(t.img, x0, y0, x1 - x0, y1 - y0);
+      ctx.drawImage(sdrboxTheme.tile(t.img), x0, y0, x1 - x0, y1 - y0);
       drawn++;
     }
     ctx.restore();
@@ -363,7 +365,7 @@
       }
     }
     // the box
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
+    ctx.strokeStyle = sdrboxTheme.ink; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(c - 7, c); ctx.lineTo(c + 7, c); ctx.moveTo(c, c - 7); ctx.lineTo(c, c + 7); ctx.stroke();
     $("sv-legend").innerHTML = radios.map((r) =>
       `<span style="display:inline-block;max-width:100%;padding-right:12px"><span style="display:inline-block;width:12px;height:4px;background:${r.colour};vertical-align:middle"></span> ${esc(r.device)} <span class="muted">${esc(r.antenna.label)}</span></span>`).join("") +
@@ -372,6 +374,7 @@
   }
 
   new ResizeObserver(scheduleDraw).observe($("sv-canvas"));
+  window.addEventListener("sdrbox-theme", scheduleDraw);
   $("sv-canvas").addEventListener("pointermove", showBearing);
   $("sv-canvas").addEventListener("pointerdown", showBearing);
   function showBearing(ev) {
@@ -532,7 +535,7 @@
         <div style="flex:1;min-width:160px">
           ${v.gaps.length ? `<div>Blocked: ${v.gaps.map((g) => `${esc(g.label)} ${esc(g.toward)}`).join(", ")}</div>` : ""}
           ${v.advice.length ? `<ul style="margin:4px 0 0 18px;padding:0">${v.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
-          <div class="muted">Centre: straight up; edge: the horizon. Filled: heard, hollow: not heard.</div>
+          <div class="muted">Centre: straight up; edge: the horizon; rings: 30° and 60° above it. Filled: heard, hollow: not heard.</div>
           ${noiseRows((shownNoise || {})[v.device])}
         </div>
       </div>
@@ -553,6 +556,7 @@
     for (const el of [0, 30, 60]) { ctx.beginPath(); ctx.arc(c, c, R * (90 - el) / 90, 0, 2 * Math.PI); ctx.stroke(); }
     ctx.fillStyle = "rgba(128,128,128,.9)"; ctx.font = "10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const [l, b] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) ctx.fillText(l, c + Math.sin(b * Math.PI / 180) * (R - 8), c - Math.cos(b * Math.PI / 180) * (R - 8));
+    for (const el of [30, 60]) ctx.fillText(`${el}°`, c + R * (90 - el) / 90 * 0.707, c - R * (90 - el) / 90 * 0.707);
     for (const p of v.sky) {
       const r = R * (90 - p.el) / 90, x = c + Math.sin(p.az * Math.PI / 180) * r, y = c - Math.cos(p.az * Math.PI / 180) * r;
       ctx.beginPath(); ctx.arc(x, y, 3, 0, 2 * Math.PI);

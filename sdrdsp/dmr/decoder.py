@@ -20,7 +20,7 @@ Speech frames, user data and addresses are never extracted (see `link`).
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -256,39 +256,70 @@ def _note_lc(lc: np.ndarray, slot: int, r: _Reading) -> None:
         r.makers[call["fid"]] += 1
 
 
-def _read_run(
-    symbols: np.ndarray, slots: np.ndarray, times: np.ndarray, mode: str, r: _Reading
-) -> None:
+@dataclass
+class Bursts:
+    """The bursts of one run as hard and soft bits, and what each of them is."""
+
+    soft: np.ndarray  # (n, 288), above zero is 1
+    hard: np.ndarray
+    data: np.ndarray  # carries a data sync word
+    voice: np.ndarray  # carries a voice sync word: the first burst of a superframe
+    neither: np.ndarray  # modulated, without a sync word
+    types: np.ndarray  # colour code and slot type of a data burst
+    type_errors: np.ndarray
+    emb: np.ndarray  # embedded signalling: colour code, a flag, place in the link control
+    emb_errors: np.ndarray
+
+    def colours(self) -> Counter:
+        """Readings of the colour code without an error."""
+        out = Counter((self.types[self.data & (self.type_errors <= 1)] >> 4).tolist())
+        out += Counter((self.emb[self.neither & (self.emb_errors == 0)] >> 3).tolist())
+        return out
+
+    def sort(self, colour: int | None) -> tuple[np.ndarray, np.ndarray]:
+        """Which bursts carry a usable slot type, and which are speech without a sync word."""
+        data_ok = self.data & (self.type_errors <= 2)
+        if colour is None:
+            return data_ok, self.neither & (self.emb_errors == 0)
+        data_ok &= self.types >> 4 == colour
+        return data_ok, self.neither & (self.emb_errors <= 1) & (self.emb >> 3 == colour)
+
+
+def classify(symbols: np.ndarray, mode: str) -> Bursts:
+    """Say what every slot holds, from its 144 soft symbols."""
     soft = np.empty((len(symbols), 288))
     soft[:, 0::2] = np.clip(-symbols, -1, 1)
     soft[:, 1::2] = np.clip(np.abs(symbols) - 2, -1, 1)
-    hard = (soft > 0).astype(np.uint8)
-    parity = _read_cach(soft, slots, r) if mode == "repeater" else 0
-    index = (slots + parity) % 2
-
     middle = symbols[:, SYNC_AT : SYNC_AT + 24]
     norm = np.linalg.norm(middle, axis=1) * np.sqrt(24)
     match = middle @ link.SYNC[mode] / np.maximum(norm, 1e-9)
     data = match > SYNC_MATCH
     voice = match < -SYNC_MATCH
-    types, type_errors = coding.GOLAY.decode(soft[:, SLOT_TYPE])
-    emb, emb_errors = coding.QR.decode(soft[:, EMB])
-    data_ok = data & (type_errors <= 2)
     # A silent stretch or a bare carrier reads as the all-zero codeword.
     payload = symbols[:, 12:]
     error = np.abs(np.abs(np.abs(payload) - 2) - 1).mean(axis=1)
     modulated = (error < 0.6) & (payload.std(axis=1) > 1)
-    neither = ~data & ~voice & modulated
+    return Bursts(
+        soft,
+        (soft > 0).astype(np.uint8),
+        data,
+        voice,
+        ~data & ~voice & modulated,
+        *coding.GOLAY.decode(soft[:, SLOT_TYPE]),
+        *coding.QR.decode(soft[:, EMB]),
+    )
 
-    colours = Counter((types[data & (type_errors <= 1)] >> 4).tolist())
-    colours += Counter((emb[neither & (emb_errors == 0)] >> 3).tolist())
+
+def _read_run(
+    symbols: np.ndarray, slots: np.ndarray, times: np.ndarray, mode: str, r: _Reading
+) -> None:
+    b = classify(symbols, mode)
+    hard, voice, types, emb = b.hard, b.voice, b.types, b.emb
+    parity = _read_cach(b.soft, slots, r) if mode == "repeater" else 0
+    index = (slots + parity) % 2
+    colours = b.colours()
     r.colours += colours
-    colour = _agreed(colours)
-    if colour is None:
-        embedded = neither & (emb_errors == 0)
-    else:
-        embedded = neither & (emb_errors <= 1) & (emb >> 3 == colour)
-        data_ok &= types >> 4 == colour
+    data_ok, embedded = b.sort(_agreed(colours))
 
     for i in range(len(slots)):
         if voice[i] or embedded[i]:

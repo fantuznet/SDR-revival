@@ -7,6 +7,7 @@ and nothing (threads, processes, file descriptors) is left behind.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -160,6 +161,21 @@ def test_maximum_output_line_is_accepted_but_log_tail_is_small(sup):
     assert len(job.log) == 1
     assert len(job.log[0]) <= MAX_LOG_LINE_CHARS + 100
     assert "truncated" in job.log[0]
+
+
+def test_a_long_message_arrives_whole(sup):
+    """One look of the network watch is a line with every channel of a slice."""
+    got = []
+    sup.on_message = lambda job, msg: got.append(msg)
+    sent = {"carriers": [{"frequency_hz": 390_000_000 + i, "network": "1-1"} for i in range(4000)]}
+    assert 128 * 1024 < len(json.dumps(sent)) < MAX_OUTPUT_LINE_BYTES
+    code = (
+        "import json; print(json.dumps({'carriers':"
+        " [{'frequency_hz': 390_000_000 + i, 'network': '1-1'} for i in range(4000)]}))"
+    )
+    job = sup.start("j", "dev", [PY, "-c", code], restart=False)
+    assert wait_for(lambda: job.state == "finished"), list(job.log)[-1][-200:]
+    assert got == [sent]
 
 
 def test_partial_and_broken_json_lines(sup):

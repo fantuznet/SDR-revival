@@ -72,7 +72,7 @@
     // A whole-recording waterfall would give the wrong time scale for a zoom.
     if (path.endsWith("/waterfall") && /[?&](start|seconds)=/.test(url)) return undefined;
     // Another place's terrain, another sender or filter would be a wrong answer here.
-    if (path.startsWith("/api/reception") || path.startsWith("/api/point/pass") || path === "/api/tracks/one") return undefined;
+    if (path.startsWith("/api/reception") || path.startsWith("/api/point/pass") || path === "/api/satplan/pass" || path === "/api/tracks/one") return undefined;
     // Same path, other query (message filters, log lengths): the closest we have.
     for (let k = i; k >= 0; k--) {
       for (const u of Object.keys(rec.frames[k].get)) if (u.split("?")[0] === path) return live(rec.frames[k].get[u]);
@@ -177,8 +177,8 @@
       bar.style.background = "#12805c";
       bar.innerHTML = `<b>Real capture</b><span style="flex:1 1 300px"></span><a href="../measured.html#coverage" style="color:#fff">Back to the measurements</a>${project}`;
       const style = document.createElement("style");
-      // The land, the levels and the times are not in the file: nothing that needs them.
-      style.textContent = `[id^="p-"]:not(#p-3d-reception-map), nav, #r3-controls, #r3-colour-box, #r3-live-box, #r3-land-box, #r3-point,
+      // The land, the levels, the times and the single flights are not in the file: nothing that needs them.
+      style.textContent = `[id^="p-"]:not(#p-3d-reception-map), nav, #r3-controls, #r3-colour-box, #r3-live-box, #r3-day-box, #r3-land-box, #r3-point, #r3-chapters, #r3-look, #r3-bars,
         #r3-helper, #r3-plan, #r3-manage, #r3-paths, #r3-trend, #r3-now, #r3-judged, #r3-notes a, body > header, h3:has(+ #r3-paths), h3:has(+ #r3-helper) { display: none !important; }`;
       document.head.append(style);
       document.body.prepend(bar);

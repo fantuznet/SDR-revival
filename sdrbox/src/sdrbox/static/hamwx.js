@@ -204,7 +204,7 @@
     const w = 240, h = 40, lo = -8, hi = -3;  // log10 W/m², A .. X
     const y = (f) => h - ((Math.log10(Math.max(f, 1e-9)) - lo) / (hi - lo)) * h;
     const pts = series.map(([, f], i) => `${(i / (series.length - 1) * w).toFixed(1)},${y(f).toFixed(1)}`).join(" ");
-    const lines = [["C", -6], ["M", -5], ["X", -4]].map(([c, e]) => `<line x1="0" x2="${w}" y1="${y(10 ** e)}" y2="${y(10 ** e)}" stroke="var(--line)"/><text x="${w - 2}" y="${y(10 ** e) - 2}" font-size="9" text-anchor="end" fill="var(--muted)">${c}</text>`).join("");
+    const lines = [["C", -6, "1 µW/m²"], ["M", -5, "10 µW/m²"], ["X", -4, "100 µW/m²"]].map(([c, e, flux]) => `<line x1="0" x2="${w}" y1="${y(10 ** e)}" y2="${y(10 ** e)}" stroke="var(--line)"/><text x="${w - 2}" y="${y(10 ** e) - 2}" font-size="9" text-anchor="end" fill="var(--muted)">${c} ${flux}</text>`).join("");
     return `<svg width="${w}" height="${h}" role="img" aria-label="X-ray flux, last 6 hours" style="display:block">${lines}<polyline points="${pts}" fill="none" stroke="var(--warn)" stroke-width="1.5"/></svg>`;
   }
 
@@ -248,7 +248,7 @@
     const seen = new Set();
     const best = (b.best || []).filter((x) => !seen.has(x.band) && seen.add(x.band)).slice(0, 6).map((x) => `<li><b>${esc(x.band)}</b> ${local(x.from)}–${local(x.to)} ${esc((x.modes || []).join(", "))} <span class="muted">${esc(units.words((x.why || [])[0] || ""))}</span></li>`).join("");
     const iono = (sw.ionosonde || [])[0];
-    return `<h3>Band outlook, next 24 h <span class="age">(local hours; green = open, from the planning model)</span></h3>
+    return `<h3>Band outlook, next 24 h <span class="age">(local hours; the stronger, the more open; from the planning model)</span></h3>
       <div style="overflow:auto"><table class="grid" style="width:auto;border-collapse:separate;border-spacing:1px">${head}${sun}${rows}</table></div>
       ${b.rules ? `<div class="small muted" style="margin-top:4px">Amateur bands of ${esc(b.rules)}, ${esc(b.classes || "all licence classes")}. ${esc(units.words((b.notes || []).join(" ")))}</div>` : ""}
       <div class="small" style="margin-top:6px">MUF now: ${muf} · foF2 <b>${num(b.fof2_mhz, 1)}</b> MHz (${esc(b.fof2_source)})${iono ? ` · nearest ionosonde ${esc(iono.station)} ${far(iono.distance_km)}: foF2 ${iono.fof2} MHz, MUF(3000) ${num(iono.mufd, 1)} MHz at ${utc(iono.t)}` : ""}</div>
@@ -519,7 +519,7 @@
           <div class="age">Pressure (hPa)</div>${line(hrs.map((h) => [h.t, h.pressure_hpa]), "Pressure, next 24 hours", {h: 30})}</div>
         <div>${days ? `<table class="small">${days}</table>` : ""}
           <div class="small" style="margin-top:6px"><b>Tropo, next 24 h</b>${tr ? `: strongest bending ${local(tr.t + "Z")} (${esc(tr.state)}, ${num(tr.gradient)} N/km)` : ": no pressure-level data"}</div>${trStrip}
-          <div class="age">green = duct, light green = super-refraction (VHF/UHF beyond the horizon)</div></div>
+          <div class="age">strong = duct, light = super-refraction (VHF/UHF beyond the horizon)</div></div>
       </div>
       <div class="age">${esc(w.attribution || "")}</div>`;
   }

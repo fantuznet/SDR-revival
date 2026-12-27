@@ -11,8 +11,81 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.25.0] - 2026-12-27
+
+[SDR box v0.25.0](docs/releases/v0.25.0.md) records amateur satellites and the
+ISS by itself, helps to point an antenna held by hand, and leads through its
+tools with a Guide. It plans which radio does what and when, draws the antenna's
+coverage as a body in space, and follows DMR, TETRA and TETRAPOL networks from
+site to site and over days. It can record calls that are not encrypted, and reads
+aircraft from much weaker signals. Every page fits a phone and has red night
+colours. Much of it has not met a real signal yet: the release notes say what.
+
 ### Added
 
+- **Which aircraft the antenna misses.** A layer of the Map page, and `sdrbox adsb online`,
+  compare what the box hears with adsb.fi for as long as asked: missed aircraft, the share
+  heard by direction and distance, what that says about the antenna, and the result before.
+  It asks only when started, for a place given to 0.1°, and the decoder never gets the
+  answers. It needs the antenna's position ([docs/adsb.md](docs/adsb.md#what-the-antenna-misses),
+  [#426](https://github.com/fantuznet/SDR-revival/issues/426)).
+- **A meter for turning and moving the ADS-B antenna**, on the Map page and as `sdrbox adsb
+  meter`. It reads senders that stand still, such as an airport's ground station, and says how
+  many dB the antenna gained or lost since zero, also at night when nothing flies
+  ([docs/adsb.md](docs/adsb.md#a-meter-for-turning-and-moving-it)).
+- **Clear text messages of DMR and TETRA are kept too**, by the same job, with the same
+  permissions, in the same panel
+  ([docs/clear-traffic.md](docs/clear-traffic.md#which-text-messages)):
+  - DMR: the text services of Motorola and Vertex Standard radios and of the standard, short
+    data, and the short messages of a trunked network. TETRA: plain text messages, whole or in
+    pieces
+  - nothing encrypted is opened, and neither are positions, registrations or other data. A
+    text has no sender and no receiver, because their numbers are not read
+  - the text stays in its file. The message log only says that there was one, and texts from
+    outside the amateur bands are shown only to people who logged in to the dashboard
+
+  Tested on made-up signals, against dsd-fme and osmo-tetra. No text from the air has been
+  read yet.
+- **Clear TETRA calls can be recorded too** (`sdrdsp calls live RADIO --freq tetra:438.9M`,
+  [docs/clear-traffic.md](docs/clear-traffic.md)), in the same job as DMR channels, with the
+  same permissions and in the same panel:
+  - a call is kept only when the network's own messages say that it is clear, on the air and
+    from radio to radio. One sign of encryption throws it away, and so does silence about it
+  - `scripts/13-voice-codecs.sh tetra` builds ETSI's speech decoder on the box, for those who
+    may use it. It is not part of the box
+
+  Tested on made-up signals, against osmo-tetra and against ETSI's own speech and channel
+  coder. No call from the air has been recorded yet:
+  [#443](https://github.com/fantuznet/SDR-revival/issues/443).
+- **Clear DMR calls can be recorded and turned into sound** (`sdrdsp calls`,
+  [docs/clear-traffic.md](docs/clear-traffic.md)). Up to 16 channels in one slice of the
+  band, without a gap, with the share of wrong bits of every call:
+  - calls on the amateur bands need no switch. Elsewhere the box must have been opened, in
+    **test mode** for at most 24 hours, or for good with the **permanent switch**, a file that
+    only its administrator can write. Both name who answers for it and why
+  - an encrypted call is never kept, in any mode, and there is no decryption
+  - the voice decoder is not part of the box. `scripts/13-voice-codecs.sh dmr` builds it for
+    those who may use one. Without it calls are recorded and measured all the same
+  - a **Clear calls** panel on the Decoders page records, plays and deletes calls, and switches
+    test mode on. Test mode, and playing calls from outside the amateur bands, need a dashboard
+    with a login, or one that only its own computer reaches. `command: calls` in the stations
+    file does the same after every start
+  - `sdrdsp calls switch on` and `test start` ask for the name, the reason and the channels, say
+    which file they wrote, and whether the dashboard on this computer reads it. The panel shows
+    the whole command, on Windows the one for its command prompt
+  - on Windows calls are recorded and measured but not heard: there is no voice decoder for it
+    yet ([#466](https://github.com/fantuznet/SDR-revival/issues/466))
+
+  Tested on made-up signals and on one public recording of a real repeater, where dsd-fme finds
+  the same frames. The check with the box's own radios is
+  [#441](https://github.com/fantuznet/SDR-revival/issues/441).
+- **A Guide page leads through the box's tools.** Nine goals, such as "Calibrate the radios
+  with a GPS clock" or "Find a transmitter with a Yagi", each with its steps in order. A step
+  opens the right panel, and a strip at the bottom of the screen goes along with what to do.
+  The box sees by itself which steps are done, also from work before the update, and says what
+  is missing for the others ([docs/guide.md](docs/guide.md)).
 - **Point page (`/point`) for a directional antenna held by hand**, a Yagi for example, made
   for a phone outdoors ([docs/pointing.md](docs/pointing.md)):
   - a large signal meter over the noise, with a tone that follows the signal or the aim
@@ -57,10 +130,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and often never sends the frequency behind it. The box now takes it from the site, from
   your own list (`netwatch: {plans: ...}`), from a neighbour that is heard, from the site's
   own control channels, from calls that begin right after the number was handed out, or
-  from the grid the other numbers lie on, and says which one it was. Tested on made-up
-  signals only
+  from the grid the other numbers lie on, and says which one it was. On one
+  real network the timing of calls gave 10 of 12 numbers a frequency. They could not be
+  compared with a certain source yet
   ([docs/network-watch.md](docs/network-watch.md#dmr-channel-numbers),
-  [#354](https://github.com/fantuznet/SDR-revival/issues/354)).
+  [#416](https://github.com/fantuznet/SDR-revival/issues/416)).
 - **Radios follow a network to its neighbour cells and sites**, also outside the chosen bands.
   The panel lists the sites with who announces whom. `follow: false` keeps the radios
   in the bands ([docs/network-watch.md](docs/network-watch.md#following-a-network)).
@@ -74,6 +148,134 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **`sdrdsp dmr` reads frequencies sent with a grant** and the numbers of a site's own control
   channels. dsd-fme reads the same from the same made-up signal in CI
   ([docs/dmr.md](docs/dmr.md#read-a-result)).
+- **Field tests: what was tried on real radios, and what was not.** A panel at the end of the
+  Guide page lists every check, one test for each GitHub issue, and names the day, the radio
+  and what was seen where one passed. Note your own results there: they stay on the box, go
+  into its backup, and one button makes a text for the issue. A simulated box takes none. The
+  dashboard never asks GitHub; a weekly job compares the list with the issues. Also as `sdrbox
+  fieldtests` and as a page ([docs/field-tests.md](docs/field-tests.md)). The Guide page links
+  to two more new texts:
+  - [Your first evening with the box](docs/first-evening.md): seven things to do in order, with
+    what came out on real radios.
+  - Six faults that a radio does not report, in
+    [Troubleshooting](docs/troubleshooting.md#reception-is-weak-silent-or-wrong): a broken HackRF
+    amplifier, an Airspy that lost its 10 MHz, a clock's line near 1090 MHz, stations that fold
+    in, satellite passes without a picture, a low gain on FM radio.
+- **The box says when a radio stands still, and why** ([docs/clock-reference.md](docs/clock-reference.md#when-the-10-mhz-goes-away)).
+  An Airspy R2 that started on a 10 MHz reference stops when the reference goes away:
+  - its card, the health check and the alerts say since when, what to do, and which satellite pass
+    is planned on it. The box asks each idle radio every 10 seconds whether it still answers
+  - its stations go on by themselves after the radio was plugged in again. That holds for every
+    HackRF, Airspy, bladeRF and RTL-SDR, whatever the reason was
+  - **USB resets** in the Automation panel, `sdrbox usb-reset` and a button in Clock reference reset
+    the USB of a radio that does not answer. By itself the box does it only when switched on,
+    3 times at most
+  - a radio that a station could not open shows which program has it, on the dashboard and the Fleet
+    page
+
+  Tested with a made-up USB bus. The trial on a real Airspy is
+  [#449](https://github.com/fantuznet/SDR-revival/issues/449). Closes
+  [#437](https://github.com/fantuznet/SDR-revival/issues/437).
+- **Station check-up**: how quiet the place of the antenna is, and what disturbs it
+  ([docs/checkup.md](docs/checkup.md)). A panel on the System page, `sdrbox checkup` and
+  `sdrdsp steady`. In about 20 seconds with one radio it measures the noise and every carrier that
+  never stops, tells those on the air from the radio's own, and finds a 10 MHz clock that leaks into
+  the antenna. It compares with the check before and says in plain words what to do. Tried on
+  made-up signals only: the list for real radios is
+  [#453](https://github.com/fantuznet/SDR-revival/issues/453).
+- **Who gets which radio.** A panel on the Overview shows, for every radio, who has it now,
+  what is planned, who gets it back afterwards, and what will go wrong: a run that is left out
+  and why, or a radio that is unplugged or open in another program when a run needs it
+  ([docs/radio-plan.md](docs/radio-plan.md)):
+  - **Book** keeps a radio for a while, for a station or for a program of your own. A booking
+    wins over every planned run, and the form says first which ones it leaves out
+  - `sdrbox plan with airspy --for 15m -- COMMAND` borrows a radio for a recording by hand and
+    gives it back, so that the next pass finds its radio free. `sdrbox plan show`, `book` and
+    `end` do the rest from a shell
+  - a schedule with `preempt: false` waits until the radio is idle or runs its start-at-boot
+    station
+
+  Tested on simulated radios. The real ones are
+  [#451](https://github.com/fantuznet/SDR-revival/issues/451).
+- **The Doppler shift of a satellite pass, and what it tells.** Every recorded pass of an
+  amateur satellite is shown as a picture with the measured curve and the one from the
+  orbit. The box compares the curves with those of all satellites that were up, and says:
+  - which satellites were heard, also when nobody expected them and when the signal is too
+    weak to decode
+  - how far off each frequency is, whether the satellite came early or late, how near it
+    was, and how often it sends. After three satellites, how far off the radio is
+  - **Details** in "Satellites worth recording" shows a pass before and while it runs: its way
+    across the sky, where to tune now, distance, sun or shadow
+
+  It works by itself for the passes that the schedule records. `sdrbox satpictures doppler`
+  does the same for a recording from elsewhere, and `sdrdsp doppler` only measures. On the
+  first three real passes it found four satellites, two of them in recordings in which the
+  decoder found no signal ([docs/amateur-satellites.md](docs/amateur-satellites.md#the-doppler-shift),
+  [#454](https://github.com/fantuznet/SDR-revival/issues/454)).
+- **The box's own aircraft decoder on every system**, not only on Windows: `own_decoder: true` on
+  an aircraft station reads weaker messages along the phase of their carrier. It serves no Beast
+  data for tar1090 and feeders. Not yet measured on a Raspberry Pi
+  ([docs/adsb.md](docs/adsb.md#with-the-boxs-own-decoder), [#448](https://github.com/fantuznet/SDR-revival/issues/448)).
+- **A choice of colours on every page: Auto, Light, Dark and Night**, at the right of the
+  header. Night is for eyes that are used to the dark, on a hunt or a satellite pass: the page
+  gives off red light only, maps, pictures and waterfalls included. Auto follows the device, as
+  before. Street maps are now dark when the page is dark
+  ([docs/dashboard.md](docs/dashboard.md#light-dark-and-night)). Tested in browsers on a
+  computer. The check with phones outside is
+  [#450](https://github.com/fantuznet/SDR-revival/issues/450).
+- **TETRAPOL networks (Polycom, INPT) in the network watch** ([docs/tetrapol.md](docs/tetrapol.md)).
+  The box's own reader tells which cells are on the air, their channels and neighbours, how full
+  they are, and whether calls are marked as encrypted. It reads only what a cell tells every
+  radio: no speech, no messages, no numbers of radios or groups, no decryption, also where
+  something is sent in clear.
+  - The panel "Networks across radios" shows TETRAPOL beside TETRA and DMR. The band
+    `tetrapol-390` is off until somebody picks it
+  - Channel numbers get their frequency from the even grid of a network
+  - `sdrdsp tetrapol` does the same for a recording
+
+  TETRAPOL-kit reads the same made-up signal in CI. On real networks the reader read four of five
+  carriers, and the network watch ran for an hour on one Airspy: 37 cells of two networks, no lost
+  samples. Two radios together and days of listening are still to be tried
+  ([#461](https://github.com/fantuznet/SDR-revival/issues/461)).
+- **The antenna's coverage as a body in space, with what it misses and why**
+  ([docs/reception-3d.md](docs/reception-3d.md#how-often-what-is-missed-and-why)). The 3D
+  reception map counts how often aircraft are heard, without asking anyone:
+  - three shells, one inside the other: the furthest ever heard, half of the aircraft, and 9 of
+    10, by direction and height. A ring for each missed aircraft, and the reach of every band
+  - why they were missed: terrain, a weak side of the antenna, overhead, too far, or chance. What
+    3, 6 and 10 dB more signal would bring, and where the terrain ends the reach before that
+  - the gain pattern from above and from the side as in a data sheet, the reach at one height, the
+    lowest aircraft heard over each place, and the ways of recorded satellite passes in the sky
+  - more positions: APRS through a digipeater, ACARS of an aircraft that also sends ADS-B,
+    aircraft on the ground, and in the box's own decoder places from a single message
+  - every scale of the 3D map, the terrain cuts and the sky pictures carries its unit
+  - the same numbers in `sdrbox reception`, and the two inner spaces in the file for Google Earth
+
+  Checked on made-up antennas and one hour of a real one. What is left to try is
+  [#464](https://github.com/fantuznet/SDR-revival/issues/464).
+- **Seven chapters more in the 3D reception map**
+  ([docs/reception-3d.md](docs/reception-3d.md#how-many-of-the-messages-arrive)). Each opens on a click,
+  and most of them draw in the 3D picture:
+  - **Messages received**: aircraft and ships send at known rates, so the share that arrives is
+    counted, by distance, level and direction. It tells what is lost because the signal is weak from what
+    is lost at any level. For aircraft it needs the box's own decoder
+  - **By hour of the day**: hours in which the antenna hears less than the places of the aircraft let
+    one expect. **Play a day** lets the aircraft of the last seven days, heard and missed, fly through the
+    picture. These flights stay on the box
+  - **Two antennas in one picture**: which space only one of two radios covers, or the same antenna before
+    and after a change, and what the second one adds
+  - **Weather balloons**: the share of a balloon's frames at every height above the horizon.
+    **Fixed senders**: which FM transmitters, repeaters, digipeaters and AIS base stations should be heard
+    over the terrain, and which are
+  - **Aircraft that are never heard**: after a comparison with adsb.fi that somebody starts, how much too high
+    the box's own count is. The service's numbers go into no other count
+  - the planner and the best places say how many of the aircraft that fly here would be heard from
+    there, and the covered space comes as a file for a 3D printer (STL) or for Blender (glTF)
+
+  Checked on made-up traffic, balloons and senders only. What is to be tried on a real antenna is
+  [#473](https://github.com/fantuznet/SDR-revival/issues/473).
+- **Networks across radios: which bands are worth a radio.** Beside each band stands how many
+  channels were heard there in the period shown.
 
 ### Changed
 
@@ -94,7 +296,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   of its carrier, takes steady carriers near 1090 MHz out first, and repairs up to four of the
   bits it was least sure of. On made-up signals it reads 397 of 400 messages at 9 dB over the
   noise, where SDR box 0.24.0 reads 8. On nine real recordings of a minute it read
-  25298 messages, dump1090x 15102. A repaired message must fit what is known of the aircraft
+  26426 messages, dump1090x 15102. On a Ryzen 5 3500U it takes as much computing for
+  a real recording as 0.24.0, 27 % of a core, and reads 381 messages in 30 s instead of 50; with
+  made-up traffic on a server processor 27 % instead of 19 %. It needs 80 MB instead of 52 MB. Two
+  more processes start above half a core. A repaired message must fit what is known of the aircraft
   ([docs/windows.md](docs/windows.md#aircraft),
   [#413](https://github.com/fantuznet/SDR-revival/issues/413)).
 - **Closing a radio: one thread alone waits for it**, in the live tools and in every
@@ -105,11 +310,54 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **"In use" in the networks panel is the share of time slots over the time a radio
   listened.** Before it was the mean of the looks at a TETRA channel that found it on the air,
   and DMR channels had none.
+- **A station that keeps failing is started again 10 times, then the box gives up** and says so
+  with one alert (`autopilot: {tries: 10}`). Before, it tried every hour for ever. Try now, Start or
+  half an hour on the air gives all tries back
+  ([docs/maintenance.md](docs/maintenance.md#recovery-stations-come-back-by-themselves)).
+- **A start that would cut something short asks first**, in the dashboard, on the kiosk and
+  from another box's Fleet page: a planned run, a booking, or what somebody at another computer
+  started. Scripts get status 409 with the header `X-Sdrbox-Kept`, and take the radio with
+  `X-Sdrbox-Radio: take` ([docs/radio-plan.md](docs/radio-plan.md#a-question-before-a-start)).
+- **The pages fit a phone.** Buttons and fields are large enough for a finger and an iPhone no
+  longer zooms into a field, wide tables turn into blocks instead of being cut off, and the
+  Point page keeps the meter, the compass rose and the large button on one screen, upright and
+  on its side ([docs/dashboard.md](docs/dashboard.md#on-a-phone)).
+  The tabs no longer jump under the finger right after the login.
+  A station that waits for a user is called "ready" on the Overview and the kiosk too, as on
+  the Fleet page.
+- **Stations start sooner.** What sets the bias tee and the gain before a station starts no
+  longer loads all of sdrbox: 0.13 s instead of 0.6 s on a server, more on a small computer.
+  On Windows, where both wait until the station ends, that is also 45 MB less memory for each
+  station ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 
 ### Fixed
 
-- **A pass that `sdrdsp record` recorded is found and decoded.** The box only looked where
-  the `run: recorder` stations write, so such a schedule for Meteor gave no picture.
+- **Map:** an answer that broke off in the middle, on a poor line for example, left all optional
+  layers as they were until the next try. Now it costs its own layer only.
+- **Satellite passes:** "decode again" no longer follows a link that lies in the folder of the
+  passes, and an error that nobody expected in the list of passes goes to the log instead of the
+  page ([docs/security-review.md](docs/security-review.md#code-scanning-alerts)).
+- **An antenna survey that ended during a satellite pass started its old station again on the
+  same radio.** That station now waits for the end of the pass. A noise reading, a gain tuning
+  or a survey no longer stops a pass or another planned run to have its radio
+  ([docs/radio-plan.md](docs/radio-plan.md#borrow-and-give-back)).
+- **Networks across radios:** after another station had taken a radio of the watch and ended, the
+  page still said that the radio runs it. It now says that the radio is free again.
+- **Networks across radios: a TETRA cell no longer turns into a traffic channel** when the last
+  look missed the cell's own message. On a real cell that was so in 77 of 517 looks, and it then
+  counted as not heard. The TETRA page keeps its main carriers too
+  ([#469](https://github.com/fantuznet/SDR-revival/issues/469)).
+- `sdrbox satpictures decode` with a data folder given from the current folder (`--data mine`)
+  ended in "No such file or directory".
+- **Networks across radios: a HackRF no longer hears channels that do not exist.** At 4 MS/s its
+  own filter let strong stations beside the slice through, 4 MHz away from their real place. On
+  the real box 8 of the 9 channels that the watch sent it to were such ghosts. It now runs at
+  8 MS/s and the program halves that, for 7 to 13 % of one core of an i5-3470
+  ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
+- **Windows: `sdrbox doctor` writes its report** with the drivers, what each radio's own tool
+  sees, the stations file and the health log. It ended in an `AttributeError`.
+- **A `sdrbox doctor` report can go into a public issue:** positions, the user's name in paths,
+  and the names, addresses and fingerprints of this and the paired boxes are left out too.
 - **Windows: each Python program of the box takes less memory.** OpenBLAS set memory aside
   for every core, though the box's programs use one
   ([#429](https://github.com/fantuznet/SDR-revival/issues/429)).
@@ -127,9 +375,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Windows PC, and no longer counts the start and end of a recording as decodes (on Linux too).
   Benchmarks shows the PC's memory
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Fleet page, after the first test with two real boxes.** A block of the network watch is a
+  short line such as "DMR at 461.675 MHz: 2 channels" instead of raw data, and an answer that
+  takes long no longer looks like a clock that is off. A start names the jobs it ended on the
+  other box, and a station that waits for a user is "ready", not "held"
+  ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).
 - **Pictures of a satellite on its way north are no longer upside down** on the Decoders
   page. The files stay as SatDump wrote them
   ([issue 406](https://github.com/fantuznet/SDR-revival/issues/406)).
+- **A link to a panel lower on a page now ends there.** Panels above it filled in later and
+  pushed it away: `/spectrum#p-clock-reference` ended at another panel.
 - **Meteor pictures no longer lose parts of a strong pass.** Meteor-M2-4 sends some
   3.5 kHz too low, and SatDump often did not find it again after a fade. The box now
   follows the satellite's signal, moves it to the middle and holds SatDump there. One real
@@ -205,6 +460,58 @@ cut one: [docs/releasing.md](docs/releasing.md).
   refuses the second look while it is still busy with the first. It asks once at a time now.
   When another browser is first, it asks again after a second, where the list stayed empty
   for ten.
+- The panel Clock reference stayed empty when it was opened through a link to it.
+- **A planned run whose program broke off counted as done**, and nobody recorded the rest. It
+  is now started again every 30 seconds while its window is open, at most 20 times. A run that
+  somebody ended says "cut short", by whom and after how long. A radio goes back to the station
+  that had it, also when two runs follow each other, or a rule and a run.
+- **A station that made room comes back also when its radio was unplugged meanwhile**, after a
+  planned run, a rule, a transmission or a check-up. Before, it stayed off until somebody
+  started it.
+- **A radio that you use yourself during a transmission.** The TX guard pauses the receive
+  radios near a transmission and starts their stations again afterwards. It also took a
+  radio back from a program that you had started on it in the meantime. That program stays
+  now, the paused station stays stopped, and the record of the transmission, the audit log
+  and `sdrdsp tx-test` name both. All other stations come back as before
+  ([docs/transmit.md](docs/transmit.md#the-tx-guard-and-the-radio),
+  [#442](https://github.com/fantuznet/SDR-revival/issues/442)).
+- **`sdrbox backup` says what went wrong.** With a full disk, or a file that got shorter
+  while it was read, the message was about an "unsafe restore parent". It names the file and
+  the reason now ([#442](https://github.com/fantuznet/SDR-revival/issues/442)).
+- **Network watch and band sweeps with an RTL-SDR: the frequency correction stays.** Its driver
+  sets `ppm:` back to 0 whenever it is tuned, so a real stick that is 67 ppm off heard every
+  slice 28 kHz beside its place. The watch also learns such a large error by itself now, from
+  two TETRA cells that are off by the same ppm, and the dashboard shows where a carrier really
+  is. All of it was tried on that stick, the dashboard's frequencies with `ppm:` set
+  ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
+- **`sdrdsp` in a Python environment of one's own no longer keeps all cores busy.** The math
+  library of the NumPy that pip installs has a thread waiting on every core, each with its core
+  at work: 321 % of a core for `sdrdsp adsb` where 23 % are enough. The box's own installations
+  did not have this ([#456](https://github.com/fantuznet/SDR-revival/issues/456)).
+- **Your own entries no longer get lost when their file cannot be read for a moment.** Sensor
+  names, call sign notes, measured gains, the checks of the pointing page, chosen satellite
+  passes and the measurements of the RF map took such a file for an empty one, and wrote it
+  back with the newest entry alone. Now the change is refused, or tried again for a second on
+  Windows, where a file cannot be replaced while a program reads it. A damaged file is kept as
+  `<name>.broken` ([#436](https://github.com/fantuznet/SDR-revival/issues/436)).
+- **Network watch: a slice full of TETRA cells no longer ends it.** Sixteen cells with their
+  neighbours came to more than the 32 kB that the dashboard accepted as one line, so it would
+  have stopped the watch at the same slice each time. With five cells the line passed 8 kB, and
+  another box got it without its details. Such lines are shorter now, and both limits higher. A
+  new watch also no longer shows the last look of the one before
+  ([#463](https://github.com/fantuznet/SDR-revival/issues/463)).
+- **Network watch: DMR and TETRAPOL channels stand at their real frequency without TETRA near.** A
+  stick with its `ppm` set still drifts by a few ppm as it warms up, and the watch could correct
+  that only with a TETRA cell. Now two trunked DMR sites in one slice are enough, or two TETRAPOL
+  carriers
+  ([#460](https://github.com/fantuznet/SDR-revival/issues/460)).
+- **No warning about dropped samples while the network watch changes the frequency.** What the
+  radio loses there is thrown away anyway
+  ([#463](https://github.com/fantuznet/SDR-revival/issues/463)).
+- **`trunk-id` no longer calls noise "TETRA".** It named every weak channel so, with the
+  confidence "high", and idle TETRAPOL channels "analogue FM with CTCSS 100 Hz". Each system is
+  now known by its own clock, also in noise, and what fits nothing is called `unclear`
+  ([#468](https://github.com/fantuznet/SDR-revival/issues/468)).
 
 ## [0.24.0] - 2026-12-26
 

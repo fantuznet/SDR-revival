@@ -4,6 +4,7 @@ known strength, and aircraft.json as sdrbox reads it."""
 import argparse
 import io
 import json
+import math
 import shutil
 import signal as signals
 import subprocess
@@ -173,6 +174,17 @@ def test_noise_is_no_aircraft():
     assert receive(signal([], seconds=2)) == []
 
 
+def test_noise_of_one_step_is_no_work():
+    # An RTL-SDR on a quiet antenna: noise of one or two steps of its 8 bits. Its median is
+    # far below its mean, and 15,000 places a second looked like a frame.
+    rng = np.random.default_rng(1)
+    x = rng.normal(0, 0.0095 * 0.5**0.5, (240_000, 2))
+    x = ((np.floor(x * 127.5) + 0.5) / 127.5).astype(np.float32).view(np.complex64)[:, 0]
+    levels = adsb._Levels(x.copy(), 6, 5)
+    at, _ = adsb._candidates(levels, len(x) * 5)
+    assert len(at) < 30
+
+
 def test_one_wrong_bit_is_repaired_but_starts_no_aircraft():
     good = POSITIONS[0]
     wrong = bytearray(good)
@@ -216,6 +228,17 @@ def test_the_first_repaired_frame_counts_once_the_aircraft_is_sure():
     sky.add(0.0, frame(8000, 0, 2))  # a wrong repair: no aircraft climbs like that
     sky.add(4.0, frame(30100, 1, 0))
     assert sky.aircraft[0x4B1800].messages == 1
+
+
+def test_a_repaired_message_without_an_altitude_is_not_refused_for_one():
+    """The parity of a DF 11 stands where a DF 17 has its type: it looked like an altitude."""
+    replies = ((a, all_call(a)) for a in range(0x4B0000, 0x4C0000, 257))
+    address, reply = next((a, m) for a, m in replies if 9 <= modes.typecode(m) <= 18)
+    sky = adsb.Sky()
+    sky.add(0.0, adsb.Frame(0, modes.encode_position(address, 47, 8, 9000, 0), 0.1, address))
+    sky.add(1.0, adsb.Frame(0, reply, 0.1, address, 2))
+    assert sky.aircraft[address].messages == 2
+    assert sky.aircraft[address].data["alt_baro"] == 9000
 
 
 def test_a_wrong_repair_moves_no_aircraft():
@@ -305,6 +328,20 @@ def all_call(address, radar=0):
     """DF 11: what an aircraft sends by itself (radar 0), or answers to that radar."""
     head = bytes([11 << 3 | 5]) + address.to_bytes(3, "big")
     return head + (modes.crc24(head) ^ radar).to_bytes(3, "big")
+
+
+@pytest.mark.parametrize(
+    "first, kind",
+    [(0x8D, "mode_s"), (0x90, "adsb_icao_nt"), (0x91, "adsb_other"), (0x92, "tisb_icao")],
+)
+def test_a_ground_station_is_told_from_an_aircraft(first, kind):
+    # The box's antenna meter needs senders that never fly. 24: the state of a ground system.
+    head = bytes([first]) + (0x4B3FFF).to_bytes(3, "big") + bytes([24 << 3, 0, 0, 0, 0, 0, 0])
+    sky = adsb.Sky()
+    for t in range(3):
+        sky.add(float(t), adsb.Frame(0, head + modes.crc24(head).to_bytes(3, "big"), 0.1, 0x4B3FFF))
+    (row,) = sky.report(3.0, 1e9)["aircraft"]
+    assert (row["type"], row["messages"]) == (kind, 3) and "alt_baro" not in row
 
 
 def test_an_answer_with_a_radar_number_names_no_new_aircraft():
@@ -399,6 +436,163 @@ def hexmsg(text):
     return bytes.fromhex(text)
 
 
+PLACE = (46.5, 7.0)  # a made-up antenna
+FAST = 420, 90.0  # knots, toward east
+
+
+def flying(address, lat, lon, feet, odd, repaired=0):
+    return adsb.Frame(
+        0, modes.encode_position(address, lat, lon, feet, odd), 0.1, address, repaired
+    )
+
+
+def speed(address, knots, track, above=0):
+    """A type 19 squitter; `above`: feet of the height by GPS over the one by pressure."""
+    east, north = (knots * f(math.radians(track)) for f in (math.sin, math.cos))
+    me = 19 << 51 | 1 << 48 | (east < 0) << 42 | (abs(round(east)) + 1) << 32
+    me |= (north < 0) << 31 | (abs(round(north)) + 1) << 21 | (above < 0) << 7
+    return adsb.Frame(0, modes.squitter(address, me | (abs(above) // 25 + 1)), 0.1, address)
+
+
+def rolling(address, lat, lon, odd, code=0, heading=None, repaired=0):
+    c = modes.cpr_encode(lat, lon, odd, modes.GROUND)
+    turn = 0 if heading is None else 1 << 43 | round(heading * 128 / 360) << 36
+    me = 7 << 51 | code << 44 | turn | c.odd << 34 | c.lat << 17 | c.lon
+    return adsb.Frame(0, modes.squitter(address, me), 0.1, address, repaired)
+
+
+def seen(sky, t):
+    return {int(r["hex"], 16): r for r in sky.report(t, t)["aircraft"]}
+
+
+def test_a_place_on_the_ground_needs_two_messages_that_agree():
+    sky = adsb.Sky(near=PLACE)
+    sky.add(0.0, rolling(0x4B1800, 46.6, 7.1, 0, 37, 90.0))
+    sky.add(1.0, rolling(0x4B1800, 46.6, 7.1, 0, 37, 90.0))
+    row = seen(sky, 1.0)[0x4B1800]
+    assert "lat" not in row and (row["alt_baro"], row["gs"], row["track"]) == ("ground", 14.0, 90.0)
+    sky.add(2.0, rolling(0x4B1800, 46.6, 7.1, 1, 1))
+    row = seen(sky, 2.0)[0x4B1800]
+    assert (row["lat"], row["lon"]) == pytest.approx((46.6, 7.1), abs=1e-4)
+    assert row["gs"] == 0 and row["type"] == "adsb_icao"
+    # From then on one is enough, also a repaired one, but not if it jumps.
+    sky.add(60.0, rolling(0x4B1800, 46.61, 7.12, 0, repaired=2))
+    sky.add(61.0, rolling(0x4B1800, 46.95, 7.12, 0, repaired=2))
+    assert seen(sky, 61.0)[0x4B1800]["lat"] == pytest.approx(46.61, abs=1e-4)
+    # An airport 130 km away would come out on this side: its two halves tell.
+    for t, odd in ((0.0, 0), (1.0, 1), (2.0, 0)):
+        sky.add(100 + t, rolling(0x4B1801, 47.7, 7.0, odd))
+    assert "lat" not in seen(sky, 102.0)[0x4B1801]
+    # Without the antenna's place nothing says which of the zones it is.
+    blind = adsb.Sky()
+    for t in range(4):
+        blind.add(float(t), rolling(0x4B1800, 46.6, 7.1, t % 2))
+    assert "lat" not in seen(blind, 3.0)[0x4B1800]
+
+
+@pytest.mark.parametrize(
+    "code, knots",
+    [(1, 0), (2, 0.125), (9, 1), (13, 2), (39, 15), (94, 70), (109, 100), (123, 170), (124, 175)],
+)
+def test_speeds_on_the_ground(code, knots):
+    assert adsb.taxiing(rolling(1, *PLACE, 0, code).msg) == {"gs": knots}
+
+
+def test_a_place_on_the_ground_without_speed_or_direction():
+    assert (
+        adsb.taxiing(rolling(1, *PLACE, 0).msg)
+        == adsb.taxiing(rolling(1, *PLACE, 0, 125).msg)
+        == {}
+    )
+
+
+def test_a_low_aircraft_has_a_place_from_one_message():
+    sky = adsb.Sky(near=PLACE)
+    for address, feet, repaired in ((0x4B1800, 3000, 0), (0x4B1801, 30000, 0), (0x4B1802, 3000, 1)):
+        sky.add(0.0, adsb.Frame(0, all_call(address), 0.1, address))
+        sky.add(1.0, flying(address, 46.9, 6.5, feet, 0, repaired))
+    rows = seen(sky, 1.0)
+    assert (rows[0x4B1800]["lat"], rows[0x4B1800]["lon"]) == pytest.approx((46.9, 6.5), abs=1e-4)
+    assert "lat" not in rows[0x4B1801]  # may be a zone further away
+    assert "lat" not in rows[0x4B1802]  # repaired
+
+
+def test_two_messages_far_apart_give_a_place_when_the_speed_is_known():
+    def heard(lat, lon, fast=True, pause=40.0):
+        sky = adsb.Sky(near=PLACE)
+        sky.add(0.0, flying(0x4B1800, lat, lon, 35000, 0))
+        if fast:
+            sky.add(1.0, speed(0x4B1800, *FAST))
+        east = 420 * 1.852 / 3600 * pause / 111.2 / math.cos(math.radians(lat))
+        sky.add(pause, flying(0x4B1800, lat, lon + east, 35000, 1))
+        row = seen(sky, pause)[0x4B1800]
+        return (row["lat"] - lat, row["lon"] - lon - east) if "lat" in row else None
+
+    assert heard(47.5, 8.0) == pytest.approx((0, 0), abs=1e-4)
+    assert heard(47.5, 8.0, fast=False) is None  # nobody knows how far it flew
+    assert heard(47.5, 8.0, pause=80.0) is None
+    for lat, lon in ((50.2, 7.0), (42.9, 7.0), (46.5, 12.5), (46.5, 1.5)):  # beyond 333 km
+        assert heard(lat, lon) is None
+
+
+def test_zones_of_one_width_say_nothing():
+    """Where the number of zones changes, those of an even and an odd message can be equally
+    wide: both halves of an aircraft 508 km away then agree on the same wrong place."""
+    sky = adsb.Sky(near=PLACE)
+    sky.add(0.0, flying(0x4B1800, 44.196, 12.5, 35000, 0))
+    sky.add(1.0, speed(0x4B1800, 420, 180.0))
+    sky.add(25.7, flying(0x4B1800, 44.146, 12.5, 35000, 1))
+    assert "lat" not in seen(sky, 26.0)[0x4B1800]
+
+
+def test_after_a_silence_one_message_goes_on_from_the_last_place():
+    sky = adsb.Sky()
+    sky.add(0.0, flying(0x4B1800, 47.0, 8.0, 35000, 0))
+    sky.add(0.5, flying(0x4B1800, 47.0, 8.0, 35000, 1))
+    sky.add(150.0, flying(0x4B1800, 47.0, 8.4, 35000, 0))
+    row = seen(sky, 150.0)[0x4B1800]
+    assert row["lon"] == pytest.approx(8.4, abs=1e-4) and row["seen_pos"] == 0.0
+    sky.add(190.0, flying(0x4B1800, 47.0, 9.9, 35000, 0))  # 114 km in 40 s
+    assert seen(sky, 190.0)[0x4B1800]["lon"] == pytest.approx(8.4, abs=1e-4)
+
+
+def test_the_height_by_gps():
+    assert adsb.height_above(hexmsg("8D485020994409940838175B284F")) == 550
+    sky = adsb.Sky()
+    sky.add(0.0, flying(0x4B1800, 47.0, 8.0, 35000, 0))
+    sky.add(1.0, speed(0x4B1800, *FAST, above=-300))
+    assert seen(sky, 1.0)[0x4B1800]["alt_geom"] == 34700
+    sky.add(30.0, flying(0x4B1800, 47.0, 8.0, 36000, 0))
+    assert seen(sky, 30.0)[0x4B1800]["alt_geom"] == 35700
+    assert "alt_geom" not in seen(sky, 90.0)[0x4B1800]  # the weather and the place change it
+    sky.add(91.0, rolling(0x4B1800, 47.0, 8.0, 0))
+    sky.add(92.0, speed(0x4B1800, *FAST, above=100))
+    assert "alt_geom" not in seen(sky, 92.0)[0x4B1800]
+    nothing = modes.squitter(1, 19 << 51 | 1 << 48)
+    assert adsb.height_above(nothing) is None and adsb.height_above(nothing[:10] + b"\x7f") is None
+
+
+def test_what_a_ground_station_repeats_does_not_mix_with_the_aircraft():
+    def repeated(t, form, lat):
+        msg = bytearray(modes.encode_position(0x4B1800, lat, 8.0, 9000, int(t) % 2))
+        msg[0] = 18 << 3 | form
+        head = bytes(msg[:11])
+        sky.add(t, adsb.Frame(0, head + modes.crc24(head).to_bytes(3, "big"), 0.1, 0x4B1800))
+
+    sky = adsb.Sky()
+    for t in range(4):
+        repeated(float(t), 3, 47.0)  # coarse: bits of another meaning
+    assert not {"lat", "alt_baro", "type"} & (seen(sky, 3.0)[0x4B1800].keys() - {"type"})
+    repeated(4.0, 2, 47.0)
+    repeated(5.0, 2, 47.0)
+    row = seen(sky, 5.0)[0x4B1800]
+    assert row["type"] == "tisb_icao" and row["lat"] == pytest.approx(47.0, abs=1e-4)
+    sky.add(6.0, flying(0x4B1800, 47.01, 8.0, 9000, 0))  # its own word counts more
+    repeated(7.0, 2, 47.05)
+    row = seen(sky, 7.0)[0x4B1800]
+    assert row["type"] == "adsb_icao" and row["lat"] == pytest.approx(47.01, abs=1e-4)
+
+
 def test_callsign():
     assert adsb.callsign(hexmsg("8D4840D6202CC371C32CE0576098")) == "KLM1023"
     assert adsb.category(hexmsg("8D4840D6202CC371C32CE0576098")) == "A0"
@@ -460,6 +654,97 @@ def test_positions_and_the_report():
         far.add(t, adsb.Frame(0, hexmsg(text), 0.1, 0x40621D))
     assert "lat" not in far.report(1.0, 1.0)["aircraft"][0]
     assert sky.report(1000.0, 1.0)["aircraft"] == []
+
+
+def identity(address, name="TEST123"):
+    letters = [adsb.CHARSET.index(c) if c != " " else 32 for c in name.ljust(8)]
+    me = 4 << 51 | 3 << 48 | sum(v << (42 - 6 * k) for k, v in enumerate(letters))
+    return adsb.Frame(0, modes.squitter(address, me), 0.1, address)
+
+
+def test_squitters_are_counted_by_what_they_say():
+    """`es`: what sdrbox/reachcount.py compares with the rates aircraft send at."""
+    sky, plane = adsb.Sky(near=PLACE), 0x4B1800
+    assert adsb.callsign(identity(plane).msg) == "TEST123"
+    for k in range(6):
+        sky.add(k / 2, flying(plane, 46.6, 7.1 + k / 1000, 9000, k % 2))
+    for k in range(4):
+        sky.add(k / 2 + 0.1, speed(plane, *FAST))
+    sky.add(3.0, identity(plane))
+    row = sky.report(3.0, 1_000_123.4)["aircraft"][0]
+    assert row["es"] == [6, 0, 4, 1, 123] and row["messages"] == 11
+    # The mark stays as long as the aircraft is followed.
+    assert sky.report(9.0, 1_000_999.0)["aircraft"][0]["es"] == [6, 0, 4, 1, 123]
+    # Answers to radars, a position it cannot have said, and what a ground station
+    # repeats are none of what it sends at a known rate.
+    sky.add(10.0, adsb.Frame(0, masked(4, 0x1838, plane), 0.1, plane))
+    sky.add(10.1, adsb.Frame(0, all_call(plane), 0.1, plane))
+    sky.add(10.2, flying(plane, 48.6, 7.1, 9000, 0, repaired=2))
+    message = bytearray(flying(plane, 46.6, 7.1, 9000, 1).msg)
+    message[0] = 18 << 3 | 2
+    head = bytes(message[:11])
+    for t in (10.3, 80.0):  # beside its own messages, and long after them
+        sky.add(t, adsb.Frame(0, head + modes.crc24(head).to_bytes(3, "big"), 0.1, plane))
+    assert sky.report(80.0, 2_000_000.0)["aircraft"][0]["es"] == [6, 0, 4, 1, 123]
+    # A repaired one that fits counts once. On the ground there is another count.
+    sky.add(81.0, flying(plane, 46.6, 7.1, 9000, 0, repaired=1))
+    sky.add(82.0, rolling(plane, 46.6, 7.1, 0, 37, 90.0))
+    assert sky.report(82.0, 2_000_000.0)["aircraft"][0]["es"] == [7, 1, 4, 1, 123]
+    # Away for more than five minutes: it starts again, with another mark.
+    sky.report(500.0, 2_000_400.0)
+    sky.add(501.0, identity(plane))
+    sky.add(502.0, identity(plane))
+    assert sky.report(502.0, 2_000_457.0)["aircraft"][0]["es"] == [0, 0, 0, 2, 457]
+
+
+def test_the_first_repaired_squitter_of_an_aircraft_counts_once():
+    sky = adsb.Sky(near=PLACE)
+    sky.add(0.0, flying(0x4B1800, 46.6, 7.1, 9000, 0, repaired=1))
+    sky.add(0.5, flying(0x4B1800, 46.6, 7.1, 9000, 1))
+    assert seen(sky, 1.0)[0x4B1800]["es"][:4] == [2, 0, 0, 0]
+
+
+def test_what_only_answers_radars_has_no_count():
+    sky = adsb.Sky()
+    for t in range(3):
+        sky.add(float(t), adsb.Frame(0, all_call(0x4B1800), 0.1, 0x4B1800))
+    assert "es" not in seen(sky, 3.0)[0x4B1800]
+
+
+@pytest.mark.parametrize(("snr_db", "least", "most"), [(25, 1.0, 1.0), (8, 0.1, 0.95)])
+def test_the_counts_are_the_messages_that_were_read(snr_db, least, most):
+    """Made-up samples through the whole decoder: strong ones all, weak ones as many as
+    came out of it, each once."""
+    planes, sent = [0x4B1800 + i for i in range(5)], []
+    for k in range(48):
+        for i, plane in enumerate(planes):
+            place = 46.5 + i / 10, 7 + k / 2000
+            sent.append((plane, 0, flying(plane, *place, 9000, k % 2).msg))
+            sent.append((plane, 2, speed(plane, 400 + k, 90.0).msg))
+            if k % 10 == i:
+                sent.append((plane, 3, identity(plane, f"TEST{k:02d}").msg))
+    x = signal([m for *_, m in sent], seconds=4, snr_db=snr_db)
+    read, sky = {}, adsb.Sky(near=PLACE)
+    add = sky.add
+
+    def watched(t, frame):
+        plane = sky.aircraft.get(frame.address)
+        before = plane.messages if plane else 0
+        add(t, frame)  # calls this again for a first repaired one that was kept
+        plane = sky.aircraft.get(frame.address)
+        if modes.df(frame.msg) == 17 and plane and plane.messages == before + 1:
+            read[frame.msg] = read.get(frame.msg, 0) + 1
+
+    sky.add = watched
+    docs = []
+    blocks = (x[i : i + 240_000] for i in range(0, len(x), 240_000))
+    adsb.run(blocks, 2_400_000, sky, docs.append, lambda: 1e9)
+    assert set(read.values()) == {1} and set(read) <= {m for *_, m in sent}
+    assert least * len(sent) <= len(read) <= most * len(sent)
+    want = {p: [0, 0, 0, 0] for p in planes}
+    for plane, kind, msg in sent:
+        want[plane][kind] += msg in read
+    assert {int(r["hex"], 16): r["es"][:4] for r in docs[-1]["aircraft"]} == want
 
 
 def samples(x):

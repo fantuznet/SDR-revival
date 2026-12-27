@@ -148,6 +148,9 @@ class MetricsExtension(Extension):
         # counted already. Per station: the last number, and the marks since.
         self._said: dict[str, int] = {}
         self._marks: dict[str, int] = {}
+        # The network watch throws samples away while it changes slices. Its lines tell what
+        # its blocks lost, and the marks of the driver say more than that.
+        self._own_count: dict[str, int] = {}
         self._seen_usb = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -179,6 +182,8 @@ class MetricsExtension(Extension):
 
     def _on_lost(self, station: str, count: int) -> None:
         with self._lock:
+            if station in self._own_count:
+                return
             self._marks[station] = self._marks.get(station, 0) + count
         self.lost(station, count)
 
@@ -186,6 +191,8 @@ class MetricsExtension(Extension):
         said = streamloss.said(line)
         if said:
             with self._lock:
+                if station in self._own_count:
+                    return
                 before, self._said[station] = self._said.get(station, 0), said
                 new = said - before if said >= before else said  # it was started again
                 new -= self._marks.pop(station, 0)
@@ -196,6 +203,17 @@ class MetricsExtension(Extension):
     def _on_message(self, station: str, received: float, data: dict) -> None:
         with self._lock:
             self.messages[station] = self.messages.get(station, 0) + 1
+        if isinstance(data.get("watch"), dict) and type(data.get("overflows")) is int:
+            self._on_watch(station, data["overflows"])
+
+    def _on_watch(self, station: str, count: int) -> None:
+        """A line of the network watch, with the overflows inside its blocks since its start."""
+        with self._lock:
+            before = self._own_count.get(station)
+            if before is None:  # what was counted before its first line
+                before = min(count, self._said.pop(station, 0) + self._marks.pop(station, 0))
+            self._own_count[station] = count
+        self.lost(station, count - before if count >= before else count)
 
     def _opened_bladerf(self, line: str) -> bool:
         """libbladeRF resets its board whenever a program opens it: no USB error."""

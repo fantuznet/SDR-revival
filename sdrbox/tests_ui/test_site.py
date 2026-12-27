@@ -328,6 +328,7 @@ def test_dashboard_replay_is_the_real_page(open_page):
     "page, shows",
     [
         ("index", {"#devices .card": 6, "#stations tr": 5}),
+        ("guide", {"#gu-goals .gu-goal": 9, "#gu-steps li": 4}),
         ("decode", {"#sn-grid > *": 8, "#tt-carriers tr": 4, "#nw-nets tr": 8}),
         (
             "track",
@@ -387,6 +388,18 @@ def test_dashboard_replay_plays_the_live_spectrum_and_self_tests(open_page):
     pg.locator("#tt-demo").click(timeout=10_000)
     expect(pg.locator("#replay-notice")).to_contain_text("Recorded answer")
     expect(pg.locator("#tt-demores")).to_contain_text("Decoder works")
+
+
+def test_dashboard_shows_the_doppler_shift_of_a_pass(open_page):
+    """Before a pass in the planner, and after one from its recording."""
+    pg = open_page("dashboard/decode.html")
+    fall = pg.locator("#sp-fall")
+    expect(fall.locator("canvas")).to_be_attached(timeout=15_000)
+    expect(fall.locator("circle").nth(5)).to_be_attached()
+    expect(pg.locator("#sp-said")).to_contain_text("LASARSAT, by its curve and its frequency")
+    pg.get_by_role("button", name=re.compile("^Details of")).first.click()
+    expect(pg.locator("#pl-shift polyline")).to_be_attached(timeout=10_000)
+    assert pg.evaluate("[...window.SDRBOX_MISSING]") == []
 
 
 def test_dashboard_lab_replays_capture_waterfall(open_page):

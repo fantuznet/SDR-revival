@@ -183,9 +183,18 @@ BLADERF_ADSB_FX3_END = 2005  # FX3 firmware 2.5 (major * 1000 + minor) refuses t
 BLADERF_LNA_DB = {"min": 0, "mid": 3, "max": 6}
 
 
+def own_decoder(st: Station) -> bool:
+    """Whether sdrdsp reads this station's aircraft."""
+    wanted = st.extra.get("own_decoder", False)
+    if not isinstance(wanted, bool):
+        raise CommandError(f"station {st.name!r}: own_decoder is true or false, not {wanted!r}")
+    return wanted or oscompat.WINDOWS
+
+
 def _sdrdsp_adsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    """Aircraft on Windows, where readsb and dump1090-fa do not run: sdrdsp's own
-    decoder keeps the same aircraft.json. It serves no Beast port."""
+    """Aircraft with sdrdsp's own decoder, which reads weaker messages: on Windows, where
+    readsb and dump1090-fa do not run, and with `own_decoder: true` everywhere. It keeps
+    the same aircraft.json, but serves no Beast port."""
     try:
         radio = sdrdsp_jobs.device_spec(st, dev, spec, s)
     except ValueError as exc:
@@ -213,7 +222,7 @@ def _sdrdsp_adsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
 
 
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    if oscompat.WINDOWS:
+    if own_decoder(st):
         return _sdrdsp_adsb(st, dev, spec, s)
     where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
     if dev.driver == "airspy":

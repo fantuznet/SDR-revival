@@ -17,6 +17,7 @@ traffic:
 | Receivers | the box, edge nodes and TDOA nodes (`/api/location`, set on the RF map) | triangle |
 | Measured antenna coverage | the antenna survey, when the box has it (`/api/survey/layer`) | coloured wedges per direction, one outline per receiver |
 | ADS-B range per receiver | the ADS-B comparison, when several receivers feed ADS-B (`/api/adsb/compare`) | dashed outline of the furthest aircraft per 15° per receiver |
+| Missed aircraft (online data) | [adsb.fi](https://adsb.fi/), only after **Compare** is pressed (`/api/adsb/online`); off at first | circles with a cross: in the air, but not heard; wedges from red to green: share heard by direction and distance ([what counts](adsb.md#what-the-antenna-misses)) |
 | Received points (30 days) | the [3D reception map](reception-3d.md) (`/api/reception/layer`), for the antenna as it is now; off at first | small dots: blue direct, orange bent over a ridge, pink from beyond the terrain; dotted outline of the reach; thin purple outlines: beyond them an aircraft at 1500, 3000 or 10,000 m is behind the terrain |
 | Fox hunt bearings | the readings of a [fox hunt](tracks.md#fox-hunt) that have a bearing and a place (`/api/fox/layer`); the newest hunt, or another from the list | a line from each place, as wide as it is unsure, a cross where they meet and the area the fox is in 95 % of the time |
 

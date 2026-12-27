@@ -1,0 +1,957 @@
+# What still has to be proven on real radios, and what was proven already.
+# sdrbox/fieldtests.py shows it in the "Field tests" panel of the Guide page
+# (docs/field-tests.md). The dashboard never asks GitHub: this file is the list.
+#
+# One test per GitHub issue:
+#   issue   its number. The task list in the issue's first post is the reference
+#   with    kinds of radio that can do it, any of them; [] = no radio needed
+#   needs   what else it takes
+#   page, panel, doc   where the dashboard and the docs have it
+#   other   lines of the issue's task list that nobody can try on a radio (work to
+#           do, questions), by how they begin
+# One check per line of that task list:
+#   line    how the line begins in the issue, without Markdown. Left out: the point
+#           stands in the issue's text or in a comment, not in its task list
+#   text    what to look for, for somebody who has not read the issue
+#   with    when only some of the test's radios fit
+#   proven  only when the issue says so: {date, with, said}
+# `python3 scripts/ci/field_tests.py compare` compares this file with the issues.
+# An id is stored with the results on a box, so it never changes and is never reused.
+checked: 2026-12-27
+
+areas:
+  radios: The computer and its radios
+  networks: DMR, TETRA and TETRAPOL networks
+  satellites: Satellites
+  decoders: Other decoders
+  antennas: Antennas, maps and direction finding
+  transmit: Transmit
+  boxes: Dashboard, other boxes and other computers
+
+# Open issues with the label "hardware" that are not on the list, and why.
+left_out:
+  193: a clock of the 142x family, which nobody here has; the reading is built
+  207: a fault of one GPS clock to be explained, not something to try
+
+tests:
+  # -- the computer and its radios -------------------------------------------------
+  - id: host
+    issue: 8
+    area: radios
+    title: The computer and its USB ports
+    needs: a PC with Debian 13 or Ubuntu 26.04
+    with: []
+    doc: bringup.md#steps-and-pass-marks
+    checks:
+      - {id: report, line: "./scripts/00-host-report.sh", text: "The host report names processor, memory and USB controllers."}
+      - {id: install, line: "Install on Debian 13", text: "After the installation “01-install.sh --check” finds nothing missing."}
+      - {id: workstation, line: "04-workstation.sh", text: "After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised."}
+      - {id: ports, line: "Note which rear port", text: "Which radio is on which rear port is written down (“lsusb -t”)."}
+  - id: rtlsdr
+    issue: 9
+    area: radios
+    title: First run of the RTL-SDR sticks
+    with: [rtlsdr]
+    doc: bringup.md
+    checks:
+      - {id: serials, line: "Both detected", text: "Every stick is found, each with a serial number of its own."}
+      - {id: device, line: "./scripts/02-check-devices.sh rtlsdr", text: "“02-check-devices.sh rtlsdr” passes."}
+      - {id: aircraft, line: "adsb station", text: "The aircraft station shows aircraft in the dashboard and in the message log."}
+      - {id: sensors, line: "ism station", text: "The 433 MHz station decodes sensors."}
+  - id: airspy
+    issue: 10
+    area: radios
+    title: First run of the Airspy R2 and the SpyVerter
+    with: [airspy]
+    doc: bringup.md
+    checks:
+      - id: info
+        line: "airspy_info"
+        text: "“airspy_info” answers, and the firmware version is written down."
+        proven: {date: 2026-12-20, with: Airspy R2, said: "firmware v1.0.0-rc10-6"}
+      - {id: device, line: "./scripts/02-check-devices.sh airspy", text: "“02-check-devices.sh airspy” passes."}
+      - {id: spyverter, line: "HF via SpyVerter", text: "Short wave through a SpyVerter works in OpenWebRX+, with its power from the bias tee."}
+      - id: meteor
+        line: "Meteor recorder"
+        text: "The schedule for the Meteor satellites records a real pass."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "Meteor-M2-3 at 45°, the full 15 minutes, and the radio given back"}
+  - id: bladerf
+    issue: 11
+    area: radios
+    title: First run of the bladeRF x115 with its XB-200
+    with: [bladerf]
+    doc: bladerf.md
+    other: ["TX bench only later"]
+    checks:
+      - {id: images, line: "FX3 firmware and FPGA", text: "Firmware and FPGA image load, and their versions are written down."}
+      - {id: device, line: "./scripts/02-check-devices.sh bladerf", text: "“02-check-devices.sh bladerf” passes on a USB 3 port."}
+      - {id: bands, line: "2 m / 70 cm in OpenWebRX+", text: "2 m and 70 cm play in OpenWebRX+, and 6 m through the XB-200."}
+  - id: hackrf
+    issue: 12
+    area: radios
+    title: First run of the HackRF One with a PortaPack
+    with: [hackrf]
+    doc: bringup.md
+    other: ["Do not flash stock"]
+    checks:
+      - {id: mode, line: "Mayhem version noted", text: "In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down."}
+      - {id: device, line: "./scripts/02-check-devices.sh hackrf", text: "“02-check-devices.sh hackrf” passes on a USB port of its own."}
+      - {id: listen, line: "SDR++ and sdrdsp rx", text: "SDR++ and “sdrdsp rx hackrf” receive."}
+  - id: together
+    issue: 13
+    area: radios
+    title: All radios at the same time
+    needs: all radios of the box
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    doc: bringup.md#steps-and-pass-marks
+    checks:
+      - {id: device, line: "./scripts/02-check-devices.sh all --together", text: "“02-check-devices.sh all --together” loses no samples."}
+      - {id: smoke, line: "./scripts/05-smoke-test.sh", text: "“05-smoke-test.sh” passes in all points."}
+      - {id: day, line: "sdrbox service runs every autostart", text: "Every station runs for 24 hours and the health log stays clean."}
+      - {id: dashboard, line: "Dashboard: live, logs", text: "The dashboard shows live data and logs, takes an edit, and asks for its login."}
+  - id: reception
+    issue: 329
+    area: radios
+    title: Gain, tuning and sensors on each radio
+    needs: an antenna for the band
+    with: [airspy, hackrf, bladerf]
+    page: spectrum
+    panel: p-gain-sensitivity
+    doc: gain.md
+    checks:
+      - id: airspy-gain
+        line: "sdrdsp: sdrdsp rx airspy"
+        with: [airspy]
+        text: "With the default gain a weak signal stands out more than with the order of stages used before."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "a weaker DAB+ ensemble came to a quality of 0.97 instead of 0.66"}
+      - id: airspy-dab
+        line: "OpenWebRX+: open a 2 m or DAB+ band"
+        with: [airspy]
+        text: "A DAB+ station plays in OpenWebRX+ without setting the gain by hand."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "all four programmes that were tried played"}
+      - id: airspy-sensors
+        line: "Sensors: run an rtl_433 station"
+        with: [airspy]
+        text: "433 MHz sensors: the narrow slice hears at least as many as the whole 2.5 MHz."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "155 messages from 17 sensors, against 72 from 7"}
+      - id: airspy-timeouts
+        line: "#115: count readStream timeout!"
+        with: [airspy]
+        text: "No “readStream timeout!” in the log of OpenWebRX+ while listening and changing bands."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "none in 60 changes of band in 40 minutes, with one_rate"}
+      - id: hackrf-spike
+        line: "OpenWebRX+: on 2m and airband"
+        with: [hackrf]
+        text: "On 2 m and airband the spike in the middle of the HackRF's band is not on the signal you listen to."
+        proven: {date: 2026-12-26, with: HackRF One, said: "the spike is 1 MHz and 0.6 MHz beside it"}
+      - id: hackrf-sensors
+        line: "Sensors: the same comparison"
+        with: [hackrf]
+        text: "433 MHz sensors on a HackRF: the narrow slice hears at least as many as 2 MHz."
+        proven: {date: 2026-12-26, with: HackRF One, said: "87 messages from 6 sensors in 12 minutes, against 10 from one in 6"}
+      - id: bladerf-start
+        line: "OpenWebRX+ starts with 30 dB"
+        with: [bladerf]
+        text: "OpenWebRX+ starts the bladeRF with 30 dB and shows a normal waterfall."
+      - id: ppm
+        line: "With ppm: set on an Airspy"
+        with: [airspy, hackrf]
+        text: "With its “ppm:” set, a radio that does not run on the GPS clock shows a known carrier in OpenWebRX+ where it should be."
+      - id: map-stop
+        line: "docker stop the map"
+        with: []
+        text: "When the aircraft map is stopped, the ADS-B receivers panel says so, and the note goes away after its start."
+        proven: {date: 2026-12-26, with: Debian 13, said: "reported off after 22 seconds, running again after 31"}
+  - id: bias-tee
+    issue: 124
+    area: radios
+    title: Power for an amplifier through the antenna cable (bias tee)
+    needs: a multimeter, and nothing on the antenna socket
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: system
+    panel: p-sys-bias
+    doc: bias-tee.md
+    checks:
+      - id: airspy
+        line: "Airspy R2: sdrbox bias-tee set"
+        with: [airspy]
+        text: "An Airspy gives about 4.5 V when it is switched on, 0 V when off, and follows the station."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "4.58 V on, 0 V off, also at the start of a program"}
+      - id: hackrf
+        line: "HackRF One (Mayhem"
+        with: [hackrf]
+        text: "A HackRF gives 3.0 to 3.3 V when it is switched on, 0 V when off, and follows the station."
+        proven: {date: 2026-12-26, with: HackRF One, said: "3.25 V on, 0 V off, also at the start of a program"}
+      - {id: rtl-v3, line: "RTL-SDR Blog V3", with: [rtlsdr], text: "An RTL-SDR Blog V3 is recognised as one, and is switched off before a station that does not ask for power."}
+      - {id: nesdr, line: "NESDR: nothing changes", with: [rtlsdr], text: "On a stick without a bias tee nothing changes."}
+      - {id: bladerf, line: "bladeRF x115: bias_tee: true", with: [bladerf], text: "“bias_tee: true” on a bladeRF x115 is refused with a clear message."}
+      - id: change
+        line: "Hand-over timing"
+        with: [airspy, hackrf]
+        text: "A radio changes from one station to the next without a failed start, also from and to OpenWebRX+."
+        proven: {date: 2026-12-26, with: HackRF One, said: "12 changes in a row, all started"}
+      - {id: owrx, line: "OpenWebRX+: an Airspy with bias_tee", with: [airspy], text: "OpenWebRX+ powers the antenna of an Airspy with “bias_tee: true”."}
+      - {id: rtl-keeps, line: "Whether osmocom librtlsdr", with: [rtlsdr], text: "The power of an RTL-SDR stays on when rtl_433, dump1090 or rtl_fm start."}
+  - id: dc-offset
+    issue: 268
+    area: radios
+    title: "bladeRF 1: the spike in the middle stays off the signal"
+    needs: an antenna for 2 m or 70 cm on the bladeRF
+    with: [bladerf]
+    doc: gain.md#remove-the-bladerfs-dc-offset
+    other: ["Idea for OpenWebRX+"]
+    checks:
+      - {id: bands, line: "OpenWebRX+: check a few", text: "OpenWebRX+: on the bands “aprs” and “ism433” the spike is beside the signals."}
+      - {id: adsb, line: "OpenWebRX+ adsb", text: "ADS-B in OpenWebRX+ decodes at least as many messages as with “rate: 4M”."}
+      - {id: record, line: "scripts/record-iq.sh", text: "A recording has no peak in its middle."}
+      - {id: calibrate, line: "Calibration at every station start", text: "The calibration at the start of a station works on two bands, and with “Calibrate now”."}
+      - {id: live, line: "Live check of rtl_433", text: "Sensors, pagers and APRS decode on the bladeRF."}
+      - id: hackrf
+        line: "HackRF: also a zero-IF"
+        with: [hackrf]
+        text: "The same spike of a HackRF is measured, and the sensors are heard beside it."
+        proven: {date: 2026-12-26, with: HackRF One, said: "9 to 12 messages beside the spike, 2 on it, in 85 seconds each"}
+  - id: bladerf-flash
+    issue: 241
+    area: radios
+    title: Writing the bladeRF's firmware
+    needs: a computer that can stay on during the writing
+    with: [bladerf]
+    doc: firmware.md#bladerf-fx3-firmware-and-fpga-images
+    checks:
+      - {id: erase, line: "sudo sdrbox firmware erase-autoload", text: "“sdrbox firmware erase-autoload” makes its backup and ends well."}
+      - {id: fx3, line: "sudo sdrbox firmware flash bladerf-fx3", text: "“sdrbox firmware flash bladerf-fx3” writes version 2.4.0."}
+      - {id: status, line: "sudo sdrbox firmware status", text: "“sdrbox firmware status” shows it, with the FPGA image that the PC loads."}
+      - {id: backups, line: "sudo sdrbox firmware backups", text: "“sdrbox firmware backups” lists the backups with their versions."}
+      - {id: own, line: "Optional, only for use without a PC", text: "Only for use without a PC: the FPGA image starts from the radio's own memory."}
+      - {id: time, line: "Note how long", text: "How long backup and writing take is written down."}
+  - id: gps-clock
+    issue: 191
+    area: radios
+    title: GPS clock LBE-1418
+    needs: a Leo Bodnar LBE-1418 on USB, with no radio on its outputs for the points that change a setting
+    with: []
+    page: spectrum
+    panel: p-clock-reference
+    doc: clock-reference.md#leo-bodnar-gps-reference-clock
+    checks:
+      - id: status
+        line: "sdrbox gpsdo status without root"
+        text: "“sdrbox gpsdo status” reads the clock without root."
+        proven: {date: 2026-12-20, with: LBE-1418, said: "read as a normal user in the group plugdev"}
+      - {id: settings, line: "The settings come back", text: "The settings are the same as in the maker's own tool."}
+      - {id: antenna, line: "The GPS and PLL lock bits", text: "Without its antenna the clock reports the loss, and counts it."}
+      - {id: drive, line: "sdrbox gpsdo set --drive 16", text: "A new output strength is read back, and the maker's tool shows the same."}
+      - {id: second, line: "sdrbox gpsdo set --out2 25M", text: "A new frequency on output 2 leaves output 1 at 10 MHz."}
+      - {id: high, line: "An 800 MHz plan", text: "The clock makes 800 MHz."}
+      - {id: warning, line: "Health check WARN", text: "The health check warns while the clock's antenna is off."}
+  - id: lost-clock
+    issue: 449
+    area: radios
+    title: An Airspy loses its 10 MHz and gets it back
+    needs: an Airspy R2 on a 10 MHz clock, and a station that runs on it
+    with: [airspy]
+    page: spectrum
+    panel: p-clock-reference
+    doc: clock-reference.md#when-the-10-mhz-goes-away
+    checks:
+      - {id: noticed, line: "Take the 10 MHz away", text: "Without its 10 MHz the radio's card says within a minute that it does not answer and why, and so does the station's log."}
+      - {id: alert, line: "The alert arrives", text: "The alert arrives, once."}
+      - {id: command, line: "sdrbox clock prints", text: "“sdrbox clock” names the radio that does not answer."}
+      - {id: hangs, line: "With the station's program still open", text: "The station's program ends by itself when the 10 MHz goes away. If it hangs, that is worth noting."}
+      - {id: back, line: "10 MHz back, then unplug", text: "With the 10 MHz back and the USB cable unplugged and plugged in, the station runs again within half a minute, without a click."}
+      - {id: watch, line: "The same with a watch", text: "A watch of DMR and TETRA networks takes the radio back too."}
+      - {id: stopped, line: "A station that was stopped by hand", text: "A station that was stopped by hand before stays stopped."}
+      - {id: crystal, line: "Plugged in without the 10 MHz", text: "Plugged in without the 10 MHz the radio works on its own crystal."}
+      - {id: reset, line: "10 MHz back, cable not touched", text: "With the 10 MHz back and the cable not touched, a USB reset brings the radio back."}
+      - {id: reset-without, line: "10 MHz still away", text: "After a USB reset without the 10 MHz the radio stays in the list of “lsusb”."}
+      - {id: by-itself, line: "If 3 a works", text: "With “USB resets” switched on, the box brings the station back by itself after a minute without the 10 MHz."}
+      - {id: power, line: "sudo uhubctl", text: "The radio is on a hub whose power the box can switch."}
+      - id: idle
+        line: "An idle Airspy"
+        with: [airspy, hackrf, bladerf, rtlsdr]
+        text: "Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them."
+  - id: station-checkup
+    issue: 453
+    area: radios
+    title: "Station check-up: noise, steady carriers and a leaking 10 MHz clock"
+    needs: an antenna, and for some points the 10 MHz clock with its cables
+    note: It only receives, and one check takes about half a minute.
+    with: [rtlsdr, airspy, hackrf]
+    page: system
+    panel: p-station-check-up
+    doc: checkup.md
+    checks:
+      - {id: stick, line: "sdrbox checkup <stick>", with: [rtlsdr], text: "A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB."}
+      - {id: clock, line: "The same with the USB cable of the GPS clock", with: [rtlsdr], text: "The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power."}
+      - {id: own-clock, line: "The same on an Airspy", with: [airspy], text: "On an Airspy that runs from the 10 MHz the panel says that this alone proves nothing. Then again without the 10 MHz cable, after its USB cable was unplugged and plugged in."}
+      - {id: hackrf, line: "On a HackRF One", with: [hackrf], text: "A check at 145 MHz and one at 433.5 MHz on a HackRF One."}
+      - {id: supply, line: "A switching supply", text: "A switching supply near the antenna, on and off at 145 MHz: the noise or new lines show it."}
+      - {id: antenna, line: "With the antenna taken off", text: "With the antenna taken off, the lines marked “outside” go away and those marked “radio” stay."}
+      - {id: pause, line: "A station pauses for a check", text: "A station pauses for a check from the panel, and goes on afterwards."}
+      - {id: pi, line: "On a Raspberry Pi", text: "How long a check takes on a Raspberry Pi, and how much memory."}
+  - id: radio-plan
+    issue: 451
+    area: radios
+    title: "Radio planner: a radio changes hands"
+    needs: a station on the radio, a schedule for the same radio, and for one point a second box
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: home
+    panel: p-who-gets-which-radio
+    doc: radio-plan.md
+    checks:
+      - {id: by-hand, line: "A program by hand", with: [airspy], text: "A program of your own gets the Airspy from its station for five minutes. The station and OpenWebRX+ come back after it."}
+      - {id: not-asked, line: "A program that did not ask", text: "A program that took a radio without booking it is named, with a warning when a run is planned."}
+      - {id: dies, line: "A run whose program dies", text: "A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest."}
+      - {id: two-boxes, line: "Two boxes", text: "A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole."}
+      - {id: watch, line: "Network watch", text: "A network watch starts on the free radios, and the one that records joins after its run."}
+      - {id: pass, line: "A satellite pass", with: [airspy], text: "A satellite pass from start to picture on the Airspy, with the planner at work."}
+      - {id: duration, line: "How long the change of hands takes", text: "How long the change takes on each radio, after OpenWebRX+ and after a decoder."}
+  - id: gpu
+    issue: 335
+    area: radios
+    title: Receiving with the graphics card
+    needs: a GeForce GTX 745 or 750, or a Raspberry Pi 4
+    with: []
+    page: lab
+    panel: p-benchmarks
+    doc: nvidia.md
+    checks:
+      - {id: status, line: "sdrbox gpu status", text: "“sdrbox gpu status” names card, driver and free memory."}
+      - {id: sweep, line: "sdrdsp accel --sweep", text: "“sdrdsp accel --sweep” says from how many channels on the card is faster."}
+      - {id: perf, line: "sdrbox perf run --areas dsp", text: "“sdrbox perf run --areas dsp” is kept as a result."}
+      - {id: hour, line: "16 channels live", text: "16 channels run for an hour on the card, without falling back and without growing memory."}
+      - {id: lost, line: "Unload the driver", text: "When the card stops, reception goes on with the processor."}
+      - {id: pi, line: "The same sweep on a Raspberry Pi 4", text: "The same sweep on a Raspberry Pi 4."}
+
+  # -- DMR and TETRA ----------------------------------------------------------------
+  - id: tetra
+    issue: 200
+    area: networks
+    title: TETRA networks on the air
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-tetra-networks
+    doc: tetra.md
+    checks:
+      - id: read
+        text: "A real network is read with its country and network code and its system information."
+        proven: {date: 2026-12-24, with: bladeRF x115, said: "four networks on 13 carriers"}
+      - id: ppm
+        text: "The clock error that a network gives for the radio agrees within 0.5 ppm with another reference."
+        proven: {date: 2026-12-24, with: bladeRF x115, said: "within 0.41 ppm of DAB+, on eight carriers"}
+  - id: dmr
+    issue: 235
+    area: networks
+    title: A DMR repeater
+    needs: an amateur DMR repeater within reach
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-dmr-networks
+    doc: dmr.md
+    checks:
+      - id: found
+        text: "“Find channels” lists the repeater at its frequency, with the published colour code."
+        proven: {date: 2026-12-24, with: bladeRF x115, said: "found with colour code 1, as published"}
+      - id: live
+        text: "The live monitor hears a call."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "two calls, one in each time slot"}
+      - {id: slot, text: "The time slot in use is the one that a DMR radio shows."}
+  - id: watch
+    issue: 354
+    area: networks
+    title: Two or more radios share the watching
+    needs: two radios for 400 to 470 MHz
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-networks-across-radios
+    doc: network-watch.md
+    checks:
+      - id: settle
+        line: "Two radios or more"
+        text: "The radios share the band, and the plan settles instead of changing all the time."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "one change of plan in the first 9 minutes, then none for 3 hours"}
+      - id: channels
+        line: "TETRA: the carriers a cell hands out"
+        text: "TETRA: channels that a cell hands out are found on the air, and busy at those times."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "slots of main carriers busy in 46 % of the looks after a hand-out, 0.8 % at other times"}
+      - {id: dmr-plan, line: "DMR: the same for a Tier III", text: "DMR: the channel numbers of a Tier III site match its channel plan."}
+      - id: one-row
+        line: "The same channel heard by two radios"
+        text: "A channel that two radios hear is one row."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "3 channels heard by both, one row each"}
+      - id: load
+        line: "Processor use on the box"
+        text: "Processor load with all radios watching, and whether blocks were skipped."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "49 % of an Intel i5 from 2012, no lost samples"}
+  - id: network-details
+    issue: 416
+    area: networks
+    title: Channel numbers, neighbour sites and the history of a network
+    needs: a DMR Tier III network, and some days of listening
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-networks-across-radios
+    doc: network-watch.md#history-over-days
+    checks:
+      - {id: sites, line: "Neighbour sites", text: "From one control channel the radios find the other sites by themselves."}
+      - {id: numbers, line: "Channel numbers", text: "Channel numbers get a frequency, and none comes out as contradicted."}
+      - {id: right, line: "A number found by call timing", text: "A frequency found by the timing of calls agrees with a certain source."}
+      - {id: grid, line: "Guessed from the grid", text: "Frequencies guessed from the grid are heard."}
+      - {id: load, line: "Load", text: "The load of the control channel agrees with the DMR networks panel."}
+      - {id: history, line: "History", text: "After two days “Over days” shows the busy hours, and marks no site as new or silent by mistake."}
+      - id: tetra
+        line: "TETRA"
+        text: "TETRA: the radios follow neighbour cells out of the chosen part of the band, and the plan settles."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "9 cells looked for, 3 heard; no change of plan in 20 minutes"}
+      - {id: size, line: "Size and work", text: "Size of networks.db after a week, and the processor load while the panel reads it."}
+  - id: tetrapol
+    issue: 461
+    area: networks
+    title: TETRAPOL networks (Polycom, INPT)
+    needs: an antenna for 390 to 395 MHz, and the right to listen there
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-networks-across-radios
+    doc: tetrapol.md
+    checks:
+      - id: live
+        line: "Live watch"
+        text: "A radio watches the band “tetrapol-390” for an hour, the plan settles, and no samples are lost."
+        proven: {date: 2026-12-27, with: Airspy R2, said: "settled after 3 minutes, 37 cells of two networks, none lost in 938 blocks"}
+      - {id: share, line: "Two radios share the band", text: "One radio stays on a control channel, the other finds the channels it hands out."}
+      - {id: numbers, line: "Channel numbers", text: "The frequencies found for channel numbers agree with a certain source, and none is wrong."}
+      - id: near
+        line: "Cells next door"
+        text: "A cell that another one announces is found under its number."
+        proven: {date: 2026-12-27, with: Airspy R2, said: "on 35 of 70 announced numbers a cell of the same network was heard"}
+      - id: load
+        line: "Load"
+        text: "A channel shows a call while somebody talks, and none while it is free."
+        proven: {date: 2026-12-27, with: Airspy R2, said: "in use in 281 of 320 looks just after it was handed out, silent in 3165 of 3793 others"}
+      - {id: history, line: "History", text: "After two days “Over days” shows the busy hours, and marks no cell as new or silent by mistake."}
+      - {id: unread, line: "Carriers that are not read", text: "What the strong carriers are that the scan finds and the reader does not."}
+      - {id: direct, line: "Radios that talk directly", text: "What the reader says about radios that talk directly to each other."}
+  - id: neighbours
+    issue: 296
+    area: networks
+    title: What networks say about their neighbours
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-tetra-networks
+    doc: tetra.md
+    checks:
+      - {id: tetra, line: "TETRA: monitor a real network", text: "TETRA: announced neighbour cells can be found on the air, and all cells have the same security class."}
+      - {id: dmr, line: "DMR: near a Tier III", text: "DMR: announced neighbour sites and their frequencies match sites found on the air."}
+      - {id: types, line: "DMR: a Capacity Plus", text: "A Capacity Plus, Connect Plus or XPT system is named correctly."}
+  - id: dmr-calls
+    issue: 441
+    area: networks
+    title: Recording clear DMR calls
+    needs: an amateur DMR repeater, best with a hand-held radio for a test call of your own
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-clear-calls
+    doc: clear-traffic.md
+    checks:
+      - {id: entries, line: "Each call becomes one entry", text: "Each call is one entry, with the right start, length, time slot and colour code."}
+      - {id: errors, line: "The share of wrong bits", text: "The share of wrong bits is near 0 with a strong signal, and rises without the antenna."}
+      - {id: play, line: "Play gives speech", text: "“Play” gives speech that can be understood, on a computer and on a phone."}
+      - {id: direct, line: "A direct call between two radios", text: "A direct call between two radios is recorded as well."}
+      - {id: private, line: "A call that was sent with privacy", text: "A call with privacy switched on is counted and not kept."}
+      - {id: text, line: "A text message from one of your own", text: "A text message of your own radio appears letter for letter. An encrypted one, and a position, are only counted."}
+      - {id: several, line: "Several channels at once", text: "Several channels at once: how many, the processor load, and whether signal was left out."}
+      - {id: radios, line: "An Airspy, a HackRF and a bladeRF", text: "Airspy, HackRF and bladeRF record as well as an RTL-SDR."}
+      - {id: test-mode, line: "Test mode opens", text: "Test mode ends by itself at the time shown, and nothing outside the amateur bands is kept after it."}
+  - id: tetra-calls
+    issue: 443
+    area: networks
+    title: Recording clear TETRA calls
+    needs: a TETRA network that you may listen to
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-clear-calls
+    doc: clear-traffic.md
+    checks:
+      - {id: record, line: "a radio of the box records", text: "Calls on a carrier with its own control channel are recorded."}
+      - {id: second, line: "a call on a second carrier", text: "A call on a second carrier is kept when the control channel is recorded too, else counted as not confirmed."}
+      - {id: encrypted, line: "nothing is kept of a call", text: "Nothing is kept of an encrypted call."}
+      - {id: sound, line: "the share of wrong bits fits", text: "The share of wrong bits fits the signal, and the sound can be understood."}
+      - {id: unconfirmed, line: "how many calls stay", text: "How many clear calls stay “not confirmed as clear”, and how long a call goes on before the network says it."}
+      - {id: text, line: "a text message of an own radio", text: "A short and a long text message of your own radio appear letter for letter."}
+
+  # -- satellites --------------------------------------------------------------------
+  - id: meteor
+    issue: 389
+    area: satellites
+    title: Weather pictures by themselves, and one sample rate for the Airspy
+    needs: an antenna for 137 MHz outdoors, SatDump
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-satellite-pictures
+    doc: satellite-pictures.md
+    checks:
+      - id: pass
+        line: "A scheduled pass with decode: true"
+        text: "A scheduled pass is recorded and decoded without a click, and its pictures appear in the panel."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "Meteor-M2-4 at 88°: 2483 frames, 19 pictures"}
+      - id: reduced
+        line: "The same with decode: {keep: reduced}"
+        text: "With “keep: reduced” the full recording goes, and the small one can be decoded again."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "1.06 GB stayed of 10.6 GB"}
+      - {id: low-channel, line: "A pass on 137.1 MHz", text: "A pass on 137.1 MHz becomes pictures. So far all were on 137.9 MHz."}
+      - id: beside
+        line: "Decoding while the other receivers run"
+        text: "The other receivers lose no samples while a pass is decoded."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "none lost at 83 % processor load"}
+      - id: one-rate
+        line: "one_rate: true on the Airspy station"
+        with: [airspy]
+        text: "With “one_rate: true” an Airspy changes bands in OpenWebRX+ without a gap of 6 seconds."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "0.3 to 0.4 s in ten changes"}
+      - id: one-rate-load
+        line: "Processor load with it"
+        with: [airspy]
+        text: "Processor load with “one_rate”, against the load without."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "14 % instead of 6 % on 2 m, 16 % both ways on DAB+"}
+      - id: one-rate-decode
+        line: "Narrow bands still decode"
+        with: [airspy]
+        text: "APRS and ACARS still decode at the high rate."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "6 APRS messages in 4 minutes, 4 of ACARS in 110 seconds"}
+  - id: amateur-satellites
+    issue: 422
+    area: satellites
+    title: Amateur satellites and the ISS
+    needs: an antenna for 435 to 438 MHz outdoors, with a view of the sky
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-satellites-worth-recording
+    doc: amateur-satellites.md
+    checks:
+      - {id: planner, line: "Planner", text: "“Satellites worth recording” lists tonight's passes with reasons."}
+      - {id: pass, line: "A pass by itself", text: "The radio goes to the satellite's frequency for a pass, and back to its station after it."}
+      - {id: iss, line: "ISS pictures, 31 December", text: "A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027."}
+      - {id: rs40s, line: "RS40S (UmKA-1)", text: "A picture of RS40S on 437.625 MHz."}
+      - {id: packets, line: "LASARsat", text: "Packets at 9600 baud of LASARsat or GRBBeta."}
+      - {id: morse, line: "RS-44", text: "The Morse beacon of RS-44 on 435.605 MHz."}
+      - {id: aprs, line: "SONATE-2", text: "APRS packets of SONATE-2 on 145.825 MHz."}
+      - {id: doppler, line: "Doppler", text: "The result says how far the signal was from its frequency: less than 3 kHz, or the radio's clock is off."}
+      - {id: empty, line: "Empty passes", text: "A recording without a signal is deleted after 15 minutes, one with a signal stays 14 days."}
+      - {id: load, line: "Load", text: "What a decode costs the other radios, and how long it takes for a pass of 10 minutes."}
+      - {id: gr, line: "With gr-satellites", text: "With gr-satellites its telemetry stands beside the packets."}
+  - id: doppler
+    issue: 454
+    area: satellites
+    title: What the Doppler shift of a pass tells
+    needs: an antenna for 435 to 438 MHz outdoors, with a view of the sky
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: decode
+    panel: p-satellite-pictures
+    doc: amateur-satellites.md#the-doppler-shift
+    checks:
+      - id: named
+        text: "Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing."
+        proven: {date: 2026-12-26, with: Airspy R2, said: "four satellites named in three recordings, within 0.4 ppm of their listed frequencies"}
+      - {id: decoded, line: "Decoded pass", text: "In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz."}
+      - {id: own-error, line: "Radio's own error", text: "After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same."}
+      - {id: crystal, line: "Radio without a reference", with: [rtlsdr, hackrf], text: "A pass on a radio with its own crystal shows the error that its calibration has."}
+      - {id: during, line: "During a pass", text: "“Details” says where to tune during a pass, and a second receiver tuned there hears the satellite."}
+      - {id: visible, line: "Sun and shadow", text: "A pass that is said to be visible is seen with the eyes."}
+      - {id: phone, line: "On a phone", text: "The picture of a pass and the planner's details are readable on a phone outdoors."}
+  - id: l-band
+    issue: 423
+    area: satellites
+    title: "L-band: safety bulletins of Inmarsat, and Iridium"
+    needs: a patch or helix antenna for 1525 to 1660 MHz with an amplifier, and a decoder that the box does not bring yet
+    with: [rtlsdr, airspy, hackrf]
+    doc: inventions.md#inmarsat
+    other: ["a decoder that the box can install", "a station that records", "decide whether that is worth"]
+    checks:
+      - {id: recording, line: "a real recording", text: "A recording of the bulletins from the box's own antenna."}
+
+  # -- other decoders ------------------------------------------------------------------
+  - id: balloon-fm-gps
+    issue: 294
+    area: decoders
+    title: Weather balloon, FM station names and GPS interference
+    needs: an antenna for 403 MHz, one for FM, and some hours of aircraft
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: lab
+    panel: p-invent
+    doc: inventions.md#radiosonde
+    checks:
+      - {id: balloon, line: "Start the experiment radiosonde", text: "The experiment “radiosonde” hears a balloon at 403 MHz."}
+      - {id: balloon-map, line: "The balloon is on the Map", text: "The balloon rises on the Map, where SondeHub shows it too."}
+      - {id: balloon-temp, line: "The temperature appears", text: "Its temperature appears after about a minute."}
+      - {id: fm, line: "Press Find stations", text: "“Find stations” at 98 MHz names the local FM stations within a minute."}
+      - {id: fm-register, line: "With the Swiss register", text: "With the register on the RF map, distances and transmitters look right."}
+      - {id: fm-speed, line: "The last scan time", text: "The time of the last scan moves on every few seconds, also on a Raspberry Pi."}
+      - {id: gps, line: "The dot is green", text: "GPS interference stays green on a normal day."}
+      - {id: gps-compare, line: "Compare a day with", text: "A day agrees with gpsjam.org for the same region."}
+  - id: experiments
+    issue: 313
+    area: decoders
+    title: Experiments that found nothing yet
+    needs: a powered GPS antenna that sees the sky, or a 2 m antenna that points at the GRAVES radar
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: lab
+    panel: p-invent
+    doc: inventions.md
+    checks:
+      - {id: gps-tof, line: "gps-tof on a powered", text: "“gps-tof” hears satellites that a GPS receiver hears at the same time."}
+      - {id: meteors, line: "meteors for a night", text: "“meteors” hears echoes in a night."}
+      - {id: radio-check, line: "radio-check", text: "“radio-check” passes on a healthy radio."}
+  - id: ft8
+    issue: 337
+    area: decoders
+    title: FT8 stations on the Map, and the map on a touch panel
+    needs: WSJT-X with a radio for short wave, or a 7 inch touch panel
+    with: []
+    page: map
+    doc: traffic-map.md
+    checks:
+      - {id: hour, line: "WSJT-X receives FT8", text: "WSJT-X receives FT8 for an hour, and its squares appear on the Map within a minute."}
+      - {id: agree, line: "The stations and locators agree", text: "Stations and locators agree with WSJT-X's own window."}
+      - {id: large, line: "The same for FT4", text: "The same for FT4, and the Map stays quick with a log of more than 100 MB."}
+      - {id: finger, line: "The buttons and the markers", text: "Touch panel: buttons and markers can be hit with a finger, and names read from half a metre."}
+      - {id: pi, line: "A Raspberry Pi 3 or 4 redraws", text: "A Raspberry Pi redraws the map with 50 aircraft without a visible pause."}
+      - {id: night, line: "After a night on the map", text: "After a night on the map the browser has not grown."}
+  - id: scan-list
+    issue: 377
+    area: decoders
+    title: Scan list in a handheld, and the short-wave beacons
+    needs: an FM handheld that CHIRP can write, or a radio for short wave
+    with: []
+    page: ham
+    doc: countries.md
+    other: ["Which NCDXF beacons"]
+    checks:
+      - {id: handheld, line: "The scan list follows CHIRP", text: "The scan list, written into a handheld with CHIRP, has the right shift and tone."}
+      - {id: beacon, line: "Hear one NCDXF", text: "One beacon of the NCDXF is heard at the second that the Beacons part names."}
+  - id: regions
+    issue: 373
+    area: decoders
+    title: Receiving in another country
+    needs: an evening in Italy, Germany, Austria, Spain, Great Britain or the USA
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    doc: regions.md
+    other: ["Does receiving need", "The lw profile", "MSF on 60 kHz", "23 cm in Great Britain", "HD Radio in the USA"]
+    checks:
+      - {id: evening, line: "One evening of reception", text: "The bands of that country's region receive what they name."}
+
+  # -- antennas, maps, direction finding -------------------------------------------------
+  - id: point
+    issue: 414
+    area: antennas
+    title: Point page with a real Yagi
+    needs: a directional antenna held by hand, a phone, a radio that no station uses
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: point
+    doc: pointing.md
+    checks:
+      - {id: known, line: "Check first (420)", text: "“Check” on three to five known directions: how far off the readings are, and whether the correction helps."}
+      - {id: meter, line: "Meter", text: "The level follows the antenna without a delay that bothers."}
+      - {id: steady, line: "Exact level (420)", text: "With the antenna at rest on a steady signal the number is steady."}
+      - {id: overdriven, line: "Overdriven (420)", text: "Close to a strong transmitter the page turns the gain down by itself, neither too early nor too late."}
+      - {id: pulses, line: "Signals that come and go (420)", text: "A signal with pauses: the meter holds its level between two pulses, and a sweep gives a usable bearing."}
+      - {id: beside, line: "Beside the channel (420)", text: "Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal."}
+      - {id: android, line: "Compass, Android", text: "Android: the needle agrees with a map bearing, and how much the metal of the antenna pulls it."}
+      - {id: iphone, line: "Compass, iPhone", text: "iPhone: the same, lying flat and held upright."}
+      - {id: permission, line: "Permission", text: "The phone asks for its motion sensors, and the compass starts after a yes."}
+      - {id: gyroscope, line: "Gyroscope (420)", text: "The needle follows a quick turn, and a whole turn brings the direction closer to the map."}
+      - {id: correction, line: "Correction", text: "After “It points at … now” the bearing is still right when you turn away and back."}
+      - {id: pattern, line: "Pattern", text: "A turn all around finds the known bearing, and beam width and front to back come near the data sheet."}
+      - {id: hunt, line: "Hunt", text: "Three bearings on a known transmitter: it is inside the area on the map."}
+      - {id: wrong, line: "A wrong bearing (420)", text: "One wrong bearing among five is marked, and the suggested next place makes the area smaller."}
+      - {id: offline, line: "Without the box (420)", text: "A bearing and a sweep taken without the box arrive later, once each and with their own time."}
+      - {id: satellite, line: "Satellite", text: "A satellite is strongest where the page says, through its Doppler shift."}
+      - {id: outdoors, line: "The screen stays on", text: "Outdoors: the screen stays on and is readable, and the tone is loud enough."}
+  - id: reception-3d
+    issue: 274
+    area: antennas
+    title: 3D reception map
+    needs: some days of aircraft from the box's own antenna
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: spectrum
+    panel: p-3d-reception-map
+    doc: reception-3d.md
+    checks:
+      - {id: first, line: "The first start reads", text: "The first start reads the stored messages, and decoding does not stutter meanwhile."}
+      - {id: skyline, line: "With terrain tiles downloaded", text: "Skyline and relief match what one sees from the antenna."}
+      - {id: beyond, line: "The share of signals", text: "The share of signals from beyond the terrain is plausible."}
+      - {id: advice, line: "The advice for a blocked", text: "The advice for a blocked direction matches what stands there."}
+      - {id: moved, line: "After moving the antenna", text: "After moving the antenna, “Start a new setup now” and a day of traffic give a useful comparison."}
+      - {id: smooth, line: "The picture turns smoothly in", text: "The picture turns smoothly on the PC and on a phone."}
+      - {id: live, line: "Live now", text: "“Live now” agrees with the ADS-B panel."}
+      - {id: pressure, line: "How signals arrive", text: "The correction for the air pressure fits the day's weather."}
+      - {id: height, line: "Try another height", text: "“Try another height or place” gives about the reach that is heard, at the height the antenna has."}
+      - {id: places, line: "Find the best places", text: "“Find the best places” names hills that one would expect."}
+      - {id: earth, line: "File for Google Earth", text: "The file opens in Google Earth, with everything in its place."}
+      - {id: command, line: "sdrbox reception --height 15", text: "“sdrbox reception” gives the same numbers as the panel."}
+      - {id: week, line: "Over time after a week", text: "“Over time” stays within about 1 dB in a week, without a false warning."}
+      - {id: gain, line: "Optional: turn the gain down", text: "With 6 dB less gain for three days, the panel and the health check warn."}
+  - id: land
+    issue: 382
+    area: antennas
+    title: The land around in the 3D reception map
+    needs: the terrain to 200 km, and stations with a known place
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: spectrum
+    panel: p-3d-reception-map
+    doc: reception-3d.md#the-land-around
+    checks:
+      - {id: tiles, line: "Get the terrain to 200 km", text: "“Get the terrain to 200 km” fetches the tiles, and the box stays responsive."}
+      - {id: view, line: "From the antenna", text: "“From the antenna” shows the skyline that one sees from the roof."}
+      - {id: stations, line: "Repeaters and beacons with", text: "Five to ten repeaters or beacons on 2 m and 70 cm: heard where the map says open, not heard where it says closed."}
+      - {id: aprs, line: "APRS stations heard directly", text: "APRS stations heard directly stand on land that the map calls open."}
+      - {id: reflections, line: "A direction with strong", text: "Turning a directional antenna to a marked slope helps where there is no direct way."}
+      - {id: smooth, line: "The picture turns smoothly with", text: "The picture turns smoothly with the wide terrain."}
+  - id: covered-space
+    issue: 464
+    area: antennas
+    title: How often aircraft are heard, and what is missed
+    needs: some days of aircraft from the box's own antenna
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: spectrum
+    panel: p-3d-reception-map
+    doc: reception-3d.md#how-often-what-is-missed-and-why
+    checks:
+      - {id: reasons, line: "What is missed, and why", text: "“What is missed, and why”: the reasons per direction match what stands there."}
+      - {id: online, line: "The share heard against", text: "The share heard is compared with “Missed aircraft (online data)” of the same hour, per distance."}
+      - {id: decibels, line: "After a change that is known in dB", text: "After a change known in dB (cable, amplifier, 6 dB less gain) the reach moves by about what the table says."}
+      - {id: ground, line: "Aircraft on the ground", text: "Aircraft on the ground appear on the runways, and not in the numbers of the sky."}
+      - {id: places, line: "The box's own decoder", text: "With the box's own decoder more aircraft have a place than before, and none a wrong one."}
+      - {id: digipeater, line: "APRS through a digipeater", text: "APRS through a digipeater is drawn at the digipeater."}
+      - {id: acars, line: "ACARS", text: "Points of the air band appear near the ADS-B points of the same aircraft."}
+      - {id: low, line: "For aircraft at", text: "The reach at 1000 m fits a light aircraft or an approach that one can see."}
+      - {id: smooth, line: "The three shells turn", text: "The three shells turn smoothly on the PC and on a phone."}
+      - {id: earth, line: "The file for Google Earth", text: "In Google Earth the two inner spaces look like the picture on the page."}
+  - id: map-chapters
+    issue: 473
+    area: antennas
+    title: The new chapters and files of the 3D reception map
+    needs: some days of aircraft from the box's own antenna; a second radio, a balloon or a 3D printer for some of them
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: spectrum
+    panel: p-3d-reception-map
+    doc: reception-3d.md#how-many-of-the-messages-arrive
+    checks:
+      - {id: messages, line: "Messages received, with", text: "“Messages received”: after a day the share falls steadily with the distance."}
+      - {id: ships, line: "Messages received, ships", text: "“Messages received”: the share of the ships fits what one sees on the water."}
+      - {id: hours, line: "By hour of the day", text: "“By hour of the day” finds something that is switched on at the same hours for three days."}
+      - {id: play, line: "Play a day", text: "“play a day” runs smoothly on the PC and on a phone, and agrees with the sky."}
+      - {id: two, line: "Two antennas", text: "“Two antennas in one picture” with two radios on 1090 MHz for some days: the verdict is believable."}
+      - {id: planner, line: "The planner's share", text: "The planner's share for another height comes true a week after the antenna was raised."}
+      - {id: balloon, line: "Weather balloons", text: "“Weather balloons” after one whole flight: the share fits that of another decoder."}
+      - {id: fixed, line: "Fixed senders", text: "“Fixed senders”: the FM stations that are missing cannot be heard with a car radio either."}
+      - {id: never, line: "Aircraft that are never heard", text: "“Aircraft that are never heard” shows both counts after an hour of “Missed aircraft (online data)”."}
+      - {id: solid, line: "A file for a 3D printer or Blender", text: "The STL file is printed without support, and the .glb file opens in Blender."}
+      - {id: pi, line: "On a Raspberry Pi", text: "On a Raspberry Pi: times, load and size of the database after a week."}
+  - id: wifi
+    issue: 276
+    area: antennas
+    title: WiFi on the RF map
+    needs: a WiFi card in the box, or an account at wigle.net
+    with: []
+    page: spectrum
+    panel: p-rf-map
+    doc: rf-map.md
+    checks:
+      - id: card
+        line: "Spectrum & RF → RF map"
+        text: "“Count with this box's WiFi card” counts the networks while the box runs as its own user."
+        proven: {date: 2026-12-26, with: a Broadcom BCM4331, said: "8 networks from the card's last list, and it said that the list was old"}
+      - {id: iw, line: "The same on a box without", text: "The same on a box without NetworkManager."}
+      - {id: wigle, line: "Ask WiGLE", text: "“Ask WiGLE for this map” with a real account."}
+      - {id: import, line: "Import of a", text: "The export of the WiGLE phone app is read."}
+  - id: line-noise
+    issue: 394
+    area: antennas
+    title: Noise beside a railway, a substation and a solar roof
+    needs: a radio and an antenna for short wave, outdoors
+    with: [rtlsdr, airspy, hackrf]
+    page: spectrum
+    panel: p-rf-map
+    doc: rf-map.md
+    checks:
+      - {id: railway, line: "Beside an electrified main line", text: "30 m from an electrified main line, on 7 and 14 MHz, with and without a train."}
+      - {id: substation, line: "Beside a substation", text: "Beside a substation from 76 kV, and beside a smaller one."}
+      - {id: solar, line: "Beside a solar plant", text: "Beside a solar roof, before and after dark."}
+  - id: tdoa
+    issue: 334
+    area: antennas
+    title: Finding a transmitter with several boxes (TDOA)
+    needs: three receivers at different places
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: track
+    panel: p-tdoa
+    doc: tdoa.md
+    checks:
+      - {id: nodes, line: "sdrbox tdoa nodes", text: "“sdrbox tdoa nodes” reports every node as ready, one of them over WireGuard."}
+      - {id: known, line: "Locate once", text: "“Locate once” finds a transmitter whose place is known, and how far off."}
+      - {id: hour, line: "One hour of hunt mode", text: "An hour of hunt mode leaves no missed run unexplained, and the nodes' stations come back."}
+      - {id: map, line: "The street map under", text: "The street map lies where the nodes are, and without it nobody is asked for tiles."}
+  - id: missed-aircraft
+    issue: 426
+    area: antennas
+    title: What an antenna for aircraft misses, and the antenna meter
+    needs: an antenna for 1090 MHz, its position set on the box, and the internet for the comparison
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: map
+    doc: adsb.md#what-the-antenna-misses
+    other: ["Prototype on real data", "Decide on hints", "Module, map layer"]
+    checks:
+      - id: compared
+        text: "The comparison with online data names the aircraft that the antenna misses, and its advice fits what stands around the antenna."
+        proven: {date: 2026-12-26, with: RTL-SDR, said: "64 of 157 aircraft in sight heard in an hour, and the advice fitted"}
+      - {id: meter, text: "The antenna meter on the Map moves by some dB when the antenna is turned or moved, and comes back with it."}
+  - id: phone-place
+    issue: 112
+    area: antennas
+    title: The phone's position in the dashboard
+    needs: a phone, on the box's https address
+    with: []
+    page: track
+    panel: p-fox-hunt
+    doc: tracks.md#phone-location-for-fox-hunts-and-rf-surveys
+    checks:
+      - {id: position, text: "“My position” in the Fox hunt works on a phone, after the box's certificate was accepted."}
+
+  # -- transmit ------------------------------------------------------------------------
+  - id: beacon
+    issue: 340
+    area: transmit
+    title: First transmission, into a dummy load
+    needs: a transmitting licence, a dummy load and a power meter
+    with: [hackrf, bladerf]
+    page: tx
+    doc: transmit.md
+    checks:
+      - {id: half-hour, line: "A CW beacon every 2 minutes", text: "A Morse beacon every 2 minutes for half an hour: each starts within seconds of its minute, with two lines in the log."}
+      - {id: pause, line: "The receivers near the frequency", text: "The receivers near the frequency pause and come back every time, OpenWebRX+ too."}
+      - {id: recording, line: "A recording that runs near", text: "A recording near the frequency is not interrupted."}
+      - {id: stop, line: "STOP between", text: "“STOP” works between two transmissions and during one."}
+      - {id: unplug, line: "Pulling the radio's USB plug", text: "Without its USB plug the beacon leaves the turn out or ends, and the health check says so."}
+      - {id: power, text: "The output power, measured with a meter."}
+      - {id: abroad, text: "A transmission with a foreign prefix, and a real GPS fix compared with the saved position."}
+
+  # -- dashboard, other boxes, other computers ---------------------------------------------
+  - id: listeners
+    issue: 204
+    area: boxes
+    title: The web receiver keeps its listeners
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: home
+    panel: p-openwebrx-bridge
+    doc: openwebrx-devices.md#fewer-restarts
+    checks:
+      - id: login
+        text: "The box has its own login for OpenWebRX+, and “Live removal” is on."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "on, after 12-openwebrx.sh had made the login"}
+      - id: free
+        text: "“Free” on one radio leaves the listener on the other one connected."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "no gap in 70 seconds, both ways round"}
+      - id: hold
+        text: "A radio that is added waits until the listener leaves, at most ten minutes."
+        proven: {date: 2026-12-26, with: Airspy R2 and HackRF One, said: "one restart after 600 seconds, sound until then"}
+  - id: guide
+    issue: 424
+    area: boxes
+    title: The Guide page on a real box and a phone
+    needs: a phone
+    with: []
+    page: guide
+    panel: p-goals
+    doc: guide.md
+    checks:
+      - {id: ticks, line: "First visit", text: "The ticks match what the box has really done."}
+      - {id: clock, line: "Calibrate the radios", text: "The goal with the GPS clock, from the first step to the last. Unplugged, the step says “Now: …”."}
+      - {id: yagi, line: "Find a transmitter", text: "The goal with the Yagi: the strip leaves enough of the screen for the meter."}
+      - {id: networks, line: "Watch DMR and TETRA", text: "The goal with the networks, with one radio and with two."}
+      - {id: strip, line: "The strip on a real iPhone", text: "The strip on a real phone: at the bottom edge, with the keyboard open, with larger text."}
+      - {id: wording, line: "Wording", text: "Every step says what the screen shows."}
+  - id: night
+    issue: 450
+    area: boxes
+    title: Night colours and the pages on a phone
+    needs: an iPhone or an Android phone, and a dark place outside
+    with: []
+    page: point
+    doc: dashboard.md#light-dark-and-night
+    checks:
+      - {id: dark, line: "Outside in the dark", text: "Outside in the dark with “Night” and the brightness turned down: the Point page is readable, and your eyes stay used to the dark."}
+      - {id: native, line: "What does the phone draw", text: "What the phone itself still draws in white or blue at night is written down (keyboard, lists, bars)."}
+      - {id: warm, line: "Does the phone get warm", text: "At night with a waterfall running, the phone gets neither warm nor slow."}
+      - {id: sun, line: "In the sun", text: "In the sun “Light” is readable at full brightness."}
+      - {id: hand, line: "One hand, gloves", text: "One hand, also with gloves: the buttons are large enough, and the meter, the rose and the large button are on one screen, upright and on its side."}
+      - {id: zoom, line: "Does an iPhone still zoom", text: "An iPhone does not zoom into the page when you touch a field."}
+      - {id: tables, line: "Tables turn into blocks", text: "The tables that turn into blocks on a phone are easy to read."}
+  - id: fleet
+    issue: 349
+    area: boxes
+    title: A Raspberry Pi on the Fleet page
+    needs: a Raspberry Pi 3 or 4 with sdrbox
+    note: "Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, the message log of a week came over, and one started and stopped a station of the other. No Pi yet."
+    with: []
+    page: fleet
+    panel: p-fleet-boxes
+    doc: fleet.md
+    checks:
+      - {id: pair, line: "sudo sdrbox fleet share", text: "After “fleet share” on the Pi and “fleet join” on the PC the Pi appears without a restart."}
+      - {id: values, line: "temperature, load, memory", text: "Temperature, load, memory, disk and radios are those of the Pi."}
+      - {id: control, line: "with share --control", text: "With “share --control” the PC stops and starts a station, without it the buttons stay off."}
+      - {id: cable, line: "pull the Pi's network cable", text: "Without its network cable the Pi is late, then down after a minute, and comes back by itself."}
+      - {id: address, line: "give the Pi another address", text: "With another address the Pi is still found by its name."}
+      - {id: wireguard, line: "over WireGuard", text: "Pairing over WireGuard."}
+      - {id: cost, line: "what the questions cost", text: "What it costs a Pi 3 to be watched."}
+  - id: pi-images
+    issue: 324
+    area: boxes
+    title: The Raspberry Pi images
+    needs: a Raspberry Pi 3 or 4 and a card
+    with: []
+    doc: raspberry-pi.md
+    checks:
+      - {id: raspios, line: "Pi 3 and Pi 4 boot", text: "The image with Raspberry Pi OS starts on a Pi 3 and on a Pi 4."}
+      - {id: ubuntu, line: "The same with the ubuntu", text: "The image with Ubuntu starts on both."}
+      - {id: login, line: "Login from", text: "The login from the card works, and the Pi is found as sdrbox-pi.local."}
+      - {id: radios, line: "Radios through a powered hub", text: "Aircraft and 433 MHz stations run with sticks on a powered hub."}
+      - {id: kiosk, line: "Official touch panel", text: "The touch screen page starts on a panel."}
+      - {id: week, line: "A week of running", text: "A week of running: temperature, writes to the card, restarts."}
+  - id: pi-aircraft
+    issue: 448
+    area: boxes
+    title: The box's own aircraft decoder on a Raspberry Pi
+    needs: a Raspberry Pi 4 with an antenna for 1090 MHz
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: map
+    doc: adsb.md
+    checks:
+      - {id: compared, text: "Half an hour with the own decoder and half an hour with readsb: messages, aircraft with a position, and the share of the processor."}
+      - {id: busy, text: "The station's log never says that the computer is too busy for the weakest aircraft."}
+      - {id: helpers, text: "Whether two helper processes start in dense traffic is written down."}
+  - id: windows
+    issue: 336
+    area: boxes
+    title: Windows with real radios
+    needs: a PC with Windows 11
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    doc: windows.md
+    checks:
+      - id: driver
+        line: "sdrbox drivers install puts WinUSB"
+        with: [rtlsdr]
+        text: "“sdrbox drivers install” gives an RTL-SDR its driver, and “sdrbox devices” lists it."
+        proven: {date: 2026-12-26, with: RTL-SDR, said: "ready eight seconds after the permission question"}
+      - {id: bladerf, line: "The same for a bladeRF", with: [bladerf], text: "The same for a bladeRF."}
+      - id: aircraft-hour
+        with: [rtlsdr]
+        text: "The aircraft station receives for an hour."
+        proven: {date: 2026-12-26, with: RTL-SDR, said: "135,744 messages from 65 aircraft without a restart, and its memory did not grow"}
+      - {id: ships, text: "The ship station receives ships from the air."}
+      - {id: aprs, text: "The APRS station receives packets from the air."}
+      - {id: hour, line: "One station per radio", text: "One station per radio receives for an hour, and stops and starts from the dashboard."}
+      - {id: unplug, line: "Unplug a radio", text: "A radio that is unplugged while it receives says so, and its station comes back."}
+      - {id: spectrum, line: "Live spectrum on each radio", text: "Live spectrum at the highest rate has no gaps."}
+      - {id: sleep, line: "A sleeping and waking", text: "After sleeping and waking the stations come back."}

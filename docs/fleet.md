@@ -71,6 +71,12 @@ The options say everything the key may do: `share --record` after
 `share --control` takes starting and stopping away again. Without one of them
 `share` prints the code again and changes nothing.
 
+One radio does one job at a time. A **Start** on another box therefore ends
+the job that holds the radio there, for example a network watch, and **Stop**
+does not bring it back. The page names what ended, so that you can start it
+again. A station that shows **ready** has started and opens its radio when
+somebody uses it, as `hackrf-web` does.
+
 ## Who trusts whom
 
 A dashboard login opens everything on a box, so handing the main box the
@@ -82,7 +88,9 @@ pairing gives it much less:
   senders are that it heard in the last hour) and, with
   `--control`, start and stop of the stations already set up there. A station
   with a slash or more than 80 characters in its name is started on the node's own dashboard
-  only (`sdrbox check` there [says so](../sdrbox/README.md#names)). With
+  only (`sdrbox check` there [says so](../sdrbox/README.md#names)). A start
+  that would cut something short on the node [asks first](radio-plan.md#a-question-before-a-start)
+  on the main box. With
   `--record` or `--record-only` it also has the radio of the node's
   `tdoa_node:` section record a few seconds and fetches that file. With
   `--messages` it reads everything the node received and still stores, so also
@@ -190,8 +198,9 @@ describes what *this* box receives leaves them out:
   `fleet leave` only end the copying.
 - A box that is paired again under another name counts as another box: its last week
   comes once more, under the new name.
-- The details of a message longer than 8 kB stay on the other box. Its time, station and
-  sender still come.
+- The details of a message longer than 32 kB stay on the other box. Its time, station and
+  sender still come. Up to version 0.24.0 the limit was 8 kB, and a main box of that age
+  leaves out a longer message of a newer box altogether. So update the main box first.
 - Recordings replayed on the other box are not handed out.
 - A message that is not readable, or dated more than 5 minutes in the future, is
   left out and counted on the card. When the clocks of both boxes are more than a
@@ -255,6 +264,8 @@ other.
 - For the map, the newest places of each box: at most 300, and 100 of a kind.
 - Settings, stations files and updates stay on each box: use **Open**.
 - Copies of message logs have [limits of their own](#its-limits).
-- Tested with several sdrbox processes and simulated radios, over real HTTPS
-  connections, the message log with made-up decodes. Not yet tried with real Pis on a real network
+- A Windows PC tells neither its temperature nor its load.
+- Tried on a real network with two boxes, a Windows PC that watches a Debian PC: pairing, what
+  the card shows, and the message log. A week with 17,000 messages came over in ten minutes, and
+  new ones were there after 5 to 11 seconds. Not yet tried with real Pis or over WireGuard
   ([#349](https://github.com/fantuznet/SDR-revival/issues/349)).
