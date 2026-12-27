@@ -199,7 +199,28 @@ How much shows one hour at a real antenna, which stands partly hidden, against
 | 50 to 100 km | 20 % | 11 % |
 
 So use it to compare directions, heights and antennas, and the online comparison for the plain
-share.
+share. The next chapter puts the two beside each other.
+
+### Aircraft that are never heard
+
+The box can count beside an online service for a while, and then says how much too high
+its own count is. It never asks that service by itself. Start it on the
+[Map page](traffic-map.md): tick **Missed aircraft (online data)** and press **Compare 10 min** or
+**1 hour** ([what it sends and shows there](adsb.md#what-the-antenna-misses)). An hour is
+enough at most places. The result appears here under the reasons, complete 20 minutes after the end,
+because the box notices only later that an aircraft was missed.
+
+- The **ring** is what this box alone counted, the **diamond** how many of the aircraft were heard
+  that adsb.fi knew, at five distances. The number at the right is the difference: at
+  21 points the box counts 21 aircraft in 100 too many as heard.
+- **Corrected by adsb.fi** is the share of the period shown in the panel, lowered by what the
+  comparisons found at each distance. It stands beside the box's own share and never replaces it.
+- **Every number** has the same by height and direction, and the last ten comparisons with date,
+  length and number of aircraft.
+
+Comparisons of one antenna setup are added up. After a change of the antenna the panel says that
+the result is of the setup before, until the next comparison. With too few aircraft it says
+so and shows no share.
 
 ## How many of the messages arrive
 
@@ -393,6 +414,33 @@ in the panel. Other globe and map programs that read KML can open it too.
 
 The file holds the **exact position of the antenna**. sdrbox makes it only on
 that click and sends it nowhere; think of it before passing the file on.
+
+## File for a 3D printer or Blender
+
+**File for a 3D printer or Blender**, beside it, opens a row with two kinds of file. Both follow the
+period, traffic, radio and setup chosen in the panel.
+
+**A 3D printer (STL)**: one of the three shapes in one closed piece, 80 to 250 mm at its largest
+side. The body is wide at the top and narrow at the antenna, so upright nearly all of it would hang
+in the air, and the file has it on its head: the flat top lies on the bed, and nothing leans out
+by more than 45 degrees, so it needs no support. Turned over, the print stands on the round foot
+that takes the place of the antenna, and a notch in that foot points north.
+
+- The curve of the Earth is taken off, so that the top is flat.
+- Heights are stretched, or the print would be a thin plate: as much as prints well, or as in
+  the picture. The scale stands in the first line of the file, such as `1 mm = 7.0 km, up 320 m`.
+- What would be thinner than 1.2 mm is made that wide, and what would hang over is filled. So
+  the print shows the shape, it is not for measuring.
+- The hole overhead, where the antenna hears little, is there when it is wide enough to print.
+
+**Blender and other 3D programs (glTF)**: a `.glb` file with all three shapes inside each
+other, half transparent and each with its name, and an arrow to the north. One metre in the program
+is 100 km, and the heights are stretched as in the picture.
+
+Neither file holds a position, a name or an address. The hills still shape the body: somebody who
+has a guess where the antenna stands could check it with a terrain model. **With terrain** puts
+the land around into the `.glb` file. Anybody who knows the mountains can find the antenna with
+that, so it is off at first.
 
 ## Over time
 
@@ -747,6 +795,20 @@ antenna 9 % of all that the aircraft around sent really arrived, and 23 % were c
 Estimating coverage from the reports that should have come is known from
 [ships](https://www.cambridge.org/core/product/C378EFBF3F17B85243382737861E5268/core-reader) and, at
 Delft, from [aircraft](https://journals.open.tudelft.nl/joas/article/download/7895/6437?inline=1).
+### How a comparison with adsb.fi is counted
+
+Both counts are about the same minutes and the same space: the minutes in which the service answered,
+above the horizon of flat ground, up to 400 km. An aircraft counts once a minute, as heard when
+this radio had a position of it in that very minute. The Map page counts any message within
+30 seconds, so its share can be a little higher. Left out on both sides are aircraft that send
+no position, and minutes in which the radio heard nothing at all.
+
+The box keeps the sums per comparison, distance, direction and height, never an aircraft of the
+service, and they go into no other count: not into the covered space, the shares or the decoder.
+Of older comparisons than the last 20 of a setup it keeps the sum. The corrected share takes
+the box's own share at each distance times what the comparisons found there, and leaves
+out distances with too few aircraft. Comparisons in a terminal (`sdrbox adsb online`) are not
+kept, and **Read the stored decodes again** forgets all of them.
 
 The picture is WebGL without a library, so it works offline. Without WebGL
 the compass, the helper and the table still work.
@@ -808,6 +870,13 @@ the compass, the helper and the table still work.
 - **Play a day** shows only aircraft that this box heard at some time. Whether one was missed is known
   when it is heard again, so the last quarter of an hour can still change. Between two receptions
   it flies straight on.
+- adsb.fi knows only what the receivers of its members hear. Low aircraft in a valley can be missing
+  there too, and then the corrected share is still too high. The counting was checked against a
+  made-up sky whose truth is known, not yet against a real antenna.
+- The file for a 3D printer was checked by its geometry on 130 made-up bodies: closed, no part
+  inside out, no overhang over 45 degrees. None has been printed yet. The `.glb` file passes the
+  [validator of Khronos](https://github.com/KhronosGroup/glTF-Validator) and has not been opened in
+  Blender yet.
 - An aircraft that is missed because two messages came at once looks like one that is
   usually heard there. Above busy airspace that share grows. [Counting the
   messages](#how-many-of-the-messages-arrive) tells the two apart, with the box's own decoder.
@@ -852,6 +921,7 @@ setups, the planner and the advice, without an outside service.
 | `GET /api/reception/day` | the last seven days per radio: aircraft minutes there and heard for every hour since 1970, and the times when nothing was recorded |
 | `GET /api/reception/day?hour=499500&device=` | the flights of that hour as differences from minute to minute: seconds, east and north of the antenna in steps of `xy_km`, height in steps of `alt_m`, heard or missed |
 | `GET /api/reception/count?days=30&kind=&device=&setup=` | share of the messages of aircraft and ships that arrived: by distance, direction and level, and why the others are lost. `null` where nothing was counted |
+| `GET /api/reception/never?days=30&kind=&device=&setup=` | the box's own count beside that of the comparisons with adsb.fi, by distance, height and direction, and the last comparisons. Asks nobody but the box |
 | `GET /api/reception/site` | terrain relief within 50 km, and per antenna height how high above the ground something has to be to be in direct sight. `fresh=true`: look for new tiles first |
 | `GET /api/reception/land?height=&other=10&relief=true` | the land up to 200 km around for an antenna `height` metres up and a station `other` metres above the ground: heights, ridges, scatter angle and echoes per place, packed as base64 (`sdrdsp/propagation/land.py` says how). `relief=false`: without the heights |
 | `GET /api/reception/path?lat=&lon=&alt=&kind=&device=` | one place: terrain cut, ridges, ways and their loss, reflecting slopes. For a station on the ground `agl=` (its antenna in metres) in place of `alt=`, `freq=` in Hz, and `bands=` for the loss on up to 12 frequencies |
@@ -861,6 +931,8 @@ setups, the planner and the advice, without an outside service.
 | `GET /api/reception/balloons?days=30&device=&setup=` | weather balloons: frames received and sent by height above the horizon and by distance, and the flights |
 | `GET /api/reception/balloon?id=` | the way of one flight, a point a minute, with the frames since the point before and what the land hides |
 | `GET /api/reception/fixed?days=30&device=&setup=` | senders that never move: per band and direction how many should be heard and are, and for each sender the way, the loss, the dB to spare, the level and when it was heard |
+| `GET /api/reception/solid?format=stl&shape=half&size=120&stretch=0` | the covered space for a 3D printer: `shape` is `far`, `half` or `most`, `size` the largest side in mm (40 to 400), `stretch=0` as tall as prints well. Takes `days`, `kind`, `device` and `setup` too |
+| `GET /api/reception/solid?format=glb&stretch=12&terrain=false` | all three shapes for Blender and other 3D programs. `terrain=true`: with the land, which shows where the antenna stands |
 | `GET /api/reception/trend` | level and area per day, and the warning if there is one |
 | `GET /api/reception/live?trail=900` | senders heard in the last minutes with their path, and their way over that many seconds |
 | `GET /api/reception/layer?days=30` | points, reach and terrain limits for the traffic map; 204 when there are none |

@@ -127,6 +127,7 @@ ONCE = [
     "/api/reception/balloon?id=28",
     "/api/reception/fixed?days=30",
     "/api/reception/count?days=30",
+    "/api/reception/never?days=30",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",

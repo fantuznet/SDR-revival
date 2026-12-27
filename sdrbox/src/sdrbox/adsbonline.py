@@ -23,7 +23,7 @@ import math
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -187,21 +187,34 @@ class Comparison:
         self.placed: dict[str, float] = {}
         self.now: list[tuple[Plane, Case]] = []
         self.answers = 0
+        # Per receiver, when they have names: the last position of each aircraft, and
+        # when it heard anything. `heed` is told after every answer (reachnever.py).
+        self.by: dict[str, dict[str, float]] = {}
+        self.on: dict[str, float] = {}
+        self.heed: Callable[[Comparison, float], None] | None = None
 
-    def own(self, docs: Iterable[dict | None], now: float) -> None:
+    def own(self, docs: Iterable[dict | None] | Mapping[str, dict | None], now: float) -> None:
         """What the box's receivers hear, from the aircraft.json of each."""
-        for doc in docs:
+        named = docs.items() if isinstance(docs, Mapping) else ((None, doc) for doc in docs)
+        for name, doc in named:
+            by = self.by.setdefault(name, {}) if name is not None else {}
             rows = doc.get("aircraft") if isinstance(doc, dict) else None
             base = _number(doc.get("now")) if rows else None
             for row in rows if isinstance(rows, list) else ():
                 if not isinstance(row, dict) or not isinstance(row.get("hex"), str):
                     continue
                 address = row["hex"].lower().lstrip("~")
-                for key, seen in ((self.heard, "seen"), (self.placed, "seen_pos")):
+                for key, seen in (
+                    (self.heard, "seen"),
+                    (self.placed, "seen_pos"),
+                    (by, "seen_pos"),
+                ):
                     age = _number(row.get(seen))
                     if age is not None:
                         at = min(now, base or now) - age
                         key[address] = max(key.get(address, 0.0), at)
+                        if name is not None and seen == "seen":
+                            self.on[name] = max(self.on.get(name, 0.0), at)
 
     def online(self, planes: Iterable[Plane], now: float) -> None:
         self.answers += 1
@@ -225,6 +238,8 @@ class Comparison:
             case.heard |= heard
             case.placed |= now - self.placed.get(plane.address, 0.0) <= HEARD_S
             self.now.append((plane, case))
+        if self.heed:
+            self.heed(self, now)
 
     def reach_nm(self) -> int:
         """How far around to ask: no further than makes sense for this antenna."""
@@ -373,7 +388,7 @@ def table(report: dict) -> str:
 
 def watch(
     comparison: Comparison,
-    docs: Callable[[], Iterable[dict | None]],
+    docs: Callable[[], Iterable[dict | None] | Mapping[str, dict | None]],
     seconds: float,
     tell: Callable[[str], None],
     question: Callable[[tuple[float, float], int], dict] | None = None,
@@ -418,6 +433,12 @@ def demo_answer(sky, now: float) -> dict:
     """The made-up sky of a simulated box, as the service would tell it."""
     rows = [{**row, "type": "adsb_icao", "seen_pos": 0.5} for row in sky.all()]
     return {"now": now * 1000, "ac": rows}
+
+
+def never_heard(manager: Any) -> Any:
+    """The part of the 3D reception map that counts along (reachnever.py)."""
+    parts = getattr(getattr(manager, "reception", None), "parts", ())
+    return next((part for part in parts if part.name == "never"), None)
 
 
 def summary(report: dict) -> dict:
@@ -498,10 +519,10 @@ def make_extension(args, config, manager):
         def _run(self, comparison: Comparison, stop: threading.Event) -> None:
             if self.simulated:
                 sky = DemoSky(comparison.place)
-                docs = lambda: sky.docs(["roof"], time.time()).values()  # noqa: E731
+                docs = lambda: sky.docs(["roof"], time.time())  # noqa: E731
                 question = lambda place, nm: demo_answer(sky, time.time())  # noqa: E731
             else:
-                docs = lambda: [read_json(p) for p in adsb_paths(manager).values()]  # noqa: E731
+                docs = lambda: {n: read_json(p) for n, p in adsb_paths(manager).items()}  # noqa: E731
                 question = None
 
             def sleep(seconds: float) -> None:
@@ -511,6 +532,10 @@ def make_extension(args, config, manager):
             def tell(text: str) -> None:
                 self.problem = text
 
+            # The 3D reception map keeps the sums, to say how many are never heard.
+            beside = None if self.simulated else never_heard(manager)
+            if beside is not None:
+                beside.begin(comparison)
             try:
                 watch(comparison, docs, self.until - time.time(), tell, question, sleep=sleep)
             except _Stopped:
@@ -518,6 +543,9 @@ def make_extension(args, config, manager):
             except ValueError as exc:
                 self.problem = str(exc)
                 return
+            finally:
+                if beside is not None:
+                    beside.end()
             self._keep(comparison)
 
         def _keep(self, comparison: Comparison) -> None:
