@@ -174,8 +174,9 @@ failures, so every Linux job starts with the
   **OpenWebRX+ user command** job warns that its check did not run instead
   of failing. Any other pull error, such as a digest that does not exist,
   still fails.
-- **Pinned downloads** use `curl --retry 5 --retry-all-errors` and are still
-  checked by SHA-256.
+- **Pinned downloads** use `curl --retry 8 --retry-max-time 300 --retry-all-errors`:
+  about four minutes of waiting, because a download server once refused for a whole minute.
+  They are still checked by SHA-256.
 
 Retries are only for fetching. Tests are never retried (see below), with one
 exception that says so in its log: when GNSS-SDR ends well but finds no

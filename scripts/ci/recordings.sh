@@ -18,7 +18,7 @@ trap 'rm -rf "$tmp"' EXIT
 fetch() { # address, sha256, bytes to take from the start (default all)
   local out
   out="$tmp/$(basename "$1")"
-  curl -fsSL --retry 5 --retry-all-errors --max-time 120 ${3:+-r "0-$(($3 - 1))"} -o "$out" "$1"
+  curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors --max-time 120 ${3:+-r "0-$(($3 - 1))"} -o "$out" "$1"
   echo "$2  $out" | sha256sum --check --quiet
 }
 
