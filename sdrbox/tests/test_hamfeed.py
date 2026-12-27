@@ -104,7 +104,7 @@ def test_failed_refresh_keeps_previous_snapshot_and_backs_off(tmp_path, monkeypa
     elif error == "too many":
         monkeypatch.setattr(hamfeed, "MAX_ROWS", 0)
     elif error == "disk":
-        monkeypatch.setattr(hamfeed.os, "replace", disk)
+        monkeypatch.setattr(hamfeed.fileio, "replace", disk)
     ext, client = panel(tmp_path)
     assert client.post(API + "?action=enable").status_code == 502
     info = client.get(API).json()

@@ -262,6 +262,13 @@ def test_radio_error_moves_dmr_channels_until_it_is_old():
     e.learn(_tetra())  # a block without a main carrier keeps it
     e.correct(fresh)
     assert fresh["channels"][0]["frequency_hz"] == 438_700_000 and fresh["radio_error_ppm"] == 2.0
+    # A TETRA slice with traffic carriers only, and one that knows the error itself:
+    alone = {"carriers": [{"frequency_hz": 420_000_840}], "radio_error_ppm": None}
+    e.correct(alone)
+    assert alone["carriers"][0]["frequency_hz"] == 420_000_000
+    known = {"carriers": [{"frequency_hz": 420_000_840}], "radio_error_ppm": 0.1}
+    e.correct(known)
+    assert known["carriers"][0]["frequency_hz"] == 420_000_840
     now[0] = netwatch.ERROR_VALID_S + 1
     late = _dmr(hz=438_700_877)
     e.correct(late)
@@ -356,6 +363,25 @@ def test_radio_rate_tuning_and_reading(kind, offered, rate):
     radio.skip(70_000)
     radio.close()
     assert soapy.log[-1][0] == "closeStream"
+
+
+def test_an_rtl_sdr_keeps_its_correction_when_it_is_tuned_again():
+    """SoapySDR's driver takes the correction for a part of the frequency: `setFrequency` alone
+    sets it to 0. On a real stick every slice was 28 kHz off."""
+    soapy, now = FakeSoapy(), {}
+
+    class Device(soapy.Device):
+        def setFrequency(self, d, c, hz):
+            now.update(hz=hz, ppm=0.0)
+
+        def setFrequencyCorrection(self, d, c, ppm):
+            now["ppm"] = ppm
+
+    soapy.Device = Device
+    radio = netwatch.SoapyRadio(_spec("rtlsdr"), 438.8e6, {**HF, "ppm": 67.0}, soapy=soapy)
+    assert now == {"hz": 438.8e6, "ppm": 67.0}
+    radio.tune(425e6)
+    assert now == {"hz": 425e6, "ppm": 67.0}
 
 
 def _carriers(soapy, *offsets):

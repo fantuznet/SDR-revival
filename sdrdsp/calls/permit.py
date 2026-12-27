@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import site
-from ..boxpaths import native
+from ..boxpaths import native, replace
 from ..countries import common, covering, itu_bands, joined
 from ..units import fmt_hz, parse_hz
 
@@ -145,7 +145,7 @@ def _replace(path: Path, text: str) -> None:
             fh.write(text)
         with contextlib.suppress(OSError):  # not on every file system
             os.chmod(name, 0o644)
-        os.replace(name, path)
+        replace(name, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(name)

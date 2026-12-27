@@ -8,6 +8,8 @@
   const $ = (id) => document.getElementById(id);
   const BUSY = ["running", "held", "starting", "restarting", "stopping"];
   const DOT = {running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", stopping: "warn", failed: "fail"};
+  // "held": the job keeps the radio for a page or a program, but has not opened it.
+  const WORD = {held: "ready"}, HINT = {held: "The radio is kept for it. It opens when somebody uses it."};
   const KIND = {adsb: "ADS-B", ais: "AIS", aprs: "APRS", pager: "Pager", ism: "ISM", acars: "ACARS"};
   // What a box's state is called here, and its dot.
   const STATES = {
@@ -177,7 +179,7 @@
   panel(false, "p-fleet-stations", "Stations on all boxes", "what runs where",
     `<div class="card"><div class="row fl-filter"><select id="fl-pick" aria-label="Box"></select>
        <label class="small"><input type="checkbox" id="fl-all"> Also the stopped ones</label></div>
-     <table id="fl-stations" class="stations"></table><div class="small muted" id="fl-hidden"></div><div class="err" id="fl-act-err" role="alert"></div></div>`,
+     <table id="fl-stations" class="stations"></table><div class="small muted" id="fl-hidden"></div><div class="small" id="fl-act-note" role="status"></div><div class="err" id="fl-act-err" role="alert"></div></div>`,
     drawStations);
 
   function drawStations() {
@@ -212,7 +214,7 @@
     return `<tr class="${up ? "" : "muted"}"><td class="fl-on">${esc(b.name)}</td>
       <td class="st-name"><b>${esc(s.name)}</b><br><span class="small muted">${esc(s.device)}</span></td>
       <td class="st-job">${esc(s.what)}${s.error ? `<br><span class="small err">${esc(s.error)}</span>` : ""}</td>
-      <td class="st-state"><span class="dot ${up ? DOT[s.state] || "" : ""}"></span>${esc(up ? s.state : "was " + s.state)}${s.restarts ? `<br><span class="small muted">${plural(s.restarts, "restart")}</span>` : ""}</td>
+      <td class="st-state" title="${up ? HINT[s.state] || "" : ""}"><span class="dot ${up ? DOT[s.state] || "" : ""}"></span>${esc((up ? "" : "was ") + (WORD[s.state] || s.state))}${s.restarts ? `<br><span class="small muted">${plural(s.restarts, "restart")}</span>` : ""}</td>
       <td class="fl-hour">${s.hour ? plural(s.hour, "decode") : "–"}</td>
       <td class="st-act"><button class="small" data-act="${esc(key)}" title="${esc(why)}" ${why || acting ? "disabled" : ""}>${verb === "stop" ? "Stop" : "Start"}${wait}</button></td></tr>`;
   }
@@ -223,8 +225,12 @@
     acting = button.dataset.act;
     const [here, box, station, verb] = JSON.parse(acting);
     const path = `stations/${encodeURIComponent(station)}/${verb}`;
-    $("fl-act-err").textContent = "";
+    $("fl-act-err").textContent = $("fl-act-note").textContent = "";
     drawStations();
+    // One radio, one job: a start ends what else runs there, and nothing starts that again.
+    const all = () => data.boxes.find((b) => b.here === here && b.name === box)?.report?.stations || [];
+    const radio = all().find((s) => s.name === station)?.device;
+    const others = verb === "start" ? all().filter((s) => s.device === radio && s.name !== station && BUSY.includes(s.state)).map((s) => s.name) : [];
     try {
       const r = await api(here ? "/api/" + path : `/api/fleet/boxes/${encodeURIComponent(box)}/${path}`, {method: "POST"});
       if (!r.ok) {
@@ -232,6 +238,8 @@
         $("fl-act-err").textContent = `${box}, ${station}: ${why || "HTTP " + r.status}`;
       }
       await refresh(null, true);
+      const ended = others.filter((name) => all().some((s) => s.name === name && !BUSY.includes(s.state)) || !all().some((s) => s.name === name));
+      if (r.ok && ended.length) $("fl-act-note").textContent = `${box}: ${ended.join(", ")} ended, because ${station} needs ${radio}. Start ${ended.length > 1 ? "them" : "it"} again when ${station} is done.`;
     } catch (err) { $("fl-act-err").textContent = String(err.message || err); } finally { acting = ""; drawStations(); }
   });
   for (const id of ["fl-pick", "fl-all"]) $(id).addEventListener("change", drawStations);

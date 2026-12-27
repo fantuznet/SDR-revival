@@ -59,7 +59,7 @@ from typing import Any
 
 import yaml
 
-from . import bodnar, clockproof, gpsdo, oscompat, qualification, usbport
+from . import bodnar, clockproof, fileio, gpsdo, oscompat, qualification, usbport
 from . import firmware as fw
 from .extensions import Extension
 from .inventory import NOT_ANSWERING, Device
@@ -361,7 +361,7 @@ class Cache:
                 try:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     tmp.write_bytes(body)
-                    os.replace(tmp, path)
+                    fileio.replace(tmp, path)
                 except OSError:
                     with contextlib.suppress(OSError):
                         tmp.unlink()

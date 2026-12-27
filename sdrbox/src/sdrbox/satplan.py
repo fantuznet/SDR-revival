@@ -29,7 +29,6 @@ import contextlib
 import json
 import logging
 import math
-import os
 import re
 import threading
 import time
@@ -40,7 +39,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import satcatalog, satpass, satpictures
+from . import fileio, satcatalog, satpass, satpictures
 from .paths import native
 
 log = logging.getLogger(__name__)
@@ -230,10 +229,13 @@ class Choices:
         self._lock = threading.Lock()
         self.items: list[dict] = []
         if path:
-            with contextlib.suppress(OSError, ValueError, TypeError):
-                with open(path, "rb") as f:
-                    doc = json.loads(f.read(256 * 1024))
-                self.items = [c for c in doc["choices"] if self._valid(c)][:MAX_CHOICES]
+            with contextlib.suppress(OSError, ValueError):
+                self.items = self._chosen(fileio.read_json(path))
+
+    def _chosen(self, doc: Any) -> list[dict]:
+        rows = doc.get("choices") if isinstance(doc, dict) else None
+        rows = rows if isinstance(rows, list) else []
+        return [c for c in rows if self._valid(c)][:MAX_CHOICES]
 
     @staticmethod
     def _valid(c: Any) -> bool:
@@ -260,6 +262,8 @@ class Choices:
 
     def set(self, satellite: str, start: datetime, record: bool | None) -> None:
         with self._lock:
+            if self.path:
+                self.items = self._chosen(fileio.json_to_change(self.path))
             old = self._find(satellite, start)
             keep = self._clock() - timedelta(days=1)
             items = [
@@ -276,7 +280,7 @@ class Choices:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self.path.with_name(self.path.name + ".tmp")
                 tmp.write_text(json.dumps({"choices": items}, indent=1) + "\n", encoding="utf-8")
-                os.replace(tmp, self.path)
+                fileio.replace(tmp, self.path)
             self.items = items
 
 

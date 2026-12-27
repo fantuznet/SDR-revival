@@ -475,3 +475,114 @@ def test_tail_reader_refuses_a_log_that_keeps_changing(tmp_path, monkeypatch):
     with pytest.raises(fileio.FileBoundaryError, match="changed while its tail was read"):
         fileio.read_tail_lines(path, 1000, 100)
     assert len(reads) < 50
+
+
+# -- files that are changed and written back --------------------------------------------
+
+
+def _failing(monkeypatch, name, times, error=PermissionError):
+    """`os.replace` or the reading of a file fails that often, as while another has it open."""
+    real, left = getattr(os if name == "replace" else fileio.Path, name), [times]
+
+    def call(*args, **kwargs):
+        if left[0]:
+            left[0] -= 1
+            raise error(13, "in use")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(os if name == "replace" else fileio.Path, name, call)
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_a_file_that_somebody_reads_is_replaced_a_moment_later(monkeypatch, tmp_path, windows):
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", windows)
+    path, new = tmp_path / "a.json", tmp_path / "new"
+    path.write_text("old")
+    new.write_text("new")
+    _failing(monkeypatch, "replace", 3)
+    if windows:
+        fileio.replace(new, path)
+        assert path.read_text() == "new"
+    else:  # there it means what it says, at once
+        with pytest.raises(PermissionError):
+            fileio.replace(new, path)
+
+
+def test_waiting_for_a_reader_has_an_end(monkeypatch, tmp_path):
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", True)
+    monkeypatch.setattr(fileio, "WAIT_S", 0.05)
+    _failing(monkeypatch, "replace", 10**9)
+    with pytest.raises(PermissionError):
+        fileio.replace(tmp_path / "new", tmp_path / "a.json")
+
+
+def test_a_file_that_cannot_be_read_is_not_an_empty_one(monkeypatch, tmp_path):
+    path = tmp_path / "a.json"
+    assert fileio.json_to_change(path) is None
+    path.write_text('{"a": 1}')
+    with monkeypatch.context() as m:
+        _failing(m, "read_text", 1, OSError)
+        with pytest.raises(OSError):
+            fileio.json_to_change(path)
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", True)
+    with monkeypatch.context() as m:
+        _failing(m, "read_text", 3)
+        assert fileio.json_to_change(path) == {"a": 1}
+    path.write_text('{"a": 1')  # damaged: kept for somebody who can repair it
+    assert fileio.json_to_change(path) is None
+    assert not path.exists() and (tmp_path / "a.json.broken").read_text() == '{"a": 1'
+
+
+def _notes(folder):
+    from sdrbox.userdata import JsonFile
+
+    def add(key):
+        JsonFile(folder / "notes.json").update(key, {"note": key})
+
+    return add, lambda: set(JsonFile(folder / "notes.json").load())
+
+
+def _gains(folder):
+    from sdrbox.gainstore import Store
+
+    def add(key):
+        with Store(folder / "gain.json").edit() as data:
+            data["radios"][key] = {"driver": "rtlsdr", "bands": {}}
+
+    return add, lambda: set(Store(folder / "gain.json").read()["radios"])
+
+
+def _checks(folder):
+    from sdrbox.pointing import Checks
+
+    def add(key):
+        Checks(folder).add({"key": key, "error": 1, "by": "sun"})
+
+    return add, lambda: {r["key"] for r in Checks(folder).all()}
+
+
+def _passes(folder):
+    from datetime import UTC, datetime
+
+    from sdrbox.satplan import Choices
+
+    when, now = datetime(2026, 12, 27, 6, tzinfo=UTC), lambda: datetime(2026, 12, 27, tzinfo=UTC)
+
+    def add(key):
+        Choices(folder / "passes.json", now).set(key, when, True)
+
+    return add, lambda: {c["satellite"] for c in Choices(folder / "passes.json", now).items}
+
+
+@pytest.mark.parametrize("store", [_notes, _gains, _checks, _passes])
+def test_no_store_forgets_the_rest_when_its_file_could_not_be_read(monkeypatch, tmp_path, store):
+    """It took that for an empty file, and wrote back the new entry alone."""
+    add, names = store(tmp_path)
+    add("first")
+    with monkeypatch.context() as m:
+        _failing(m, "read_text", 10**9, OSError)
+        with pytest.raises(OSError):
+            add("second")
+    assert names() == {"first"}
+    add("second")
+    assert names() == {"first", "second"}

@@ -161,3 +161,32 @@ def test_panel_map_says_what_data_is_missing(tmp_path, monkeypatch):
     assert rc == 0 and i["added"] == 3 and i["imports"]["transmitters"] == 3
     rc, e = _panel(tmp_path, "rfmap-import", "wigle", str(csv))
     assert rc != 0 and "no wigle records" in e["error"]
+
+
+def test_what_is_kept_survives_a_file_that_could_not_be_read(monkeypatch, tmp_path):
+    """The dashboard writes it while a command reads it, on Windows. It counted as empty,
+    and the new measurement was written back alone."""
+    from sdrdsp import boxpaths
+
+    def point(n):
+        return {"lat": 46.2, "lon": 6.1 + n / 100, "freq": 100e6, "floor_db": -90.0, "time": n}
+
+    store.add_points(tmp_path, [point(1)])
+    real, left = Path.read_text, [0]
+
+    def busy(self, *args, **kwargs):
+        if self.name == "measurements.json" and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "in use")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", busy)
+    left[0] = 3
+    monkeypatch.setattr(boxpaths, "WINDOWS", False)
+    with pytest.raises(PermissionError):  # better than to go on without the first
+        store.add_points(tmp_path, [point(2)])
+    monkeypatch.setattr(boxpaths, "WINDOWS", True)
+    assert store.add_points(tmp_path, [point(2)]) == 2
+    (tmp_path / "measurements.json").write_text('[{"lat"')
+    assert store.add_points(tmp_path, [point(3)]) == 1
+    assert (tmp_path / "measurements.json.broken").read_text() == '[{"lat"'

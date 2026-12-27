@@ -181,9 +181,8 @@ class SoapyRadio:
         if spec.kind == "hackrf":
             narrow = HACKRF_FILTER_HZ if self.times > 1 else NARROW_FILTER * rate
             dev.setBandwidth(rx, 0, narrow)
+        self.ppm = float(hw.get("ppm") or 0) if dev.hasFrequencyCorrection(rx, 0) else 0.0
         self.tune(first_hz)
-        if hw.get("ppm") and dev.hasFrequencyCorrection(rx, 0):
-            dev.setFrequencyCorrection(rx, 0, float(hw["ppm"]))
         if dev.hasGainMode(rx, 0):
             dev.setGainMode(rx, 0, False)
         gain = DEVICES[spec.kind].default_gain if hw.get("gain") is None else float(hw["gain"])
@@ -204,6 +203,8 @@ class SoapyRadio:
         check_tuning(self.kind, hz + self.up, self.rate, self.settings)
         bypass_unused_xb200(self.dev, self.kind, hz + self.up, self.settings)
         self.dev.setFrequency(self.rx, 0, hz + self.up)
+        if self.ppm:  # an RTL-SDR's driver sets it back to 0 each time
+            self.dev.setFrequencyCorrection(self.rx, 0, self.ppm)
 
     def _fill(self, out: np.ndarray, wanted: bool = True) -> None:
         got, last = 0, time.monotonic()
@@ -408,7 +409,9 @@ class RadioError:
     def correct(self, result: dict) -> None:
         if self.ppm is None or self.clock() - self.at > ERROR_VALID_S:
             return
-        for c in result["channels"]:
+        if result.get("radio_error_ppm") is not None:
+            return  # a TETRA slice that told the error itself
+        for c in result.get("channels") or result.get("carriers") or []:
             c["frequency_hz"] = round(c["frequency_hz"] / (1 + self.ppm * 1e-6))
         result["radio_error_ppm"] = self.ppm
 
@@ -460,7 +463,9 @@ def watch(
                 except Exception as exc:  # one bad block must not end a night's watch
                     emit({**head, "name": system, "error": str(exc), **tail})
                     continue
-                error.learn(result) if system == "tetra" else error.correct(result)
+                if system == "tetra":
+                    error.learn(result)
+                error.correct(result)
                 news.heard(s, system, result, t)
                 if every_block or news.worth(s, system, result):
                     here = {**tail["watch"], **news.told(s, system, result)}

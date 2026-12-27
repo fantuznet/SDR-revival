@@ -198,6 +198,33 @@ def test_pmr446_sweep_on_each_radio_finds_the_busy_channel(driver):
     assert busy == [3], res["channels"]
 
 
+def test_a_sweep_keeps_the_correction_of_an_rtl_sdr():
+    """Its driver sets the correction back to 0 at every `setFrequency`."""
+    soapy, seen, ppm = FakeSoapy([(446e6, -30)]), [], [0.0]
+
+    class Device(soapy.Device):
+        def hasFrequencyCorrection(self, d, c):
+            return True
+
+        def setFrequency(self, d, c, f):
+            super().setFrequency(d, c, f)
+            ppm[0] = 0.0
+
+        def setFrequencyCorrection(self, d, c, value):
+            ppm[0] = value
+
+        def readStream(self, *a, **k):
+            seen.append(ppm[0])
+            return super().readStream(*a, **k)
+
+    soapy.Device = Device
+    spec = SimpleNamespace(kind="rtlsdr", args="", soapy_args=lambda: "driver=rtlsdr")
+    assert list(
+        feeds.soapy_sweep_lines(spec, 440e6, 450e6, 50e3, {"ppm": 67}, soapy=soapy, passes=1)
+    )
+    assert seen and set(seen) == {67.0}
+
+
 def test_wide_sweep_on_the_airspy_steps_across_the_band():
     soapy = FakeSoapy([(30e6, -30), (480e6, -30)])
     spec = SimpleNamespace(kind="airspy", args="", soapy_args=lambda: "driver=airspy")

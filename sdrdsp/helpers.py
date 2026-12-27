@@ -1,8 +1,9 @@
 """Other processes that read aircraft for `sdrdsp adsb`.
 
-One Python process uses one core. A small laptop needs most of one for the weakest aircraft,
-so any other program on it cost samples. Blocks of samples hardly depend on each other: two
-helpers read them in turn, and the results come back in order.
+One Python process uses one core. In dense traffic a small computer needs most of one for the
+weakest aircraft, so any other program on it costs samples. Blocks of samples hardly depend on
+each other: two helpers read them in turn, and the results come back in order. They start when
+the decoder needs more than half a core, because each takes some 40 MB (:class:`Later`).
 
 They talk through their standard input and output, so a helper ends by itself when the
 process that started it is gone, whatever ended that one.
@@ -16,7 +17,9 @@ import pickle
 import signal
 import subprocess
 import sys
+import threading
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 
 COUNT = 2
@@ -111,6 +114,36 @@ def for_this_computer() -> Helpers | None:
     except HelperGone as exc:
         print(f"adsb: reads on one core ({exc})", file=sys.stderr, flush=True)
         return None
+
+
+class Later:
+    """Helpers that start when somebody asks for them, beside the work that goes on."""
+
+    def __init__(self, start: Callable[[], Helpers | None] = for_this_computer):
+        self._start = start
+        self._thread: threading.Thread | None = None
+        self._helpers: Helpers | None = None
+
+    def ask(self) -> bool:
+        """True if they start now, False if they were asked for before."""
+        if self._thread:
+            return False
+        self._thread = threading.Thread(target=self._begin, daemon=True)
+        self._thread.start()
+        return True
+
+    def _begin(self) -> None:
+        self._helpers = self._start()
+
+    def ready(self) -> Helpers | None:
+        """The helpers once they are ready, to each caller the same."""
+        return self._helpers
+
+    def close(self) -> None:
+        if self._thread:
+            self._thread.join(10)
+        if self._helpers:
+            self._helpers.close()
 
 
 def main() -> None:

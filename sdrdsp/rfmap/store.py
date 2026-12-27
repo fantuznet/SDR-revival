@@ -29,6 +29,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from ..boxpaths import json_to_change
+from ..boxpaths import replace as put_in_place
 from . import registers, repeaters, sources, wifi
 
 # Bigger areas make Overpass queries that the public server refuses or
@@ -61,7 +63,7 @@ def _write(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
     tmp.write_text(json.dumps(data))
-    tmp.replace(path)
+    put_in_place(tmp, path)
 
 
 def _read(path: Path, default=None):
@@ -69,6 +71,12 @@ def _read(path: Path, default=None):
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return default
+
+
+def _rows(path: Path) -> list:
+    """What a file has that gets more rows."""
+    rows = json_to_change(path)
+    return rows if isinstance(rows, list) else []
 
 
 def _counts(data: dict) -> dict:
@@ -310,8 +318,7 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
 
     if not recs:
         raise ValueError(f"no {kind} records in this file (see docs/rf-map.md for the columns)")
-    old = [] if replace else (_read(folder / name, []) or [])
-    old = old if isinstance(old, list) else []
+    old = [] if replace else _rows(folder / name)
     merged = wifi.highest(old, recs) if kind == "wigle" else _merge(old, recs, key)
     if kind == "repeaters" and len(merged) > repeaters.MAX_ROWS:
         raise ValueError(f"at most {repeaters.MAX_ROWS} repeaters in the local directory")
@@ -326,8 +333,7 @@ def add_wifi_count(folder: Path, lat: float, lon: float, count: int) -> dict:
     if not 0 <= count <= wifi.MAX_COUNT:
         raise ValueError(f"a WiFi count is 0..{wifi.MAX_COUNT}")
     row = {"lat": round(lat, 3), "lon": round(lon, 3), "count": int(count)}
-    old = _read(folder / "wifi.json", []) or []
-    merged = wifi.highest(old if isinstance(old, list) else [], [row])
+    merged = wifi.highest(_rows(folder / "wifi.json"), [row])
     _write(folder / "wifi.json", merged)
     return next(r for r in merged if not wifi.is_tile(r) and wifi.cell_key(r) == wifi.cell_key(row))
 
@@ -350,7 +356,7 @@ def fetch_wigle(
         raise ValueError("lat -90..90, lon -180..180")
     tiles = max(1, min(int(tiles), wifi.MAX_TILES))
     t = now if now is not None else time.time()
-    old = _read(folder / "wifi_tiles.json", []) or []
+    old = _rows(folder / "wifi_tiles.json")
     kept = {wifi.tile_key(r): r for r in old if isinstance(r, dict) and wifi.is_tile(r)}
 
     def fresh(tile):
@@ -401,14 +407,16 @@ def _point_key(p: dict) -> tuple:
     )
 
 
+def _is_point(r) -> bool:
+    return isinstance(r, dict) and all(k in r for k in ("lat", "lon", "freq", "floor_db"))
+
+
 def points(folder: Path, bounds: dict | None = None, margin: float = 0.0) -> list[dict]:
     """Measured points kept (inside bounds widened by margin degrees)."""
     recs = _read(folder / "measurements.json", [])
-    if not isinstance(recs, list):
-        return []
     out = []
-    for r in recs:
-        if not isinstance(r, dict) or not all(k in r for k in ("lat", "lon", "freq", "floor_db")):
+    for r in recs if isinstance(recs, list) else []:
+        if not _is_point(r):
             continue
         if bounds is not None and not (
             bounds["south"] - margin <= r["lat"] <= bounds["north"] + margin
@@ -423,7 +431,7 @@ def add_points(folder: Path, new: list[dict], replace: bool = False) -> int:
     """Add checked points (rfmap.measured.clean); returns how many are kept."""
     from . import measured
 
-    old = [] if replace else points(folder)
+    old = [] if replace else [r for r in _rows(folder / "measurements.json") if _is_point(r)]
     merged = _merge(old, [measured.clean(p) for p in new], _point_key)
     merged.sort(key=lambda p: p.get("time", 0))
     if len(merged) > measured.MAX_POINTS:

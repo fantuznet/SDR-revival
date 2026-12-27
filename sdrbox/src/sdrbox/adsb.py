@@ -218,7 +218,11 @@ def receiver_ports(conf: cfg.Config, settings=None) -> dict[str, int]:
     if not s.adsb_hub:
         s = replace(s, adsb_hub=True)
     assign_slots(conf, s)
-    return {st.name: beast_port(st, conf.devices[st.device], s) for st in adsb_stations(conf)}
+    return {
+        st.name: beast_port(st, conf.devices[st.device], s)
+        for st in adsb_stations(conf)
+        if st.extra.get("own_decoder") is not True  # that one serves none
+    }
 
 
 def assign_slots(conf: cfg.Config, settings) -> None:

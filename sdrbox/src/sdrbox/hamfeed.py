@@ -11,13 +11,13 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-import os
 import stat
 import tempfile
 import threading
 import time
 from pathlib import Path
 
+from . import fileio
 from .fileio import FileBoundaryError, read_regular_bytes_rooted
 from .hamlocal import rfmap_folder
 from .invent import PanelError, Slot, sdrdsp_json
@@ -38,7 +38,7 @@ def _write(path: Path, data: bytes) -> None:
     with tempfile.TemporaryDirectory(dir=path.parent) as staging:
         tmp = Path(staging) / path.name
         tmp.write_bytes(data)
-        os.replace(tmp, path)
+        fileio.replace(tmp, path)
 
 
 class Directory:

@@ -10,6 +10,8 @@ import platform
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .boxpaths import replace
+
 # Our own SigMF namespace: "sdrbox:<key>" fields in "global", declared in
 # core:extensions so other tools know they may ignore them.
 NAMESPACE = "sdrbox"
@@ -143,7 +145,7 @@ def add_annotations(base, annotations, replace_source=None) -> int:
         exts.append(EXTENSION)
     tmp = meta_path.with_suffix(".sigmf-meta.tmp")
     tmp.write_text(json.dumps(raw, indent=2) + "\n")
-    tmp.replace(meta_path)
+    replace(tmp, meta_path)
     return len(merged)
 
 

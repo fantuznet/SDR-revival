@@ -28,7 +28,6 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-import os
 import subprocess
 import sys
 import threading
@@ -37,7 +36,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import biastee, oscompat, rfmeasure
+from . import biastee, fileio, oscompat, rfmeasure
 from .extensions import Extension
 from .leases import DeviceBusy
 from .processio import run_control
@@ -314,9 +313,12 @@ class Results:
 
     def all(self) -> list[dict]:
         try:
-            rows = json.loads(self.path.read_text(encoding="utf-8"))
+            return self._good(fileio.read_json(self.path))
         except (OSError, ValueError):
             return []
+
+    @staticmethod
+    def _good(rows: Any) -> list[dict]:
         good = []
         for r in rows if isinstance(rows, list) else []:
             if not isinstance(r, dict) or number(r.get("time"), 0, 1e11) is None:
@@ -338,12 +340,12 @@ class Results:
     def add(self, row: dict) -> str:
         """Keep it. "" or why that did not work."""
         with self._lock:
-            rows = [*self.all(), row][-KEEP:]
             try:
+                rows = [*self._good(fileio.json_to_change(self.path)), row][-KEEP:]
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 part = self.path.with_suffix(".tmp")
                 part.write_text(json.dumps(rows), encoding="utf-8")
-                os.replace(part, self.path)
+                fileio.replace(part, self.path)
             except OSError as exc:
                 return f"the result could not be kept: {exc.strerror}"
         return ""

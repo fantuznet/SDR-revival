@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import shutil
 from collections import Counter
@@ -39,7 +38,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import satcatalog, satdoppler, satpass, satpictures
+from . import fileio, satcatalog, satdoppler, satpass, satpictures
 from .fileio import read_regular_bytes
 from .satpictures import DECODING, DONE, EMPTY, SUFFIX, PictureError
 
@@ -236,7 +235,7 @@ def decode(
     read = bool(shown or result["packets"] or beacons or telemetry)
     # Only now does an older result of this pass go.
     shutil.rmtree(folder / KIND, ignore_errors=True)
-    os.replace(work, folder / KIND)
+    fileio.replace(work, folder / KIND)
     keep = how.get("keep", KEEP[0])
     step(
         DONE if read else EMPTY,
