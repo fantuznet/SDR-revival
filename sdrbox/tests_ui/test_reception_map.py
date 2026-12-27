@@ -24,25 +24,29 @@ def drawn(page):
     """Different colours in the middle of the 3D picture, read from a screenshot
     made by the page itself (the drawing buffer is empty after each frame). A
     drawing that was already due takes the click's place and is gone by the
-    next frame: then look again."""
-    return page.evaluate(
+    next frame: then look again. A busy computer can also take the graphics away
+    from the page for a moment; the page draws again as soon as it has them back."""
+    colours, lost = page.evaluate(
         """() => new Promise((done) => {
           const gl = document.querySelector("#r3-gl"), c = document.createElement("canvas");
           c.width = 80; c.height = 50;
-          const ctx = c.getContext("2d", {willReadFrequently: true});
-          const look = (left) => {
+          const ctx = c.getContext("2d", {willReadFrequently: true}), until = performance.now() + 10000;
+          const look = () => {
             document.querySelector('[data-look="tilt"]').click();
             requestAnimationFrame(() => {
               ctx.clearRect(0, 0, 80, 50);
               ctx.drawImage(gl, 0, 0, 80, 50);
               const d = ctx.getImageData(0, 0, 80, 50).data, seen = new Set();
               for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
-              if (seen.size > 1 || !left) done(seen.size); else look(left - 1);
+              if (seen.size > 1 || performance.now() > until) done([seen.size, !!gl.getContext("webgl")?.isContextLost()]);
+              else look();
             });
           };
-          requestAnimationFrame(() => look(20));
+          requestAnimationFrame(look);
         })"""
     )
+    assert not lost, "the browser took the graphics away and did not give them back"
+    return colours
 
 
 def test_space_dome_and_the_way_of_one_signal(page):
@@ -448,6 +452,17 @@ def test_the_hours_of_the_day_and_which_are_worse(page):
         re.compile(r"1[78]:\d\d, \d+ aircraft there, \d+ heard, \d+ missed"), timeout=20000
     )
     expect(page.locator("#r3-err")).to_be_hidden()
+
+
+def test_the_picture_comes_back_after_the_graphics_were_away(page):
+    opened(page)
+    assert drawn(page) > 6
+    page.evaluate("""() => {
+      const lose = document.querySelector("#r3-gl").getContext("webgl").getExtension("WEBGL_lose_context");
+      lose.loseContext();
+      setTimeout(() => lose.restoreContext(), 1000);
+    }""")
+    assert drawn(page) > 6
 
 
 def test_a_day_is_played(page):

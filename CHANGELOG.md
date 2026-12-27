@@ -11,7 +11,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- **A press on Arm is no longer ignored.** On a slow box the Transmit page could offer **Arm**
+  again while it still took the old request back, after the form was changed. That press did
+  nothing and said nothing. Nothing was sent
+  ([#497](https://github.com/fantuznet/SDR-revival/issues/497)).
+- **The login form no longer comes back right after the login.** A slow box can refuse what a
+  page asked before the login only after it, and every page took that for the end of the new
+  login ([#497](https://github.com/fantuznet/SDR-revival/issues/497)).
+- **The touch kiosk and the TDOA panel ask for the street map once.** Until the first answer
+  each redraw asked again, and on a slow box the questions piled up. A refusal is no longer
+  kept as the answer: the next redraw asks again.
 
 ## [0.25.1] - 2026-12-27
 
