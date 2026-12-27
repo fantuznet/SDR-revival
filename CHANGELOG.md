@@ -17,6 +17,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [exception for skilled, licensed operators](docs/clear-traffic.md#the-exception-for-skilled-licensed-operators):
   what they can identify and save beyond the amateur bands, who opens it, and that it is an
   exception in the program and not in the law.
+- **Search by place: tried on a real message log.** The [README](sdrbox/README.md#search-by-place)
+  has the figures of a box with 46,637 messages, and of the same log twenty times over. It also
+  says which place `--near box` means: the position set in the dashboard comes before the one
+  in the stations file ([#481](https://github.com/fantuznet/SDR-revival/issues/481)).
 
 ### Fixed
 
