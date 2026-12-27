@@ -271,8 +271,20 @@ otherwise it says "too few" or "cannot be told yet".
 | Blind for | Changes near the antenna: 5 and 95 of 100 messages are both "heard" | Aircraft that were never heard. Far out it looks better than it is |
 
 Use the minutes for how far the antenna reaches, and the messages for how well it hears what is
-within reach. A change of the gain or a filter should show in the messages first. Nobody has tried
-that on a real antenna yet.
+within reach.
+
+**Compare two gains, cables or antennas at the same distance, never by the share of all.** A weaker one
+loses whole aircraft, and what was never heard is not in the share. Tried on a real antenna with an
+RTL-SDR stick, two gains in turn, 20 minutes each, with the box's own decoder:
+
+| Gain | Aircraft with a place | Minutes of flight | Share of all | 0 to 10 km | 10 to 25 km | 25 to 50 km |
+| --- | --- | --- | --- | --- | --- | --- |
+| 49.6 dB | 42 | 91 | 23 % ± 6 | 46 % | 33 % | 18 % |
+| 33.8 dB | 18 | 24 | 20 % ± 11 | 31 % | 17 % | 13 % |
+
+The share of all hardly tells them apart, the number of aircraft does. Neither had the 120 minutes that
+the chapter asks for, so take the shares as a direction and not as a result. The box does not notice
+another gain by itself: start a new setup for it ([below](#antenna-positioning)), or both are mixed.
 
 ## Cut through one direction
 
@@ -304,7 +316,7 @@ number is a yardstick, not a goal.
 For a directional antenna it compares where it hears furthest with the
 heading answered in the [antenna survey](antenna-survey.md).
 
-After moving or changing the antenna, open **I moved or changed the
+After moving or changing the antenna, its cable, an amplifier or the gain, open **I moved or changed the
 antenna**, give the new place a name and press **Start a new setup now**. The map
 starts empty, keeps the old setup for comparison, and says after some traffic
 which directions gained. A box moved by more than 100 m starts a new setup by
