@@ -145,8 +145,9 @@ That hour also showed three things to improve:
   take turns now. Both changes are tested with made-up signals and the numbers of that hour,
   not on the air yet.
 * One strong channel was handed out three times with the scrambling code that was then heard on
-  it, so it is TETRAPOL. But most of the time it repeats a frame that fits no code, and the
-  reader leaves it out then. Why is not known.
+  it, so it is TETRAPOL. But the reader read it in only 77 of 406 blocks. In recordings of the
+  same night it repeated a frame that fits no code, and then the reader leaves it out. Why is
+  not known.
 
 Not tried yet: two radios that share the band, days of listening, a known list of cells to
 compare with, and radios that talk directly to each other. What to check is in
