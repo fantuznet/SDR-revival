@@ -112,7 +112,8 @@ def ways(**at):
 def test_a_weak_direction():
     assert weak_ways("fm", ways()) == ([], list(range(WAYS)))
     assert weak_ways("fm", ways(w6={"heard": 5}))[0] == [6]
-    assert weak_ways("fm", ways(w6={"heard": 7}))[0] == []  # not clearly
+    weak, fine = weak_ways("fm", ways(w6={"heard": 7}))  # not clearly: it says nothing
+    assert weak == [] and 6 not in fine and len(fine) == 11
     assert weak_ways("fm", ways(w6={"db": -6.0}))[0] == [6]
     # Too few that should be heard there: neither weak nor fine.
     weak, fine = weak_ways("fm", ways(w6={"due": 1, "heard": 0}))

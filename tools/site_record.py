@@ -129,6 +129,7 @@ ONCE = [
     "/api/reception/balloons?days=30",
     "/api/reception/balloon?id=28",
     "/api/reception/fixed?days=30",
+    "/api/reception/bands?days=30",  # every band and source in one list
     "/api/reception/count?days=30",
     "/api/reception/never?days=30",
     "/api/reception/site",

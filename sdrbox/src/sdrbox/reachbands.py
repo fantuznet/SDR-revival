@@ -107,12 +107,12 @@ class Source(NamedTuple):
 NETWORKS = "Decoders page, Networks across radios"
 SOURCES = {
     "aircraft": Source("Aircraft (ADS-B)", "positions", 1090e6,
-                       "Aircraft (ADS-B) on a radio with a 1090 MHz antenna", "dBFS at 100 km",
+                       "Aircraft (ADS-B), with a 1090 MHz antenna", "dBFS at 100 km",
                        "aircraft"),
     "ground": Source("Aircraft on the ground", "positions", 1090e6, "", "dBFS at 100 km",
                      "aircraft"),
     "gps": Source("GPS satellites", "measurements", 1575.42e6,
-                  "GPS panel, a sky check with the box position set", "dB-Hz", "satellites"),
+                  "GPS panel: a sky check, with the box position set", "dB-Hz", "satellites"),
     "ships": Source("Ships (AIS)", "positions", 162e6, "Ships (AIS 162 MHz)", "dB at 10 km",
                     "ships"),
     "base": Source("AIS base stations", "messages", 162e6, "Ships (AIS 162 MHz)", "dB",
@@ -133,7 +133,7 @@ SOURCES = {
                        f"{NETWORKS}, with the band 390 to 395 MHz", "dB over the noise",
                        "carriers"),
     "sat": Source("Satellites of recorded passes", "10 s steps heard", 137.9e6,
-                  "Schedules: record satellite passes", "dB over the noise", "passes"),
+                  "a schedule that records satellite passes", "dB over the noise", "passes"),
     "sensors": Source("Sensors that send their place", "positions", 433.92e6,
                       "ISM sensors 433 MHz", "", "senders"),
     "wspr": Source("WSPR stations", "reports", 14.0956e6,
@@ -288,7 +288,7 @@ def _middle(pairs: list[tuple[float, float]]) -> float | None:
 
 def weak_ways(source: str, ways: list[dict]) -> tuple[list[int], list[int]]:
     """(directions in which this source does clearly worse than elsewhere, those in which it
-    does as well as usual). What the land hides counts for neither."""
+    does as well as usual). What lies between, and what the land hides, is neither."""
     enough = JUDGED.get(source)
     if enough is None:
         return [], []
@@ -301,7 +301,8 @@ def weak_ways(source: str, ways: list[dict]) -> tuple[list[int], list[int]]:
         worse = usual is not None and i in share and share[i] <= min(usual - 0.25, 0.67 * usual)
         if worse or w["limit"] == "blocked" or (w["db"] is not None and w["db"] <= LIMIT_DB):
             weak.append(i)
-        elif i in share or w["limit"] == "even":
+        elif (share[i] >= usual - 0.1 if usual is not None and i in share
+              else i in share or w["limit"] == "even"):  # fmt: skip
             fine.append(i)
     return weak, fine
 

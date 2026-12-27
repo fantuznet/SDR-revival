@@ -1814,7 +1814,9 @@ def make_extension(args, config, manager):
 
         def attach(self, manager) -> None:
             manager.reception = self.engine
-            manager.subscribe("stopped", self._stopped)
+            subscribe = getattr(manager, "subscribe", None)
+            if subscribe is not None:
+                subscribe("stopped", self._stopped)
             checks = getattr(manager, "health_checks", None)
             if checks is not None:
                 checks.append(self.engine.health)
