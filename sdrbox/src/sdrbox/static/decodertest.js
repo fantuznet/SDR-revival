@@ -40,7 +40,7 @@
   }
 
   async function request(path, body) {
-    const r = await api("/api/decodertest" + path, body ? {method: "POST", body: JSON.stringify(body)} : undefined);
+    const r = await api("/api/decodertest" + path, body !== undefined ? {method: "POST", json: body} : undefined);
     const result = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(typeof result.detail === "string" ? result.detail : r.statusText);
     return result;
@@ -116,7 +116,7 @@
     $("err").hidden = true;
     const done = sdrbox.running(button, "Running");
     try {
-      drawResult(await request("/demo"), "The made-up demo scenes");
+      drawResult(await request("/demo", {}), "The made-up demo scenes");  // a body-less POST
     } catch (error) {
       if (error.message !== "login required") { $("err").textContent = error.message; $("err").hidden = false; }
     } finally { done(); }
