@@ -218,12 +218,17 @@ then rxvga2. At each step it captures a short burst and measures:
 
 A signal can also change by itself between two steps. Music moves the power of an
 FM station from bin to bin by 10 dB and more. So the tuner adds up the power of the
-strong signals, and measures the steps two more times between which an overload seems
-to start. Only what is still there counts. On an Airspy at two FM
+strong signals, and measures the steps again between which an overload seems
+to start: five more times since 0.25.1, twice before. Only what is still there counts. On an Airspy at two FM
 broadcast frequencies on 2026-12-26, one capture of each step made the tuner stop
 far too early in 40 and 53 % of the runs (step 3 to 9 of 21, with the best signal at 16 to 20).
-With this check it chose 14 to 20 in all of them, and 18 three times out of three on the radio. These were 300 searches per
-frequency, replayed from eight recorded rounds of all steps.
+With two more captures it chose 14 to 20 in all of them, and 18 three times out of three on the radio. These were 300 searches per
+frequency, replayed from eight recorded rounds of all steps. A HackRF has larger steps. In 56
+made-up FM bands, two more captures still took music for overload in 7, five in none.
+
+A HackRF below 8 MS/s is tuned with the filter and the rate that keep other stations from
+folding into the band (see `sdrdsp/hackrf.py`), as the receivers use it. Whether something clips is
+read before that filter, from the samples of the converter.
 
 Each step also reports an estimated noise density (`floor_dbfs_hz`) and
 the strongest spectral bin (`peak_dbfs`) on the

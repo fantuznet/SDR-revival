@@ -21,7 +21,7 @@ import statistics
 
 import numpy as np
 
-from .autotune import CLIP, SoapyCapture
+from .autotune import CLIP, SoapyCapture, full_scale
 
 RATE = 2.4e6
 BAND = (88e6, 108e6)  # FM radio: strong, on all day, and everywhere
@@ -59,18 +59,19 @@ def listen(radio, centres: list[float], gains: dict) -> tuple[list[dict], int]:
     for centre in centres:
         radio.tune(centre)
         level: dict[int, list[np.ndarray]] = {0: [], AMP_DB: []}
-        top = 0.0
+        top = -200.0
         for amp in (0, AMP_DB, 0, AMP_DB):
             radio.set({"elements": {"AMP": amp, **gains}})
             x = radio.grab(DWELL_S)
-            top = max(top, float(np.max(np.abs(x), initial=0.0)))
+            at_converter = getattr(radio, "full_scale", dict)() or full_scale(x)
+            top = max(top, at_converter["top_dbfs"])
             hz, dbfs = slots(x, radio.rate)
             level[amp].append(dbfs)
         off, on = level[0], level[AMP_DB]
         quiet, louder = np.mean(off, axis=0), np.mean(on, axis=0)
         over = quiet - np.percentile(quiet, 20)
         change = louder - quiet
-        if top >= CLIP and np.median(change) > BROKEN_DB:
+        if top >= 20 * math.log10(CLIP) and np.median(change) > BROKEN_DB:
             loud += 1  # squashed signals look weaker than they are
             continue
         steady = (over >= STANDS_OUT_DB) & (np.abs(off[0] - off[1]) < STEADY_DB)

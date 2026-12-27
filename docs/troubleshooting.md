@@ -211,13 +211,14 @@ at a place where nothing is: exactly one sample rate, 4 MHz, away from the real 
 - The [network watch](network-watch.md#the-job-on-one-radio) reads a HackRF at 8 MS/s since
   0.25.0. Before, 8 of 9 channels that it followed on one box were such ghosts. They go away
   after a day without being heard.
-- `sdrdsp rx`, `iq`, `record`, `multi`, `adsb`, `spectrum`, `calls`, the gadgets and the live
-  experiments take care of it since 0.25.1
+- `sdrdsp rx`, `iq`, `record`, `multi`, `adsb`, `spectrum`, `calls`, `autotune`, the gadgets and the
+  live experiments take care of it since 0.25.1
   ([#444](https://github.com/fantuznet/sdr-revival/issues/444)). They set the narrowest filter
   that fits what they listen to. Where that is not enough, they run the HackRF at two or four
   times the rate you ask for, up to 8 MS/s, and filter the samples down. Their first line says so:
-  `4 MS/s, gain 30 dB (the radio at 8 MS/s)`. So far this ran on made-up signals only, with
-  the filter as it was measured on a real HackRF.
+  `4 MS/s, gain 30 dB (the radio at 8 MS/s, filter 5 MHz)`. On a real HackRF, `sdrdsp record`
+  at 4 MS/s with the 1.75 MHz filter kept a TETRA and a DMR channel readable on 2026-12-27. The
+  other tools ran on made-up signals only, with the filter as it was measured on that radio.
 - OpenWebRX+ has no setting for the filter. Its profiles below 8 MS/s can show such stations:
   give the station `rate: 8M`. rtl_433 and AIS-catcher on a HackRF of their own, and `sdrdsp tdoa`,
   run at the rate they are given too.

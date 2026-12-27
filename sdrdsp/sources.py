@@ -231,6 +231,7 @@ def open_source(
     desc = f"{dev.label} at {tuned / 1e6:.4f} MHz, {rate / 1e6:g} MS/s, gain {level}"
     if upconverter:
         desc += f" (upconverter {upconverter / 1e6:g} MHz)"
-    if times > 1:
-        desc += f" (the radio at {rate * times / 1e6:g} MS/s)"
+    if spec.kind == "hackrf" and bandwidth:  # what folds in depends on these two
+        faster = f"the radio at {rate * times / 1e6:g} MS/s, " if times > 1 else ""
+        desc += f" ({faster}filter {bandwidth / 1e6:g} MHz)"
     return SourceInfo(_Halved(src, rate, times) if times > 1 else src, rate, freq, desc, soapy=src)

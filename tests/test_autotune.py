@@ -271,6 +271,47 @@ def test_a_floor_that_outruns_the_signals_is_overload():
         assert steps[21]["why"] == "intermodulation"
 
 
+class HackRfOnFm:
+    """A HackRF on FM broadcast: 8 bits, eight stations 300 kHz apart, no overload before
+    the converter is full. The strongest sample is at -24 dBFS with a gain of 24 dB."""
+
+    rate = 2.4e6
+
+    def __init__(self, seed):
+        self.rng = np.random.default_rng(seed)
+        t = np.arange(int(self.rate)) / self.rate
+        part = np.arange(len(t)) * 40 // len(t)
+        self.air, self.total = np.zeros(len(t), np.complex64), 0
+        for off in np.arange(-1.1e6, 1.1e6, 0.3e6):
+            loud = self.rng.choice([0.0, 0.05, 0.3, 1.0], 40)[part] * 75e3
+            notes = self.rng.uniform(100, 5000, (3, 40))
+            music = sum(np.cos(2 * np.pi * f[part] * t) for f in notes) / 3
+            phase = 2 * np.pi * (off * t + np.cumsum(loud * music) / self.rate)
+            level = 10 ** (self.rng.uniform(-35, 0) / 20)
+            self.air += (level * np.exp(1j * phase)).astype(np.complex64)
+        self.air *= np.float32(10 ** (-48 / 20) / np.abs(self.air).max())
+
+    def set(self, cand):
+        self.total = cand["total"]
+
+    def grab(self, seconds):
+        n = int(self.rate * seconds)
+        start = self.rng.integers(len(self.air) - n)
+        x = self.air[start : start + n] * np.float32(10 ** (self.total / 20))
+        x = x + 0.003 * (self.rng.normal(0, 1, n) + 1j * self.rng.normal(0, 1, n))
+        steps = [np.clip(np.round(part * 128), -128, 127) for part in (x.real, x.imag)]
+        return ((steps[0] + 1j * steps[1]) / 128).astype(np.complex64)
+
+
+def test_music_on_a_hackrf_is_no_overload():
+    """A real one stopped at LNA 8, VGA 16 on 98.5 MHz, 24 dB below full scale."""
+    ladder, picks = autotune.default_ladder("hackrf")[:5], []
+    for seed in (2, 5, 15, 17, 20):  # with two more captures: 32, 32, 24, 24, 32 dB
+        res = autotune.run(HackRfOnFm(seed), ladder, [98.5e6], mode="full", dwell=0.1)
+        picks.append(res["best"]["total"])
+    assert picks == [40] * len(picks)  # the next step fills the converter
+
+
 def test_the_stored_airspy_sweep_of_issue_358():
     # floor_db of steps 0, 4, 5, 6, 7, 8, 9, 10, 14, 18, 21 at 433.92 MHz
     floors = {0: -99.97, 4: -98.86, 5: -96.73, 6: -94.19, 7: -94.35, 8: -94.42, 9: -94.11,

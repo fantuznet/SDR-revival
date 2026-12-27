@@ -42,6 +42,9 @@ class Radio:
     def listGains(self, d, c):
         return ["LNA", "VGA", "AMP"]
 
+    def getStreamMTU(self, stream):
+        return 8192
+
     def samples(self, n):
         t = (self.count + np.arange(n)) / self.rate
         self.count += n
@@ -166,6 +169,35 @@ def test_a_gadget_hears_no_station_that_is_not_there(module):
     assert level(x, 1.024e6, 1.9e6 - 2.048e6) < -50
 
 
+def test_the_gain_search_hears_no_station_that_is_not_there(module):
+    from sdrdsp import autotune
+
+    radio = module(Radio(0.3e6, 1.9e6))
+    search = autotune.SoapyCapture("hackrf", 98.5e6, 2.4e6, {})
+    x = search.grab(0.02)
+    assert radio.rate == 4.8e6 and radio.width == 2.5e6 and search.rate == 2.4e6
+    assert abs(level(x, 2.4e6, 0.3e6)) < 0.2
+    assert level(x, 2.4e6, 1.9e6 - 2.4e6) < -40
+
+
+def test_the_gain_search_sees_a_full_converter_behind_the_filter(module):
+    """Two stations at -3 dBFS each fill the converter; the filter takes one of them away."""
+    from sdrdsp import autotune
+
+    class Loud(Radio):
+        def samples(self, n):
+            return np.float32(0.7) * super().samples(n)
+
+    module(Loud(0.3e6, 1.5e6))
+    search = autotune.SoapyCapture("hackrf", 98.5e6, 2.4e6, {})
+    behind = autotune.full_scale(search.grab(0.02))
+    assert behind["clip_pct"] == 0 and behind["top_dbfs"] < -2
+    assert search.full_scale()["top_dbfs"] > 1 and search.full_scale()["clip_pct"] > 1
+    ladder = [{"total": 0, "gain_db": 0}]
+    row = autotune.run(search, ladder, [98.5e6], dwell=0.02)["steps"][0]
+    assert "clips" in row["why"]
+
+
 def test_other_radios_run_as_before(module):
     from sdrdsp import spectrum
 
@@ -242,11 +274,25 @@ def test_a_source_at_2_ms_gives_the_channel_and_not_its_neighbour(source):
     from sdrdsp import sources
 
     info = sources.open_source(parse_spec("hackrf"), freq=145e6, rate=2e6, used=0.5e6)
-    assert info.sample_rate == 2e6 and "the radio at 4 MS/s" in info.description
+    assert info.sample_rate == 2e6
+    assert info.description.endswith("(the radio at 4 MS/s, filter 1.75 MHz)")
     assert (source[0].radio.rate, source[0].radio.width) == (4e6, 1.75e6)
     x = _run(info)
     assert abs(level(x, 2e6, 0.2e6)) < 0.2
     assert level(x, 2e6, -0.2e6) < -50  # 1.8 MHz less the rate: 23 dB down before
+
+
+def test_the_start_names_a_filter_also_without_a_faster_radio(source):
+    """On a real HackRF the line said nothing where the filter alone was enough."""
+    from sdrdsp import sources
+
+    def line(rate, used):
+        return sources.open_source(
+            parse_spec("hackrf"), freq=392e6, rate=rate, used=used
+        ).description
+
+    assert line(4e6, 0.6e6).endswith("4 MS/s, gain 30 dB (filter 1.75 MHz)")
+    assert line(10e6, None).endswith("10 MS/s, gain 30 dB")  # the one that comes with the rate
 
 
 def test_a_loss_is_counted_behind_the_halving(source):
@@ -277,7 +323,8 @@ class Opened(Exception):
         ("iq hackrf 145M --rate 2M --channel 250k --out fd:3", 250e3, (2, 1.75e6)),
         ("iq hackrf 145M --center 145.25M --channel 250k --out fd:3", 750e3, (1, 1.75e6)),
         ("record hackrf 145M --rate 4M --seconds 1", None, (2, 5e6)),
-        ("record hackrf 145M --channel 48k --seconds 1", 48e3, (1, 1.75e6)),
+        # tuned 200 kHz beside the channel (#486)
+        ("record hackrf 145M --channel 48k --seconds 1", 448e3, (1, 1.75e6)),
         ("adsb hackrf", 2e6, (1, 2.5e6)),
         ("invent live meteors hackrf --seconds 1", 508e3, (2, 1.75e6)),
         ("invent live band-music hackrf --seconds 1", None, (2, 5e6)),

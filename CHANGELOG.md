@@ -79,11 +79,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrdsp autotune hackrf` no longer switches the receive amplifier on. From 52 dB on, the
   driver did that by itself, and the tuner chose it on ten of eleven bands of a radio whose
   amplifier was broken ([#428](https://github.com/fantuznet/SDR-revival/issues/428)).
+- The gain search no longer takes music for overload on a HackRF. In 7 of 56 made-up FM bands it
+  stopped 8 to 16 dB too low; it now measures five more times instead of two.
 - **A HackRF below 8 MS/s no longer shows strong stations that are not there.** Its own filter
   is nearly as wide as the sample rate, so what is just beside the band folds into it. After the
   network watch in 0.25.0, the receivers, the recorder, the spectrum, the gadgets, the aircraft
-  decoder and the live experiments now set the filter that fits, and read the radio faster where
-  that is not enough ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
+  decoder, the live experiments and the gain search now set the filter that fits, and read the
+  radio faster where that is not enough. The first line names both ([#444](https://github.com/fantuznet/SDR-revival/issues/444)).
 - **Decodes are no longer lost when another program holds the message log.** `sdrbox` waited
   5 seconds for its turn to write and then threw the message away. Now it keeps up to 20,000 of
   them in memory, in their order, stores them as soon as it can, and the health check says so.
