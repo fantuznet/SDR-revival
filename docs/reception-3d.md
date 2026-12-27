@@ -186,11 +186,18 @@ The cut through one direction has the same two limits as thick lines, and a ring
 each missed aircraft.
 
 It takes 120 minutes of aircraft from 10 of them before it says anything. What
-it cannot know are aircraft that were never heard at all, so the true share is lower,
-most of all far out. In one hour at a real antenna it counted 92 % heard up to 20 km where
-[adsb.fi](adsb.md#what-the-antenna-misses) had 78 %, 67 % against 55 % up to 50 km, and
-19 % against 12 % up to 100 km. Use it to compare directions, heights and antennas, and the
-online comparison for the plain share.
+it cannot know are aircraft that were never heard at all, so the true share is lower.
+How much shows one hour at a real antenna, partly hidden and near an airport, against
+[adsb.fi](adsb.md#what-the-antenna-misses):
+
+| Distance | Counted by the box alone | Of the aircraft adsb.fi knew |
+| --- | --- | --- |
+| up to 20 km | 99 % heard | 80 % |
+| 20 to 50 km | 78 % | 54 % |
+| 50 to 100 km | 20 % | 11 % |
+
+So use it to compare directions, heights and antennas, and the online comparison for the plain
+share.
 
 ## Cut through one direction
 
