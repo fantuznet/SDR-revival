@@ -112,16 +112,23 @@ def test_a_link_lands_on_its_panel(guide, server):  # noqa: F811
 
 
 def test_the_strip_folds_and_closes(guide, server):  # noqa: F811
+    guide.set_viewport_size(PHONE)
     guide.goto(server["url"] + "/system?guide=unattended.backup#p-sys-backups")
     expect(guide.locator("#gb-do")).to_be_visible(timeout=15000)
+    expect(guide.locator("#pages a[aria-current]")).to_be_in_viewport()
+    padded = """() => parseFloat(document.documentElement.style.scrollPaddingBottom) ===
+                      document.querySelector("#guidebar").offsetHeight + 8"""
+    guide.wait_for_function(padded)
     guide.click("#gb-fold")
     expect(guide.locator("#gb-do")).to_be_hidden()
+    guide.wait_for_function(padded)
     expect(guide.locator("#gb-next")).to_have_text("Back to the goals")
     guide.reload()  # still folded
     expect(guide.locator("#gb-title")).to_be_visible(timeout=15000)
     expect(guide.locator("#gb-do")).to_be_hidden()
     guide.click("#gb-close")
     expect(guide.locator("#guidebar")).to_be_hidden()
+    guide.wait_for_function("() => !document.documentElement.style.scrollPaddingBottom")
     expect(guide).to_have_url(re.compile(r"/system#p-sys-backups$"))
     # Without a step in the address, or with one that does not exist, there is no strip.
     guide.goto(server["url"] + "/system?guide=unattended.nothing")

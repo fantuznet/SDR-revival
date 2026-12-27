@@ -67,6 +67,20 @@ def test_dashboard_page(client):
     assert r.status_code == 200 and "<title>sdrbox</title>" in r.text
 
 
+def test_dashboard_revalidates_unversioned_files(token_client):
+    for path in ("/", "/spectrum", "/kiosk", "/static/theme.js", "/static/base.css"):
+        response = token_client.get(path)
+        assert response.status_code == 200, path
+        assert response.headers["cache-control"] == "no-cache", path
+        if path.startswith("/static/"):
+            etag = response.headers["etag"]
+            same = token_client.get(path, headers={"If-None-Match": etag})
+            assert same.status_code == 304 and not same.content
+            assert same.headers["etag"] == etag
+            assert same.headers["cache-control"] == "no-cache"
+    assert token_client.get("/api/auth").headers["cache-control"] == "no-store"
+
+
 def test_browser_boundary_headers_hosts_and_api_cache(client):
     page = client.get("/")
     assert page.headers["x-frame-options"] == "DENY"

@@ -246,10 +246,12 @@ class SecurityHeaders:
                     "Permissions-Policy",
                     "camera=(), microphone=(), geolocation=(self), payment=(), serial=(), usb=()",
                 )
-                if (path.startswith("/api/") or path in ("/metrics", "/openapi.json")) and (
-                    "cache-control" not in headers
-                ):
-                    headers["Cache-Control"] = "no-store"
+                if path.startswith("/api/") or path in ("/metrics", "/openapi.json"):
+                    headers.setdefault("Cache-Control", "no-store")
+                elif path.startswith("/static/") or path in OPEN_PATHS:
+                    # Pages and scripts keep their URLs across upgrades. Allow
+                    # cached copies, but revalidate before reuse (including 304s).
+                    headers.setdefault("Cache-Control", "no-cache")
             await send(message)
 
         await self.app(scope, receive, add_headers)

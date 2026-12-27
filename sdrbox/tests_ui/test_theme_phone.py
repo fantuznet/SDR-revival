@@ -32,7 +32,13 @@ SIZE_LOOPS = """(() => {
   window.ResizeObserver = class extends Real {
     constructor(work) {
       const from = (new Error().stack || "").split("\\n").slice(1, 5).map((l) => l.trim()).join(" < ");
-      super((...args) => { last.push(from); if (last.length > 6) last.shift(); work(...args); });
+      super((entries, observer) => {
+        const targets = entries.slice(0, 3).map(({target}) =>
+          target.id || target.closest("[id]")?.id || target.tagName);
+        last.push(targets.join(",") + " at " + from);
+        if (last.length > 6) last.shift();
+        work(entries, observer);
+      });
     }
   };
   addEventListener("error", (e) => {

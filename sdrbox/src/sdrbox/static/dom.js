@@ -240,7 +240,7 @@ window.sdrboxPlace = {
 // prompting and keep permission failures distinct from a slow location fix.
 window.sdrboxLocation = (() => {
   function problem(error) {
-    if (!window.isSecureContext) return "Device location needs trusted HTTPS or localhost. Open the box's HTTPS address (normally port 8080) and verify its certificate.";
+    if (!window.isSecureContext) return "Device location needs trusted HTTPS or localhost. Open the box's HTTPS address (normally port 8080). Compare the browser's certificate fingerprint with the one on the box. Bypassing a warning may still block location.";
     if (!navigator.geolocation) return "This browser does not provide device location.";
     const policy = document.permissionsPolicy || document.featurePolicy;
     if (policy?.allowsFeature?.("geolocation") === false) return "Page policy blocks location. Open the dashboard directly and check the proxy's Permissions-Policy.";
