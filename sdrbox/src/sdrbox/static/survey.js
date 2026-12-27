@@ -532,7 +532,7 @@
         <div style="flex:1;min-width:160px">
           ${v.gaps.length ? `<div>Blocked: ${v.gaps.map((g) => `${esc(g.label)} ${esc(g.toward)}`).join(", ")}</div>` : ""}
           ${v.advice.length ? `<ul style="margin:4px 0 0 18px;padding:0">${v.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
-          <div class="muted">Centre: straight up; edge: the horizon. Filled: heard, hollow: not heard.</div>
+          <div class="muted">Centre: straight up; edge: the horizon; rings: 30° and 60° above it. Filled: heard, hollow: not heard.</div>
           ${noiseRows((shownNoise || {})[v.device])}
         </div>
       </div>
@@ -553,6 +553,7 @@
     for (const el of [0, 30, 60]) { ctx.beginPath(); ctx.arc(c, c, R * (90 - el) / 90, 0, 2 * Math.PI); ctx.stroke(); }
     ctx.fillStyle = "rgba(128,128,128,.9)"; ctx.font = "10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const [l, b] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) ctx.fillText(l, c + Math.sin(b * Math.PI / 180) * (R - 8), c - Math.cos(b * Math.PI / 180) * (R - 8));
+    for (const el of [30, 60]) ctx.fillText(`${el}°`, c + R * (90 - el) / 90 * 0.707, c - R * (90 - el) / 90 * 0.707);
     for (const p of v.sky) {
       const r = R * (90 - p.el) / 90, x = c + Math.sin(p.az * Math.PI / 180) * r, y = c - Math.cos(p.az * Math.PI / 180) * r;
       ctx.beginPath(); ctx.arc(x, y, 3, 0, 2 * Math.PI);

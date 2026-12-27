@@ -66,10 +66,10 @@ window.sdrboxShape = (() => {
   const tidy = (span, most) => { const e = 10 ** Math.floor(Math.log10(span / most)); return [1, 2, 5, 10].map((m) => m * e).find((v) => span / v <= most * 1.0001); };
 
   // How much is heard at every distance, and why the rest is not.
-  function shares(m, T, u) {
-    const rows = m.rings.map((r, i) => ({...r, i, all: Object.values(r).reduce((a, b) => a + b, 0)})), W = 560, H = 230, L = 48, B = 38, top = 12, keys = ["heard", ...Object.keys(REASONS)];
+  function shares(m, T, u, room = 560) {
+    const rows = m.rings.map((r, i) => ({...r, i, all: Object.values(r).reduce((a, b) => a + b, 0)})), W = Math.max(290, Math.min(560, room)), H = 230, L = 48, B = 38, top = 12, keys = ["heard", ...Object.keys(REASONS)];
     const wide = (W - L - 8) / rows.length, Y = (v) => top + (H - B - top) * (1 - v), X = (i) => L + i * wide, colour = {heard: T.path.direct, ...T.why};
-    const each = Math.ceil(rows.length / 9);
+    const each = Math.ceil(58 / wide);  // as many numbers as there is room for
     const bars = rows.map((r) => {
       if (r.all < 5) return "";
       let from = 0;
@@ -82,8 +82,8 @@ window.sdrboxShape = (() => {
     }).join("");
     return `<svg viewBox="0 0 ${W} ${H}" id="r3-shares" role="img" aria-label="Share of the aircraft heard at every distance, and why the others were not; the table below holds the sums" style="width:100%;max-width:${W}px;height:auto;font-size:11px;fill:${T.muted}">
       ${[0, 0.25, 0.5, 0.75, 1].map((v) => `<line x1="${L}" x2="${W - 8}" y1="${Y(v)}" y2="${Y(v)}" stroke="${T.line}"/><text x="${L - 5}" y="${Y(v) + 4}" text-anchor="end">${100 * v} %</text>`).join("")}${bars}
-      ${rows.concat({i: rows.length}).filter((r) => r.i % each === 0).map((r) => `<text x="${X(r.i)}" y="${H - B + 14}" text-anchor="${r.i === rows.length ? "end" : "middle"}">${u.whole(r.i * m.ring_km)}</text>`).join("")}
-      <text x="${(L + W - 8) / 2}" y="${H - 6}" text-anchor="middle">distance from the antenna (${u.farName})</text></svg>`;
+      ${rows.concat({i: rows.length}).filter((r) => r.i % each === 0).map((r) => `<text x="${X(r.i)}" y="${H - B + 14}" text-anchor="${r.i === rows.length ? "end" : "middle"}">${u.away(r.i * m.ring_km)}</text>`).join("")}
+      <text x="${(L + W - 8) / 2}" y="${H - 6}" text-anchor="middle">distance from the antenna</text></svg>`;
   }
 
   // The antenna as its data sheet would show it: from above and from the side,
@@ -93,7 +93,7 @@ window.sdrboxShape = (() => {
     const mean = (v) => { const w = v.filter((x) => x != null); return w.length ? w.reduce((a, b) => a + b, 0) / w.length : null; };
     const n = rows.length, step = 360 / n, flat = edges.map((e, k) => k).filter((k) => k < edges.length - 1 && edges[k] < 8);
     const round = rows.map((row) => mean(flat.map((k) => row[k])));
-    const rings = (half) => [-20, -10, 0].map((db) => (half ? `<path d="M${C - r(db)} ${R + 20}A${r(db)} ${r(db)} 0 0 1 ${C + r(db)} ${R + 20}" fill="none" stroke="${T.line}"/>` : `<circle cx="${C}" cy="${C}" r="${r(db)}" fill="none" stroke="${T.line}"/>`) + `<text x="${half ? C + r(db) : C + 3}" y="${half ? R + 33 : C - r(db) - 2}" ${half ? 'text-anchor="middle"' : ""}>${db} dB</text>`).join("");
+    const rings = (half) => [-20, -10, 0].map((db) => (half ? `<path d="M${C - r(db)} ${R + 20}A${r(db)} ${r(db)} 0 0 1 ${C + r(db)} ${R + 20}" fill="none" stroke="${T.line}"/>` : `<circle cx="${C}" cy="${C}" r="${r(db)}" fill="none" stroke="${T.line}"/>`) + `<text x="${half ? C + r(db) : C + 3}" y="${half ? R + 33 : C - r(db) - 2}" ${half ? 'text-anchor="middle"' : ""}>${half && db < -10 ? "" : `${db} dB`}</text>`).join("");
     const arc = (deg, db) => `${(C + Math.sin(deg * RAD) * r(db)).toFixed(1)},${(C - Math.cos(deg * RAD) * r(db)).toFixed(1)}`;
     const slices = round.map((db, i) => (db == null ? "" : `<polygon points="${C},${C} ${[0, 0.25, 0.5, 0.75, 1].map((t) => arc((i + t) * step, db)).join(" ")}" fill="${T.path.direct}" opacity=".55"><title>${i * step}-${(i + 1) * step}° ${compass((i + 0.5) * step)}: ${db > 0 ? "+" : ""}${db.toFixed(1)} dB</title></polygon>`)).join("");
     const above = `<svg viewBox="0 0 ${W} ${W}" role="img" aria-label="Antenna pattern from above: dB against the usual level in every direction, up to 8 degrees above the horizon" style="width:100%;height:auto;font-size:11px;fill:${T.muted}">${rings(false)}${slices}

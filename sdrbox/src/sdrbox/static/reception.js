@@ -616,7 +616,7 @@
   }
   function points() {
     if (!gl) return;
-    const out = [], dpr = px(), old = live ? 0.25 : 1;  // the history steps back behind live traffic
+    const out = [], dpr = px(), old = live ? 0.25 : $("r3-miss").checked && miss.length ? 0.3 : 1;  // the history steps back behind live traffic and what was missed
     // Rare paths last, so they are never under the many direct ones.
     for (const p of pts) {
       if (!shownPoint(p)) continue;
@@ -625,7 +625,7 @@
     }
     upload("points", "point", out);
     const gone = [];  // hollow, so that nobody takes them for receptions
-    for (const p of miss) if (shownPoint(p)) vert(gone, p.pos, colour(p), 1, undefined, dpr * (p === chosen ? 14 : 5.5 + Math.min(4, Math.log2(p.n))));
+    for (const p of miss) if (shownPoint(p)) vert(gone, p.pos, colour(p), 1, undefined, dpr * (p === chosen ? 14 : 4.5 + Math.min(4, 0.8 * Math.log2(p.n))));
     upload("missed", "point", gone);
     const ray = [];
     if (chosen) {
@@ -1103,7 +1103,8 @@
     // The place where the terrain comes closest to the line, or stands in it.
     const worst = r.worst_km > 0 && r.worst_km < D ? r.worst_km : null, line0 = worst === null ? 0 : line(worst), soil = worst === null ? 0 : line0 + (r.line_of_sight ? -1 : 1) * Math.abs(r.clearance_m);
     const gap = worst === null ? "" : `<line x1="${X(worst)}" x2="${X(worst)}" y1="${Y(line0)}" y2="${Y(soil)}" stroke="${T.text}" stroke-width="2"/><text x="${X(worst) + (X(worst) > W - 170 ? -7 : 7)}" y="${Math.max(top + 24, Math.min(H - B - 6, (Y(line0) + Y(soil)) / 2 + 4))}" text-anchor="${X(worst) > W - 170 ? "end" : "start"}" fill="${T.text}" ${halo()}>${tall(Math.abs(r.clearance_m))} ${r.line_of_sight ? "free" : "in the way"} at ${away(worst, 1)}</text>`;
-    const ends = `<text x="${X(0) + 8}" y="${Math.max(top + 24, Y(r.antenna_m) - 8)}" fill="${T.text}" ${halo()}>antenna ${tall(r.antenna_m)}</text><text x="${X(D) - 9}" y="${Math.max(top + 24, Y(r.target_m) - 8)}" text-anchor="end" fill="${T.text}" ${halo()}>${tall(r.target_m)}</text>`;
+    const over = (m) => Y(m) - 9 > top + 22;  // room for words above it, clear of the marks of the edges
+    const ends = `<text x="${X(0) + 8}" y="${Math.max(top + 24, Y(r.antenna_m) - 8)}" fill="${T.text}" ${halo()}>antenna ${tall(r.antenna_m)}</text><text x="${X(D) - 9}" y="${over(r.target_m) ? Y(r.target_m) - 9 : Math.min(H - B - 6, Y(r.target_m) + 28)}" text-anchor="end" fill="${T.text}" ${halo()}>${tall(r.target_m)}</text>`;
     return `<svg viewBox="0 0 ${W} ${H}" id="r3-profile" role="img" aria-label="Elevation profile to the point: terrain, line of sight and the first Fresnel zone" style="width:100%;height:auto;font-size:11px;fill:${T.muted}">${ticks}
       <polygon points="${zone}" fill="${c}" opacity=".16"/>
       <polygon points="${X(0)},${H - B} ${g.map(([k, m]) => `${X(k).toFixed(1)},${Y(m).toFixed(1)}`).join(" ")} ${X(D)},${H - B}" fill="${T.high}" opacity=".85"/>
@@ -1174,7 +1175,7 @@
         ${dots.filter((p) => !p.now).slice(-700).map((p) => `<circle data-p="${pts.indexOf(p)}" cx="${X(p.km).toFixed(1)}" cy="${Y(flat(p.alt, p.km)).toFixed(1)}" r="${p.path === "direct" ? 2.5 : 3.5}" fill="${hex(colour(p))}" opacity="${p.path === "direct" ? 0.6 : 0.95}" style="cursor:pointer"/>`).join("")}
         ${dots.filter((p) => p.now).map((p) => `<circle cx="${X(p.km)}" cy="${Y(flat(p.alt, p.km))}" r="5" fill="${hex(colour(p))}" stroke="${T.card}" stroke-width="2"/><text x="${X(p.km) + 8}" y="${Y(flat(p.alt, p.km)) - 6}" fill="${T.text}">${esc(p.name)}</text>`).join("")}
         <text x="${X(0) + 8}" y="${Math.min(H - B - 4, Y(0) + 14)}" fill="${T.text}" ${halo()}>antenna ${tall(eye())}</text><circle cx="${X(0)}" cy="${Y(0)}" r="4" fill="${T.text}"/></svg>
-      <div class="muted small">Thin blue line: the lowest direct line of sight, ${data.skyline[Math.round(mid) % 360][0].toFixed(1)}° over a skyline ${away(data.skyline[Math.round(mid) % 360][1], 1)} away. Below it (shaded) nothing arrives directly. ${sure ? "Thick lines: half of the aircraft are heard up to the lighter one, 9 of 10 up to the darker one. " : ""}${quiet.length ? "Rings: aircraft not heard. " : ""}${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
+      <div class="muted small">Thin blue line: the lowest direct line of sight, ${data.skyline[Math.round(mid) % 360][0].toFixed(1)}° over a skyline ${away(data.skyline[Math.round(mid) % 360][1], 1)} away. Below it (shaded) nothing arrives directly. ${sure ? "Thick lines: 9 of 10 aircraft are heard up to the inner one, half of them up to the outer one. " : ""}${quiet.length ? "Rings: aircraft not heard. " : ""}${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
   }
   $("r3-point").addEventListener("click", (e) => {
     if (e.target.id === "r3-cut-near") { cutNear = !cutNear; cutCard(); }
@@ -1214,11 +1215,11 @@
       <div class="small" id="r3-ctip" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:240px;box-shadow:0 2px 6px rgb(0 0 0 / .15);left:8px;top:8px"></div>`;
     const used = new Set(data.sectors.map((s) => s.limit));
     if (h !== null) {
-      patch($("r3-compass-key"), `<span>pale: ever heard${shape.missed ? " · darker: half of the time · darkest: 9 times of 10" : ""}</span><span>dashed: the terrain lets them be seen</span><span>${farName} · click a direction for a cut</span>`);
+      patch($("r3-compass-key"), `<span>pale: ever heard${shape.missed ? " · darker: half of the time · darkest: 9 times of 10" : ""}</span><span>dashed: the terrain lets them be seen</span><span>click a direction for a cut</span>`);
       return;
     }
     patch($("r3-compass-key"), Object.keys(LIMIT).filter((l) => used.has(l)).map((l) => `<span><span class="dot" style="background:${T.limit[l]}"></span>${LIMIT[l]}</span>`).join("") +
-      `<span>dashed: an even antenna here</span>${data.change ? `<span>dotted: ${esc(data.change.label)}</span>` : ""}${plan ? `<span>green line: ${esc(plannedName())}</span>` : ""}<span>${farName} · click a direction for a cut</span>`);
+      `<span>dashed: an even antenna here</span>${data.change ? `<span>dotted: ${esc(data.change.label)}</span>` : ""}${plan ? `<span>green line: ${esc(plannedName())}</span>` : ""}<span>click a direction for a cut</span>`);
   }
   const compassSector = (e) => { const p = e.target.closest?.("polygon[data-i]"); return p ? data.sectors[p.dataset.i] : null; };
   $("r3-compass").addEventListener("pointermove", (e) => {
@@ -1372,7 +1373,7 @@
       ${trend.warning ? `<div class="note small warn" id="r3-worse">Since ${day(trend.warning.since)}: ${esc(units.words(trend.warning.text))}</div>` : ""}<div style="display:flex;flex-wrap:wrap;gap:8px 18px">${text}</div>`;
   }
   // ---- what is missed, and why ----
-  const words = {num, away, farName, whole: (km) => num(km / farKm)};
+  const words = {num, away, whole: (km) => num(km / farKm)};
   function missedBox() {
     const el = $("r3-missed"), m = shape && shape.missed;
     if (!shape || !shape.judged || shape.judged.kind !== "adsb" || survey) { el.innerHTML = ""; return; }
@@ -1386,13 +1387,13 @@
     const weak = m.directions.map((_, i) => [0, 1, 2, 3].reduce((a, k) => a + m.directions[(i + k) % 36].weak, 0)), side = weak.indexOf(Math.max(...weak));
     const toward = m.reasons.weak > 0.03 * gone && weak[side] ? ` Most of them ${side * 10}-${(side * 10 + 40) % 360 || 360}° (${compass(side * 10 + 20)}).` : "";
     const rows = Object.keys(SHAPE.REASONS).filter((k) => m.reasons[k]).sort((a, b) => m.reasons[b] - m.reasons[a]);
-    const more = m.more.map((q) => `<tr><td>${q.db} dB more</td><td>${away(q.half.km)}</td><td>${num(areas(q.half.km2), 0)}</td><td>${pct(m.heard + q.minutes, all)}</td></tr>`).join("");
+    const more = m.more.map((q) => `<tr><td style="white-space:nowrap">${q.db} dB more</td><td>${away(q.half.km)}</td><td>${num(areas(q.half.km2), 0)}</td><td>${pct(m.heard + q.minutes, all)}</td></tr>`).join("");
     el.innerHTML = `${head}<p class="small" style="margin:4px 0" id="r3-missed-words"><b>${pct(m.heard, all)}</b> of ${num(all)} aircraft minutes were heard, from ${m.aircraft >= 250 ? "250 and more" : num(m.aircraft)} aircraft since ${new Date(m.from * 1000).toLocaleDateString()}. In half of the directions, half of the airliners are heard up to ${away(m.half.km)} or further.</p>
-      ${SHAPE.shares(m, T, words)}
-      <div class="small" style="overflow:auto;max-width:620px"><table id="r3-reasons"><tr><th>${num(gone)} minutes missed</th><th style="text-align:right">Share</th><th>What it means</th></tr>${rows.map((k) => `<tr><td style="white-space:nowrap">${swatch(T.why[k])}${SHAPE.REASONS[k][0]}</td><td style="text-align:right;white-space:nowrap">${pct(m.reasons[k], gone)}</td><td>${SHAPE.REASONS[k][1]}${k === "weak" ? toward : ""}</td></tr>`).join("")}</table></div>
+      ${SHAPE.shares(m, T, words, el.clientWidth || 560)}
+      <div class="small" style="overflow:auto;max-width:620px"><table id="r3-reasons"><tr><th>${num(gone)} minutes missed</th><th style="text-align:right;white-space:nowrap">Share</th><th>What it means</th></tr>${rows.map((k) => `<tr><td style="white-space:nowrap">${swatch(T.why[k])}${SHAPE.REASONS[k][0]}</td><td style="text-align:right;white-space:nowrap">${pct(m.reasons[k], gone)}</td><td>${SHAPE.REASONS[k][1]}${k === "weak" ? toward : ""}</td></tr>`).join("")}</table></div>
       <h3>What more signal would bring <span class="sub">at the height of the airliners</span></h3>
       <div class="small" style="overflow:auto;max-width:620px"><table id="r3-more"><tr><th></th><th>Half are heard to</th><th>Area<br><span class="muted">${areaUnit}</span></th><th>Aircraft minutes heard</th></tr><tr><td>as now</td><td>${away(m.half.km)}</td><td>${num(areas(m.half.km2), 0)}</td><td>${pct(m.heard, all)}</td></tr>${more}</table>
-      <p class="muted" style="margin:6px 0">Counted by this box alone, without any online service: an aircraft at cruise height that was heard a minute ago is still there. Aircraft that are never heard are not in it, so the true share is a little lower. 10 m of thin RG-58 cable lose some 5 dB at 1090 MHz, thick LMR-400 some 1.5 dB; an amplifier only makes up for what comes after it, so it belongs at the antenna.${m.more[1].stopped > 12 ? " The terrain ends the reach in many directions here, whatever the signal." : ""}</p></div>`;
+      <p class="muted" style="margin:6px 0">Counted by this box alone, without any online service: an aircraft at cruise height that was heard a minute ago is still there. Aircraft that are never heard are not in it, so the true share is a little lower. 10 m of thin RG-58 cable lose 5 to 8 dB at 1090 MHz, 10 m of LMR-400 some 1.4 dB; an amplifier only makes up for what comes after it, so it belongs at the antenna.${m.more[1].stopped > 12 ? " The terrain ends the reach in many directions here, whatever the signal." : ""}</p></div>`;
   }
   // The antenna as its data sheet would show it, under the pattern.
   function patternBox() {
