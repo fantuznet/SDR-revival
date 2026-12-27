@@ -11,7 +11,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- **Search by place: tried on a real message log.** The [README](sdrbox/README.md#search-by-place)
+  has the figures of a box with 46,637 messages, and of the same log twenty times over. It also
+  says which place `--near box` means: the position set in the dashboard comes before the one
+  in the stations file ([#481](https://github.com/fantuznet/SDR-revival/issues/481)).
 
 ## [0.25.1] - 2026-12-27
 
