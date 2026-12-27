@@ -2,8 +2,8 @@
 
 python3 -m sdrdsp tetrapol bands                           # where TETRAPOL lives
 python3 -m sdrdsp tetrapol scan rec.sigmf-meta             # every carrier in a wideband recording
-python3 -m sdrdsp tetrapol decode rec.sigmf-meta --freq 392.055M   # one carrier in depth
-python3 -m sdrdsp tetrapol synth /tmp/tetrapol --freq 392.055M     # made-up carrier
+python3 -m sdrdsp tetrapol decode rec.sigmf-meta --freq 392.05M   # one carrier in depth
+python3 -m sdrdsp tetrapol synth /tmp/tetrapol --freq 392.05M     # made-up carrier
 python3 -m sdrdsp tetrapol demo                            # self-test, no radio needed
 
 TETRAPOL is the system of the Swiss Polycom and the French INPT, on 380 to 400 MHz. Record
@@ -46,7 +46,7 @@ def demo(seed: int = 1) -> dict:
     from . import link, scan, synth
 
     one = {"country": 99, "network": 1, "version": 1, "location_area": 7, "base_network": 3}
-    here, next_door, traffic, other = 392.055e6, 392.455e6, 391.805e6, 391.505e6
+    here, next_door, traffic, other = 392.05e6, 392.45e6, 391.8e6, 391.5e6
     number = synth.channel_number
     carriers = [
         synth.Carrier(
@@ -107,7 +107,7 @@ def add_parser(sub) -> None:
     de.add_argument("--freq", help="carrier frequency (default: strongest near the centre)")
     sy = s.add_parser("synth", help="write a made-up TETRAPOL carrier (SigMF), for tests")
     sy.add_argument("out", help="output base path")
-    sy.add_argument("--freq", default="392.055M", help="carrier (default 392.055M)")
+    sy.add_argument("--freq", default="392.05M", help="carrier (default 392.05M)")
     sy.add_argument("--centre", help="recording centre (default: the carrier)")
     sy.add_argument("--rate", default="250k", help="sample rate (default 250k)")
     sy.add_argument("--seconds", type=float, default=5.0)

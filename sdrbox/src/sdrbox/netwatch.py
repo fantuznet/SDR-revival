@@ -452,7 +452,8 @@ class Coordinator:
                 job = self.manager.supervisor.get(station_name(row["device"]))
                 row["station"] = station_name(row["device"])
                 row["state"] = job.state if job else "stopped"
-                row["latest"] = latest.get(row["station"])
+                word = latest.get(row["station"])  # an earlier watch had the same station
+                row["latest"] = word if word and word["time"] >= watch.started else None
             return {
                 **out,
                 "asked": list(watch.asked),

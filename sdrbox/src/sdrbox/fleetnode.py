@@ -45,6 +45,7 @@ from typing import Any
 
 from . import __version__, origin, oscompat
 from .paths import native
+from .store import MAX_FOLLOWED_DATA as MAX_DATA_BYTES
 from .units import format_hz
 
 DEFAULT_KEY_FILE = native("/etc/sdrbox/fleet.key")
@@ -101,7 +102,6 @@ PLACE_FLAGS = ("ground", "digipeated")
 # The message log for another box: one page of it per question.
 MAX_PAGE_ROWS = 500
 MAX_PAGE_BYTES = 512 << 10  # tdoa.http reads answers up to 1 MiB
-MAX_DATA_BYTES = 8 << 10  # a longer message goes without its details
 MAX_DEPTH = 20  # lists and mappings inside one another in a message
 MAX_LABEL = 200
 MAX_ID = 2**63 - 1  # SQLite's largest row number

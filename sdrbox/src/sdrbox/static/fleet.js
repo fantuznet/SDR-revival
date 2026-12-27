@@ -8,8 +8,6 @@
   const $ = (id) => document.getElementById(id);
   const BUSY = ["running", "held", "starting", "restarting", "stopping"];
   const DOT = {running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", stopping: "warn", failed: "fail"};
-  // "held": the job keeps the radio for a page or a program, but has not opened it.
-  const WORD = {held: "ready"}, HINT = {held: "The radio is kept for it. It opens when somebody uses it."};
   const KIND = {adsb: "ADS-B", ais: "AIS", aprs: "APRS", pager: "Pager", ism: "ISM", acars: "ACARS"};
   // What a box's state is called here, and its dot.
   const STATES = {
@@ -214,7 +212,7 @@
     return `<tr class="${up ? "" : "muted"}"><td class="fl-on">${esc(b.name)}</td>
       <td class="st-name"><b>${esc(s.name)}</b><br><span class="small muted">${esc(s.device)}</span></td>
       <td class="st-job">${esc(s.what)}${s.error ? `<br><span class="small err">${esc(s.error)}</span>` : ""}</td>
-      <td class="st-state" title="${up ? HINT[s.state] || "" : ""}"><span class="dot ${up ? DOT[s.state] || "" : ""}"></span>${esc((up ? "" : "was ") + (WORD[s.state] || s.state))}${s.restarts ? `<br><span class="small muted">${plural(s.restarts, "restart")}</span>` : ""}</td>
+      <td class="st-state" title="${up ? sdrboxStateHint(s.state) : ""}"><span class="dot ${up ? DOT[s.state] || "" : ""}"></span>${esc((up ? "" : "was ") + sdrboxState(s.state))}${s.restarts ? `<br><span class="small muted">${plural(s.restarts, "restart")}</span>` : ""}</td>
       <td class="fl-hour">${s.hour ? plural(s.hour, "decode") : "–"}</td>
       <td class="st-act"><button class="small" data-act="${esc(key)}" title="${esc(why)}" ${why || acting ? "disabled" : ""}>${verb === "stop" ? "Stop" : "Start"}${wait}</button></td></tr>`;
   }

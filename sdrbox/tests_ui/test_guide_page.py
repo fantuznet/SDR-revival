@@ -51,7 +51,7 @@ def test_choosing_a_goal_is_in_the_address(guide, server):  # noqa: F811
     guide.locator('.gu-goal[href*="path=clock"]').click()
     expect(guide).to_have_url(re.compile(r"/guide\?path=clock#p-steps$"))
     expect(guide.locator("#gu-title")).to_have_text("Calibrate the radios with a GPS clock")
-    expect(guide.locator("#gu-steps li")).to_have_count(6)
+    expect(guide.locator("#gu-steps li")).to_have_count(7)
     # No GPS clock in the demo, and no SatDump: said, with what it takes.
     expect(guide.locator('details[data-step="lock"]')).to_contain_text("No GPS clock found on USB")
     guide.locator('.gu-goal[href*="path=networks"]').click()
@@ -156,7 +156,7 @@ def test_on_a_phone(guide, server):  # noqa: F811
     # What a goal is about stands only at the chosen one.
     expect(guide.locator(".gu-about:visible")).to_have_count(1)
     guide.locator("#p-steps").scroll_into_view_if_needed()
-    expect(guide.locator("#gu-steps li")).to_have_count(6)
+    expect(guide.locator("#gu-steps li")).to_have_count(7)
     no_sideways_scroll(guide)
     for path in (
         "/spectrum?guide=clock.cable#p-clock-reference",

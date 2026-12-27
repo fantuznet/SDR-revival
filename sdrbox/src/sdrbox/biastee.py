@@ -488,11 +488,11 @@ def status_rows(conf, resolved: dict) -> list[list[str]]:
 
 
 def cmd_bias(args, out) -> int:
+    if args.bias_cmd == "launch":
+        return cmd_launch(args, out)
     from . import cli
     from . import config as cfg
 
-    if args.bias_cmd == "launch":
-        return cmd_launch(args, out)
     if args.bias_cmd == "info":
         for driver, sup in SUPPORT.items():
             out.write(

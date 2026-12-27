@@ -618,7 +618,7 @@ function render(s) {
       <div class="dev-head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
       <div class="small ${d.silent ? "warn-text" : "muted"}">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
       ${d.present && d.trouble ? `<div class="small warn-text">${esc(d.trouble)}</div>` : ""}
-      <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
+      <div class="job">${st ? `<span class="state muted" title="${sdrboxStateHint(st.state)}">${esc(sdrboxState(st.state))}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
       <div class="row">
         <select class="device-choice" data-device="${esc(d.name)}" aria-label="What ${esc(d.name)} runs" ${d.present && opts ? "" : "disabled"}>${opts}</select>
         <button class="primary" ${d.present && opts ? "" : "disabled"} data-action="start" data-device="${esc(d.name)}">Start</button>
@@ -632,7 +632,7 @@ function render(s) {
     s.stations.map((x) => `<tr>
       <td class="st-name"><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee</span>` : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
       <td class="st-dev">${esc(x.device)}</td><td class="st-job">${esc(describe(x))}<span class="muted small st-on"> · ${esc(x.device)}</span></td>
-      <td class="st-state"><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}${stationPolicy(x)}</td>
+      <td class="st-state" title="${sdrboxStateHint(x.state)}"><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(sdrboxState(x.state))}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}${stationPolicy(x)}</td>
       <td class="st-act">${["running", "held", "restarting", "starting"].includes(x.state)
             ? `<button data-action="stop" data-station="${esc(x.name)}">Stop</button>`
             : `<button data-action="start" data-station="${esc(x.name)}">Start</button>`}

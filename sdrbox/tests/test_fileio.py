@@ -1,4 +1,5 @@
 import ctypes
+import errno
 import json
 import os
 import re
@@ -487,7 +488,8 @@ def _failing(monkeypatch, name, times, error=PermissionError):
     def call(*args, **kwargs):
         if left[0]:
             left[0] -= 1
-            raise error(13, "in use")
+            # 13 would make a PermissionError of a plain OSError: that one is waited for.
+            raise error(errno.EIO if error is OSError else errno.EACCES, "in use")
         return real(*args, **kwargs)
 
     monkeypatch.setattr(os if name == "replace" else fileio.Path, name, call)

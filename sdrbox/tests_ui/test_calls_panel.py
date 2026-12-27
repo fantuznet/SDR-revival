@@ -78,3 +78,50 @@ def test_test_mode_and_deleting(page, server):  # noqa: F811
     text.click()
     expect(page.locator("#calls-texts li")).to_have_count(2)
     expect(calls).to_have_count(before - 1)
+
+
+def test_the_whole_command_stands_in_the_panel(page, server):  # noqa: F811
+    log_in(page)
+    go(page, "decode")
+    show(page, "#calls-card")
+    switch = page.locator("#calls-switch")
+    expect(switch).to_contain_text("open a terminal on the box and type this")
+    expect(switch.locator("code")).to_have_text(
+        re.compile(r"^sudo sdrdsp calls switch on --who \S.* --reason \S")
+    )
+    expect(page.locator("#calls-by-hand")).to_be_hidden()
+    expect(page.locator("#calls-silent")).to_be_hidden()
+
+
+def test_the_panel_on_windows_that_others_reach(page, server):  # noqa: F811
+    """What a dashboard on Windows answers, where other computers reach it without a login."""
+    how = {
+        "open": 'open "SDR box command prompt" in the Start menu',
+        **{
+            k: f"sdrdsp calls {v}"
+            for k, v in {
+                "switch_on": "switch on --who",
+                "switch_off": "switch off",
+                "test": "test start --who",
+            }.items()
+        },
+    }
+
+    def windows(route):
+        reply = route.fetch()
+        route.fulfill(
+            response=reply,
+            json={**reply.json(), "private": False, "voice_none": True, "terminal": how},
+        )
+
+    page.route("**/api/calls", windows)
+    log_in(page)
+    go(page, "decode")
+    show(page, "#calls-card")
+    expect(page.locator("#calls-switch")).to_contain_text("Start menu and type this")
+    expect(page.locator("#calls-switch code")).to_have_text("sdrdsp calls switch on --who")
+    expect(page.locator("#calls-silent")).to_contain_text("no voice decoder for Windows")
+    expect(page.locator("#calls-sound")).to_be_empty()
+    page.click("#calls-more summary")
+    expect(page.locator("#calls-test")).to_be_disabled()
+    expect(page.locator("#calls-by-hand")).to_contain_text("sdrdsp calls test start --who")

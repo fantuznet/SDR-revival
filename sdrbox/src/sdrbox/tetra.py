@@ -89,7 +89,10 @@ def _sightings(result: dict, when: float, station: str) -> Iterator[dict]:
                 "station": station,
                 **{k: c.get(k) for k in FACTS},
                 "security": c.get("security"),
-                "neighbours": {n["main_carrier_hz"]: n for n in c.get("neighbours") or []},
+                "neighbours": {
+                    n["main_carrier_hz"]: {"network": c.get("network"), **n}
+                    for n in c.get("neighbours") or []
+                },
                 "granted": {g["carrier_hz"]: g["times"] for g in c.get("granted") or []},
                 "shares": _shares(c),
                 "radios": {

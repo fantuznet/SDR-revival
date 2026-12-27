@@ -75,7 +75,7 @@ BOX_MERGE_PAGES = 1000  # of the search index put in order after a deletion, at 
 BOX_TRIM_ROWS = 500  # deleted in one go, so that a decoder never waits long to store
 RESUME_BEFORE = 3600.0  # after a new or restored database: looked at again from this long before
 OUT_OF_ORDER = 600.0  # an aircraft is stored up to a minute late: no sign of another database
-MAX_FOLLOWED_DATA = 8 << 10  # longer details of a message are not handed to another box
+MAX_FOLLOWED_DATA = 32 << 10  # longer details of a message are not handed to another box
 ROOM_SAMPLES = 200  # messages looked at to tell how long they are
 # What a message takes: its text is in the row, in the search index and there as words.
 ROW_ROOM = "100 + 4 * length(text) + length(data)"

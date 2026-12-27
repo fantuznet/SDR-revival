@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from . import flowhealth, oscompat, safejson, stationlimits, streamloss, wintree
 from .leases import DeviceBusy, Lease, LeaseManager
 from .processio import (
-    MAX_LINE_BYTES,
     READ_CHUNK,
     OutputLineTooLong,
     bounded_output_lines,
@@ -49,9 +48,9 @@ HANDOVER_RETRY = 2.0
 KILL_WAIT = 2.0
 # Decoder output is an input boundary: a broken child can otherwise write one
 # unterminated line until TextIOWrapper.readline() consumes all available RAM.
-# Real decoder events are normally a few hundred bytes; 32 KiB leaves generous
-# room for diagnostic and JSON records while bounding each retained message.
-MAX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
+# Most decoder events are a few hundred bytes. One look of the network watch is a line
+# too, and holds every channel of a slice with its neighbours: 40 kB for 16 TETRA cells.
+MAX_OUTPUT_LINE_BYTES = 256 * 1024
 OUTPUT_READ_CHUNK = READ_CHUNK
 MAX_LOG_LINE_CHARS = 8 * 1024
 MAX_CACHED_MESSAGES = 100
@@ -402,6 +401,7 @@ class Supervisor:
                 try:
                     for line in bounded_output_lines(
                         proc.stdout,
+                        MAX_OUTPUT_LINE_BYTES,
                         on_poll=progress.check if progress else None,
                         marks=streamloss.MARK_BYTES,
                     ):

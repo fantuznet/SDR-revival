@@ -46,7 +46,7 @@ def _cell(hz: int, main: int, la: int, traffic: float, **more) -> dict:
 
 
 def _near(hz: int, la: int) -> dict:
-    return {"main_carrier_hz": hz, "location_area": la, "network": OPEN_NET, "load": "low"}
+    return {"main_carrier_hz": hz, "location_area": la, "load": "low"}
 
 
 CARRIERS = (
@@ -70,26 +70,26 @@ def _pol(hz: int, code: int, site: str | None, share: float | None, **more) -> d
 
 
 def _pol_number(hz: int) -> int:
-    return (hz - 360_005_000) // 10_000
+    return (hz - 360_000_000) // 10_000
 
 
 def _pol_grant(hz: int, code: int, times: int) -> list[int]:
     return [_pol_number(hz), code, times, times, 0]
 
 
-POL_CELL, POL_NEXT, POL_SILENT = 391_055_000, 393_455_000, 394_655_000
-POL_DATA = 391_655_000
+POL_CELL, POL_NEXT, POL_SILENT = 391_050_000, 393_450_000, 394_650_000
+POL_DATA = 391_650_000
 POL_CARRIERS = (
     _pol(POL_CELL, POL_CODE, "3-2-5", 0.55, location_area=7,
          neighbours=[_pol_number(POL_NEXT), _pol_number(POL_SILENT)],
-         granted=[_pol_grant(391_355_000, 41, 2), _pol_grant(390_705_000, 42, 1),
-                  _pol_grant(393_855_000, 43, 1)],
+         granted=[_pol_grant(391_350_000, 41, 2), _pol_grant(390_700_000, 42, 1),
+                  _pol_grant(393_850_000, 43, 1)],
          own=[[_pol_number(POL_DATA), 44, "data"]]),
     _pol(POL_NEXT, POL_CODE, "3-2-6", 0.2, location_area=8,
          neighbours=[_pol_number(POL_CELL)]),
-    _pol(391_355_000, 41, None, 0.5),
-    _pol(390_705_000, 42, None, 0.25),
-    _pol(393_855_000, 43, None, 0.1),
+    _pol(391_350_000, 41, None, 0.5),
+    _pol(390_700_000, 42, None, 0.25),
+    _pol(393_850_000, 43, None, 0.1),
     _pol(POL_DATA, 44, None, None, kind="data"),
 )  # fmt: skip
 
@@ -222,7 +222,7 @@ def fill_history(history, now: float) -> None:
         ("dmr", CONTROL_6, "31 (small)", 6, "control", 12.0, 0.1, (1.5, 0)),
         ("dmr", 438_700_000, "", "", "traffic", 25.0, 0.12, (99, 0)),
         ("tetrapol", POL_CELL, POL_NET, "3-2-5", "control", 20.0, 0.8, (99, 0)),
-        ("tetrapol", 391_355_000, POL_NET, "3-2-5", "traffic", 18.0, 0.6, (99, 0)),
+        ("tetrapol", 391_350_000, POL_NET, "3-2-5", "traffic", 18.0, 0.6, (99, 0)),
         ("tetrapol", POL_NEXT, POL_NET, "3-2-6", "control", 14.0, 0.4, (99, 0)),
     ]
     idle = time.localtime(now - 9 * 86400)[:3]

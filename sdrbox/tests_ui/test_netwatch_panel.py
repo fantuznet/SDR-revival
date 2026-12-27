@@ -42,6 +42,11 @@ def test_several_radios_share_the_networks(page, server):  # noqa: F811
     expect(start).to_be_disabled()  # no radio picked yet
     expect(page.locator("#nw-bands input:checked")).to_have_count(2)
 
+    # Each band says how many channels were heard there, others say nothing.
+    bands = page.locator("#nw-bands label")
+    expect(bands.filter(has_text="TETRA 420-431")).to_have_text(re.compile(r"\) [1-9]\d* heard$"))
+    expect(bands.filter(has_text="DMR amateur")).to_have_text(re.compile(r"MHz [1-9]\d* heard$"))
+    expect(bands.filter(has_text="heard")).to_have_count(2)
     # The view needs no running watch: it is what the box heard.
     nets = page.locator("#nw-nets")
     expect(nets).to_contain_text("TETRA 901-9999")
@@ -160,15 +165,15 @@ def test_a_tetrapol_network_with_its_channel_numbers(page, server):  # noqa: F81
     expect(nets).to_contain_text(re.compile(r"2 of 3 known cells heard"))
     expect(nets).to_contain_text("7 channel numbers seen, 7 with a frequency, 6 of them on one")
     channels = page.get_by_role("table", name="Channels of TETRAPOL 99-1")
-    cell = channels.locator("tr", has_text="391.05500")
+    cell = channels.locator("tr", has_text="391.05000")
     expect(cell).to_contain_text("cell 3-2-5, area 7")
     expect(cell).to_contain_text("% in use")
-    told = channels.locator("tr", has_text="391.35500")
+    told = channels.locator("tr", has_text="391.35000")
     expect(told).to_contain_text("3135, guessed from the grid")
     expect(told).to_contain_text("handed out 2 times")
     expect(told).to_contain_text("encrypted")
-    expect(channels.locator("tr", has_text="391.65500")).to_contain_text("data")
-    expect(channels.locator("tr", has_text="394.65500")).to_contain_text("cell on channel 3465")
+    expect(channels.locator("tr", has_text="391.65000")).to_contain_text("data")
+    expect(channels.locator("tr", has_text="394.65000")).to_contain_text("cell on channel 3465")
     cells = page.get_by_role("table", name="Cells of TETRAPOL 99-1")
     expect(cells.locator("tr", has_text="cell 3-2-5").first).to_contain_text("3-2-6, channel 3465")
     # Its days before stand below, like those of the others.

@@ -4,6 +4,8 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -36,7 +38,7 @@ def switches(tmp_path, monkeypatch):
     monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
 
 
-def _box(example_config_path, tmp_path, demo, token):
+def _box(example_config_path, tmp_path, demo, token, args=None):
     conf = cfg.load(example_config_path)
     m = Manager(
         conf,
@@ -44,7 +46,7 @@ def _box(example_config_path, tmp_path, demo, token):
         Settings(demo=demo, data_dir=tmp_path / "data"),
         supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
     )
-    ext = calls.make_extension(None, conf, m)
+    ext = calls.make_extension(args, conf, m)
     ext.attach(m)
     app = create_app(m, autostart=False, extensions=[ext], token=token)
     headers = {"X-Sdrbox": "1", **({"Authorization": f"Bearer {token}"} if token else {})}
@@ -53,10 +55,17 @@ def _box(example_config_path, tmp_path, demo, token):
     return client
 
 
-@pytest.fixture(params=[TOKEN, None], ids=["login", "open"])
+HERE = SimpleNamespace(host="127.0.0.1", trusted_host=[])  # what `serve` was started with
+LAN = SimpleNamespace(host="0.0.0.0", trusted_host=[])
+
+
+@pytest.fixture(params=["login", "alone", "open"])
 def demo(request, example_config_path, tmp_path):
-    with _box(example_config_path, tmp_path, True, request.param) as c:
-        c.login = request.param is not None
+    """A dashboard with a login, one that only its own computer reaches, one for everybody."""
+    token = TOKEN if request.param == "login" else None
+    args = HERE if request.param == "alone" else LAN
+    with _box(example_config_path, tmp_path, True, token, args) as c:
+        c.login, c.private = token is not None, request.param != "open"
         yield c
 
 
@@ -84,7 +93,7 @@ def _keep(box, kind="amateur", name="120000-438.51250-1", sound=b"RIFFsound"):
 
 def test_the_panel_of_the_demo(demo):
     got = demo.get("/api/calls").json()
-    assert got["login"] == demo.login and got["trouble"] is None
+    assert got["private"] == demo.private and got["trouble"] is None
     assert got["allowed"]["test"]["who"] == "HB9XYZ"
     assert got["total"] == len(callsdemo.CALLS) + len(callsdemo.TEXTS)
     assert all(calls.CALL_ID.fullmatch(c["id"]) for c in got["calls"])
@@ -132,12 +141,13 @@ def test_what_cannot_be_recorded_is_said(demo, body, code):
     assert not demo.manager.quick
 
 
-def test_test_mode_needs_a_login(demo):
+def test_test_mode_needs_a_private_dashboard(demo):
     assert demo.post("/api/calls/test/stop").json()["allowed"]["test"] is None  # closing does not
     r = demo.post("/api/calls/test", json={**ASK, "channels": "451.2125M"})
-    if not demo.login:
+    if not demo.private:
         assert r.status_code == 403 and "login" in r.json()["detail"]
         assert demo.get("/api/calls").json()["allowed"]["test"] is None
+        assert not demo.get("/api/calls?private=1&asked=1").json()["private"]
         return
     assert r.status_code == 200, r.text
     test = demo.get("/api/calls").json()["allowed"]["test"]
@@ -149,15 +159,15 @@ def test_test_mode_needs_a_login(demo):
     assert demo.post("/api/calls/test", json={"hours": 2}).status_code == 422
 
 
-def test_calls_of_others_are_played_after_a_login_only(demo):
+def test_calls_of_others_are_played_on_a_private_dashboard_only(demo):
     ours = _keep(demo)
     theirs = _keep(demo, "test", "120001-451.21250-1")
     silent = _keep(demo, name="120002-438.51250-x-12", sound=None)
     r = demo.get(f"/api/calls/sound/{ours}")
     assert r.status_code == 200 and r.content == b"RIFFsound"
     assert r.headers["content-type"] == "audio/wav" and r.headers["cache-control"] == "no-store"
-    assert demo.get(f"/api/calls/sound/{theirs}").status_code == (200 if demo.login else 403)
-    if not demo.login:
+    assert demo.get(f"/api/calls/sound/{theirs}").status_code == (200 if demo.private else 403)
+    if not demo.private:
         assert demo.post(f"/api/calls/sound/{theirs}").status_code == 403
     assert demo.get(f"/api/calls/sound/{silent}").status_code == 404
     for bad in ("2026-12-26/notes", "2026-12-26/120009-438.51250-1", "x/120000-438.51250-1"):
@@ -165,10 +175,52 @@ def test_calls_of_others_are_played_after_a_login_only(demo):
     assert demo.get("/api/calls/sound/2026-12-26/..%2F..%2Fsecret").status_code == 404
 
 
-def test_texts_of_others_are_shown_after_a_login_only(demo):
+def test_texts_of_others_are_shown_on_a_private_dashboard_only(demo):
     texts = {c["allowed"]["kind"]: c for c in demo.get("/api/calls").json()["calls"] if "text" in c}
     assert texts["amateur"]["text"].startswith("Exercise") and set(texts) == {"amateur", "test"}
-    assert texts["test"]["text"] == ("Test 3 of the new handhelds" if demo.login else None)
+    assert texts["test"]["text"] == ("Test 3 of the new handhelds" if demo.private else None)
+
+
+def test_who_reaches_the_dashboard():
+    for host, names, alone in (
+        ("127.0.0.1", [], True), ("::1", [], True), ("localhost", [], True),
+        ("0.0.0.0", [], False), ("192.168.1.20", [], False), ("", [], False),
+        ("127.0.0.1", ["box.example"], False),
+    ):  # fmt: skip
+        assert calls.only_here(SimpleNamespace(host=host, trusted_host=names)) == alone
+    assert not calls.only_here(None)
+
+
+def test_a_proxy_makes_it_a_dashboard_for_others(example_config_path, tmp_path):
+    with _box(example_config_path, tmp_path, True, None, HERE) as here:
+        assert here.get("/api/calls").json()["private"]
+        for header in ("X-Forwarded-For", "Forwarded", "x-real-ip"):
+            through = {header: "192.168.1.20"}
+            assert not here.get("/api/calls", headers=through).json()["private"]
+            assert here.post("/api/calls/test", json=ASK, headers=through).status_code == 403
+
+
+def test_who_asks_does_not_make_it_private(example_config_path, tmp_path):
+    """Behind a proxy or a tunnel everybody seems to sit at this computer."""
+    with _box(example_config_path, tmp_path, True, None, LAN) as lan:
+        near = TestClient(lan.app, headers=lan.headers, client=("127.0.0.1", 50000))
+        assert not near.get("/api/calls").json()["private"]
+        assert near.post("/api/calls/test", json=ASK).status_code == 403
+
+
+def test_how_to_switch_it_on_by_hand(demo, monkeypatch, tmp_path):
+    how = demo.get("/api/calls").json()["terminal"]
+    assert how["switch_on"].startswith("sudo sdrdsp calls switch on --who")
+    assert calls.terminal()["test"].startswith("sudo -u sdr ") or os.name == "nt"
+    monkeypatch.setattr(calls.oscompat, "WINDOWS", True)
+    monkeypatch.setenv("SDRBOX_HOME", str(tmp_path))
+    how = calls.terminal()
+    assert how["switch_off"] == "sdrdsp calls switch off" and "sudo" not in str(how)
+    assert how["open"] == f"start {tmp_path / 'sdr-shell.cmd'}"
+    (tmp_path / "installed.txt").touch()
+    assert "Start menu" in calls.terminal()["open"]
+    monkeypatch.delenv("SDRBOX_HOME")
+    assert calls.terminal()["open"] == "open a command prompt"
 
 
 def test_a_dashboard_with_a_login_shows_nothing_without_it(demo):
@@ -235,6 +287,17 @@ def test_both_programs_look_for_the_same_switches(box, tmp_path):
     assert box.post("/api/calls/test/stop").status_code == 200 and not test.exists()
     r = box.post("/api/calls/test", json={**ASK, "hours": 48})
     assert r.status_code == 422 and "24 hours" in r.json()["detail"]
+
+
+def test_a_switch_from_a_terminal_shows_at_once(box):
+    got = box.get("/api/calls").json()
+    fixed, _ = calls.switches()
+    assert got["allowed"]["permanent"] is None
+    assert os.path.samefile(Path(got["allowed"]["switch_file"]).parent, fixed.parent)
+    fixed.write_text('enabled = true\nwho = "HB9XYZ"\nreason = "our network"\n')
+    assert box.get("/api/calls").json()["allowed"]["permanent"]["who"] == "HB9XYZ"
+    fixed.unlink()
+    assert box.get("/api/calls").json()["allowed"]["permanent"] is None
 
 
 # --- the station -------------------------------------------------------------------------------

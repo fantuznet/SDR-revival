@@ -122,6 +122,9 @@ def test_mic_e_through_the_real_dire_wolf(tmp_path):
     run(["gen_packets", "-r", "48000", "-o", "sent.wav", "sent.txt"])
     with wave.open(str(tmp_path / "sent.wav")) as wav:
         audio = wav.readframes(wav.getnframes())
+    # A second of silence: at the end of its input Dire Wolf leaves at once, and writes "End of
+    # file" into the middle of a packet that it is still printing.
+    audio += bytes(2 * 48000)
     out = run(["direwolf", "-c", "dw.conf", "-r", "48000", "-t", "0", "-"], input=audio).stdout
     got = {}
     for line in out.decode(errors="replace").splitlines():

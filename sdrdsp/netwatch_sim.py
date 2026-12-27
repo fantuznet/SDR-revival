@@ -33,9 +33,9 @@ from .units import parse_hz
 MAIN, TRAFFIC, FAR, NEXT = 420.1125e6, 420.5125e6, 426.7375e6, 424.0125e6
 CLOSED = 413.4e6
 CONTROL, GRANTED, SITE_6, REPEATER = 456.2e6, 460.4e6, 458.9e6, 438.7e6
-POL_CELL, POL_NEXT = 391.055e6, 393.455e6
-POL_TRAFFIC = {391.355e6: 41, 390.705e6: 42, 393.855e6: 43}  # carrier -> scrambling code
-POL_DATA = 391.205e6, 44  # the same of a channel that the cell keeps for data
+POL_CELL, POL_NEXT = 391.05e6, 393.45e6
+POL_TRAFFIC = {391.35e6: 41, 390.7e6: 42, 393.85e6: 43}  # carrier -> scrambling code
+POL_DATA = 391.25e6, 44  # the same of a channel that the cell keeps for data
 EDGE_HZ = 20_000
 
 

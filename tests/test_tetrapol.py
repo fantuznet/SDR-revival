@@ -17,7 +17,7 @@ from sdrdsp.__main__ import main
 from sdrdsp.tetrapol import cli, coding, link, monitor, phy, receiver, scan, synth
 
 ROOT = Path(__file__).resolve().parents[1]
-HERE = 392.055e6
+HERE = 392.05e6
 NEXT, FAR = link.Neighbour(3245), link.Neighbour(3290, False, False, -84)
 SENT, CLEAR, DATA = (
     link.Grant(3216, 55, True), link.Grant(3245, 12, False), link.Grant(3250, 13, None)
@@ -305,11 +305,11 @@ def test_scan_finds_carriers_and_counts_a_network_once():
     x = synth.scene(_scene(), 392e6, 1.6e6, 3.0, 25, seed=3)
     res = scan.scan_iq(x, 1.6e6, 392e6)
     found = {round(c["frequency_hz"] / 5000) * 5000: c for c in res["carriers"] if c["tetrapol"]}
-    assert set(found) == {392_055_000, 392_455_000, 391_805_000, 392_655_000}
+    assert set(found) == {392_050_000, 392_450_000, 391_800_000, 392_650_000}
     assert res["tetrapol_carriers"] == 4 and not res["capped"]
     (net,) = res["networks"]
     assert (net["country_code"], net["network"]) == (99, 5) and net["cells"] == 2
-    levels = [found[hz]["level_db"] for hz in (392_055_000, 391_805_000)]
+    levels = [found[hz]["level_db"] for hz in (392_050_000, 391_800_000)]
     assert 7 < levels[0] - levels[1] < 13
     capped = scan.scan_iq(x, 1.6e6, 392e6, max_carriers=1)
     assert capped["capped"] and len(capped["carriers"]) == 1
@@ -336,7 +336,7 @@ def test_a_line_of_a_full_slice_is_short_enough_for_another_box(capsys):
               "clear": 0} for n in range(10)]  # fmt: skip
     own = [{"channel": 3900, "scrambling_code": 99, "use": "data"}]
     cell = {
-        "frequency_hz": 392_055_012.3, "level_db": 41.2, "kind": "control", "direction": "down",
+        "frequency_hz": 392_050_012.3, "level_db": 41.2, "kind": "control", "direction": "down",
         "scrambling_code": 101, "network": {"country_code": 99, "network": 1}, "neighbours": near,
         "cell": vars(_info(connected=True, station=101)), "granted": given, "own_channels": own,
         "signalling_share": 0.678,
@@ -352,7 +352,7 @@ def test_a_line_of_a_full_slice_is_short_enough_for_another_box(capsys):
     head = {"event": "invent", "block": 12345, "name": "tetrapol", "t": 1.8e9 + 0.123}
     netwatch._emit({**head, "watch": told, "result": {"carriers": rows, "networks": []}})
     kept = json.dumps(json.loads(capsys.readouterr().out))  # as the message store writes it
-    assert len(kept) < 8192  # sdrbox/store.py, MAX_FOLLOWED_DATA
+    assert len(kept) < 8192  # far below MAX_FOLLOWED_DATA in sdrbox/store.py
 
 
 def test_commands(tmp_path, capsys):
@@ -363,7 +363,7 @@ def test_commands(tmp_path, capsys):
     base = str(tmp_path / "t")
     made = run("synth", base, "--centre", "392.1M", "--bits", base + ".bits")
     assert (tmp_path / "t.bits").stat().st_size == 5 * 50 * 160
-    one = run("decode", made["recording"], "--freq", "392.055M")
+    one = run("decode", made["recording"], "--freq", "392.05M")
     assert one["kind"] == "control" and one["network"]["country_code"] == 99
     assert run("scan", made["recording"])["tetrapol_carriers"] == 1
     assert "Polycom" in json.dumps(run("bands"))

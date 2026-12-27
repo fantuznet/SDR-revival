@@ -9,7 +9,7 @@ from helpers import py, wait_for
 from sdrbox.leases import DeviceBusy, LeaseManager
 from sdrbox.supervisor import MAX_CACHED_MESSAGE_BYTES, Job, Supervisor
 
-from sdrbox import processio, supervisor
+from sdrbox import supervisor
 
 
 @pytest.fixture
@@ -533,7 +533,7 @@ def test_output_that_cannot_be_read_ends_the_program(ends):
 
 
 def test_output_without_end_is_a_failure_whatever_the_exit_code(ends):
-    job, signals = ends(b"x" * (processio.MAX_LINE_BYTES + 1))
+    job, signals = ends(b"x" * (supervisor.MAX_OUTPUT_LINE_BYTES + 1))
     assert job.state == "failed" and job.exit_code == 1
     assert signals == [supervisor.oscompat.SIGKILL]
     assert job.log[-1].endswith("; decoder stopped")
