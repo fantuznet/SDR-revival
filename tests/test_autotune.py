@@ -363,6 +363,7 @@ def test_autotune_uses_the_attached_airspy_rates(monkeypatch, capsys, requested,
         setupStream=lambda *_: "stream",
         getStreamMTU=lambda *_: 1024,
         activateStream=lambda *_: None,
+        readStream=lambda *_, **__: SimpleNamespace(ret=0, flags=0),
         deactivateStream=lambda *_: None,
         closeStream=lambda *_: None,
     )
@@ -485,3 +486,27 @@ def test_a_capture_holds_nothing_from_before_the_gain_change(monkeypatch, busy_s
         x = radio.grab(0.05)
         assert len(x) == 50_000
         assert np.abs(x).max() == want and np.abs(x).min() == want, db
+
+
+def test_no_gain_change_before_the_first_samples(monkeypatch):
+    """A real HackRF went deaf in 1 of 10 to 50 starts when its gain was set right after the
+    start, and stayed so for the next programs on that frequency."""
+    log = []
+
+    class Logged(LateSoapy):
+        def activateStream(self, stream):
+            log.append("start")
+
+        def setGain(self, *a):
+            log.append("gain")
+            super().setGain(*a)
+
+        def readStream(self, *a, **kw):
+            log.append("samples")
+            return super().readStream(*a, **kw)
+
+    monkeypatch.setattr(autotune.time, "monotonic", lambda: LateSoapy.now)
+    soapy = SimpleNamespace(Device=Logged, SOAPY_SDR_RX=1, SOAPY_SDR_CF32="CF32")
+    radio = autotune.SoapyCapture("hackrf", 98.5e6, 1e6, {}, soapy=soapy)
+    radio.set({"elements": {"LNA": 8}})
+    assert log.index("samples") < log.index("gain") and log[0] == "start"

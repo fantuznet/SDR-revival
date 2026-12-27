@@ -232,9 +232,10 @@ made-up FM bands, two more captures still took music for overload in 7, five in 
 
 A radio hands its samples out in blocks, 55 ms long for a HackRF at 2.4 MS/s, and the ones from
 before a change of gain come first. The tuner therefore waits by the clock until they are gone.
-Before 0.25.1 it threw away a fixed number of samples, which was sometimes too few: on a real
-HackRF seven searches for one FM station chose 24 to 92 dB. Afterwards seven of eight chose 56 dB.
-In the eighth the radio heard no station at all.
+It also waits for the first samples before it sets a gain at all. A HackRF whose gain is set right
+after the start can go deaf, and the next program on it starts deaf too; opening the radio again
+brings the signal back. Before 0.25.1 the tuner did neither: on a real HackRF seven searches for
+one FM station chose 24 to 92 dB. Afterwards fourteen of fourteen chose 52 or 56 dB.
 
 A HackRF below 8 MS/s is tuned with the filter and the rate that keep other stations from
 folding into the band (see `sdrdsp/hackrf.py`), as the receivers use it. Whether something clips is
