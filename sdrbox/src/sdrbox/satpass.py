@@ -50,7 +50,11 @@ LIGHT_KM_S = 299_792.458
 
 
 class SatError(RuntimeError):
-    pass
+    """`page` is what a page of the dashboard shows: the text, unless that names a file."""
+
+    def __init__(self, text: str, page: str = ""):
+        super().__init__(text)
+        self.page = page or text
 
 
 def _norm(name: str) -> str:
@@ -437,7 +441,10 @@ class ElementSource:
             try:
                 pool = parse_elements(_read_text(self.file))
             except (FileBoundaryError, UnicodeDecodeError) as exc:
-                raise SatError(f"cannot safely read element file {self.file}: {exc}") from exc
+                raise SatError(
+                    f"cannot safely read element file {self.file}: {exc}",
+                    "the file with the orbits cannot be read: the log of the dashboard says why",
+                ) from exc
             return {n: o for n in names if (o := find(pool, n, self.number(n))) is not None}
         out = self._from_group(names)
         for n in names:

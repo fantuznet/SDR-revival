@@ -469,6 +469,37 @@ def test_no_position_is_said(sky):
     assert got["passes"] == [] and "position" in got["error"]
 
 
+def test_a_page_does_not_name_the_file_with_the_orbits(sky, tmp_path, caplog):
+    """The log does: the page is for everybody who may look at the dashboard."""
+    broken = tmp_path / "private" / "orbits.txt"
+    broken.parent.mkdir()
+    broken.write_bytes(b"\xff" * 80)
+    sch = scheduler(config(broken, amateur()), clock=lambda: datetime.now(UTC))
+    assert sch.orbits() == {}
+    said = "the file with the orbits cannot be read: the log of the dashboard says why"
+    assert sch.errors[0] == said and str(broken) in caplog.text
+    caplog.clear()
+
+    conf = config(sky, amateur())
+    manager = SimpleNamespace(
+        scheduler=None, settings=SimpleNamespace(data_dir=tmp_path, demo=False),
+        subscribe=lambda *a: None,
+    )  # fmt: skip
+    ext = satplan.make_extension(None, conf, manager)
+
+    def fails(*args):
+        raise satpass.SatError(f"cannot safely read element file {broken}", said)
+
+    ext.planner.rows = ext.planner.one = fails
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as web:
+        assert web.get("/api/satplan").json() == {"error": said, "passes": []}
+        one = web.get("/api/satplan/pass", params={"satellite": "ISS", "start": "x"})
+        assert one.status_code == 404 and one.json()["detail"] == said
+    assert caplog.text.count(str(broken)) == 2
+
+
 def test_command_line(sky, tmp_path, capsys, monkeypatch):
     import yaml
 

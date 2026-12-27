@@ -43,6 +43,7 @@ docs/radio-plan.md has the rules in words.
 from __future__ import annotations
 
 import contextlib
+import logging
 import re
 import threading
 from collections import Counter, deque
@@ -56,6 +57,8 @@ from .extensions import Extension
 from .paths import native
 from .txguard import automation_session
 from .units import parse_freq
+
+log = logging.getLogger(__name__)
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_SETS = {
@@ -538,7 +541,9 @@ class Scheduler:
         try:
             found = src.orbits(names)
         except (satpass.SatError, OSError, ValueError) as exc:
-            errors.append(str(exc))
+            errors.append(getattr(exc, "page", str(exc)))  # shown on the pages
+            if errors[0] != str(exc):
+                log.warning("orbits of the satellites: %s", exc)
             found = {}
         errors += src.errors
         src.errors.clear()

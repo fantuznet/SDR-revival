@@ -23,6 +23,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   input ends, also in the middle of a packet. `sdrdsp rx file:... --out fd:N` now ends with a
   second of silence. Of 120 replays on a busy computer 3 lost the packet before, none now
   ([#467](https://github.com/fantuznet/SDR-revival/issues/467)).
+- The satellite pages no longer name the file with the orbits when it cannot be read. The log
+  does ([#475](https://github.com/fantuznet/SDR-revival/issues/475)).
 - `sdrbox fleet share --new` says that boxes paired before are shut out until they join again,
   and that `--control` and `--messages` alone keep the code
   ([#462](https://github.com/fantuznet/SDR-revival/issues/462)).
