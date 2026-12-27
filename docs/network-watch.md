@@ -68,7 +68,9 @@ A control channel names the cells or sites next to it, and each of those names i
 own neighbours. The radios go from one to the next and visit all their channels,
 also outside the bands you picked, as far as the radios tune. A neighbour cell or
 site that nobody heard in 40 looks is given up: it stays in the view as "no longer
-visited", and comes back when a search passes and hears it.
+visited", and comes back when a search passes and hears it. A channel outside the bands that
+nobody has heard also has to be named twice before a radio goes there: now and then a broken
+message passes its check, and one wrong number would cost a visit in every round.
 
 Untick **Follow a network out of these bands** to stay inside, or set `follow: false`
 in the stations file. The radios then leave the bands only for a traffic channel
@@ -341,7 +343,7 @@ Bad input gets a 422, a start while the box transmits a 409.
   no plan, but [call timing](#dmr-channel-numbers) gave 10 of its 12 numbers a frequency. No
   number was contradicted. None could be compared with a source that is certain.
 
-TETRAPOL ran live for minutes only, on one radio and started by hand:
+TETRAPOL ran for an hour on one radio:
 [tetrapol.md](tetrapol.md#how-far-it-is-proven).
 
 Still open: hours with more traffic, more than two real radios, a DMR number compared with

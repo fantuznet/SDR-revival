@@ -423,13 +423,14 @@ def _tetrapol_names(
         return ch
 
     for r in cells:
-        for number, _, use in r["own"]:
+        for (number, _, use), times in r["own"].items():
             hz, ch = find(number)
             if ch is None:
                 ch = add(hz, "traffic", r["site"], r["last"])
             if ch["role"] == "traffic":
                 ch["use"] = "data" if use == "data" else "more control"
             _number(ch, number, by_rule)
+            ch["named"] = ch.get("named", 0) + times
     marked = [(key, n) for r in cells for key, n in r["marked"].items()]
     for r in cells:
         for (number, _), times in r["granted"].items():
@@ -441,13 +442,14 @@ def _tetrapol_names(
             _number(ch, number, by_rule)
             ch["handed_out"] += times
     for r in cells:
-        for number in r["neighbours"]:
+        for number, times in r["neighbours"].items():
             hz, ch = find(number)
             if ch is None:
                 site = f"channel {number}"
                 ch = add(hz, "control", site, r["last"], neighbour=True)
                 net.site(site, **({"heard": True} if ch["state"] == HEARD else {}))
             _number(ch, number, by_rule)
+            ch["named"] = ch.get("named", 0) + times
             if ch["role"] == "control" and ch["site"] != r["site"]:
                 net.names.setdefault(r["site"], set()).add(ch["site"])
 
@@ -544,13 +546,20 @@ def given_up(ch: dict) -> bool:
     return ch["state"] == COVERED and bool(guess) and ch["looks"] >= VAIN_LOOKS
 
 
+def _named_once(ch: dict) -> bool:
+    """A channel that a single message named and nobody has heard. Its number may be wrong: of
+    65,536 broken messages, one passes a check of 16 bits."""
+    return ch["state"] != HEARD and ch["handed_out"] + ch.get("named", 0) == 1
+
+
 def targets(
     view: dict, looks: Looks, bands: Iterable[Band] = (), follow: bool = True
 ) -> list[Target]:
     """What the planner should send radios to: control channels first, then the newest.
 
     Channels in `bands`, and with `follow` every channel of a network that has a control
-    channel there. Without it only the traffic channels those control channels hand out."""
+    channel there. Without it only the traffic channels those control channels hand out.
+    One outside of `bands` takes a slice of its own, so it has to be named twice."""
     bands = tuple(bands)
     found: list[tuple[int, float, Target]] = []
     every: Iterable[tuple[dict | None, dict]] = [
@@ -572,7 +581,7 @@ def targets(
             sent = (
                 ch["role"] == "traffic" and net and (net["system"], net["id"], ch["site"]) in inside
             )
-        if (not sent and not _in_bands(ch, bands)) or given_up(ch):
+        if given_up(ch) or not (_in_bands(ch, bands) or (sent and not _named_once(ch))):
             continue
         kind = "control" if heard and ch["role"] == "control" else "channel"
         levels = {r["device"]: r["level_db"] for r in ch["radios"] if r["level_db"] is not None}

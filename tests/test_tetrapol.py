@@ -315,6 +315,49 @@ def test_scan_finds_carriers_and_counts_a_network_once():
     assert capped["capped"] and len(capped["carriers"]) == 1
 
 
+def test_weak_carriers_take_turns_where_a_block_has_no_time_for_all():
+    found = [(1e3 * ((7 * k) % 20 - 10), 30.0 - k) for k in range(20)]  # strongest first
+    assert scan.chosen(found, 12) == [(*f, 1.0) for f in found[:12]]  # one recording: no turns
+    assert scan.chosen(found[:12], 12, 5) == [(*f, 1.0) for f in found[:12]]  # room for all
+    seen = dict.fromkeys(found, 0.0)
+    for turn in range(100, 104):
+        looks = scan.chosen(found, 12, turn)
+        assert len(looks) == len(set(looks)) == 12
+        assert [f[:2] for f in looks[:4]] == found[:4]
+        for hz, db, blocks in looks:
+            seen[hz, db] += blocks
+    assert set(seen.values()) == {4.0}  # so each stands for all the blocks
+
+
+def test_the_watch_reads_the_weaker_carriers_in_turns(tmp_path, monkeypatch):
+    """Four carriers and time for three: two are read each time, the others every second time."""
+    monkeypatch.setattr(scan, "TURNS", 1)
+    scene = [
+        synth.Carrier(392e6 + hz, code, level_db=db, used=used)
+        for hz, code, db, used in (
+            (-300e3, 11, 0, 1.0), (-100e3, 12, -2, 1.0), (200e3, 13, -8, 0.5), (500e3, 14, -10, 0.0)
+        )
+    ]  # fmt: skip
+    x = synth.scene(scene, 392e6, 1.6e6, 2.5, 25, seed=8)
+    where = netwatch.Slice(("tetrapol",), 392e6)
+    news, told = netwatch.News(lambda: 0.0), []
+    meta = str(sigmf_io.write_samples(tmp_path / "r", x, 1.6e6, 392e6))
+    for block in range(4):
+        result = monitor.run(meta, {"max": 3, "turn": block})
+        news.heard(where, "tetrapol", result)
+        told.append({c["scrambling_code"]: c.get("blocks") for c in result["carriers"]})
+    first, second = {11: None, 12: None, 13: 2.0}, {11: None, 12: None, 14: 2.0}
+    assert told == [first, second, first, second] and result["capped"]
+    # A line stands for all blocks. The carrier that waits is told in a line when it was read.
+    news.told(where, "tetrapol", result)
+    assert [c["looks"]["blocks"] for c in result["carriers"]] == [4, 4, 4]
+    again = monitor.run(meta, {"max": 3, "turn": 0})
+    news.heard(where, "tetrapol", again)
+    news.told(where, "tetrapol", again)
+    assert [c["looks"]["blocks"] for c in again["carriers"]] == [1, 1, 6]
+    assert 0.4 < again["carriers"][2]["looks"]["traffic_share"] < 0.6
+
+
 def test_the_row_for_the_network_watch(tmp_path):
     x = synth.scene(_scene(), 392e6, 1.6e6, 2.5, 25, seed=3)
     meta = str(sigmf_io.write_samples(tmp_path / "r", x, 1.6e6, 392e6))
