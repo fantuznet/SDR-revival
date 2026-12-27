@@ -31,6 +31,7 @@ class RadioKept(StationError):
 
     def __init__(self, text: str, **info):
         super().__init__(text)
+        self.text = text
         self.info = {"until": None, "after": False, "later": False, **info}
         origin.current().kept = self.info
 

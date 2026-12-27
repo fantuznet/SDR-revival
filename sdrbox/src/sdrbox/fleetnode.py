@@ -566,7 +566,7 @@ def add_routes(app: Any, reporter: Reporter, grant: Grant) -> None:
             else:
                 manager.stop_station(name)
         except RadioKept as kept:
-            return JSONResponse({"detail": str(kept), "kept": kept.info}, status_code=409)
+            return JSONResponse({"detail": kept.text, "kept": kept.info}, status_code=409)
         except StationError as exc:
             raise HTTPException(404 if "unknown" in str(exc) else 409, str(exc)) from None
         except DeviceBusy as exc:
