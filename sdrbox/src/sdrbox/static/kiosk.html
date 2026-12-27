@@ -373,7 +373,7 @@ function renderReceivers() {
       const start = `<button class="primary" data-act="start" data-name="${esc(n)}" ${d.present ? "" : "disabled"}>Start</button>`;
       const btn = !OPT.control ? "" : on ? stop : st.state === "failed"
         ? `<div class="retry">${start}${stop}</div>` : start;
-      return `<div class="st"><span class="dot ${dotFor(st.state)}"></span><div class="what"><b>${esc(n)}</b><span>${esc(describe(st))} · ${esc(st.state)}</span></div>${btn}</div>`;
+      return `<div class="st"><span class="dot ${dotFor(st.state)}"></span><div class="what"><b>${esc(n)}</b><span>${esc(describe(st))} · ${esc(sdrboxState(st.state))}</span></div>${btn}</div>`;
     }).join("");
     return `<div class="card"><div class="head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
       <div class="muted small" style="margin-bottom:6px">${d.present ? esc(d.label || d.key) : esc(d.problem || "not found")}</div>${rows || '<div class="muted small">no stations</div>'}</div>`;

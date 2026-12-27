@@ -224,7 +224,7 @@ def test_start_stop_and_log(page):
     log_in(page)
     row = page.locator("#stations tr", has_text="airband")
     row.get_by_role("button", name="Start").click()
-    expect(row).to_contain_text("held")
+    expect(row).to_contain_text("ready")
     row.get_by_role("button", name="Stop").click()
     expect(row).to_contain_text("stopped")
     # (airband shares the NESDR with ism, which it stopped; adsb has its own stick.)
@@ -539,7 +539,7 @@ def test_kiosk_start_stop_by_touch(page, server):
     card = page.locator("#receivers .card", has_text="nesdr")
     row = card.locator(".st", has_text="airband")
     row.get_by_role("button", name="Start").click()
-    expect(row).to_contain_text("held")
+    expect(row).to_contain_text("ready")
     row.get_by_role("button", name="Stop").click()
     expect(row).to_contain_text("stopped")
 
@@ -1083,7 +1083,7 @@ def test_click_survives_live_update_between_press_and_release(page):
     row = page.locator("#stations tr", has_text="airband")
     button = row.get_by_role("button", name="Start")
     press_slowly(page, button)
-    expect(row).to_contain_text("held")
+    expect(row).to_contain_text("ready")
     row.get_by_role("button", name="Stop").click()
     expect(row).to_contain_text("stopped")
 
@@ -1094,7 +1094,7 @@ def test_kiosk_tap_survives_live_update(page, server):
     button = card.get_by_role("button", name="Start")
     expect(button).to_be_visible()
     press_slowly(page, button)
-    expect(card).to_contain_text("held", timeout=10000)
+    expect(card).to_contain_text("ready", timeout=10000)
     card.get_by_role("button", name="Stop").click()
     expect(card).to_contain_text("stopped", timeout=10000)
 
