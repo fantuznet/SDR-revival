@@ -44,9 +44,10 @@
   const full = () => (sdrboxTheme.now === "night" ? r3.T.text : r3.T.path.direct);
 
   // ---- pins on the land ----
+  const shown = () => on && got && !r3.survey;
   function place() {
     const up = 0.045 * r3.R / r3.stretch / Math.max(1, r3.cam.space.zoom / 2);
-    pins = got && on ? got.senders.map((s) => {
+    pins = shown() ? got.senders.map((s) => {
       const foot = r3.at(s.az, s.km, r3.zOf(s.az, s.km));
       return {s, foot, pos: [foot[0], foot[1], foot[2] + up], up};
     }) : [];
@@ -71,7 +72,7 @@
     if (missing) { g.beginPath(); g.moveTo(x - 2.5, y - 2.5); g.lineTo(x + 2.5, y + 2.5); g.moveTo(x + 2.5, y - 2.5); g.lineTo(x - 2.5, y + 2.5); g.lineWidth = 1.5; g.stroke(); }
   }
   r3.on("label", (put, g) => {
-    if (!on || !got) return;
+    if (!shown()) return;
     place();
     const T = r3.T, taken = [], drawn = pins.map((p) => [p, r3.project(p.pos), r3.project(p.foot)]).filter(([, a, b]) => a && b);
     g.save();
@@ -94,7 +95,7 @@
     g.restore();
   });
   const what = (s) => `${KIND[s.kind][1]}${s.site ? ` ${esc(s.site)}` : ""}, ${mhz(s.hz)}${s.power_dbm == null ? "" : `, ${power(s.power_dbm)}`}`;
-  const heard = (s) => (s.n ? `heard${odd(s) ? " although the land hides it" : ""}${s.against == null ? "" : `, ${signed(s.against)} dB against the usual level of its band`}` : STATE[s.state]);
+  const heard = (s) => (s.n ? `heard${odd(s) ? " although the land hides it" : ""}${s.level == null ? "" : `, ${num(s.level)} dB${s.kind === "ais" ? "" : " over the noise"}`}${s.against == null ? "" : `, ${signed(s.against)} dB against the usual level of its band`}` : STATE[s.state]);
   function choose(s) {
     const up = got.mast_m[s.kind], alt = r3.ground(s.az, s.km) + up, z = (alt - r3.eye()) / 1000 - r3.drop(s.km), b = got.bands.find((x) => x.kind === s.kind);
     r3.choose({
@@ -103,7 +104,7 @@
       title: `${esc(s.name)}, ${what(s)}`, note: `${heard(s)}${s.ts ? `, last ${sdrbox.when(s.ts)}` : ""}`,
     });
   }
-  r3.dots(() => (on ? pins.map(({s, pos}) => ({
+  r3.dots(() => (shown() ? pins.map(({s, pos}) => ({
     pos, pick: () => choose(s),
     tip: () => `<b>${esc(s.name)}</b><br>${what(s)}<br>${away(s.km, s.km < 20 ? 1 : 0)}, ${Math.round(s.az)}° ${compass(s.az)}${s.rough ? " (about)" : ""}<br>${extra(s)}<br>${heard(s)}<br><span class="muted">click for the profile</span>`,
   })) : []));
@@ -113,7 +114,7 @@
     }[KIND[kind][3]];
     return `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-3px;margin-right:4px">${shape} fill="${n ? ink : "none"}" stroke="${ink}" stroke-width="${miss ? 2 : 1.5}" ${state === "never" ? 'stroke-dasharray="2 2"' : ""}/>${miss ? `<path d="M6 6L10 10M10 6L6 10" stroke="${ink}" stroke-width="1.5"/>` : ""}${s.odd ? `<circle cx="8" cy="8" r="7.3" fill="none" stroke="${ink}"/>` : ""}</svg>`;
   };
-  r3.key(() => (on && got && got.senders.length ? [...new Set(got.senders.map((s) => s.kind))].map((k) => `<span>${mark(k, "heard")}${KIND[k][2]}</span>`).join("")
+  r3.key(() => (shown() && got.senders.length ? [...new Set(got.senders.map((s) => s.kind))].map((k) => `<span>${mark(k, "heard")}${KIND[k][2]}</span>`).join("")
     + `<span>filled: heard · with a cross: not heard, and it should be · empty: hidden, uncertain or never looked for</span>` : ""));
 
   $("r3-bands-box").insertAdjacentHTML("afterend", ` <label id="r3-fixed-box" title="Transmitters whose place is known: FM radio, repeaters, digipeaters"><input type="checkbox" id="r3-fixed"> fixed senders</label>`);
@@ -196,13 +197,18 @@
   const LACK = `<div class="empty">The box has listened, but no list says who stands around here. ${LISTS}, "Open data" has the registers of FM transmitters, and "HAM repeaters and sites" the repeaters. Both are downloaded only when you press the button.</div>`;
   const fold = r3.fold("r3-fixed-fold", "Fixed senders", "transmitters whose place is known: what this antenna should hear near the ground, and does it", async (body) => {
     if (!body.firstChild) body.innerHTML = `<div class="empty">Working out the way from every sender. The first time this takes some seconds.</div>`;
-    const d = await ask();
+    let d;
+    try { d = await ask(); } catch (e) {  // no terrain here, for one: it is asked again with the next numbers
+      if (e.message === "login required") throw e;
+      body.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+      return;
+    }
     if (!d.senders.length) { body.innerHTML = d.looked ? LACK : NONE; return; }
     body.innerHTML = `<p style="margin:4px 0" id="r3-fixed-words">${words(d).join(" ")}</p>
       <div id="r3-fixed-chart">${chart(d, body.clientWidth || 600)}</div>
       <div style="margin:6px 0"><button class="small" id="r3-fixed-look">Show them in the picture</button></div>
       ${directions(d)}${tables(d)}
-      <div class="muted" style="margin-top:8px">Worked out: the power on the list, or 25 W where none says it, less the loss on the way in normal air, against the noise of a usual place and receiver. "Should be heard" has ${num(10)} dB to spare. The extra loss counts the bending over the land and what low masts lose along the ground; the profile of a way shows the bending alone. An estimate: trees, houses and the weather are not in it. Levels are dB over the noise as the decoder saw them, not calibrated: what counts is the difference to the middle of their band, in brackets.${d.bands.some((b) => !b.power) ? " Where the power is not known, a stronger or weaker sender looks like a better or worse direction." : ""}${d.unplaced ? ` ${num(d.unplaced)} more were heard whose place no list on this box tells.` : ""}${d.more ? ` ${num(d.more)} more are counted but not listed.` : ""}${d.credits.length ? ` ${esc(d.credits.join(" · "))}.` : ""}</div>`;
+      <div class="muted" style="margin-top:8px">Worked out: the power on the list, or 25 W where none says it, less the loss on the way in normal air, against the noise of a usual place and receiver. "Should be heard" has ${num(10)} dB to spare. The extra loss counts the bending over the land and what low masts lose along the ground; the profile of a way shows the bending alone. An estimate: trees, houses and the weather are not in it. Levels are dB over the noise as the decoder saw them, not calibrated: what counts is the difference to the middle of their band, in brackets. Times are on the clock of this browser.${d.bands.some((b) => !b.power) ? " Where the power is not known, a stronger or weaker sender looks like a better or worse direction." : ""}${d.unplaced ? ` ${num(d.unplaced)} more were heard whose place no list on this box tells.` : ""}${d.more ? ` ${num(d.more)} more are counted but not listed.` : ""}${d.credits.length ? ` ${esc(d.credits.join(" · "))}.` : ""}</div>`;
     $("r3-fixed-look").onclick = async () => {
       await turn(true);
       const known = got.senders.filter((s) => s.n || s.state === "missing").map((s) => s.km).sort((a, b) => a - b), far = Math.max(20, known[Math.floor(0.85 * known.length)] || 0);  // most of them

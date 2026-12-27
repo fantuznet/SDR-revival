@@ -118,6 +118,10 @@ ONCE = [
     # comparison and search the planner's form starts with.
     "/api/reception?days=30",
     "/api/reception/space?days=30",
+    # Weather balloons with the newest made-up flight, and senders that never move.
+    "/api/reception/balloons?days=30",
+    "/api/reception/balloon?id=28",
+    "/api/reception/fixed?days=30",
     "/api/reception/site",
     "/api/reception/trend",
     "/api/reception/plan?height=15",
