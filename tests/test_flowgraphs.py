@@ -15,8 +15,10 @@ gr = pytest.importorskip("gnuradio.gr")
 
 from conftest import peak_hz, read_wav
 
+from sdrdsp import sigmf_io, sources
+from sdrdsp.__main__ import main
 from sdrdsp.chains import MODES, plan_decimation
-from sdrdsp.devices import DEVICES
+from sdrdsp.devices import DEVICES, beside, parse_spec
 from sdrdsp.testsignal import write_test_recording
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,6 +110,47 @@ def test_record_narrow_slice_then_play(tmp):
     wav = tmp / "slice.wav"
     sdrdsp("rx", f"file:{metas[0]}", "145.5M", "nbfm", "--out", f"wav:{wav}")
     assert peak_hz(read_wav(wav)[8000:]) == pytest.approx(1000, abs=10)
+
+
+@pytest.mark.parametrize(
+    ("kind", "rate", "width", "shift"),
+    [
+        ("hackrf", 8e6, 96e3, 200e3),  # the channel ends well before the constant
+        ("bladerf", 5e6, 1e6, 1e6),  # a wide one needs its own width
+        ("hackrf", 2e6, 600e3, 500e3),  # the edges of the radio's filter leave less room
+        ("hackrf", 4e6, 2.2e6, 0),  # no room beside it: in the middle, as before
+        ("airspy", 2.5e6, 96e3, 0),  # these have no constant to speak of
+        ("rtlsdr", 2.4e6, 96e3, 0),
+        ("file", 2.4e6, 96e3, 0),
+    ],
+)
+def test_one_channel_is_recorded_beside_the_radios_own_constant(kind, rate, width, shift):
+    assert beside(kind, 426e6, rate, width) == 426e6 + shift
+
+
+def test_record_tunes_beside_and_keeps_the_channel(tmp, monkeypatch):
+    """A HackRF's constant sat in the middle of a recorded TETRA cell: no reader could read it."""
+    base = tmp / "air"
+    write_test_recording(base, "nbfm", seconds=0.3, rate=2e6, center=145.7e6, offset=-200e3)
+    asked = []
+
+    real = sources.open_source
+
+    def radio(spec, **how):
+        if spec.kind == "file":
+            return real(spec)
+        asked.append((spec.kind, how["freq"], how["rate"]))
+        return real(parse_spec(f"file:{base}.sigmf-meta"))
+
+    monkeypatch.setattr(sources, "open_source", radio)
+    out = ["--rate", "2M", "--channel", "50k", "--out", str(tmp / "rec")]
+    main(["record", "hackrf", "145.5M", *out])
+    assert asked == [("hackrf", 145.7e6, 2e6)]
+    (meta,) = (tmp / "rec").glob("*_145.5000MHz.sigmf-meta")
+    assert sigmf_io.read_meta(meta)["frequency"] == 145.5e6
+    wav = tmp / "slice.wav"
+    main(["rx", f"file:{meta}", "145.5M", "nbfm", "--out", f"wav:{wav}"])
+    assert peak_hz(read_wav(wav)[4000:]) == pytest.approx(1000, abs=10)
 
 
 def test_multi_receiver_config(tmp):

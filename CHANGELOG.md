@@ -16,7 +16,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **Morse of six more satellites is read.** ORIGAMISAT-2, MARINA, KOSEN-1, KOSTKA, GRBBETA and
   RS40S send Morse on the channel of their packets or pictures, and the built-in list did not
   say so. The box recorded a pass of ORIGAMISAT-2 with its name in clear Morse and took it for
-  empty ([docs/amateur-satellites.md](docs/amateur-satellites.md#which-satellites)).
+  empty ([docs/amateur-satellites.md](docs/amateur-satellites.md#which-satellites),
+  [#486](https://github.com/fantuznet/SDR-revival/issues/486)).
+- **A recording of one channel is readable on a HackRF and a bladeRF.** `sdrdsp record --channel`
+  tuned the radio to the channel itself, where these two add a constant of their own. Of a
+  strong TETRA cell and a DMR control channel no reader could read anything. The radio is now
+  tuned 200 kHz or more beside the channel, where its sample rate leaves room for that
+  ([gnuradio/README.md](gnuradio/README.md)).
 
 ## [0.25.0] - 2026-12-27
 

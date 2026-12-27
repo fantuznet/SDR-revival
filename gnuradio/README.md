@@ -91,6 +91,11 @@ python3 -m sdrdsp testsignal /tmp/test --mode nbfm --center 145M --offset 250k
 python3 -m sdrdsp rx file:/tmp/test.sigmf-meta 145.25M nbfm --out wav:/tmp/test.wav
 ```
 
+A HackRF and a bladeRF add a constant of their own at the frequency they are tuned to. With
+`--channel` they are therefore tuned beside the channel (200 kHz, or its width if that is more).
+A channel wider than about 40 % of the sample rate has no room beside it and stays in the middle:
+choose a higher `--rate` for it.
+
 Broadcast FM (`wbfm`) takes the treble down by the time constant the station
 used: 50 µs in Europe and most of the world, 75 µs in most of the Americas and
 South Korea. `rx` and `multi` follow the country in `/etc/sdrbox/stations.yaml`
