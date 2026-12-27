@@ -74,7 +74,7 @@ from .fleetnode import (
     clip,
 )
 from .health import Result
-from .paths import native
+from .paths import native, portable
 from .positions import valid
 from .remotes import Remote
 from .tlspin import OTHER_KEY, PIN_RE, PinnedContext, pin_of_file
@@ -1117,7 +1117,7 @@ def _joined(known: dict, name: str, pairing: Pairing, args) -> dict:
     if pairing.port != remotes.DASHBOARD_PORT:
         entry["dashboard"] = pairing.port
     entry["dashboard_pin"] = pairing.pin
-    entry["key_file"] = str(Path(args.store) / f"{name}.key")
+    entry["key_file"] = portable(Path(args.store) / f"{name}.key")
     if args.radios:
         entry.pop("radios", None)
     elif old is None:
@@ -1209,7 +1209,7 @@ def cmd_leave(args, out) -> int:
         if known is not None and not entry.get("key_file"):
             out.write(f"error: {args.name} is not paired; edit remotes: in {args.config}\n")
             return 2
-        key_file = Path(str(entry.pop("key_file", "")))
+        key_file = native(str(entry.pop("key_file", "")))
         entry.pop("messages", None)  # what is kept here goes when it is too old
         # A node that lends its radios stays in the file for that.
         keep = entry if known is not None and entry.get("radios", True) else None

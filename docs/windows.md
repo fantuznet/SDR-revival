@@ -128,6 +128,9 @@ next to the launchers with the zip.
 
 A Linux path in the stations file means the same: `cache_dir: /var/lib/sdrbox/tle`
 is `var\lib\sdrbox\tle` in that folder. A path with a drive letter is used as it is.
+The folder can move, for example on a USB stick that gets another letter: `sdrbox fleet join`
+also writes the key of a paired box the Linux way (up to 0.25.0 with its drive letter, so
+change that `key_file` or pair again after a move).
 
 Up to 0.23.0 the message and reception databases were in `C:\var\lib\sdrbox`
 instead. The dashboard moves them here at its next start, unless this folder has

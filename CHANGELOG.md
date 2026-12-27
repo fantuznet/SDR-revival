@@ -20,11 +20,24 @@ cut one: [docs/releasing.md](docs/releasing.md).
   this box heard ([docs/network-watch.md](docs/network-watch.md#what-another-box-heard),
   [#470](https://github.com/fantuznet/SDR-revival/issues/470)).
 
+### Changed
+
+- **Stored results are read four to five times as fast.** The networks of a week on a busy box
+  took 15 s at the first look and take 3 s. TETRA, DMR and TETRAPOL no longer read the same
+  results one after another, and the check for numbers and depths that a browser cannot take
+  no longer costs ten times as much as reading itself
+  ([#470](https://github.com/fantuznet/SDR-revival/issues/470)).
+
 ### Fixed
 
 - **Windows: the report button on the System page works**, not only `sdrbox doctor` on the
   command line. The report says which commit a download was built from, and the page no longer
   offers steps that exist on Linux only
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- **Windows: a paired box stays paired when the folder moves**, for example with a USB stick
+  that gets another drive letter. `sdrbox fleet join` wrote the place of the key with its drive
+  letter. Boxes paired before need their `key_file` in the stations file changed to
+  `/etc/sdrbox/fleet/NAME.key`, or pairing again
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 
 ## [0.25.0] - 2026-12-27

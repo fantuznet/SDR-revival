@@ -166,8 +166,8 @@ in the attic adds. At the command line: `sdrbox netwatch show --box attic` or
 It is for looking only: which radio listens where is always planned from what this box
 heard. The [history](#history-over-days) and the TETRA and DMR panels stay with this box too.
 
-The first look at another box reads its whole period: 13,000 results of two days took a fast
-laptop 4 seconds. A box up to version 0.24.0 hands over no more than 8 kB of a result. Busy TETRA
+The first look at another box reads its whole period: a made-up week of 17,000 results took
+3 seconds. A box up to version 0.24.0 hands over no more than 8 kB of a result. Busy TETRA
 slices are longer, so the panel says how many came without details.
 
 ### DMR channel numbers

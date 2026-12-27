@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -83,6 +83,7 @@ class Heard:
     """
 
     box: str | None = None
+    _family: Mapping[tuple, Heard] = {}  # the readers of the other systems (`shared`)
     _source = ""  # the database of that box: a new one there begins again
 
     def __init__(
@@ -161,18 +162,40 @@ class Heard:
                 out["capped"] |= not self._add(rows, row)
         return {**out, "rows": list(rows.values())}
 
-    def _period(self, store: Any, start: float, end: float) -> dict:
+    def _read(self, store: Any, start: float, end: float) -> dict:
         whose = {"box": self.box} if self.box else {}
-        found = store.search(kind="other", since=start, until=end, limit=MAX_EVENTS, **whose)
-        return self._fold(found)
+        return store.search(kind="other", since=start, until=end, limit=MAX_EVENTS, **whose)
+
+    def _period(self, store: Any, start: float, end: float) -> dict:
+        return self._fold(self._read(store, start, end))
 
     def _hour(self, store: Any, start: int) -> dict:
         """A finished clock hour. One too busy for a single read is read in parts."""
-        whole = self._period(store, start, start + HOUR_S)
+        found = self._read(store, start, start + HOUR_S)
+        whole = self._fold(found)
         if not whole["capped"]:
+            self._share(start // HOUR_S, found)
             return whole
         ends = range(start + HOUR_S, start, -PART_S)
         return self._join(self._period(store, end - PART_S, end) for end in ends)
+
+    def _share(self, hour: int, found: dict) -> None:
+        """The same results hold what the other systems were heard to do, and reading them
+        is most of the work: a week of a busy box took half a minute, three times over."""
+        for (_, box), other in list(self._family.items()):
+            if other is self or box != self.box or not other._lock.acquire(blocking=False):
+                continue  # busy: it reads for itself
+            try:
+                if other._source != self._source:
+                    other._begin_again(self._source)
+                if hour not in other._done and not (part := other._fold(found))["capped"]:
+                    other._done[hour] = part
+            finally:
+                other._lock.release()
+
+    def _begin_again(self, source: str) -> None:
+        self._source, self._done = source, {}
+        self._parts.clear()
 
     def _part(self, store: Any, start: int, since: float, now: float) -> dict:
         """A part of an hour that is not over, or that began before `since`."""
@@ -230,8 +253,7 @@ class Heard:
             return now
         source, _, upto = store.box_cursor(self.box)
         if source != self._source:
-            self._source, self._done = source, {}
-            self._parts.clear()
+            self._begin_again(source)
         return min(now, upto or 0.0)
 
     def together(self, found: list[dict]) -> dict:
@@ -252,7 +274,7 @@ def shared(manager: Any, name: str, make: Callable[[], Heard], box: str | None =
     readers = manager.__dict__.setdefault("heard_by_system", {})
     if (name, box) not in readers:
         reader = make()
-        reader.box = box
+        reader.box, reader._family = box, readers
         readers.setdefault((name, box), reader)
     return readers[name, box]
 

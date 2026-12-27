@@ -195,7 +195,9 @@ def test_windows_says_linux_only(client, tmp_path, monkeypatch):
     assert d["usage"]["total"] > 0  # free space works everywhere
     d = client.get("/api/system/backups").json()
     assert d["unsupported"] is True and "Not on Windows" in d["problem"]
-    assert d["archives"] == []
+    assert d["archives"] == [] and d["commands"] == {}
+    d = client.get("/api/system/biastee").json()
+    assert "sdrbox bias-tee set RADIO on|off" in d["commands"]  # there is no sudo there
     for r in (
         client.post("/api/system/backups"),
         client.post("/api/system/backups/verify", json={"name": "sdrbox-backup-x.tar.gz"}),

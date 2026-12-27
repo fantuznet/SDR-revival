@@ -39,9 +39,9 @@ import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
+from .paths import native
 from .tlspin import PIN_RE, PinnedContext
 
 SOAPY_REMOTE_PORT = 55132
@@ -85,9 +85,10 @@ def _file(name: str, key: str, raw: Any) -> str | None:
     if value is None:
         return None
     value = str(value).strip()
-    if not value or not Path(value).is_absolute():
+    path = native(value)  # /etc/sdrbox/... on Windows too
+    if not value or not path.is_absolute():
         raise ValueError(f"remote {name!r}: {key} must be an absolute path")
-    return value
+    return str(path)
 
 
 def _location(name: str, raw: Any) -> tuple[float, float] | None:

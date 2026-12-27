@@ -42,6 +42,17 @@ def test_what_is_too_deep_ends_at_a_level_the_dashboard_can_write(core):
     assert far["a"][1] == "x" and far["c"] == 2
 
 
+@pytest.mark.parametrize("depth", [49, 50, 51, 52, 400, 499, 501, 900])
+def test_the_limit_is_the_same_for_short_and_long_texts(depth):
+    """Few brackets are read first and looked at afterwards, many the other way round."""
+    want = depth if depth <= safejson.MAX_DEPTH else safejson.MAX_DEPTH
+    for start, end, first in (("[", "]", lambda v: v[0]), ('{"a":', "}", lambda v: v["a"])):
+        value, found = safejson.loads(start * depth + "7" + end * depth), 0
+        while isinstance(value, list | dict):
+            value, found = first(value), found + 1
+        assert (found, value) == (want, 7 if depth == want else None)
+
+
 def test_brackets_in_a_string_are_no_depth():
     text = json.dumps({"a": "[{" * 100 + '\\"[', "b": [[1]] * 60})
     assert safejson.loads(text) == json.loads(text)

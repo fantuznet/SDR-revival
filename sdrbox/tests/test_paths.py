@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import sdrbox
-from sdrbox import paths
+from sdrbox import paths, remotes
 
 HERE = Path(sdrbox.__file__).parent
 SDRDSP = Path(__file__).resolve().parents[2] / "sdrdsp"
@@ -50,6 +50,20 @@ def pc(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "WINDOWS", True)
     monkeypatch.setenv("SDRBOX_ROOT", str(tmp_path / "data"))
     return tmp_path
+
+
+def test_a_path_in_a_settings_file_moves_with_the_folder(pc, monkeypatch):
+    """The key of a paired box stood there with its drive letter: `fleet join` on a USB
+    stick, and the next computer calls the stick E: instead of D:."""
+    key = paths.native("/etc/sdrbox/fleet/attic.key")
+    written = paths.portable(key)
+    assert written == "/etc/sdrbox/fleet/attic.key"
+    monkeypatch.setenv("SDRBOX_ROOT", str(pc / "elsewhere"))
+    moved = pc / "elsewhere" / "etc" / "sdrbox" / "fleet" / "attic.key"
+    assert paths.native(written) == moved
+    found = remotes.parse({"attic": {"host": "attic-pi.local", "key_file": written}})[0]
+    assert found.key_file == str(moved)
+    assert paths.portable(pc / "own.key") == str(pc / "own.key")  # outside of it
 
 
 def test_the_start_makes_the_folders(pc):

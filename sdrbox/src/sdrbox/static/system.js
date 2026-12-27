@@ -148,10 +148,10 @@
           <td><span style="display:flex;flex-wrap:wrap;gap:4px"><button class="small" data-verify="${esc(a.name)}" ${d.editable && !d.unsupported && !j.running ? "" : "disabled"}>Verify</button>
             <button class="small" data-plan="${esc(a.name)}" ${d.unsupported ? "disabled" : ""} title="${d.private ? "Count the files a restore would write" : "Preview restored files"}">What restore would write</button></span></td></tr>`).join("")
         + (d.more ? `<tr><td colspan="4" class="muted small">${esc(d.more)} older archives not listed.</td></tr>` : "")
-      : `<tr><td class="empty">${esc(d.problem || "No backups in this folder yet.")} The optional weekly timer runs on Sundays.</td></tr>`);
+      : `<tr><td class="empty">${esc(d.problem || "No backups in this folder yet.")}${d.commands.backup ? " The optional weekly timer runs on Sundays." : ""}</td></tr>`);
     const name = planFor || "ARCHIVE";
     const c = d.commands;
-    sdrbox.patch($("sy-bk-cli"), cli(c.backup, c.verify.replace("ARCHIVE", name), c.dry_run.replace("ARCHIVE", name), c.restore.replace("ARCHIVE", name)) +
+    sdrbox.patch($("sy-bk-cli"), !c.backup ? "" : cli(c.backup, c.verify.replace("ARCHIVE", name), c.dry_run.replace("ARCHIVE", name), c.restore.replace("ARCHIVE", name)) +
       '<div class="muted small">Restoring stays on the command line: it overwrites settings (the old files are kept as <code>.before-restore</code>).</div>');
     if (j.running) setTimeout(() => backups(), 1500);
   });
@@ -252,12 +252,13 @@
   panel("p-sys-bias", "Bias tee", "DC power on each radio's antenna port",
     `<div style="overflow:auto"><table id="sy-bt">${`<tr><td class="empty">Loading…</td></tr>`}</table></div>
      <div class="muted small" style="margin-top:6px">These are settings from the stations file. The driver can echo a request without measuring voltage. Power may persist after a job ends. Check the antenna port before rewiring. Never enable DC on a shorted antenna.</div>
-     <div class="err" id="sy-bt-err"></div>${cli("sdrbox bias-tee status", "sudo sdrbox bias-tee set RADIO on|off")}`,
+     <div class="err" id="sy-bt-err"></div><div id="sy-bt-cli"></div>`,
     (s) => bias.due(s));
   const CAN = {yes: ["ok", "yes"], some: ["warn", "some models"], no: ["", "none"], unknown: ["", "unknown"]};
   const bias = every(30000, async () => {
     const d = await load("/api/system/biastee", "sy-bt-err");
     if (!d) return;
+    sdrbox.patch($("sy-bt-cli"), cli(...d.commands));
     sdrbox.patch($("sy-bt"), d.radios.length
       ? "<tr><th>Radio</th><th>Has one</th><th>Radio default</th><th>Stations requesting DC</th></tr>" + d.radios.map((r) => {
         const [cls, can] = CAN[r.support.can] || CAN.unknown;

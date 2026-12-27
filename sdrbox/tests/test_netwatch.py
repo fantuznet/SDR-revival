@@ -610,6 +610,29 @@ def test_an_hour_of_another_box_counts_as_read_when_its_log_is_past_it(box):
     assert len(get()) == 4
 
 
+def test_an_hour_is_read_once_for_all_systems(box):
+    """Three readers, one per system, and the same results: most of the time goes into reading."""
+    store, now = box.manager.message_store, 1_800_000_000.0
+    box.now[0] = now
+    line = _line("tetra", 420.4e6, carriers=[_carrier(MAIN)])
+    dmr = _line("dmr", 438.8e6)
+    for h in range(1, 20):
+        store.add("netwatch@nesdr", line, now - h * 3600 + 60)
+        store.add("netwatch@nesdr", dmr, now - h * 3600 + 90)
+        _from(store, "attic", (now - (20 - h) * 3600 + 60, "netwatch@airspy", line))
+    _from(store, "attic", (now, "netwatch@airspy", line))
+    calls, search = [], store.search
+    store.search = lambda **k: calls.append((k["since"], k["until"], k.get("box"))) or search(**k)
+    got = box.get("/api/netwatch", params={"box": "*"}).json()
+    assert got["scans"] == 19 * 2 + 20
+    whole = [c for c in calls if c[1] - c[0] == 3600]
+    assert len(whole) == len(set(whole)) >= 2 * 18
+    assert _hears(got)[420.1125] and {x["system"] for x in got["looks"]} == {"tetra", "dmr"}
+    # What one reader handed to the others is what they would have read themselves.
+    alone = tetra.new_reader().raw(store, 24, now)
+    assert alone["rows"] == tetra.reader(box.manager).raw(store, 24, now)["rows"]
+
+
 def test_results_that_came_without_their_details_are_counted(box):
     store, now = _two_boxes(box)
     bare = {"left_out": "10002 bytes, too long to hand over"}

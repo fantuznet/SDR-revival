@@ -609,7 +609,7 @@ class SystemExtension(Extension):
                 job=self.archive_job.state(),
                 editable=self.allow_edit,
                 simulate=self.simulate,
-                commands=self.commands(),
+                commands={} if WINDOWS else self.commands(),
             )
             return res
 
@@ -739,7 +739,10 @@ class SystemExtension(Extension):
             return {
                 "radios": bias_rows(self.manager.config, dict(self.manager.resolved), self.demo),
                 "simulate": self.simulate,
-                "commands": ["sdrbox bias-tee status", "sudo sdrbox bias-tee set RADIO on|off"],
+                "commands": [
+                    "sdrbox bias-tee status",
+                    f"{'' if WINDOWS else 'sudo '}sdrbox bias-tee set RADIO on|off",
+                ],
             }
 
         @app.get("/api/system/alerts")

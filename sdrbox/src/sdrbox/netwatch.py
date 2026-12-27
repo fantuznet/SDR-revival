@@ -128,11 +128,12 @@ def whose(store: Any, asked: str | None) -> tuple[str | None, ...]:
 
 def _raw(manager: Any, store: Any, hours: float, now: float, boxes: tuple = (None,)) -> dict:
     """What the radios of these boxes heard, by system."""
-    out = {}
-    for name, module in READERS.items():
-        readers = [module.reader(manager, box) for box in boxes]
-        out[name] = readers[0].together([r.raw(store, hours, now) for r in readers])
-    return out
+    # All of them first: what one reads it shares with those that are there.
+    readers = {n: [m.reader(manager, box) for box in boxes] for n, m in READERS.items()}
+    return {
+        name: of_boxes[0].together([r.raw(store, hours, now) for r in of_boxes])
+        for name, of_boxes in readers.items()
+    }
 
 
 @contextmanager
