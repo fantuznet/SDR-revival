@@ -1052,6 +1052,7 @@
     if (!p) return;
     const q = new URLSearchParams({lat: p.lat, lon: p.lon, kind: p.kind, device: p.device});
     if (p.path !== "unknown") q.set("alt", p.alt);
+    if (p.freq) q.set("freq", p.freq);  // of a part (reachfixed.js), which has a title and a note too
     try {
       const r = await api(`/api/reception/path?${q}`);
       report = r.ok ? await r.json() : {error: await detail(r)};
@@ -1076,7 +1077,7 @@
     if (picked) return landCard();
     if (!p && cut !== null) return cutCard();
     if (!p) { el.innerHTML = `<div class="empty">Click a point for the terrain on its way here: direct, bent over a ridge, or reflected. Click the land for the bands that should work from there, or a direction in the compass chart to cut the land open that way.</div>`; return; }
-    const head = `<h3>${p.why ? "Aircraft not heard" : esc(p.now ? p.name : KIND[p.kind][0])} on ${esc(p.device)} <span class="sub">${where(p)} · ${p.why ? `${SHAPE.REASONS[p.why][0]}, last` : p.now ? "heard" : `${seen(p.n)}, last`} ${sdrbox.when(p.ts)}</span></h3>`;
+    const head = p.title ? `<h3>${p.title} <span class="sub">${where(p)} · ${p.note}</span></h3>` : `<h3>${p.why ? "Aircraft not heard" : esc(p.now ? p.name : KIND[p.kind][0])} on ${esc(p.device)} <span class="sub">${where(p)} · ${p.why ? `${SHAPE.REASONS[p.why][0]}, last` : p.now ? "heard" : `${seen(p.n)}, last`} ${sdrbox.when(p.ts)}</span></h3>`;
     if (!report) { el.innerHTML = head + `<div class="empty">Reading the terrain on the way…</div>`; return; }
     if (report.error || !report.profile) { el.innerHTML = head + `<div class="empty">${esc(report.error || "This recorded demo has no profile for it.")}</div>`; return; }
     const r = report;

@@ -106,8 +106,9 @@ class Part:
 def parts(engine: Reception) -> list[Part]:
     """Every part, made for one reception map."""
     from .reachballoon import Balloons
+    from .reachfixed import Fixed
 
-    return [Balloons(engine)]
+    return [Balloons(engine), Fixed(engine)]
 
 
 class Clockwork:
