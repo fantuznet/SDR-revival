@@ -144,6 +144,7 @@ def _heard(system: str, row: dict, role: str, site: Any, looks: Looks, device_of
         "heard": row["heard"],
         "radios": radios,
         "listened_s": round(listened, 1),
+        "read_share": row.get("read_share"),
         "load": _load(system, row, role, listened),
         "handed_out": 0,
         "hands_out": sum(row["granted"].values()),

@@ -21,6 +21,8 @@ from typing import Any
 # Launch hooks run in this order, and panels appear in it (see PANEL_ORDER).
 FEATURES: list[str] = [
     "sdrbox.openwebrx",
+    # first on the Decoders page: a one-glance summary of the digital decoders below
+    "sdrbox.decoders_overview",
     "sdrbox.store",
     "sdrbox.spectrum",
     "sdrbox.workbench",
@@ -89,6 +91,10 @@ FEATURES: list[str] = [
     "sdrbox.dmr",
     # after tetra and dmr: joins what both hear
     "sdrbox.netwatch",
+    # after netwatch: watches a chosen few of the channels it hears
+    "sdrbox.stationwatch",
+    # after netwatch: runs every reader on one recording and compares later
+    "sdrbox.decodertest",
     "sdrbox.calls",
     # after scheduler: rates its passes, then decodes the ones it recorded
     "sdrbox.satplan",

@@ -36,6 +36,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `sdrbox netwatch show --box attic` or `--all-boxes`. The radios are still planned from what
   this box heard ([docs/network-watch.md](docs/network-watch.md#what-another-box-heard),
   [#470](https://github.com/fantuznet/SDR-revival/issues/470)).
+- **Station watch.** A short list of DMR, TETRA and TETRAPOL stations to keep an eye on, on the
+  Decoders page and in `sdrbox stationwatch`. For each one it shows whether it is on the air,
+  on which level, with how many errors and how busy, and when it was last heard, and it raises
+  a health problem (so the box's alerts go out) when one that a radio is listening to goes quiet,
+  clearing when it comes back. The network view now carries an error rate (the share of
+  signalling that failed its check sum). See [docs/station-watch.md](docs/station-watch.md).
+- **Decoder test.** Runs every digital reader — the system identifier and the DMR, TETRA and
+  TETRAPOL readers — on one recording you already have, on the Decoders page and in
+  `sdrbox decodertest`. Save a result as the expected one, and a later run flags any reader that
+  decodes fewer channels or carriers, sees fewer networks, or drops its read share. The saved
+  result keeps counts and shares only, never names or frequencies. The `sdrdsp` panel gains
+  `tetrapol-scan` and `tetrapol-demo` to match `tetra-scan`/`tetra-demo`. See
+  [docs/decoder-test.md](docs/decoder-test.md).
+- **`sync-id` experiment.** Names a digital-voice mode from its frame sync pattern — P25, NXDN,
+  dPMR, D-STAR, System Fusion (YSF), M17 and DMR — telling apart signals of the same modulation
+  that the signal identifier lumps together. It correlates each mode's public sync word against
+  the demodulated channel and checks that it recurs every frame. Reads only the sync word, never
+  voice or data, so it works the same on encrypted traffic. `sdrdsp invent run sync-id`.
+- **Digital decoders overview.** A summary panel at the top of the Decoders page: for each network
+  system, how many networks are known and channels are heard now, which radios are on them and when
+  one was last heard, plus how many watched stations are on the air or gone quiet. It reads the same
+  views as the panels below (receive only) and links into each.
 
 ### Changed
 
