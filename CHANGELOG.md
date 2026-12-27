@@ -241,6 +241,27 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
   Checked on made-up antennas and one hour of a real one. What is left to try is
   [#464](https://github.com/fantuznet/SDR-revival/issues/464).
+- **Seven chapters more in the 3D reception map**
+  ([docs/reception-3d.md](docs/reception-3d.md#how-many-of-the-messages-arrive)). Each opens on a click,
+  and most of them draw in the 3D picture:
+  - **Messages received**: aircraft and ships send at known rates, so the share that arrives is
+    counted, by distance, level and direction. It tells what is lost because the signal is weak from what
+    is lost at any level. For aircraft it needs the box's own decoder
+  - **By hour of the day**: hours in which the antenna hears less than the places of the aircraft let
+    one expect. **Play a day** lets the aircraft of the last seven days, heard and missed, fly through the
+    picture. These flights stay on the box
+  - **Two antennas in one picture**: which space only one of two radios covers, or the same antenna before
+    and after a change, and what the second one adds
+  - **Weather balloons**: the share of a balloon's frames at every height above the horizon.
+    **Fixed senders**: which FM transmitters, repeaters, digipeaters and AIS base stations should be heard
+    over the terrain, and which are
+  - **Aircraft that are never heard**: after a comparison with adsb.fi that somebody starts, how much too high
+    the box's own count is. The service's numbers go into no other count
+  - the planner and the best places say how many of the aircraft that fly here would be heard from
+    there, and the covered space comes as a file for a 3D printer (STL) or for Blender (glTF)
+
+  Checked on made-up traffic, balloons and senders only. What is to be tried on a real antenna is
+  [#473](https://github.com/fantuznet/SDR-revival/issues/473).
 - **Networks across radios: which bands are worth a radio.** Beside each band stands how many
   channels were heard there in the period shown.
 

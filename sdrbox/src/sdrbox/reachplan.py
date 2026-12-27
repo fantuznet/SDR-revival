@@ -7,6 +7,9 @@ antenna really reaches is known from its receptions and is applied to both
 sides, so the comparison is about the place, not about the antenna. What
 stands on the roof is not in the terrain: the helper (reach3d.py) finds that.
 
+Heard goes further once enough aircraft were watched (reachmiss.py): how many of
+the aircraft that really fly here the antenna would hear from there.
+
 trend() puts one number for the level and one for the covered area on every
 time block the history keeps. A level that falls and stays down is water in
 a connector, a failing amplifier or a cable, long before the range shows it.
@@ -16,13 +19,29 @@ Pure Python, no I/O.
 
 from __future__ import annotations
 
+import bisect
 import math
 import statistics
 from collections.abc import Iterable
 from typing import Any
 
-from . import coverage
-from .reach3d import KM, N, Sight, level_at_1km, reach_of
+from . import coverage, reachmiss
+from .reach3d import (
+    ALT,
+    FREQS,
+    KM,
+    LAT,
+    LEVELS,
+    LON,
+    N,
+    Place,
+    Sight,
+    classify,
+    elevation,
+    level_at_1km,
+    reach_of,
+    slant_km,
+)
 
 HEIGHTS = (2.0, 5.0, 10.0, 15.0, 20.0, 30.0)  # compared in one go
 MAX_HEIGHT_M = 200.0
@@ -30,6 +49,14 @@ AIRLINER_M = 10_700.0  # until aircraft were heard
 LOW_M = 1000.0  # above the ground at the antenna: gliders, helicopters, approaches
 GROUND_SEEN_M = 2.0  # a car or a hand-held
 STEP = coverage.STEP_DEG
+
+RINGS_KM = (0, 50, 100, 150, 200, 300)  # by distance, the last one without an end
+# As good as never and as good as always: what is heard around the terrain, or missed
+# by chance, is not moved by a small step of such a chance.
+SURE = 0.01
+FEW_MIN = 20  # minutes a direction or ring needs before its share is said
+AROUND_KM = 50.0  # further away other aircraft fly than the ones watched from here
+ROUGH_POINTS = 10  # the sum and what was measured differ by more: only a rough number
 
 MIN_BLOCK = 200  # receptions a time block needs before it says anything
 MIN_DIRECTIONS = 9  # of 36
@@ -97,7 +124,9 @@ def _directions(gain: list[float]) -> list[dict]:
 
 
 def _more(pct: float) -> str:
-    return f"{1 + pct / 100:.0f} times as much" if pct >= 200 else f"{pct:.0f} % more"
+    if pct >= 200:
+        return f"{1 + pct / 100:.0f} times as much"
+    return f"{abs(pct):.0f} % {'more' if round(pct) >= 0 else 'less'}"
 
 
 def compare(now: dict, then: dict, moved_km: float, shadow: dict | None) -> dict:
@@ -142,6 +171,145 @@ def compare(now: dict, then: dict, moved_km: float, shadow: dict | None) -> dict
         "ground_points": round(ground, 1),
         "directions": runs[:4] if abs(high) >= 5 else [],
     }
+
+
+# ---------------------------------------------------------------- how often heard
+
+
+class Heard:
+    """How many of the aircraft that fly here another height or place would hear.
+
+    The watched minutes (reachmiss.py) say where aircraft were, and how many of them
+    this antenna heard. Seen from another place each of them has another way over the
+    terrain. The loss of that way and the limits of this antenna give the chance to
+    hear it there, and the same sum gives the chance where the antenna stands. The
+    minutes really heard move by the difference of the two. So the present place
+    gives what was measured, and an error of the model that is the same on both
+    sides cancels out.
+
+    `same`: with the weak sides of this antenna, as if walls and mast moved along.
+    `free`: with its good directions all round; not for an antenna that is meant to
+    hear one way only (`beam`)."""
+
+    def __init__(self, cells: dict[tuple, list], place: Place, device: str, beam: bool = False):
+        limits = reachmiss.Limits(cells, place)
+        self.ends = reachmiss.flown(cells)
+        self.rows = [(v[LAT], v[LON], v[ALT], v[N], v[LEVELS]) for v in cells.values()]
+        self.at = [(ring_of(v[KM]), k[2] * 5 // STEP) for k, v in cells.items()]
+        self.there = sum(v[N] for v in cells.values())
+        self.now_pct = 100 * sum(v[LEVELS] for v in cells.values()) / self.there
+        sight, agl = place.sight(device)
+        self.here = place.home, place.ground_m + agl, sight
+        self.views = {"same": limits} | ({} if beam else {"free": limits.free()})
+        self.was = self._chances(*self.here)["same"]
+        self.check_pct = 100 * self._mean(self.was)
+
+    def _mean(self, chances: list[float]) -> float:
+        return sum(p * r[3] for p, r in zip(chances, self.rows, strict=True)) / self.there
+
+    def _chances(self, home: tuple[float, float], base_m: float,
+                 sight: Sight) -> dict[str, list[float]]:  # fmt: skip
+        """The chance to hear each aircraft from an antenna at `home`, base_m above the sea."""
+        out: dict[str, list[float]] = {name: [] for name in self.views}
+        for lat, lon, alt, *_ in self.rows:
+            km = coverage.distance_km(*home, lat, lon)
+            az = coverage.bearing_deg(*home, lat, lon)
+            deg = elevation(km, alt - base_m)
+            lost = classify(sight, az, km, deg, FREQS["adsb"])[1]
+            through = slant_km(km, alt - base_m)
+            for name, limits in self.views.items():
+                out[name].append(reachmiss.share(limits.at(az, deg) - lost, through))
+        return out
+
+    def _then(self, chances: list[float]) -> list[float]:
+        """Minutes heard of every row, when the chance to hear it becomes that."""
+        out = []
+        for (*_, n, heard), was, will in zip(self.rows, self.was, chances, strict=True):
+            if will >= was:
+                out.append(heard + (n - heard) * (will - was) / (1 - was + SURE))
+            else:
+                out.append(heard * (will + SURE) / (was + SURE))
+        return out
+
+    def share(self, home: tuple[float, float], base_m: float, sight: Sight) -> dict:
+        """Percent of the aircraft minutes heard from there, for each view."""
+        got = self._chances(home, base_m, sight)
+        return {f"{k}_pct": round(100 * sum(self._then(p)) / self.there, 1) for k, p in got.items()}
+
+    def report(self, home: tuple[float, float], base_m: float, sight: Sight, high_m: float) -> dict:
+        """The same with distances and directions, all seen from the antenna as it
+        stands, and how far half of the airliners would be heard from there."""
+        got = {k: self._then(p) for k, p in self._chances(home, base_m, sight).items()}
+        ways = 360 // STEP
+        rings = [self._part([a == i for a, _ in self.at], got) for i in range(len(RINGS_KM))]
+        while rings[-1]["there"] == 0:
+            rings.pop()
+        out = {
+            "minutes": self.there,
+            "same_place": home == self.here[0],
+            "now_pct": round(self.now_pct, 1),
+            "check_pct": round(self.check_pct, 1),
+            **{f"{k}_pct": round(100 * sum(v) / self.there, 1) for k, v in got.items()},
+            "ring_km": RINGS_KM[: len(rings)],
+            "rings": rings,
+            "directions": [self._part([a == i for _, a in self.at], got) for i in range(ways)],
+            "half_km": self.half(home, base_m, sight, high_m),
+            "half_free_km": self.half(home, base_m, sight, high_m, "free"),
+            "half_now_km": self.half(*self.here, high_m),
+            "now_free_pct": self.share(*self.here).get("free_pct"),
+        }
+        there = "" if out["same_place"] else " at that place"
+        return out | {"words": heard_words(out, f"{sight.agl:g} m{there}")}
+
+    def _part(self, mine: list[bool], got: dict[str, list[float]]) -> dict:
+        """There (minutes) and heard (%) of some of the rows."""
+        there = sum(r[3] for r, m in zip(self.rows, mine, strict=True) if m)
+        few = there < FEW_MIN
+
+        def pct(heard: list[float]) -> int | None:
+            some = sum(h for h, m in zip(heard, mine, strict=True) if m)
+            return None if few else round(100 * some / there)
+
+        return {"there": there, "now": pct([r[4] for r in self.rows])} | {
+            k: pct(v) for k, v in got.items()
+        }
+
+    def half(self, home: tuple[float, float], base_m: float, sight: Sight, high_m: float,
+             view: str = "same") -> list[float] | None:  # fmt: skip
+        """How far half of the aircraft at high_m would be heard in every direction,
+        as far out as aircraft were seen to fly at all."""
+        if view not in self.views:
+            return None
+        body = reachmiss.body(self.views[view], 0.5, sight, base_m, [round(high_m)])
+        out = []
+        for i, km in enumerate(body["outer"][0]):
+            way = (i + 0.5) * STEP
+            while km > 1 and not self._flown(coverage.destination(*home, way, km)):
+                km *= 0.96
+            out.append(round(km, 1))
+        return out
+
+    def _flown(self, at: tuple[float, float]) -> bool:
+        way = int(coverage.bearing_deg(*self.here[0], *at) // STEP) % len(self.ends)
+        return coverage.distance_km(*self.here[0], *at) <= self.ends[way]
+
+
+def ring_of(km: float) -> int:
+    return bisect.bisect_right(RINGS_KM, km) - 1
+
+
+def heard_words(h: dict, where: str) -> str:
+    """How often aircraft would be heard from there, in one sentence."""
+    now, same, free = round(h["now_pct"]), round(h["same_pct"]), h.get("free_pct")
+    text = f"From {where}: {same} % of the aircraft minutes heard" + (
+        f" instead of {now} %" if same != now else ", as many as now"
+    )
+    if free is not None and round(free) > same:
+        text += f", and {round(free)} % if nothing stands beside the antenna there"
+    if abs(h["check_pct"] - h["now_pct"]) > ROUGH_POINTS:
+        text += " (a rough number: for the antenna as it stands the same sum is "
+        text += f"{abs(h['check_pct'] - h['now_pct']):.0f} points off)"
+    return text + "."
 
 
 # ---------------------------------------------------------------- over time

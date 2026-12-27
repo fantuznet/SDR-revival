@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 
 from .. import iqscan
-from . import dfm, meteomodem, receiver, rs41
+from . import dfm, meteomodem, receiver, rs41, tally
 
 DEFAULT_SIGNALS, MAX_SIGNALS = 16, 32
 MIN_SECONDS, MAX_SECONDS = 2.0, 1200.0
@@ -70,8 +70,8 @@ def _dfm_state(memory: dict | None, hz: float) -> dict:
     return entry[1]
 
 
-def _flights(heard: _Heard, centre: float, memory: dict | None) -> list[tuple[float, dict]]:
-    """(centre Hz, flight) of each sonde in one signal."""
+def _flights(heard: _Heard, centre: float, memory: dict | None) -> list[tuple[float, dict, list]]:
+    """(centre Hz, flight, its frames) of each sonde in one signal."""
 
     def middle(frames) -> float:
         return sorted(hz for _, hz, _ in frames)[len(frames) // 2]
@@ -81,16 +81,18 @@ def _flights(heard: _Heard, centre: float, memory: dict | None) -> list[tuple[fl
     if heard.make == "dfm":
         hz = middle(heard.frames)
         state = _dfm_state(memory, centre + hz)
-        return [(hz, dfm.flight([(at, f) for at, _, f in heard.frames], state))]
+        frames = [(at, f) for at, _, f in heard.frames]
+        return [(hz, dfm.flight(frames, state), frames)]
     out = []
     for serial in dict.fromkeys(f.serial for *_, f in heard.frames):
         mine = [v for v in heard.frames if v[2].serial == serial]
         frames = [f for *_, f in mine]
         if heard.make == "rs41":
             known = None if memory is None else memory.setdefault("rs41", {})
-            out.append((middle(mine), rs41.flight(frames, known)))
+            flight = rs41.flight(frames, known)
         else:
-            out.append((middle(mine), meteomodem.flight(frames)))
+            flight = meteomodem.flight(frames)
+        out.append((middle(mine), flight, [(at, f) for at, _, f in mine]))
     return out
 
 
@@ -117,10 +119,13 @@ def _survey(f, count, bps, datatype, rate, centre, limit, memory) -> dict:
         for one, x in zip(heard, iq, strict=True):
             one.add(receiver.Signal(x, out_rate), at / rate)
     sondes: dict[object, dict] = {}
+    came: dict[str, tuple[str, list]] = {}  # the frames of every sonde with a number
     for one, offset, (_, level) in zip(heard, exact if offsets else (), found, strict=False):
-        for hz, flight in _flights(one, centre + offset, memory):
+        for hz, flight, frames in _flights(one, centre + offset, memory):
             # A weaker image beside a strong signal has the same number.
             key = flight["serial"] or round((offset + hz) / (4 * SAME_HZ))
+            if flight["serial"]:
+                came.setdefault(flight["serial"], (one.make, frames))
             sondes.setdefault(
                 key,
                 {
@@ -129,6 +134,10 @@ def _survey(f, count, bps, datatype, rate, centre, limit, memory) -> dict:
                     **flight,
                 },
             )
+    if memory is not None:
+        counted = tally.count(memory, came, count / rate, len(found) <= limit)
+        for serial, (received, sent) in counted.items():
+            sondes[serial] |= {"frames_heard": received, "frames_possible": sent}
     return {
         "centre_hz": centre,
         "rate": rate,

@@ -21,6 +21,8 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
                                              200 km around and the ways a signal takes from there
     python3 -m sdrdsp.panel reception-spots --lat 46.5 --lon 7.0 --agl 9 --within 5 --alt 1500
                                                              the widest views nearby
+    python3 -m sdrdsp.panel reception-fixed --lat 46.5 --lon 7.0 --agl 9 --folder STORE
+                                             transmitters with a known place, the loss from each
     python3 -m sdrdsp.panel pagers x.sigmf-meta --decoders pocsag,flex,selcall
     python3 -m sdrdsp.panel calls list --folder /srv/sdr/calls   what `sdrdsp calls` answers
 
@@ -684,6 +686,29 @@ def reception(a) -> dict:
         radius = _reception_radius(folder, a.lat, a.lon)
         out = land.around(dem, (a.lat, a.lon, a.agl), radius, a.other, not a.no_heights)
         out["far_missing"] = len(getattr(dem, "far_missing", ()))
+    elif a.what == "reception-fixed":
+        from .rfmap import fixed
+
+        try:
+            points = [
+                tuple(float(v) for v in p.split(","))
+                for p in str(a.points or "").split(";")
+                if p.strip()
+            ]
+        except ValueError:
+            points = [()]
+        if len(points) > 600 or not all(
+            len(p) == 4 and abs(p[0]) <= 90 and abs(p[1]) <= 180 and 1e6 <= p[2] <= 1e11
+            and 0 <= p[3] <= 1000
+            for p in points
+        ):  # fmt: skip
+            raise PanelError("--points wants up to 600 of lat,lon,Hz,metres;...")
+        store = Path(a.folder) if a.folder else None
+        if a.folder == "default":
+            from .context.store import default_dir
+
+            store = default_dir() / "rfmap"
+        out = fixed.around(dem, (a.lat, a.lon, a.agl), store, a.within, points)
     else:
         try:
             agls = sorted({float(v) for v in str(a.agl).split(",") if v.strip()})
@@ -936,7 +961,7 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--step", type=int, default=10, help="sector width (degrees)")
     z.add_argument("--dem", help="terrain tiles folder")
     for name in ("reception-site", "reception-heights", "reception-path", "reception-spots",
-                 "reception-land"):  # fmt: skip
+                 "reception-land", "reception-fixed"):  # fmt: skip
         q = sub.add_parser(name)
         q.add_argument("--lat", type=float, required=True)
         q.add_argument("--lon", type=float, required=True)
@@ -950,6 +975,13 @@ def main(argv: list[str] | None = None) -> int:
             q.add_argument("--agl", type=float, default=10.0, help="antenna height (m)")
             q.add_argument("--other", type=float, default=10.0, help="the other antenna's (m)")
             q.add_argument("--no-heights", action="store_true", help="only the ways")
+        elif name == "reception-fixed":
+            q.add_argument("--agl", type=float, default=10.0, help="antenna height (m)")
+            q.add_argument(
+                "--folder", help="the RF map's store of registers and repeater lists, or `default`"
+            )
+            q.add_argument("--within", type=float, default=200.0, help="how far around (km)")
+            q.add_argument("--points", help="more transmitters: lat,lon,Hz,mast in m;...")
         elif name == "reception-heights":
             q.add_argument("--points", required=True, help="lat,lon;lat,lon;...")
         elif name == "reception-spots":

@@ -1263,7 +1263,14 @@ what to change; the planner works out what another height or place would
 bring and finds the best places nearby. The land up to 200 km around can show
 how a signal gets here from every place, direct, bent, reflected or scattered,
 and which bands should be open from there. Live traffic, a cut through any
-direction and the level over time are there too. Details: [reception-3d.md](reception-3d.md).
+direction and the level over time are there too.
+
+Below the picture are chapters that open on a click, listed under **Look closer** beside it:
+how many of the messages of aircraft and ships arrive, the hours of the day in which the
+antenna hears less than usual, two antennas in one picture, weather balloons, and transmitters
+that never move. **play a day** lets the aircraft of the last seven days fly through the picture,
+and **File for a 3D printer or Blender** saves the covered space. Details:
+[reception-3d.md](reception-3d.md).
 
 ## Job logs
 
