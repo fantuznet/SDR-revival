@@ -143,6 +143,12 @@ class Frame:
     # Measured value and two references each: air temperature, humidity, temperature of the
     # humidity sensor and, with a pressure sensor, pressure and that sensor's own temperature.
     counts: tuple[int, ...] | None = None
+    size: int = FRAME  # bytes
+
+    @property
+    def airtime(self) -> float:
+        """Seconds from its header to its end, at 4800 bit/s."""
+        return 8 * self.size / 4800
 
 
 def _position(data: bytes) -> dict:
@@ -222,6 +228,7 @@ def read(raw: bytes) -> Frame | None:
         encrypted=ENCRYPTED in found,
         repaired=repaired,
         counts=counts,
+        size=size,
         **_gps(found),
     )
 

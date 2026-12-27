@@ -60,6 +60,12 @@ class Frame:
     climb: float | None = None
     satellites: int | None = None
 
+    @property
+    def airtime(self) -> float:
+        """Seconds from its header to its end, without extra instruments."""
+        kind = M20 if self.model == "M20" else M10_GTOP
+        return (len(SYMBOLS) + 16 * (SIZES[kind] + 1)) / AIR.rate
+
 
 def checksum(data: bytes) -> int:
     """The maker's own checksum: 16 bits, linear."""
