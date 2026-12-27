@@ -109,6 +109,11 @@ class DabResult:
     def usable(self) -> bool:
         return self.ppm is not None and self.ppm_timing_err <= USABLE_PPM and bool(self.agree)
 
+    @property
+    def beside(self) -> bool:
+        """The clock is measured well, and the radio does not tune where that clock says."""
+        return self.ppm is not None and self.ppm_timing_err <= PRECISE_PPM and not self.agree
+
     def to_dict(self) -> dict:
         d = asdict(self)
         for k in ("ppm", "ppm_timing", "ppm_carrier", "ppm_timing_err"):
@@ -444,6 +449,8 @@ def cmd_dab(args) -> int:
     gains: tuple = (None,)
     stages: dict[float, str] = {}  # what a gain meant on this radio, stage by stage
     lost = {"s": 0.0}  # what the last capture missed without a word of the driver
+    mixer = {"tried": False, "restored": False}  # a HackRF's, written again at most once
+    spec = None
     if args.device == "simulate":
 
         def grab(freq, secs, gain):
@@ -522,6 +529,20 @@ def cmd_dab(args) -> int:
                 + ("measuring again" if again else "a lower load or another USB port helps"),
                 file=sys.stderr,
             )
+        if result.beside and spec and not mixer["tried"]:
+            from . import hackrf
+
+            mixer["tried"] = True
+            if hackrf.restore_for(spec):
+                lost["s"] = 0.0
+                result = measure(grab(channel_hz(ch), seconds, gain), channel_hz(ch))
+                if result.usable:
+                    mixer["restored"] = True
+                    print(
+                        "sdrdsp: this HackRF tuned beside every frequency. A setting of its "
+                        "mixer was lost and is written again; now it tunes right.",
+                        file=sys.stderr,
+                    )
         return ch, gain, result, lost["s"]
 
     def rank(taken):
@@ -562,6 +583,8 @@ def cmd_dab(args) -> int:
             out["gain_stages"] = stages[gain]
     if missing:
         out["lost_s"] = missing
+    if mixer["restored"]:
+        out["mixer_restored"] = True
     if scores:
         out["scan"] = scores
     if passed := [ch.upper() for ch, *_ in taken if ch != channel]:

@@ -55,7 +55,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, kiosk
+from . import __version__, kiosk, oscompat
 from .extensions import Extension
 from .paths import native
 from .processio import run_control
@@ -180,10 +180,11 @@ def _git_commit() -> str | None:
     repo = Path(__file__).resolve().parents[3]
     if not (repo / ".git").exists():
         # An installed .deb: build-debs.sh writes the commit it was built from.
+        # A Windows download has it in build.txt.
         try:
             return (Path(__file__).parent / "BUILD_COMMIT").read_text().strip() or None
         except OSError:
-            return None
+            return oscompat.build_commit() or None
     try:
         res = run_control(
             ["git", "-C", str(repo), "rev-parse", "--short=12", "HEAD"],

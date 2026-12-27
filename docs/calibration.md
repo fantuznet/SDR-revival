@@ -253,6 +253,14 @@ Read the verdict before changing `devices: <name>: ppm:`.
   A timing estimate alone can select the wrong 1 kHz carrier step. Check
   reception and retry on a known ensemble, for example
   `sudo sdrbox calibrate ppm hackrf --dab 5C --seconds 20` for channel 5C.
+- **INCONCLUSIVE** with "Unplug the radio" is another case: the timing is
+  certain, so the clock is known, but the radio tunes beside its frequency.
+  On a HackRF this happens when a program sets a gain in the moment after it
+  starts the radio. One setting of the mixer chip is lost, and every frequency
+  is then about 850 Hz off until the radio is unplugged
+  ([#508](https://github.com/fantuznet/SDR-revival/issues/508)). The DAB+
+  check and the network watch write that setting again themselves. The check
+  says so when it did.
 - **FAIL** for a radio marked `clock: external` means a validated reading
   exceeded ±0.2 ppm. Check the 10 MHz input, cable, signal level and clock
   selection. Keep the configured correction at zero. This comparison cannot

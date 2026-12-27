@@ -4,6 +4,7 @@ panel, buttons and a document that exist, and the ticks follow what the box has.
 import dataclasses
 import json
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -193,6 +194,7 @@ def test_a_call_counts_only_from_an_amateur_band(built, tmp_path):
 
     def keep(stem, kind):
         about = {"system": "tetra", "seconds": 9.4, "error_rate": 0.031, "start": NOW}
+        about["until"] = time.time() + 60  # past its time, a call is as good as deleted
         (day / f"{stem}.json").write_text(json.dumps({**about, "allowed": {"kind": kind}}))
 
     keep("190001-451.21250-1", "test")
@@ -201,7 +203,7 @@ def test_a_call_counts_only_from_an_amateur_band(built, tmp_path):
     assert guidechecks.amateur_call(b) == nothing
     # A text message has no length and no error rate, and is not what the step asks for.
     text = {"kind": "text", "system": "dmr", "text": "hello", "start": NOW}
-    text["allowed"] = {"kind": "amateur"}
+    text |= {"allowed": {"kind": "amateur"}, "until": time.time() + 60}
     (day / "190003-438.51250-1.json").write_text(json.dumps(text))
     assert guidechecks.amateur_call(b) == nothing
     keep("190000-438.90000-3", "amateur")

@@ -1,10 +1,10 @@
 """Fixed digital stations (DMR and TETRA repeaters and cells) for the traffic map.
 
 A layer on the existing /map page: the fixed stations a public register or repeater
-list places, each drawn where the register puts it, with how well the box hears it
-now — heard and at what level, listened for but silent, or not listened to at all. A
-heard channel that no register names is listed as "place unknown", never drawn at a
-guessed spot.
+list places, each drawn where the register puts it, with how well the box hears it:
+heard now and at what level, heard earlier, listened for but silent, or not listened
+to at all in the time asked about. A heard channel that no register names is listed as
+"place unknown", never drawn at a guessed spot.
 
 Receive only: it reads the running network view (sdrbox/netwatch.py) and the public
 registers (sdrdsp.rfmap.fixed), never voice, messages or radio numbers. The 380-400
@@ -19,7 +19,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from . import networks
+from . import netwatch, networks
 from .extensions import Extension
 from .hamlocal import rfmap_folder
 
@@ -29,6 +29,7 @@ SILENT_HZ = (380e6, 400e6)  # the authorities' band: never placed, never listed
 LOW_HZ, HIGH_HZ = 30e6, 1e9  # these networks live here
 MAX_PLACED = 400  # stations drawn in one answer (the counts are always of all)
 MAX_UNPLACED = 120  # unplaced channels listed in one answer
+HEARD_NOW_S = 600.0  # as the station watch: after that long it is "heard earlier"
 REGISTER_TTL_S = 300.0  # registers change rarely; do not re-read them on every poll
 
 
@@ -37,11 +38,17 @@ def _silent(hz: float | None) -> bool:
     return hz is None or SILENT_HZ[0] <= hz < SILENT_HZ[1] or not (LOW_HZ <= hz <= HIGH_HZ)
 
 
-def _reception(ch: dict) -> dict:
-    """How well a heard channel comes in: level, read share, load, when last heard."""
+def _reception(ch: dict, looks: Any, now: float) -> dict:
+    """How well a heard channel comes in: level, read share, load, when last heard.
+
+    The view reaches back for hours, so a channel in it may be silent by now. `missed`: a
+    radio has listened there since and did not hear it."""
     levels = [r["level_db"] for r in ch.get("radios", []) if r.get("level_db") is not None]
+    last = ch.get("last") or 0.0
+    looked = max((s["last"] for s in looks.at(ch["system"], ch["frequency_hz"])), default=0.0)
     return {
-        "state": "heard",
+        "state": "heard" if now - last <= HEARD_NOW_S else "heard earlier",
+        "missed": now - last > HEARD_NOW_S and looked - last > HEARD_NOW_S,
         "level_db": round(max(levels), 1) if levels else None,
         "read_share": ch.get("read_share"),
         "load": ch.get("load"),
@@ -53,6 +60,7 @@ def _reception(ch: dict) -> dict:
 def _not_heard(looked: bool) -> dict:
     return {
         "state": "not heard" if looked else "not listened",
+        "missed": looked,
         "level_db": None,
         "read_share": None,
         "load": None,
@@ -62,7 +70,7 @@ def _not_heard(looked: bool) -> dict:
 
 
 def _heard_channels(view: dict) -> list[dict]:
-    """Every DMR/TETRA channel the view reports heard now, inside the bands we place."""
+    """Every DMR/TETRA channel that the view has heard, inside the bands we place."""
     chans = [
         *(c for n in view.get("networks", []) for c in n.get("channels", [])),
         *view.get("others", []),
@@ -93,18 +101,21 @@ def _may_be(station: dict, ch: dict) -> bool:
     return system != "dmr" or told is None or read is None or told == read
 
 
+RANKS = {"heard": 0, "heard earlier": 1, "not heard": 2, "not listened": 3}
+
+
 def _order(s: dict) -> tuple:
-    rank = {"heard": 0, "not heard": 1, "not listened": 2}.get(s["reception"]["state"], 3)
+    rank = RANKS[s["reception"]["state"]]
     level = s["reception"]["level_db"]
     return (rank, -(level if level is not None else -200.0), s["system"], s["hz"])
 
 
-def digital_stations(view: dict, looks: Any, register: list[dict]) -> dict:
-    """Join the register's DMR/TETRA stations to the live network view.
+def digital_stations(view: dict, looks: Any, register: list[dict], now: float) -> dict:
+    """Join the register's DMR/TETRA stations to the network view.
 
     placed: known stations with a place from the register, each with how well it is
-    received now. unplaced: channels heard now that no register names, listed plainly
-    rather than guessed onto the map. 380-400 MHz is left out of both. Several stations
+    received. unplaced: channels heard that no register names, listed plainly rather
+    than guessed onto the map. 380-400 MHz is left out of both. Several stations
     on one frequency may all be the one that is heard: `one_of` says how many.
     """
     heard = _heard_channels(view)
@@ -122,9 +133,9 @@ def digital_stations(view: dict, looks: Any, register: list[dict]) -> dict:
             ch = min(near, key=lambda c: abs(c["frequency_hz"] - hz))
             key = (ch["system"], ch["frequency_hz"])
             matched[key] = matched.get(key, 0) + 1
-            reception = _reception(ch)
+            reception = _reception(ch, looks, now)
         else:
-            reception = _not_heard(bool(looks.at(system, hz)) if looks is not None else False)
+            reception = _not_heard(bool(looks.at(system, hz)))
         keys.append(key)
         placed.append(
             {
@@ -146,7 +157,7 @@ def digital_stations(view: dict, looks: Any, register: list[dict]) -> dict:
             "system": c["system"],
             "hz": c["frequency_hz"],
             "site": c.get("site"),
-            "reception": _reception(c),
+            "reception": _reception(c, looks, now),
             "reason": "another colour code"
             if any(_may_be({**s, "code": None}, c) for s in known)
             else "no register entry",
@@ -155,7 +166,7 @@ def digital_stations(view: dict, looks: Any, register: list[dict]) -> dict:
         if (c["system"], c["frequency_hz"]) not in matched
     ]
     placed.sort(key=_order)
-    unplaced.sort(key=lambda u: (u["system"], u["hz"]))
+    unplaced.sort(key=lambda u: (RANKS[u["reception"]["state"]], u["system"], u["hz"]))
     return {
         "placed": placed[:MAX_PLACED],
         "unplaced": unplaced[:MAX_UNPLACED],
@@ -177,6 +188,12 @@ class DigitalStations(Extension):
         ext = getattr(self.manager, "extensions", {}).get("netwatch")
         return getattr(ext, "watch", None) if ext is not None else None
 
+    @staticmethod
+    def _running(nw: Any) -> bool:
+        """Whether a network watch listens now; without one, all of this is from before."""
+        plan = nw.view({}) if nw is not None else None
+        return any(r["state"] in netwatch.LIVE for r in (plan or {}).get("radios", []))
+
     def _home(self) -> tuple[float, float] | None:
         return getattr(getattr(self.manager, "settings", None), "location", None)
 
@@ -185,13 +202,13 @@ class DigitalStations(Extension):
         now = time.time()
         if self._cache and self._cache[1] == key and now - self._cache[0] < REGISTER_TTL_S:
             return self._cache[2]
-        from sdrdsp.rfmap import fixed
-
         try:
+            from sdrdsp.rfmap import fixed
+
             folder = rfmap_folder(self.args)
             found = fixed.senders(folder, home[0], home[1], WITHIN_KM, SYSTEMS)
         except Exception:
-            found = []  # no register store or home yet: the layer is simply empty
+            found = []  # no register store, or a box without sdrdsp: no places then
         self._cache = (now, key, found)
         return found
 
@@ -204,11 +221,19 @@ class DigitalStations(Extension):
                 "counts": {"placed": 0, "unplaced": 0},
                 "within_km": WITHIN_KM,
                 "netwatch": nw is not None,
+                "running": self._running(nw),
+                "hours": hours,
                 "home": {"lat": home[0], "lon": home[1]} if home else None,
             }
         view, looks, _ = nw.heard(hours)
-        out = digital_stations(view, looks, self._register(home))
-        return {**out, "netwatch": True, "home": {"lat": home[0], "lon": home[1]}}
+        out = digital_stations(view, looks, self._register(home), time.time())
+        return {
+            **out,
+            "netwatch": True,
+            "running": self._running(nw),
+            "hours": hours,
+            "home": {"lat": home[0], "lon": home[1]},
+        }
 
     def routes(self, app: Any) -> None:
         from . import monitors

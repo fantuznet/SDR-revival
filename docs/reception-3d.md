@@ -32,7 +32,11 @@ height as well as direction.
   direction shows at every height.
 - **Live now**: everything heard in the last minutes with its way of the last
   quarter of an hour, coloured by path. An aircraft that turns from blue to
-  orange has just gone behind a ridge.
+  orange has just gone behind a ridge. One that is no longer heard stays for 5 minutes
+  where it was last, as a small ring with the time since, so the places where contact ends can be
+  seen. The receptions of the whole period step back behind the traffic. While nothing is
+  heard they stay as they are, and the line below the picture says so: whether an aircraft
+  receiver runs, and when the last aircraft was heard.
 - **Play a day**: the aircraft of the last week move through the picture as they
   flew, heard and missed ([below](#play-a-day)).
 - **Land**: the terrain up to 200 km around, plain by height or coloured by
@@ -955,7 +959,7 @@ setups, the planner and the advice, without an outside service.
 | `GET /api/reception/solid?format=stl&shape=half&size=120&stretch=0` | the covered space for a 3D printer: `shape` is `far`, `half` or `most`, `size` the largest side in mm (40 to 400), `stretch=0` as tall as prints well. Takes `days`, `kind`, `device` and `setup` too |
 | `GET /api/reception/solid?format=glb&stretch=12&terrain=false` | all three shapes for Blender and other 3D programs. `terrain=true`: with the land, which shows where the antenna stands |
 | `GET /api/reception/trend` | level and area per day, and the warning if there is one |
-| `GET /api/reception/live?trail=900` | senders heard in the last minutes with their path, and their way over that many seconds |
+| `GET /api/reception/live?trail=900` | senders heard in the last minutes with their path, and their way over that many seconds. Without `trail` only the aircraft of the last minute. With no sender: `receiving` (does an aircraft receiver run; null without a station for it) and `last` (time of the last aircraft of the last day) |
 | `GET /api/reception/layer?days=30` | points, reach and terrain limits for the traffic map; 204 when there are none |
 | `POST /api/reception/setup` | `{"label": "On the mast"}`: the antenna changed now |
 | `POST /api/reception/restart` | forget everything and read the stored decodes again |

@@ -116,6 +116,15 @@ def test_a_box_may_lie_across_the_date_line():
     assert cell_of(0, 160) not in {*whole, *cut} and cell_of(0, 175) in whole
 
 
+def test_everywhere_is_every_place_and_nothing_less():
+    assert places.EVERYWHERE.everywhere
+    assert all(places.EVERYWHERE.holds(*p) for p in ((90, 180), (-90, -180), (0, 0)))
+    assert places.read_area(inside="-90,-180,90,180").everywhere
+    for less in ("-89.9,-180,90,180", "-90,-180,90,179.9", "-90,-179.9,90,180"):
+        assert not places.read_area(inside=less).everywhere
+    assert not Area.near(89.9, 0, 2000).everywhere
+
+
 def test_half_the_world_has_too_many_cells_to_name():
     assert Area(-60, -180, 60, 180).cells() is None
 
@@ -209,8 +218,10 @@ def test_the_index_and_the_messages_say_the_same(store):
             area = Area.near(
                 HERE[0] + r.gauss(0, 0.5), HERE[1] + r.gauss(0, 0.5), r.choice([5, 60])
             )
-            if r.random() < 0.5:
+            if (shape := r.random()) < 0.4:
                 area = Area(area.south, area.west, area.north, area.east)
+            elif shape < 0.6:
+                area = places.EVERYWHERE
             kind = r.choice([None, "adsb", "aprs,pager"])
             since, until = T0 + r.uniform(0, 3000), T0 + r.uniform(3000, 6000)
             want = [
@@ -467,4 +478,5 @@ def test_a_search_reads_no_message_that_is_in_the_index(store, monkeypatch):
     assert store.search(area=area)["total"] > 50
     assert store.search(area=area, kind="adsb,aprs", since=T0 + 500)["total"] > 30
     assert store.search(area=area, station="aprs")["total"] > 10
+    assert store.search(area=places.EVERYWHERE, kind="adsb,pager")["total"] > 50
     assert store.search(area=area, box=ALL_BOXES)["total"] > 50

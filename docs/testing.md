@@ -75,6 +75,22 @@ the computer. Tests that need the same slow fixture get
 `pytest.mark.xdist_group("name")` and `--dist loadgroup`; a test that measures
 time runs in a step of its own, as the page budget does.
 
+### On a slow computer
+
+A browser test can pass here and fail on GitHub because answers come later there. Let the
+made-up box answer 0.1 to 1 second late instead of waiting for the next red run, a few files
+at a time:
+
+```sh
+cd sdrbox
+PYTHONPATH=tests_ui/slow_answers SLOW_API=1.0 SLOW_SEED=1 \
+  pytest -q -p no:randomly -n 3 --dist loadgroup tests_ui/test_point_page.py
+```
+
+Another `SLOW_SEED` gives other delays. Leave out `test_page_budget`, which measures time. A
+failure is worth a look at the page before the test: the ignored press on **Arm**, the login
+form that came back and the kiosk's repeated question for the street map were found this way.
+
 ## Property-based tests
 
 [Hypothesis](https://hypothesis.readthedocs.io/) generates the inputs and,

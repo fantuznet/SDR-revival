@@ -10,6 +10,7 @@ them (docs/clear-traffic.md). This module starts and shows, it opens nothing its
   login, or one that only the computer it runs on can reach.
 - The permanent switch cannot. Its file belongs to the administrator of the box.
 - Calls of other services are played, and their texts shown, only on a private dashboard.
+- Calls past their time are deleted from here too, for the recorder may have stopped.
 
     GET  /api/calls                    what is open, radios, running jobs, kept calls
     POST /api/calls/start              {"device": "rtl", "channels": "438.5125M, 438.7M"}
@@ -25,10 +26,12 @@ them (docs/clear-traffic.md). This module starts and shows, it opens nothing its
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
 import time
+from math import inf
 from pathlib import Path
 from typing import Any
 
@@ -41,8 +44,11 @@ from .leases import DeviceBusy
 from .paths import native
 from .tetra import region_notes
 
+log = logging.getLogger(__name__)
+
 LIVE = ("running", "starting")  # states of a job that goes on
-FRESH_S = 10.0  # the list is read again after this, or when a new call was kept
+FRESH_S = 10.0  # the list is read again after this, for a new call, or when one's time is over
+FIRST_TIDY_S, TIDY_S = 60.0, 3600.0  # calls past their time are deleted: first, then every
 SHOWN = 200
 MAX_ABOUT = 16_384
 CALL_ID = re.compile(r"\d{4}-\d\d-\d\d/\d{6}-\d+\.\d{5}-[1-4x](-\d{1,3})?")
@@ -121,6 +127,12 @@ def closed(call: dict) -> dict:
     return {**call, "text": None}
 
 
+def _ends(found: dict) -> float:
+    """When the first of these calls, or test mode, is over: the list is not true any more."""
+    test = (found.get("allowed") or {}).get("test")
+    return min((x["until"] for x in [*found["calls"], *([test] if test else [])]), default=inf)
+
+
 def _ask(argv: list[str], timeout: float = 45, slot: Slot | None = None) -> dict:
     return sdrdsp_json([NAME, *argv], timeout, slot)
 
@@ -135,12 +147,14 @@ class Calls(Extension):
         settings = getattr(manager, "settings", None)
         self.folder = folder(settings.data_dir if settings else boxconf.data_dir())
         self.demo = bool(getattr(settings, "demo", False))
-        self.making = Slot()
+        self.making, self.cleaning = Slot(), Slot()
         self.ask = callsdemo.Box().ask if self.demo else _ask
         self._lock = threading.Lock()
-        self._kept: tuple[float, dict] | None = None
+        self._kept: tuple[float, float, dict] | None = None  # read when, true until, the list
         self._turned: list[int | None] = []
         self.latest: dict[str, dict] = {}  # what each job said last
+        self.tidying: threading.Thread | None = None
+        self._stop = threading.Event()
 
     def attach(self, manager: Any) -> None:
         manager.subscribe("message", self.on_message)
@@ -159,8 +173,35 @@ class Calls(Extension):
         elif event == "calls":
             self.latest[station] = {**data, "t": received}
 
+    def start(self) -> None:
+        if self.demo:
+            return
+
+        def loop() -> None:
+            wait = FIRST_TIDY_S  # the box has enough to do while it starts
+            while not self._stop.wait(wait):
+                self.tidy()
+                wait = TIDY_S
+
+        self.tidying = threading.Thread(target=loop, name=NAME, daemon=True)
+        self.tidying.start()
+
     def stop(self) -> None:
+        self._stop.set()
         self.making.cancel()
+        self.cleaning.cancel()
+        if self.tidying:
+            self.tidying.join(5)
+
+    def tidy(self) -> None:
+        """Have the calls deleted that are past their time: `sdrdsp calls list` does it."""
+        try:
+            if self.folder.is_dir() and any(self.folder.iterdir()):
+                self.ask(["list", "--limit=0", f"--folder={self.folder}"], 45, self.cleaning)
+                self.forget()
+        except Exception as exc:  # the next time may work
+            if not self._stop.is_set():
+                log.warning("calls past their time could not be deleted: %s", exc)
 
     # -- what is kept, and what is open --------------------------------------------------
 
@@ -173,15 +214,18 @@ class Calls(Extension):
             turned = [_changed(path) for path in switches()]  # in a terminal, for example
             if turned != self._turned:
                 self._turned, self._kept = turned, None
-            if self._kept and 0 <= time.monotonic() - self._kept[0] < FRESH_S:
-                return self._kept[1]
+            if self._kept:
+                asked, ends, found = self._kept
+                if 0 <= time.monotonic() - asked < FRESH_S and time.time() < ends:
+                    return found
             asked = time.monotonic()
             found = self.ask(["list", "--allowed", f"--limit={SHOWN}", f"--folder={self.folder}"])
-            self._kept = asked, found
+            self._kept = asked, _ends(found), found
             return found
 
     def about(self, call_id: str) -> tuple[Path, dict]:
-        """The .json of a call. Only names that the recorder gives reach the disk."""
+        """The .json of a call, unless its time is over. Only names that the recorder gives
+        reach the disk."""
         if not CALL_ID.fullmatch(call_id):
             raise CallsError("no such call")
         try:
@@ -189,8 +233,11 @@ class Calls(Extension):
             with path.open("rb") as fh:
                 about = json.loads(fh.read(MAX_ABOUT))
             about["allowed"]["kind"]
+            over = about["until"] <= time.time()
         except (OSError, ValueError, KeyError, TypeError):
             raise CallsError("no such call") from None
+        if over:
+            raise CallsError("no such call")
         return path, about
 
     def state(self, private: bool) -> dict:

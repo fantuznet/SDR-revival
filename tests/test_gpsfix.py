@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from sdrdsp import bands, gpsfix, site, txplan
+from sdrdsp import bands, boxpaths, gpsfix, site, txplan
 from sdrdsp.countries import report
 from sdrdsp.countries.where import locate
 
@@ -40,7 +40,11 @@ def box(monkeypatch, tmp_path):
 
 
 def stand(at):
-    site.dashboard_file().write_text(f"lat: {at[0]}\nlon: {at[1]}\n")
+    """Save a position as the dashboard does: whole at once, also for one who reads meanwhile."""
+    path = site.dashboard_file()
+    new = path.with_name("location.new")
+    new.write_text(f"lat: {at[0]}\nlon: {at[1]}\n")
+    boxpaths.replace(new, path)
 
 
 def fix(at, age=60.0, **more):

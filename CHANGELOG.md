@@ -13,6 +13,106 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - Nothing yet.
 
+## [0.25.2] - 2026-12-27
+
+[SDR box v0.25.2](docs/releases/v0.25.2.md) repairs what the first day with 0.25.1 showed. The
+gain search no longer stops far too low, the station watch and the Map say only what was heard,
+and the Map over 24 hours is fast again. Recordings of clear calls are deleted in time, and on
+a slow box the Transmit page and the login no longer ignore you.
+
+### Changed
+
+- The guide for clear calls describes the
+  [exception for skilled, licensed operators](docs/clear-traffic.md#the-exception-for-skilled-licensed-operators):
+  what they can identify and save beyond the amateur bands, who opens it, and that it is an
+  exception in the program and not in the law.
+- **Search by place: tried on a real message log.** The [README](sdrbox/README.md#search-by-place)
+  has the figures of a box with 46,637 messages, and of the same log twenty times over. It also
+  says which place `--near box` means: the position set in the dashboard comes before the one
+  in the stations file ([#481](https://github.com/fantuznet/SDR-revival/issues/481)).
+
+### Fixed
+
+- **"Live now" in the 3D reception map no longer fades the picture when nothing is heard.** A
+  click on it drew every reception of the period at a quarter of its strength, also when no
+  aircraft was there to see instead, for example while another job had the radio. Now the points
+  step back only behind traffic, and less than before, and the line below the picture says
+  whether an aircraft receiver runs and when the last aircraft was heard. Aircraft stay for 5
+  minutes after their last position instead of one, as a small ring with the time since, and their ways
+  come back after a pause. Aircraft and their ways have a rim now, so they stand out from the
+  covered space in the same blue ([#510](https://github.com/fantuznet/SDR-revival/issues/510),
+  [docs/reception-3d.md](docs/reception-3d.md)).
+- **Recordings of clear calls are deleted in time, also when nothing records any more.** Those of
+  test mode are kept for 3 days, but only a running recorder deleted them. After the last test
+  they stayed on the disk and in the list. Now the dashboard deletes them too, without an open
+  page, and so does the list. A call past its time is no longer shown or played
+  ([#499](https://github.com/fantuznet/SDR-revival/issues/499),
+  [when they are deleted](docs/clear-traffic.md#when-they-are-deleted)).
+- **A press on Arm is no longer ignored.** On a slow box the Transmit page could offer **Arm**
+  again while it still took the old request back, after the form was changed. That press did
+  nothing and said nothing. Nothing was sent
+  ([#497](https://github.com/fantuznet/SDR-revival/issues/497)).
+- **The login form no longer comes back right after the login.** A slow box can refuse what a
+  page asked before the login only after it, and every page took that for the end of the new
+  login ([#497](https://github.com/fantuznet/SDR-revival/issues/497)).
+- **The touch kiosk and the TDOA panel ask for the street map once.** Until the first answer
+  each redraw asked again, and on a slow box the questions piled up. A refusal is no longer
+  kept as the answer: the next redraw asks again.
+- **A slow upload no longer stops a release.** GitHub took 16 minutes for one file of 0.25.1, and
+  the job had less than 3 minutes left. A job stopped there would have left half a file that no later run
+  got past. Each file now has a time limit and three tries, and what a broken upload left is
+  deleted from the private draft first ([#500](https://github.com/fantuznet/SDR-revival/issues/500),
+  [docs/releasing.md](docs/releasing.md#what-a-release-contains)).
+- **The station watch no longer says "resolved" for a station that is still silent.** It forgot
+  a station two hours after it was last heard, and also when the radio left or the box was
+  restarted, and the alert resolved. A quiet station now stays a problem until it is heard
+  again ([#502](https://github.com/fantuznet/SDR-revival/issues/502),
+  [what the states mean](docs/station-watch.md#what-a-stations-state-means)).
+- **`sdrbox stationwatch add` reaches the dashboard.** Without `sudo` it wrote a list in the user's
+  home that nothing reads, and with `sudo` a file that the dashboard could not read for up to an
+  hour. It now changes the dashboard's list, or says that it needs `sudo`. A list that cannot be
+  read is a warning in the panel and the health check, and the demo no longer writes its stations
+  to it. Stations added without `sudo` before have to be added again. `sdrbox sensors` and
+  `sdrbox callsigns` show the dashboard's names and notes for every user, too
+  ([#503](https://github.com/fantuznet/SDR-revival/issues/503),
+  [the command](docs/station-watch.md#from-the-command-line)).
+- **The Map no longer says "heard now" for a digital station last heard 21 hours ago.** The layer
+  of DMR and TETRA stations reached back 24 hours, whatever time was chosen, and called all of it
+  "now". It follows **Time**, draws what was heard more than 10 minutes ago paler with "heard 21 h
+  ago", says whether a radio has listened there since, and says when no network watch is running
+  ([#504](https://github.com/fantuznet/SDR-revival/issues/504),
+  [the layer](docs/traffic-map.md)).
+- **The Map over 24 hours is fast again on a box with a network watch.** The watch stores thousands
+  of looks a day, none of them with a place. The map read them all every 10 seconds (2.4 s on a
+  real box), and over 7 days they took the room of the aircraft. It now reads only messages that
+  have a place, from the index by place, and its line for a busy window counts only those. What a
+  paired box hands over for the map does the same
+  ([#505](https://github.com/fantuznet/SDR-revival/issues/505),
+  [a busy window](docs/traffic-map.md#a-busy-window)).
+- **The gain search no longer stops at a step that is smaller than the radio's table says.** On a
+  real RTL-SDR it took one such step for compression and chose 8.7 dB in one band and 33.8 dB for
+  aircraft, where 49.6 dB had shown 42 aircraft instead of 18. A step now counts as compression only
+  if the signals do not grow on above it. Results that the old rule may have limited are measured
+  again at the next start of a station; a pinned gain stays, so tune and pin such a band again.
+  On the same stick the repaired search chose 49.6 dB in the first band, twice, and 44.5 and 49.6 dB
+  for aircraft ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step),
+  [#501](https://github.com/fantuznet/SDR-revival/issues/501)).
+- The dashboard's system data name the commit of a Windows download too.
+- **Polycom, TETRA and DMR in the band menus.** The live spectrum and the noise check of the antenna
+  survey offered no band of a digital network. Both now have a group **Digital networks**, with
+  TETRAPOL (Polycom, INPT), TETRA and DMR.
+- **Polycom is easier to find.** The dashboard named it only beside one box in a list of bands.
+  The panels **Networks across radios** and **Station watch** now say "Polycom" too, and the
+  **TETRA networks** panel and the guide say where it is read
+  ([docs/tetrapol.md](docs/tetrapol.md#watch-it)).
+- **A HackRF that tunes 850 Hz beside every frequency is put right without unplugging it.** A
+  gain that a program sets in the moment after it starts the radio can spoil one setting of the
+  mixer chip, and the radio kept that until it lost power. The DAB+ clock check now sees it,
+  writes the setting again, measures once more and says so. The network watch writes it before
+  each start ([#508](https://github.com/fantuznet/SDR-revival/issues/508)).
+- A refused DAB+ clock check names the channel and what timing and carrier gave. When the clock is
+  right and only the tuning is not, it says that instead of blaming the reception.
+
 ## [0.25.1] - 2026-12-27
 
 [SDR box v0.25.1](docs/releases/v0.25.1.md) repairs what the first night with 0.25.0

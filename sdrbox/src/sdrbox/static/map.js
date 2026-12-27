@@ -91,15 +91,14 @@
   }
 
   // ---- API ----
+  function showLogin() { $("login").hidden = false; $("login-token").focus(); }
   async function api(url, opts = {}) {
     const method = opts.method || "GET";
     const headers = {};
     if (method !== "GET") headers["X-Sdrbox"] = "1";
     let body;
     if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
-    const r = await fetch(url, {method, headers, body});
-    if (r.status === 401 && !url.startsWith("/api/login")) { $("login").hidden = false; $("login-token").focus(); throw new Error("login required"); }
-    return r;
+    return dashboardFetch(url, {method, headers, body}, showLogin);
   }
   async function getJSON(url) { const r = await api(url); return r.ok ? r.json() : null; }
   // 204 No Content (nothing measured yet) or an error: no layer.
@@ -266,7 +265,7 @@
   }
 
   // ---- data ----
-  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null, online = null, meter = null, digital = null;
+  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null, heard = null, fox = null, online = null, meter = null, digital = null, asked = null;
   const avail = {survey: false, adsbrange: false, reception: false, fox: false, online: false, digital: false};
   let replay = null; // null = live, else unix time
   let playing = false, follow = false, fullPath = true;
@@ -370,8 +369,15 @@
   }
   async function loadDigital() {  // the slowest answer: no other layer waits for it
     avail.digital = !!traffic?.extras?.digital;
-    if (!avail.digital) return;
-    digital = await optional("/api/map/digital") || null;
+    if (!avail.digital || !on.digital) return;
+    const w = $("window").value;
+    if (asked === w) return;  // still on its way
+    if (digital && digital.window !== w) { digital = null; renderSide(); queue(); }
+    asked = w;
+    const res = await optional(`/api/map/digital?hours=${w / 3600}`);
+    if (asked !== w) return;  // another time was chosen since
+    asked = null;
+    if (res) digital = {...res, window: w};
     renderSide();
     queue();
   }
@@ -777,7 +783,7 @@
   }
 
   // Fixed DMR/TETRA stations the registers place, coloured by how well the box hears
-  // each now. Unplaced heard channels are listed in the side key, never drawn here.
+  // each: full when heard now, pale when only earlier. Unplaced heard channels are listed in the side key, never drawn here.
   function drawDigital() {
     if (!digital || !on.digital) return;
     ctx.save();
@@ -785,11 +791,12 @@
       const x = sx(s.lon), y = sy(s.lat);
       if (x < -8 || y < -8 || x > W + 8 || y > H + 8) continue;
       const st = s.reception.state;
-      const col = st === "heard" ? LAYERS.digital.colour : "#868e96";
-      ctx.globalAlpha = st === "heard" ? 0.95 : st === "not heard" ? 0.8 : 0.5;
+      const col = st.startsWith("heard") ? LAYERS.digital.colour : "#868e96";
+      ctx.globalAlpha = st === "heard" ? 0.95 : st === "not listened" ? 0.5 : 0.8;
       ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2; ctx.setLineDash([]);
       ctx.beginPath(); ctx.arc(x, y, 5, 0, 2 * Math.PI);
       if (st === "heard") { ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke(); }
+      else if (st === "heard earlier") { ctx.stroke(); ctx.globalAlpha = 0.3; ctx.fill(); ctx.globalAlpha = 0.8; }
       else { if (st === "not listened") ctx.setLineDash([2, 2]); ctx.stroke(); ctx.setLineDash([]); }
       // A short mast so a fixed station reads apart from a vehicle or an aircraft.
       ctx.strokeStyle = col; ctx.lineWidth = 2;
@@ -878,15 +885,20 @@
   }
   function digitalKey() {
     if (!digital) return '<div class="muted small" id="digital-key">loading…</div>';
-    const states = [["heard", LAYERS.digital.colour], ["not heard", "#868e96"], ["not listened", "#adb5bd"]];
+    const teal = LAYERS.digital.colour;
+    const states = [["heard", teal, "heard now"], ["heard earlier", teal + "66", "heard earlier"], ["not heard", "#868e96", "not heard"], ["not listened", "#adb5bd", "not listened"]];
     const seen = new Set((digital.placed || []).map((s) => s.reception.state));
-    const sw = states.filter(([k]) => seen.has(k)).map(([k, c]) =>
-      `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${k}</span>`).join(" ");
+    const sw = states.filter(([k]) => seen.has(k)).map(([, c, name]) =>
+      `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ");
+    const since = Date.now() / 1000;
+    const channel = (x) => `${x.system.toUpperCase()} ${(x.hz / 1e6).toFixed(4)}${x.reception.state === "heard" ? "" : ` (${ago(since - x.reception.last)})`}`;
+    const span = $("window").selectedOptions[0].text;
+    const idle = digital.running === false ? `<br>No network watch is running, so this is what was heard before. Start it on the <a href="/decode">Decoders page</a>.` : "";
     const un = digital.unplaced || [];
     const unplaced = un.length
-      ? `<br><b>place unknown</b> (heard, but no register has it): ${un.slice(0, 8).map((x) => `${x.system.toUpperCase()} ${(x.hz / 1e6).toFixed(4)}`).join(", ")}${un.length > 8 ? ` and ${un.length - 8} more` : ""}`
+      ? `<br><b>place unknown</b> (heard, but no register has it): ${un.slice(0, 8).map(channel).join(", ")}${un.length > 8 ? ` and ${un.length - 8} more` : ""}`
       : "";
-    return `<div class="muted small" id="digital-key">${sw || "no register stations near the box"}${unplaced}<br>Places from public repeater registers; 380–400 MHz left out.</div>`;
+    return `<div class="muted small" id="digital-key">${sw || "no register stations near the box"}${sw || un.length ? `, ${span}` : ""}${idle}${unplaced}<br>Places from public repeater registers; 380–400 MHz left out.</div>`;
   }
   function foxKey() {
     const e = fox.estimate, names = fox.hunts.length > 1
@@ -1027,7 +1039,7 @@
     on[k] = e.target.checked;
     save();
     if ((k === "sats" && on.sats && !sats) || (k === "reception" && on.reception && !heard) || (k === "online" && on.online)) loadExtras();
-    if (k === "digital" && on.digital && !digital) loadDigital();
+    if (k === "digital" && on.digital && digital?.window !== $("window").value) loadDigital();
     renderSide(); queue();
   });
   $("layers").addEventListener("click", (e) => { const b = e.target.closest("[data-online]"); if (b) { b.disabled = true; setOnline(b.dataset.online).catch(() => { b.disabled = false; }); } });
@@ -1051,6 +1063,7 @@
     savedWindow = $("window").value;
     if (selected && params.has("focus")) { params.set("window", savedWindow); updateQuery(); }
     save(); replay = null; syncTime(); loadTraffic();
+    loadDigital();
   });
   $("trail").addEventListener("change", () => { save(); queue(); });
   $("basemap").addEventListener("change", () => { save(); queue(); });
@@ -1184,10 +1197,13 @@
     if (h.kind === "node") return `<b>${esc(h.n.name)}</b><br><span class="muted">${esc(h.n.kind)}</span>`;
     if (h.kind === "digital") {
       const s = h.s, r = s.reception, mhz = (s.hz / 1e6).toFixed(4);
-      const how = r.state === "heard"
-        ? `heard now${r.one_of > 1 ? ` (this one or another of ${r.one_of} on the frequency)` : ""}${r.level_db != null ? `, ${r.level_db} dB` : ""}${r.read_share != null ? `, ${Math.round(r.read_share * 100)} % read` : ""}${r.load != null ? `, ${Math.round(r.load * 100)} % busy` : ""}`
-        : r.state === "not heard" ? "a radio listened, heard nothing" : "no radio is listening there";
-      return `<b>${esc(s.name || "DMR/TETRA station")}</b> <span class="muted">${esc(s.system.toUpperCase())} ${mhz} MHz${s.code != null ? ` · CC ${esc(String(s.code))}` : ""}</span><br>${how}${r.last ? `<br><span class="muted">last heard ${ago(now() - r.last)}</span>` : ""}${s.credit ? `<br><span class="muted">${esc(s.credit)}</span>` : ""}`;
+      const at = Date.now() / 1000 - r.last, span = $("window").selectedOptions[0].text;
+      const how = r.state.startsWith("heard")
+        ? `${r.state === "heard" ? "heard now" : `heard ${ago(at)}`}${r.one_of > 1 ? ` (this one or another of ${r.one_of} on the frequency)` : ""}${r.level_db != null ? `, ${r.level_db} dB` : ""}${r.read_share != null ? `, ${Math.round(r.read_share * 100)} % read` : ""}${r.load != null ? `, ${Math.round(r.load * 100)} % busy` : ""}`
+        : `${r.state === "not heard" ? "a radio listened, heard nothing" : "no radio listened there"} (${span})`;
+      const then = r.state === "heard" ? `last heard ${ago(at)}` : r.state !== "heard earlier" ? ""
+        : r.missed ? "A radio has listened there since and heard nothing." : "No radio has listened there since.";
+      return `<b>${esc(s.name || "DMR/TETRA station")}</b> <span class="muted">${esc(s.system.toUpperCase())} ${mhz} MHz${s.code != null ? ` · CC ${esc(String(s.code))}` : ""}</span><br>${how}${then ? `<br><span class="muted">${then}</span>` : ""}${s.credit ? `<br><span class="muted">${esc(s.credit)}</span>` : ""}`;
     }
     return "";
   }
@@ -1238,7 +1254,7 @@
     try { await api("/api/logout", {method: "POST"}); } catch { /* shown below */ }
     timers.forEach(clearInterval); timers = [];
     setLive("logged out", "");
-    $("login").hidden = false; $("login-token").focus();
+    showLogin();
   };
 
   bindDashboardLogin(start);

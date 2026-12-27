@@ -806,6 +806,56 @@ def test_hackrf_dab_finds_a_usable_gain(monkeypatch, capsys, level, best, scan):
     assert used == [48, 48, 30, 30]
 
 
+@pytest.mark.parametrize("cured", [True, False])
+def test_a_hackrf_that_tunes_beside_its_frequency_is_put_right(monkeypatch, capsys, cured):
+    """Issue 508: clock right, every frequency 850 Hz off, until its mixer is written again."""
+    from sdrdsp import bench, hackrf
+
+    beside, serials = {"hz": 850.0}, []
+
+    def stream(args, freq, rate, gain, settings, seconds, keep=0):
+        x = dabcal.synthesize(seconds, freq, 0.0, snr_db=20)
+        x = x * np.exp(-2j * np.pi * beside["hz"] / rate * np.arange(len(x)))
+        return SimpleNamespace(
+            errors=0, overflows=0, timeouts=0, lost_s=0.0, rate_configured=rate, gain_stages=""
+        ), x.astype(np.complex64)
+
+    def restore(serial=None):
+        serials.append(serial)
+        if cured:
+            beside["hz"] = 0.0
+        return True
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    monkeypatch.setattr(hackrf, "restore_mixer", restore)
+    args = ["calibrate", "dab", "hackrf:serial=abc", "12A", "--gain", "40", "--seconds", "2.2"]
+    main(args)
+    said = capsys.readouterr()
+    out = json.loads(said.out)
+    assert serials == ["abc"]  # once, whether it helps or not
+    assert out["agree"] is cured and abs(out["ppm_timing"]) < 0.02
+    assert out.get("mixer_restored", False) is cured
+    assert ("written again" in said.err) is cured
+
+
+def test_only_a_hackrf_beside_us_gets_its_mixer_written(monkeypatch, capsys):
+    from sdrdsp import bench, hackrf
+
+    def stream(args, freq, rate, gain, settings, seconds, keep=0):
+        x = dabcal.synthesize(seconds, freq, 0.0, snr_db=20)
+        x = x * np.exp(-2j * np.pi * 850 / rate * np.arange(len(x)))
+        return SimpleNamespace(
+            errors=0, overflows=0, timeouts=0, lost_s=0.0, rate_configured=rate, gain_stages=""
+        ), x.astype(np.complex64)
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    monkeypatch.setattr(hackrf, "restore_mixer", lambda *a: pytest.fail("not this radio"))
+    for radio in ("rtlsdr:serial=1", "hackrf:remote=tcp://edge:55132,serial=abc"):
+        args = ["calibrate", "dab", radio, "12A", "--gain", "40", "--seconds", "2.2"]
+        main(args)
+        assert json.loads(capsys.readouterr().out)["agree"] is False
+
+
 @pytest.mark.parametrize(("native", "ppm"), [(2.5e6, -12.7), (3e6, 4.8)])
 def test_airspy_dab_scan_and_measure_preserve_clock(monkeypatch, capsys, native, ppm):
     from sdrdsp import bench, devices

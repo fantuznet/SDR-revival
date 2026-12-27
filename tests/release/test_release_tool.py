@@ -272,6 +272,33 @@ class ReleaseAssets(unittest.TestCase):
             ["b.bin"],
         )
 
+    def test_a_half_uploaded_file_is_missing_only_for_who_uploads_it(self):
+        """GitHub keeps what a broken upload left, in the state "starter" and without a digest.
+        The job that attaches the file uploads it again. Nobody else may take it for a file."""
+        data = self.remote()
+        data["assets"][1] |= {"state": "starter", "size": 0, "digest": None}
+        self.assertEqual(
+            release.verify_release_assets(self.assets, data, allow_missing=True), ["b.bin"]
+        )
+        with self.assertRaisesRegex(release.ReleaseError, "'b.bin' is not fully uploaded"):
+            release.verify_release_assets(self.assets, data)
+        data["assets"][1]["state"] = "something new"
+        with self.assertRaisesRegex(release.ReleaseError, "not fully uploaded"):
+            release.verify_release_assets(self.assets, data, allow_missing=True)
+
+    def test_a_half_uploaded_manifest_does_not_stop_the_job_that_writes_it(self):
+        for name in (release.RELEASE_MANIFEST, release.CHECKSUM_MANIFEST):
+            data = self.complete_release()
+            half = next(item for item in data["assets"] if item["name"] == name)
+            half |= {"state": "starter", "size": 0, "digest": None}
+            release.verify_release_layout("v0.2.0", data, allow_missing_manifest=True)
+            with self.assertRaisesRegex(release.ReleaseError, "not fully uploaded"):
+                release.verify_release_layout("v0.2.0", data)
+        data = self.complete_release()
+        data["assets"][0] |= {"state": "starter", "size": 0, "digest": None}
+        with self.assertRaisesRegex(release.ReleaseError, "not fully uploaded"):
+            release.verify_release_layout("v0.2.0", data, allow_missing_manifest=True)
+
     def test_strict_mode_rejects_missing_or_extra(self):
         with self.assertRaisesRegex(release.ReleaseError, "missing"):
             release.verify_release_assets(self.assets, self.remote(("a.bin",)))

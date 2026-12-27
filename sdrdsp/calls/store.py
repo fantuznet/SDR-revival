@@ -5,8 +5,9 @@
     calls/2026-12-26/190233-438.51250-1.wav    the sound, once a voice decoder has made it
 
 A TETRA call has .tetra in place of .dmr. A text message has only the .json, with the
-text in it. Every call says until when it is kept. `tidy` deletes what is past that, and
-the oldest calls when the folder grows over MAX_BYTES.
+text in it. Every call says until when it is kept. Past that it is not listed or played any
+more. The recorder deletes it with `tidy`, and the oldest calls when the folder grows over
+MAX_BYTES. While no recorder runs, `expire` deletes it: for `calls list` and the dashboard.
 """
 
 from __future__ import annotations
@@ -171,12 +172,18 @@ def paths(folder: Path) -> list[Path]:
     return out
 
 
-def listing(folder: Path, limit: int = 200) -> list[dict]:
+def past(about: dict, now: float | None = None) -> bool:
+    """Whether the time is over for which a call may be kept."""
+    return about["until"] <= (time.time() if now is None else now)
+
+
+def listing(folder: Path, limit: int = 200, now: float | None = None) -> list[dict]:
+    """The newest calls, without those past their time that nobody has deleted yet."""
     found = []
     for path in paths(folder):
         if len(found) >= limit:
             break
-        if about := read(path):
+        if (about := read(path)) and not past(about, now):
             found.append(about)
     return found
 
@@ -201,6 +208,19 @@ def _size(path: Path) -> int:
     return total
 
 
+def expire(folder: Path, now: float | None = None) -> int:
+    """Delete the calls that are past their time, and nothing else, so that it can run beside
+    the recorder. Returns how many. One that may not be deleted here stays (`listing`)."""
+    gone = 0
+    for path in paths(folder):
+        if (about := read(path)) and past(about, now):
+            with contextlib.suppress(OSError):
+                delete(path)
+                gone += 1
+                path.parent.rmdir()  # its day, unless another call is in it
+    return gone
+
+
 def tidy(folder: Path, now: float | None = None, most: int = MAX_BYTES) -> int:
     """Delete what is past its time, and the oldest over the limits. Returns how many."""
     now = time.time() if now is None else now
@@ -208,7 +228,7 @@ def tidy(folder: Path, now: float | None = None, most: int = MAX_BYTES) -> int:
     for path in paths(folder):
         about = read(path)
         size = _size(path)
-        if about is None or about["until"] <= now or total + size > most or kept >= MAX_CALLS:
+        if about is None or past(about, now) or total + size > most or kept >= MAX_CALLS:
             delete(path)
             gone += 1
         else:

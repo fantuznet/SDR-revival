@@ -60,12 +60,14 @@ window and radio settings similar when judging a change in antenna or gain.
 ### Bands for the noise check
 
 Each radio always checks the band of its own job. **Bands for the noise
-check** adds any of 26 presets, in groups: broadcast (FM, DAB+), aviation
+check** adds any of 32 presets, in groups: broadcast (FM, DAB+), aviation
 and marine (airband, ACARS/VDL2, marine VHF, AIS, ADS-B), amateur (6 m,
 4 m, 2 m, 70 cm, 23 cm, 13 cm), utility and ISM (PMR446, 433 MHz, 868 MHz,
 pagers, 2.4 GHz) and satellites (Meteor/NOAA weather 137 MHz, amateur
 satellites and the ISS on 2 m and 70 cm, GPS L1, GLONASS L1, Inmarsat,
-Iridium, HRPT). A radio skips the bands it cannot reach and says which.
+Iridium, HRPT) and digital networks (TETRAPOL, which is Polycom and INPT, TETRA and DMR; levels
+only, the [network watch](network-watch.md) reads what they are). A radio skips the bands it
+cannot reach and says which.
 
 Noise checks use the radio's configured [bias tee](bias-tee.md). Check the
 DC warning before starting. A connected active antenna must accept the

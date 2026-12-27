@@ -36,14 +36,20 @@ kind of the call. That holds for clear calls too. There is **no decryption** in 
 box and no way to give it a key. Tests check this: another address or other paging frames
 change nothing in any result, and a speech frame gives back no bits.
 
-The recorder for clear calls ([clear-traffic.md](clear-traffic.md)) does not know TETRAPOL.
+The recorder for clear calls ([clear-traffic.md](clear-traffic.md)) does not know TETRAPOL. Its
+[exception for skilled, licensed operators](clear-traffic.md#the-exception-for-skilled-licensed-operators)
+changes nothing here: on these networks the box checks coverage and channels only.
 
 ## Watch it
 
-On the **Decoders** page open **Networks across radios**, tick the radios and
-**TETRAPOL 390-395 MHz**, and press **Start**. The base stations send there. The radios answer
+On the **Decoders** page open **Networks across radios**, tick the radios and, under
+**Bands to search**, **TETRAPOL 390-395 MHz**, and press **Start watching**. There is no
+panel for TETRAPOL alone. The base stations send there. The radios answer
 10 MHz lower, which the box does not watch. Two radios or more are better than one: a cell
 says which channels it hands out only while a radio listens to it.
+
+To see first what an antenna gets there, choose **TETRAPOL 390-395 MHz** as the band of the live
+spectrum or in the noise check of the antenna survey (**Spectrum & RF** page). Both show levels only.
 
 By hand, without the dashboard:
 

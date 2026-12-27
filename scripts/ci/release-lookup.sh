@@ -64,3 +64,41 @@ wait_for_created_draft() (
   echo "GitHub still has not listed the $RELEASE_TAG draft. Re-run the failed jobs." >&2
   return 1
 )
+
+# upload_to_draft RELEASE_PATH FILE [--clobber]: three tries, each with a limit of its own:
+# 2 minutes and a second for every 4 MB, then twice and four times that. The largest image
+# (1.8 GB) usually needs less than 2 minutes, but GitHub once took 16 for 238 MB (issue 500).
+#
+# A broken upload can leave an asset in the state "starter", and GitHub refuses another file
+# of that name until it is deleted. Its documentation says that this is safe:
+# https://docs.github.com/rest/releases/assets#upload-a-release-asset
+# So each try first deletes that, never a whole file, and only while the release is a draft.
+# The caller defines assert_remote_tag, and compares the digests at the end (verify-assets).
+upload_to_draft() (
+  set -o pipefail
+  local path=${1:?} file=${2:?} name=${2##*/} limit found try
+  shift 2
+  limit=${UPLOAD_LIMIT_S:-$((120 + $(stat -c %s "$file") / 4000000))} || return 1
+  for try in 1 2 3; do
+    ((try == 1)) || sleep 10
+    if (assert_remote_tag) && found=$(read_release "$path" | jq -r --arg name "$name" '
+        if .draft then .assets[] | select(.name == $name) | "\(.id) \(.state)"
+        else error("Refusing to change a published release") end'); then
+      if [[ $found == *" uploaded" && $try != 1 && $# == 0 ]]; then
+        echo "GitHub has all of $name after all" >&2
+        return 0
+      fi
+      if [[ $found =~ ^([1-9][0-9]*)\ starter$ ]]; then
+        echo "Deleting what a broken upload left of $name" >&2
+        gh api -X DELETE "repos/$GH_REPO/releases/assets/${BASH_REMATCH[1]}" || continue
+      fi
+      if timeout --kill-after=10 "$limit" gh release upload "$RELEASE_TAG" "$file" "$@" </dev/null; then
+        return 0
+      fi
+    fi
+    echo "::warning::Upload of $name: try $try of 3 failed or took more than $limit s" >&2
+    limit=$((limit * 2))
+  done
+  echo "::error::$name could not be uploaded. Re-run the failed jobs." >&2
+  return 1
+)

@@ -583,6 +583,7 @@ def test_no_store_forgets_the_rest_when_its_file_could_not_be_read(monkeypatch, 
     add("first")
     with monkeypatch.context() as m:
         _failing(m, "read_text", 10**9, OSError)
+        m.setattr("sdrbox.userdata._is_root", lambda: False)  # root reads in a way of its own
         with pytest.raises(OSError):
             add("second")
     assert names() == {"first"}

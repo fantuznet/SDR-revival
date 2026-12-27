@@ -221,7 +221,7 @@ def test_ppm_with_dab(conf, tmp_path, monkeypatch):
     )
     assert code == 1, text  # simulated external clock outside tolerance
     assert "| rtl (rtlsdr) | DAB+ 12C | +1.620 | PASS | stations file has 1.5" in text
-    assert "| nesdr (rtlsdr) | DAB+ 12C | - | INCONCLUSIVE |" in text and "disagree" in text
+    assert "| nesdr (rtlsdr) | DAB+ 12C | - | INCONCLUSIVE |" in text and "Unplug the radio" in text
     assert "| airspy (airspy) | DAB+ 12C | +0.600 | FAIL |" in text
     assert "| ghost | DAB+ 12C | - | SKIP |" in text
     entries = cal.read(log)
@@ -814,10 +814,33 @@ def test_a_dab_result_from_noise_is_not_called_a_clock_offset(dashboard):
     assert "No reliable DAB signal" in refusal(**noise, quality=0.39)
     assert "No reliable DAB signal" in refusal(**noise, quality=0.39, agree=False)
     assert "Weak or short DAB signal" in refusal(**noise, quality=0.1)
-    assert "disagree" in refusal(agree=False)
+    assert "too uncertain" in refusal(agree=False, ppm_timing_err=0.15)
     # A clear signal that far off is a wrong frequency, not a clock.
     far = {"ppm": 250.0, "ppm_timing": 250.0, "ppm_carrier": 250.0}
     assert "Implausible clock offset" in refusal(**far)
+
+
+def test_a_radio_that_tunes_beside_its_clock_is_named_as_the_fault(dashboard):
+    """Issue 508: the clock was right and the refusal gave neither channel nor figures."""
+    ctx = dashboard()
+    ctx.result.update(
+        ppm=0.018, ppm_timing=0.018, ppm_timing_err=0.002, ppm_carrier=-0.65, agree=False
+    )
+    response = ctx.client.post(MEASURE, json=DAB)
+    said = response.json()["detail"]
+    assert response.status_code == 422 and not ctx.log.exists()
+    assert "12C" in said and "+0.02 ppm" in said and "-0.65 ppm" in said
+    assert "Unplug the radio" in said and "uncertain" not in said
+
+
+def test_a_mixer_that_was_put_right_is_said_and_kept(dashboard):
+    ctx = dashboard()
+    before = ctx.client.post(MEASURE, json=DAB).json()
+    assert before["note"] == "" and "mixer_restored" not in before["detail"]
+    ctx.result.update(mixer_restored=True)
+    result = ctx.client.post(MEASURE, json=DAB).json()
+    assert result["note"].startswith("This HackRF tuned beside every frequency")
+    assert cal.read(ctx.log)[-1]["detail"]["mixer_restored"] is True
 
 
 def test_a_weak_carrier_far_off_is_not_called_a_clock_offset(dashboard):
@@ -1151,6 +1174,25 @@ def test_clock_report_only_exports_safe_fields():
     result = cal._portable_history([entry, {"kind": "noise"}, {"method": "gps", "kind": "ppm"}])
     assert len(result) == 1 and "not-for-export" not in json.dumps(result)
     assert result[0]["detail"] == {"sigma_ppm": 0.002}
+
+
+def test_cli_names_a_radio_that_tunes_beside_its_clock(conf, tmp_path, monkeypatch):
+    conf.write_text("devices: {hackrf: {match: {driver: hackrf}, clock: external}}\nstations: {}\n")
+    monkeypatch.setattr(cli, "make_backend", lambda _: cli.SimulatedBackend(cli.DEMO_DEVICES))
+    argv = ["--config", str(conf), "calibrate", "--log", str(tmp_path / "log"), "ppm"]
+    args = cli.build_parser().parse_args([*argv, "--dab", "scan"])
+    fault = {"ppm": 0.02, "ppm_timing": 0.02, "ppm_timing_err": 0.002, "ppm_carrier": -0.65}
+    good = {**fault, "ppm_carrier": 0.03, "mixer_restored": True}
+    for change, code in (({**fault, "agree": False}, 1), (good, 0)):
+        out = io.StringIO()
+        answer = {"event": "calibration", **DAB_RESULT, "channel": "5C", **change}
+        assert cal.cmd_ppm(args, out, runner=fake_runner([answer])) == code
+        text = out.getvalue()
+        if code:
+            assert "INCONCLUSIVE" in text and "-0.65 ppm" in text and "Unplug the radio" in text
+            assert "with a Band III antenna" not in text  # reception is not the fault
+        else:
+            assert "PASS" in text and "tuned beside every frequency" in text
 
 
 @pytest.mark.parametrize(

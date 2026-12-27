@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import time
 import wave
 from pathlib import Path
 
@@ -197,8 +198,6 @@ def test_noise_is_nothing():
 
 
 def test_a_carrier_is_followed_faster_than_it_sends():
-    import time
-
     x = tetra_synth.iq(tetra_synth.Carrier(talks=[_talk(80)]), 8.0)
     began = time.process_time()
     list(tetra.Channel(CARRIER).push(x))
@@ -397,7 +396,7 @@ def test_a_call_that_another_carrier_sets_up(tmp_path):
     wanted = [live.Wanted(CARRIER, "tetra"), live.Wanted(SECOND, "tetra"), live.Wanted(438.6e6)]
     lines = []
     job = live.Recorder(tmp_path, RATE, CENTRE, wanted, lines.append)
-    job.run(live.pieces_of(x, job.cutter.hop, 1_800_000_000.0))
+    job.run(live.pieces_of(x, job.cutter.hop, time.time()))
     kept = {c["system"]: c for c in lines if c["event"] == "call"}
     call = kept["tetra"]
     assert (call["frequency_hz"], call["slot"], call["seconds"]) == (SECOND, "1", 2.4)
@@ -456,7 +455,7 @@ def test_sound_through_a_stand_in(tmp_path, monkeypatch):
     program.chmod(0o755)
     speech = _speech(5)
     bursts = [tetra.record(s, i != 3) for i, s in enumerate(speech)]
-    about = store.keep(tmp_path, _call([*bursts, None]), HZ, 1_800_000_000.0, AMATEUR)
+    about = store.keep(tmp_path, _call([*bursts, None]), HZ, time.time(), AMATEUR)
     with pytest.raises(sound.NoDecoder, match="TETRA is installed"):
         sound.make(tmp_path, about["id"])
     monkeypatch.setenv("SDRDSP_VOICE_CODECS", str(program.parent))
@@ -567,7 +566,7 @@ def test_a_voice_through_etsis_own_coder(coded, tmp_path, monkeypatch):
     talk = tetra_synth.Talk(speech, slot=2, marker=20, frame=30)
     (call,), _ = _calls([talk], 7.0)
     assert call.bursts == _bursts(talk)
-    about = store.keep(tmp_path, call, HZ, 1_800_000_000.0, AMATEUR)
+    about = store.keep(tmp_path, call, HZ, time.time(), AMATEUR)
     monkeypatch.setenv("SDRDSP_VOICE_CODECS", os.environ["SDRDSP_TEST_VOICE_CODECS"])
     made = sound.make(tmp_path, about["id"])
     with wave.open(made["sound"]) as w:

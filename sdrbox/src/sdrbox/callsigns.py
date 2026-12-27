@@ -441,11 +441,11 @@ def add_commands(sub) -> None:
 def _cli_calls(args) -> Callsigns:
     from .radiolog import WSPR_LOG
     from .store import _open_for_cli
-    from .userdata import JsonFile, default_file
+    from .userdata import JsonFile, box_file
 
     store = _open_for_cli(args)
     wspr = WsprLog(Path(args.wspr_log or WSPR_LOG))
-    return Callsigns(lambda: store, wspr, JsonFile(default_file("callsigns.json")), None)
+    return Callsigns(lambda: store, wspr, JsonFile(box_file("callsigns.json")), None)
 
 
 def _when(ts: float) -> str:
