@@ -73,7 +73,7 @@ from .spectrum import MAX_BINS, MIN_BINS, confirm_rate, enbw_bins, levels
 NFFT = 1024
 EDGE = 0.1
 CLIP = 0.99
-SETTLE_S = 0.06  # after a gain change: PLL/AGC registers and USB buffers flush
+SETTLE_S = 0.03  # after a change: the radio's registers and its PLL
 STRONG_DB = 15.0  # a bin this far over the floor is a strong, steady signal
 SIGNAL_DB = 10.0
 SHARE_DB = 0.46  # own noise = a tenth of the floor costs this much sensitivity
@@ -365,29 +365,31 @@ class SoapyCapture:
                 self.dev.setGain(self.rx, 0, real, float(value))
 
     def grab(self, seconds: float) -> np.ndarray:
+        """Samples taken after the last change of gain or frequency, and none from before it."""
         buf = np.empty(self.mtu, np.complex64)
-        self._read(int(self.rate * SETTLE_S), buf, keep=False)
+        # A driver hands out whole transfers, 55 ms of a HackRF at 2.4 MS/s, and those that came
+        # in since the last capture wait in front of them. So the clock counts, not the samples.
+        fresh = time.monotonic() + SETTLE_S + self.mtu / self.rate
+        while time.monotonic() < fresh:
+            self.reader.readStream(self.stream, [buf], self.mtu, timeoutUs=500_000)
         if self.converter:
             self.converter.seen = []
-        return self._read(int(self.rate * seconds), buf, keep=True)
+        return self._read(int(self.rate * seconds), buf)
 
     def full_scale(self) -> dict:
         """The last capture as the converter saw it; empty when that is what grab() gave."""
         return self.converter.full_scale() if self.converter else {}
 
-    def _read(self, n: int, buf, keep: bool) -> np.ndarray:
+    def _read(self, n: int, buf) -> np.ndarray:
         out, have, deadline = [], 0, time.monotonic() + 3 + n / self.rate
         while have < n and time.monotonic() < deadline:
             want = min(self.mtu, n - have)
             sr = self.reader.readStream(self.stream, [buf], want, timeoutUs=500_000)
             if sr.ret > 0:
-                if keep:
-                    out.append(buf[: sr.ret].copy())
+                out.append(buf[: sr.ret].copy())
                 have += sr.ret
-            if keep and streamloss.told(sr):
+            if streamloss.told(sr):
                 self.loss.overflow(time.monotonic())
-        if not keep:
-            return np.zeros(0, np.complex64)
         if not out:
             raise RuntimeError("the radio sends no samples")
         return np.concatenate(out)
