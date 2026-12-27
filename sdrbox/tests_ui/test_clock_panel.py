@@ -209,7 +209,7 @@ def test_opening_the_panel_reads_what_is_old_once(page):  # noqa: F811
     assert asked == []  # the panel is further down: nobody looks at it yet
     show(page, "#clk-probe")
     expect(page.locator("#clk-status")).to_contain_text("Read 1 idle just now", timeout=20000)
-    page.locator("#p-rf-map").scroll_into_view_if_needed()
+    show(page, "#p-rf-map")
     show(page, "#clk-probe")
     page.wait_for_timeout(1500)
     assert len(asked) == 1 and asked[0].endswith("/api/clock/probe?stale=true")

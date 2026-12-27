@@ -5,7 +5,7 @@ import time
 
 import pytest
 import yaml
-from test_dashboard import expect, go, log_in, page, server  # noqa: F401
+from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
 from test_dashboard_polish import PHONE, browser_page, no_sideways_scroll
 
 from sdrbox import gpsplace
@@ -106,7 +106,7 @@ def test_frequencies_on_a_phone(server):  # noqa: F811
         go(pg, "ham")
         expect(pg.locator("#cr-ch-where")).to_contain_text("in France", timeout=20000)
         expect(pg.locator("#cr-ch-listen")).to_contain_text("ask the regulator")
-        pg.locator("#cr-channels").scroll_into_view_if_needed()
+        show(pg, "#cr-channels")
         no_sideways_scroll(pg)
 
 
@@ -116,7 +116,7 @@ def test_abroad_on_a_phone_and_on_the_transmit_page(server):  # noqa: F811
         go(pg, "ham")
         expect(pg.locator("#cr-here")).to_contain_text("on the air as F/HB9GUS", timeout=20000)
         expect(pg.locator("#cr-warn")).to_contain_text("both allow")
-        pg.locator("#cr-card").scroll_into_view_if_needed()
+        show(pg, "#cr-card")
         no_sideways_scroll(pg)
         pg.goto(server["url"] + "/tx")
         pg.select_option("#t-mode", "cw")

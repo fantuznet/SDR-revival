@@ -55,7 +55,7 @@ def rf(page, server):
     expect(page.locator("#rm-summary")).to_contain_text("score at map centre", timeout=30000)
     page.select_option("#rm-map", "off")
     page.uncheck("#rm-overlay")
-    page.locator("#rm-canvas").scroll_into_view_if_needed()
+    show(page, "#rm-canvas")
     yield page
     page.unroute_all(behavior="ignoreErrors")
 
@@ -131,7 +131,7 @@ def test_wheel_zooms_only_with_ctrl_and_keeps_the_place_under_the_pointer(rf):
     rf.mouse.wheel(0, -120)
     rf.wait_for_function("t => scrollY !== t", arg=top)
     assert view(rf) == before
-    rf.locator("#rm-canvas").scroll_into_view_if_needed()
+    show(rf, "#rm-canvas")
     rf.mouse.move(*point(rf, 0.25, 0.4))
     rf.keyboard.down("Control")
     rf.mouse.wheel(0, -240)
@@ -149,7 +149,7 @@ def test_drag_moves_the_map_and_never_takes_a_reading(rf):
     rf.select_option("#rm-m-where", "click")
     rf.evaluate("document.getElementById('rm-m-go').disabled = false")
     rf.locator("#rm-m-go").dispatch_event("click")
-    rf.locator("#rm-canvas").scroll_into_view_if_needed()
+    show(rf, "#rm-canvas")
     rf.mouse.move(*point(rf, 0.5, 0.5))
     rf.mouse.down()
     rf.mouse.move(*point(rf, 0.6, 0.4), steps=4)
@@ -237,7 +237,7 @@ def test_picker_opens_on_what_the_map_shows_and_outlines_the_area(rf):
     rf.select_option("#rm-radius", "5k")
     expect(rf.locator("#rm-legend")).to_contain_text("5 km around")
     # The plain wheel zooms here, around the pointer.
-    rf.locator("#rm-canvas").scroll_into_view_if_needed()
+    show(rf, "#rm-canvas")
     rf.mouse.move(*point(rf, 0.7, 0.3))
     place = under(rf, 0.7, 0.3)
     rf.mouse.wheel(0, -240)

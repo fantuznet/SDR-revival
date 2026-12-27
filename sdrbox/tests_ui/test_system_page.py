@@ -19,7 +19,7 @@ def test_system_page_panels_backup_and_report(page, server):  # noqa: F811
     assert order.index("system") == order.index("fleet") + 1 < order.index("map")
     for box in ("storage", "backups", "report", "bias", "alerts", "host"):
         panel = page.locator(f"#p-sys-{box}")
-        panel.scroll_into_view_if_needed()
+        show(page, f"#p-sys-{box}")
         expect(panel.locator("h2 button.fold")).to_have_text("Hide")
         expect(panel.locator("code").first).to_be_visible()  # the command-line line
     expect(page.locator("#sy-st")).to_contain_text(str(server["data"]))
@@ -113,7 +113,7 @@ def test_host_panel_names_an_old_decoder(page):  # noqa: F811
     page.route("**/api/system/host", intercept)
     log_in(page)
     go(page, "system")
-    page.locator("#p-sys-host").scroll_into_view_if_needed()
+    show(page, "#p-sys-host")
     note = page.locator("#sy-ho .note.warn")
     expect(note).to_contain_text("readsb 3.16.9 is older than the v3.16.22")
     expect(note.locator("code")).to_have_text("sudo sdrbox extras install adsb")
@@ -134,12 +134,12 @@ def test_windows_is_not_told_to_use_sudo(page):  # noqa: F811
     page.route("**/api/system/biastee", biastee)
     log_in(page)
     go(page, "system")
-    page.locator("#p-sys-backups").scroll_into_view_if_needed()
+    show(page, "#p-sys-backups")
     expect(page.locator("#p-sys-backups")).to_contain_text("backups need Linux")
     expect(page.locator("#p-sys-backups")).not_to_contain_text("weekly timer")
     expect(page.locator("#sy-bk-cli")).to_be_empty()
     expect(page.locator("#sy-bk-now")).to_be_hidden()
-    page.locator("#p-sys-bias").scroll_into_view_if_needed()
+    show(page, "#p-sys-bias")
     expect(page.locator("#sy-bt-cli")).to_contain_text("sdrbox bias-tee set RADIO on|off")
     expect(page.locator("#sy-bt-cli")).not_to_contain_text("sudo")
 

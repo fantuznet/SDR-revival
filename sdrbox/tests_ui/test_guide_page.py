@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from test_dashboard import TOKEN, expect, log_in, page, server  # noqa: F401
+from test_dashboard import TOKEN, expect, log_in, page, server, show  # noqa: F401
 from test_dashboard_polish import PHONE, no_sideways_scroll
 
 # Wider than the fonts of most phones and of CI: what fits with this one fits anywhere.
@@ -155,7 +155,7 @@ def test_on_a_phone(guide, server):  # noqa: F811
     no_sideways_scroll(guide)
     # What a goal is about stands only at the chosen one.
     expect(guide.locator(".gu-about:visible")).to_have_count(1)
-    guide.locator("#p-steps").scroll_into_view_if_needed()
+    show(guide, "#p-steps")
     expect(guide.locator("#gu-steps li")).to_have_count(7)
     no_sideways_scroll(guide)
     for path in (
