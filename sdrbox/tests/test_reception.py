@@ -19,7 +19,7 @@ from sdrbox.invent import PanelError
 from sdrbox.positions import heard_direct
 from sdrbox.store import Store
 
-from sdrbox import cli, coverage, reach3d, reception, survey
+from sdrbox import cli, coverage, reach3d, reachparts, reception, survey
 
 HOME = (46.5, 7.0)
 DAY = 86400.0
@@ -408,6 +408,94 @@ def test_minutes_in_which_an_aircraft_was_there_and_not_heard(tmp_path):
     assert eng.history().setups()[0]["receptions"] == heard
     assert eng.space(7)["watched"]["minutes"] == heard + gone
     eng.close()
+
+
+class Counting(reachparts.Part):
+    """The smallest part: decodes and minutes per setup, in a table of its own."""
+
+    name, tables, kinds = "count", ("counted",), ("adsb",)
+    schema = (
+        "CREATE TABLE IF NOT EXISTS counted (setup INTEGER, what TEXT, n INTEGER,"
+        " PRIMARY KEY (setup, what))"
+    )
+    broken = False
+
+    def reset(self):
+        self.found = {}
+
+    def __init__(self, engine):
+        super().__init__(engine)
+        self.reset()
+
+    def _one(self, setup, what):
+        self.found[setup, what] = self.found.get((setup, what), 0) + 1
+
+    def read(self, decodes, setup_at):
+        for d in decodes:
+            assert isinstance(d.data, dict) and d.device == "rtl"
+            self._one(setup_at(d.ts), "read")
+
+    def minute(self, setup, device, ident, fix, heard, cell):
+        self._one(setup, "heard" if heard else "missed")
+
+    def write(self, db):
+        for (setup, what), n in self.found.items():
+            db.execute(
+                "INSERT INTO counted VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n",
+                (setup, what, n),
+            )
+        if self.broken:
+            raise RuntimeError("no room")
+        self.found = {}
+
+    def told(self, hist):
+        return dict(self.rows(hist, "counted", "SELECT what, sum(n) FROM counted GROUP BY what"))
+
+
+def test_a_part_reads_the_store_once_and_never_stops_the_map(tmp_path):
+    """reachparts.py: hours, message counts and the like live in modules of their own."""
+    now = 1_780_000_000.0
+    store = Store(":memory:")
+    flights(store, now, n=4)
+    engine = reception.Reception(box(store), tmp_path / "r.db", Terrain(), lambda: now)
+    part = Counting(engine)
+    engine.parts = reachparts.Clockwork(engine, [part])
+    part.broken = True
+    while engine.step(HOME):
+        pass
+    assert part.told(engine.history()) == {}
+    assert engine.collecting()["faults"] == ["count: RuntimeError: no room"]
+    plain = engine.answer(0)
+    assert sum(s["receptions"] for s in plain["sources"]) > 100
+    # The decodes are still there for it. The minutes of that time are gone.
+    part.broken = False
+    engine.catch_up(HOME)
+    rows = store.scan(0, 10**6, ("adsb",))[0]
+    assert part.told(engine.history()) == {"read": len(rows)}
+    assert "faults" not in engine.collecting()
+    engine.catch_up(HOME)
+    assert part.told(engine.history()) == {"read": len(rows)}
+    # Read again from the start: the minutes too, as many as the map itself has.
+    engine.restart()
+    engine.catch_up(HOME)
+    got, watched = part.told(engine.history()), engine.space(0)["watched"]["minutes"]
+    assert got["read"] == len(rows)
+    assert got["heard"] + got["missed"] == watched
+    # An old setup takes its rows with it; an older database has no table.
+    hist = engine.history()
+    calls = []
+    for _ in range(2):
+        part.cached(hist, ("x",), lambda: calls.append(1))
+    hist.set_facts(more=1)  # the map has read more: worked out again
+    part.cached(hist, ("x",), lambda: calls.append(1))
+    assert len(calls) == 2
+    for k in range(reception.MAX_SETUPS + 1):
+        hist.add_setup(now + k, "x", HOME)
+    assert part.told(hist) == {}
+    old = reception.History(tmp_path / "old.db")
+    old.close()
+    ro = reception.History(tmp_path / "old.db", read_only=True)
+    assert part.told(ro) == {}
 
 
 def test_the_shape_before_anything_is_known():
@@ -973,6 +1061,60 @@ def test_the_best_places_nearby_against_the_antenna_as_it_stands():
         flat.spots(10, 5)
 
 
+def test_how_often_aircraft_would_be_heard_from_there():
+    """reachplan.Heard in the planner: the measured share here, and from elsewhere."""
+    store, now = Store(":memory:"), 1_798_200_000.0
+    flights(store, now, n=36)
+    eng = reception.Reception(box(store), panel=Terrain(lines=wall(first=0, last=0)))
+    eng.clock = lambda: now
+    eng.catch_up(HOME)
+    missed = eng.space(30)["missed"]
+    share = 100 * missed["heard"] / missed["there"]
+    out = eng.plan(12)
+    heard = out["heard"]
+    assert out["unsure"] is None and heard["minutes"] == missed["there"]
+    assert heard["now_pct"] == pytest.approx(share, abs=0.06)
+    assert out["now"]["same_pct"] == heard["now_pct"]  # 5 m: where it stands
+    assert out["then"]["same_pct"] == heard["same_pct"] == pytest.approx(share, abs=2)
+    assert out["then"]["free_pct"] > heard["same_pct"] + 2  # the south, where it is deaf
+    assert all(v["free_pct"] >= v["same_pct"] - 0.1 for v in out["ladder"])
+    assert heard["words"].startswith("From 12 m: ") and heard["same_place"]
+    south = max(heard["directions"][18:22], key=lambda d: d["there"])
+    assert south["now"] < 40 and south["free"] > south["now"] + 20
+
+    # Behind a hill all round nothing is left of it; far away nobody can say.
+    eng.panel = Terrain(lines=wall(first=0, last=360, deg=25.0))
+    hidden = eng.plan(10, *coverage.destination(*HOME, 90, 20))
+    assert hidden["now"]["same_pct"] == heard["now_pct"] and hidden["then"]["same_pct"] < 15
+    assert "at that place" in hidden["heard"]["words"] and not hidden["heard"]["same_place"]
+    far = eng.plan(10, *coverage.destination(*HOME, 90, 120))
+    assert far["heard"] is None and "120 km away" in far["unsure"]
+    assert "same_pct" not in far["then"] and far["verdict"]
+
+    # The best places: the one without a hill hears more.
+    found = eng.spots(10, 5)
+    assert found["heard_pct"] == heard["now_pct"] and found["unsure"] is None
+    best, second = found["spots"]
+    assert best["same_pct"] > second["same_pct"] and best["free_pct"] > best["same_pct"]
+
+    # What was heard since goes into it, once an hour.
+    assert eng.plan(12) is out
+    now += 3600
+    again = eng.plan(12)
+    assert again is not out and again["heard"]["minutes"] == heard["minutes"]
+
+
+def test_the_planner_without_enough_aircraft_says_why():
+    eng = filled(n=50)  # without a speed nobody knows what was missed of them
+    out = eng.plan(12)
+    assert out["heard"] is None and "it takes 120 from 10 aircraft" in out["unsure"]
+    assert "same_pct" not in out["now"] and out["then"]["high_km2"] > 0
+    found = eng.spots(10, 5)
+    assert found["heard_pct"] is None and "cannot be said yet" in found["unsure"]
+    nothing = reception.Reception(box(Store(":memory:")), panel=Terrain()).plan(20)
+    assert nothing["heard"] is None and "none were heard yet" in nothing["unsure"]
+
+
 def test_a_place_south_of_the_equator_and_west_of_greenwich():
     store = Store(":memory:")
     at = (-33.9, -18.4)
@@ -1344,12 +1486,15 @@ def test_cli_reads_what_the_service_collected(tmp_path, monkeypatch):
     monkeypatch.setattr("sdrbox.invent.sdrdsp_json", Terrain())
     code, text = run("--height", "12")
     assert code == 0 and "12 m" in text and "ground in sight" in text
+    assert text.startswith("From 12 m: ") and "of the aircraft minutes heard" in text
+    assert re.search(r"heard\*.*\n +2 m +\d+ % / \d+ % ", text) and "nothing beside it" in text
     code, text = run("--at", "46.6,7.1", "--json")
     assert code == 0 and json.loads(text)["then"]["height_m"] == 5  # as high as now
     code, text = run("--at", "JN36mo", "--json")
     assert code == 0 and json.loads(text)["lat"] == pytest.approx(46.604, abs=0.001)
     code, text = run("--spots", "5", "--height", "12")
     assert code == 0 and "46.53000, 7.00000" in text and "3.3 km N" in text
+    assert re.search(r"Heard as it stands: \d+ %", text)
     kml = tmp_path / "map.kml"
     code, text = run("--kml", str(kml))
     assert code == 0 and "exact position" in text and kml.read_text().startswith("<?xml")

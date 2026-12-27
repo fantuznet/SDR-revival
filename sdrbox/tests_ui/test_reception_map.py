@@ -217,6 +217,121 @@ def test_the_covered_space_and_what_it_misses(page):
     expect(page.locator("#r3-profile")).to_be_visible(timeout=60000)
 
 
+def test_two_antennas_in_one_picture(page):
+    """static/reachtwo.js: what a second antenna adds, and which space only one covers."""
+    shaped(page)
+    even = page.locator("#r3-legend")
+    expect(even).to_contain_text("half are heard")
+    box = page.locator("#r3-two")
+    box.locator("summary").first.click()
+    expect(page.locator("#r3-two-verdict")).to_contain_text("Keeping both is worth it")
+    words = page.locator("#r3-two-words")
+    expect(words).to_contain_text(
+        re.compile(r"B adds \d+ % to the aircraft minutes that A hears, .* between S and")
+    )
+    space = page.locator("#r3-two-space")
+    expect(space).to_contain_text(re.compile(r"at \d+ km or more with A, and at \d+ km .* with B"))
+    # Both reaches in one compass, and the shares by distance, with their units.
+    expect(page.locator("#r3-two-compass svg")).to_have_attribute(
+        "aria-label", re.compile(r"both antennas .* 12,000 m, heard half of the time")
+    )
+    for chart in ("#r3-two-compass svg", "#r3-two-rings"):
+        texts = [t.strip() for t in page.locator(f"{chart} text").all_text_contents()]
+        assert "100 km" in texts and not [t for t in texts if re.fullmatch(r"-?[\d.,]+", t)], texts
+    assert {"only A", "only B"} <= set(page.locator("#r3-two-compass text").all_text_contents())
+    page.locator("#r3-two-ways summary").click()
+    rows = page.locator("#r3-two-table tr:has(td)")
+    expect(rows).to_have_count(36)
+    south = [
+        int(t.split()[0].replace("<", "0"))
+        for t in rows.nth(20).locator("td").all_inner_texts()[4:]
+    ]
+    assert south[1] > 2 * south[0] and south[3] > south[2]  # B hears toward the roof, A does not
+
+    # In the 3D picture, told apart without a colour.
+    page.click("#r3-two-3d")
+    expect(even).to_contain_text("solid edge and full: A (")
+    expect(even).to_contain_text("dashed edge and striped: B (")
+    expect(even).not_to_contain_text("half are heard")
+    bar = page.locator("#r3-two-bar")
+    expect(bar).to_be_visible()
+    assert drawn(page) > 6
+    bar.locator("select").select_option("far")
+    expect(even).to_contain_text("furthest heard")
+    expect(space).to_contain_text("the furthest airliners were heard")
+
+    # One radio before and after its change: no common minutes, and the table stays open.
+    options = page.locator('#r3-two [data-two="a"] option')
+    old = options.filter(has_text="Behind the chimney").first.get_attribute("value")
+    now = options.first.get_attribute("value")
+    page.select_option('#r3-two [data-two="a"]', old)
+    expect(page.locator('#r3-two [data-two="a"]')).to_have_value(old)
+    page.select_option('#r3-two [data-two="b"]', now)
+    expect(page.locator("#r3-two-rings")).to_have_count(0)
+    expect(words).to_have_count(0)
+    expect(page.locator("#r3-two-verdict")).to_contain_text("cover")
+    expect(even).to_contain_text("(Behind the chimney)")
+    expect(box).to_contain_text("The two saw the traffic of different days")
+    expect(rows).to_have_count(36)
+    # The same one twice: they change places.
+    page.select_option('#r3-two [data-two="a"]', now)
+    expect(page.locator('#r3-two [data-two="b"]')).to_have_value(old)
+
+    bar.get_by_role("button", name="Back to one antenna").click()
+    expect(bar).to_be_hidden()
+    expect(even).to_contain_text("half are heard")
+    expect(page.locator("#r3-two-3d")).to_have_text("Show both in the 3D picture")
+    expect(page.locator("#r3-err")).to_be_hidden()
+
+
+def test_how_often_aircraft_would_be_heard_from_there(page):
+    """The planner with the measured space: a share of the aircraft, not only an area."""
+    shaped(page)
+    page.fill("#r3-h", "20")
+    page.click("#r3-go")
+    words = page.locator("#r3-heard-words")
+    expect(words).to_contain_text(
+        re.compile(
+            r"From 20 m: \d+ % of the aircraft minutes heard.*, and \d+ % if nothing stands"
+        ),
+        timeout=30000,
+    )
+    row = page.locator("#r3-planned tr", has_text="as now").first
+    expect(row.locator("td").nth(1)).to_have_text(re.compile(r"^\d+ to \d+ %$"))
+    expect(page.locator("#r3-legend")).to_contain_text(
+        "dashed: half of the airliners heard from 20 m"
+    )
+    assert drawn(page) > 6
+    # By distance and direction, with the sum that checks it.
+    box = page.locator("#r3-heard")
+    box.locator("summary").click()
+    rings = box.locator("tr:has(td)")
+    expect(rings.first).to_contain_text(re.compile(r"0 to 50 km\s*[\d,]+\s*\d+ %\s*\d+ %"))
+    check = re.search(r"same sum gives (\d+) %, and (\d+) % were measured", box.inner_text())
+    assert abs(int(check[1]) - int(check[2])) <= 3
+    expect(box.locator("svg text", has_text="100 km")).to_be_visible()
+    # Too far away for the aircraft that are watched from here: only the terrain counts.
+    lat, lon = page.evaluate(
+        "fetch('/api/reception').then((r) => r.json()).then((d) => [d.home.lat, d.home.lon])"
+    )
+    page.fill("#r3-at", f"{lat + 1}, {lon}")
+    page.click("#r3-go")
+    expect(words).to_contain_text("111 km away", timeout=30000)
+    expect(page.locator("#r3-verdict2")).to_be_visible()
+    expect(box).to_have_count(0)
+    page.click("#r3-unplan")
+    expect(words).to_have_count(0)
+    # The best places have it too.
+    page.click("#r3-find")
+    spots = page.locator("#r3-spots")
+    expect(spots.locator("tr:has(td)")).to_have_count(6, timeout=30000)
+    expect(spots.locator("th").nth(3)).to_have_text("Aircraft heard")
+    expect(spots.locator("tr:has(td)").first.locator("td").nth(3)).to_have_text(
+        re.compile(r"^\d+( to \d+)? %$")
+    )
+    expect(spots).to_contain_text(re.compile(r"As it stands: \d+ %"))
+
+
 def test_every_scale_says_its_unit(page):
     shaped(page)
 
@@ -303,6 +418,83 @@ def test_live_traffic_flies_through_the_picture(page):
     assert drawn(page) > 6
     page.uncheck("#r3-live")
     expect(page.locator("#r3-now")).to_be_empty()
+
+
+def test_the_hours_of_the_day_and_which_are_worse(page):
+    """The demo's evenings are noisy (reachhours.NOISE_DB): the chapter finds them."""
+    opened(page)
+    page.click("#r3-hours summary")
+    words = page.locator("#r3-hours-words")
+    expect(words).to_contain_text(
+        re.compile(r"Between \d+:\d\d and \d+:\d\d this antenna hears \d+ % of the aircraft"),
+        timeout=30000,
+    )
+    expect(words).to_contain_text("What it is was not measured.")
+    chart = page.locator("#r3-hours-chart")
+    expect(chart).to_have_attribute("aria-label", re.compile(r"from 18:00 to 20:00 \d+ % instead"))
+    expect(page.locator("#r3-hours-body")).to_contain_text("Hours on your clock")
+    page.click("#r3-hours-table > summary")
+    rows = page.locator("#r3-hours-table tr")
+    expect(rows).to_have_count(25)
+    expect(rows.nth(19)).to_contain_text("clearly worse")
+    expect(rows.nth(13)).to_contain_text(re.compile(r"\d+ %.*dB.*as expected"))
+    # From the finding straight into the picture, a little before it starts.
+    page.click("#r3-hours-play")
+    expect(page.locator("#r3-day-now")).to_contain_text(
+        re.compile(r"1[78]:\d\d, \d+ aircraft there, \d+ heard, \d+ missed"), timeout=20000
+    )
+    expect(page.locator("#r3-err")).to_be_hidden()
+
+
+def test_a_day_is_played(page):
+    opened(page)
+    page.check("#r3-live")
+    page.check("#r3-day-on")
+    now, slider, button = (page.locator(f"#r3-day-{x}") for x in ("now", "at", "play"))
+    seen = re.compile(r"^\d\d:\d\d, \d+ aircraft there, \d+ heard, \d+ missed$")
+    expect(now).to_have_text(seen, timeout=20000)
+    # Either the traffic of now or that of a day, never both; and the clock runs by itself.
+    expect(page.locator("#r3-live")).not_to_be_checked()
+    expect(page.locator("#r3-legend")).to_contain_text("there and not heard")
+    began = int(slider.input_value())
+    page.wait_for_function(
+        "(was) => Number(document.getElementById('r3-day-at').value) > was + 5", arg=began
+    )
+    expect(button).to_have_text("Pause")
+    button.click()
+    expect(button).to_have_text("Play")
+    held = slider.input_value()
+
+    # By keyboard, and to a time of its own.
+    slider.focus()
+    page.keyboard.press("ArrowRight")
+    expect(slider).to_have_value(str(int(held) + 1))
+    slider.fill("750")
+    expect(now).to_have_text(re.compile(r"^12:30, \d+ aircraft there"), timeout=20000)
+    assert re.match(r"12:30", slider.get_attribute("aria-valuetext"))
+    assert drawn(page) > 6
+    page.keyboard.press("Space")
+    expect(button).to_have_text("Pause")
+    page.keyboard.press("Space")
+
+    # Three days ago the demo's box was off for three hours at night: no empty sky.
+    assert page.locator("#r3-day-day option").count() >= 6
+    midnight = "(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 3) / 1000; })()"
+    page.select_option("#r3-day-day", str(page.evaluate(midnight)))
+    slider.fill("150")
+    expect(now).to_contain_text("nothing was recorded from", timeout=20000)
+
+    # Leaving puts back what was there before.
+    page.uncheck("#r3-day-on")
+    expect(page.locator("#r3-day")).to_be_hidden()
+    expect(page.locator("#r3-live")).to_be_checked()
+    expect(page.locator("#r3-legend")).not_to_contain_text("there and not heard")
+    page.check("#r3-day-on")
+    expect(page.locator("#r3-live")).not_to_be_checked()
+    page.check("#r3-live")
+    expect(page.locator("#r3-day-on")).not_to_be_checked()
+    expect(page.locator("#r3-day")).to_be_hidden()
+    expect(page.locator("#r3-err")).to_be_hidden()
 
 
 def test_ground_in_sight_level_colours_and_the_picture_as_a_file(page):
@@ -527,6 +719,274 @@ def test_received_points_on_the_traffic_map(page):
     expect(page.locator('[data-layer="reception"]')).to_be_checked(timeout=15000)
 
 
+def test_a_weather_balloon_from_the_ground_to_its_burst(page):
+    """reachballoon.js: the share of its signal by elevation, and one flight in the picture."""
+    faults = []
+    page.on("pageerror", lambda e: faults.append(str(e)))
+    opened(page)
+    page.locator("#r3-balloons > summary").click()
+    words = page.locator("#r3-balloon-words")
+    expect(words).to_contain_text(re.compile(r"this antenna hears 400 MHz surely: 9\d(\.\d)? %"))
+    expect(words).to_contain_text("Overhead it loses them")
+    expect(page.locator("#r3-balloon-shares")).to_have_attribute(
+        "aria-label", re.compile(r"Surely heard from \d+ to \d+ degrees")
+    )
+    flights = page.locator("#r3-balloon-list > div [data-balloon]")
+    expect(flights).to_have_count(6)
+    # The newest one is drawn, with its height over the time.
+    bar, one = page.locator("#r3-balloon-bar"), page.locator("#r3-balloon-one")
+    expect(bar).to_contain_text("RS1312")
+    expect(page.locator("#r3-legend")).to_contain_text("balloon heard")
+    expect(page.locator("#r3-balloon-profile")).to_contain_text(re.compile(r"burst [23]\d,\d{3} m"))
+    flights.nth(2).click()
+    expect(one).to_contain_text("RS1212")
+    expect(bar).to_contain_text("RS1212")
+    expect(flights.nth(2)).to_have_attribute("aria-pressed", "true")
+    page.click("#r3-balloon-hide")
+    expect(bar).to_be_hidden()
+    expect(page.locator("#r3-legend")).not_to_contain_text("balloon heard")
+    expect(page.locator("#r3-err")).to_be_hidden()
+    assert faults == []
+
+
+def test_senders_that_never_move_in_the_picture_and_in_words(page):
+    """reachfixed.js: pins on the land, what should be heard and is not, and the way of one."""
+    faults = []
+    page.on("pageerror", lambda e: faults.append(str(e)))
+    opened(page)
+    legend, box = page.locator("#r3-legend"), page.locator("#r3-fixed")
+    expect(box).not_to_be_checked()
+    box.check()
+    expect(legend).to_contain_text("DMR repeaters", timeout=30000)
+    expect(legend).to_contain_text("with a cross: not heard, and it should be")
+    page.locator("#r3-fixed-fold > summary").click()
+    words = page.locator("#r3-fixed-words")
+    expect(words).to_contain_text("17 of 18 FM transmitters, 6 of 11 DMR repeaters and 8 of 8 APRS")
+    expect(words).to_contain_text("look at the antenna, its cable and the receiver for 436 MHz")
+    expect(words).to_contain_text(re.compile(r"Toward SW FM transmitters arrive 1\d dB weaker"))
+    expect(page.locator("#r3-fixed-bars")).to_have_attribute(
+        "aria-label", re.compile(r"DMR repeaters at 436 MHz: 6 of 11 heard that should be")
+    )
+    expect(page.locator("#r3-fixed-ways")).to_contain_text(re.compile(r"-1\d\.\d dB"))
+    fold = page.locator("#r3-fixed-fold")
+    # What is missing comes first, what cannot be expected behind a fold.
+    expect(fold.locator("[data-fixed]").first).to_have_text("Demo FM P")
+    rest = fold.locator("details[data-rest]").first
+    expect(rest.locator("table")).to_have_count(0)
+    rest.locator("summary").click()
+    expect(rest.locator("table")).to_contain_text("never looked for")
+    expect(rest.locator("table")).to_contain_text("hidden by the land")
+    # Its name shows the way over the land, at its own frequency.
+    with page.expect_response(lambda r: "/api/reception/path?" in r.url) as way:
+        fold.locator("[data-fixed]").first.click()
+    assert "freq=98800000" in way.value.url and way.value.ok
+    expect(page.locator("#r3-point")).to_contain_text("Demo FM P, FM transmitter, 98.8 MHz")
+    expect(page.locator("#r3-point svg").first).to_be_visible()
+    page.click("#r3-fixed-look")
+    expect(box).to_be_checked()
+    box.uncheck()
+    expect(legend).not_to_contain_text("DMR repeaters")
+    # A box that never looked says what to press.
+    none = {"setup": 1, "bands": [], "senders": [], "looked": False, "credits": [], "more": 0,
+            "unplaced": 0, "enough_s": 3600, "demo": False}  # fmt: skip
+    page.route("**/api/reception/fixed?*", lambda route: route.fulfill(json=none))
+    page.select_option("#r3-days", "7")
+    expect(fold.locator(".empty")).to_contain_text("Find stations")
+    for name, href in (("FM stations", "#p-fm-stations"), ("RF map", "#p-rf-map"),
+                       ("Decoders, DMR networks", "/decode#p-dmr-networks")):  # fmt: skip
+        expect(fold.get_by_role("link", name=name)).to_have_attribute("href", href)
+    expect(page.locator("#r3-err")).to_be_hidden()
+    assert faults == []
+
+
+PART = """
+(window.sdrboxReach ||= []).push((r3) => {
+  let runs = 0, picked = "";
+  const mark = () => (r3.data ? [{pos: r3.at(40, 60, 2), tip: () => "<b>A part's own point</b>", pick: () => { picked = "yes"; }}] : []);
+  r3.layer("test-dots", {ontop: true});
+  r3.on("build", () => { const out = []; for (const p of mark()) r3.vert(out, p.pos, r3.rgb(r3.T.weak), 1, undefined, 30); r3.upload("test-dots", "point", out); });
+  r3.on("label", (put) => { for (const p of mark()) put("test", p.pos); });
+  r3.dots(mark);
+  r3.key(() => "<span id='test-key'>the test's own mark</span>");
+  r3.fold("test-fold", "A chapter", "opened by a test", async (body) => { body.textContent = `run ${++runs} for ${r3.query({setup: null})}`; });
+  window.testPart = () => ({at: r3.project(mark()[0].pos), picked, quiet: (on) => r3.quiet("test", on), hide: (on) => r3.hide(["skin", "reach"], on)});
+});
+"""
+
+
+def test_a_part_in_a_file_of_its_own(page):
+    """The hooks at the end of reception.js: a chapter, a layer, points to click."""
+    page.add_init_script(PART)
+    opened(page)
+    expect(page.locator("#test-key")).to_be_visible()
+    # Asks for nothing until it is opened, and again when another period is asked for.
+    expect(page.locator("#test-fold-body")).to_be_empty()
+    page.click("#test-fold summary")
+    expect(page.locator("#test-fold-body")).to_contain_text("run 1 for days=30")
+    page.select_option("#r3-days", "7")
+    expect(page.locator("#test-fold-body")).to_contain_text("run 2 for days=7", timeout=15000)
+    assert drawn(page) > 6
+    x, y = page.evaluate("testPart().at.slice(0, 2)")
+    page.locator("#r3-gl").hover(position={"x": x, "y": y})
+    expect(page.locator("#r3-tip")).to_contain_text("A part's own point")
+    page.locator("#r3-gl").click(position={"x": x, "y": y})
+    assert page.evaluate("testPart().picked") == "yes"
+    # Its own picture in the place of the covered space.
+    expect(page.locator("#r3-legend")).to_contain_text("an even antenna")
+    page.evaluate("testPart().hide(true)")
+    expect(page.locator("#r3-legend")).not_to_contain_text("an even antenna")
+    page.evaluate("testPart().hide(false); testPart().quiet(true)")
+    expect(page.locator("#r3-legend")).to_contain_text("an even antenna")
+
+
+def test_how_many_of_the_messages_arrive(page):
+    """The chapter "Messages received" and its patches on the land."""
+    asked, wrong = [], []
+    page.on("request", lambda r: asked.append(r.url) if "/api/reception/count" in r.url else None)
+    page.on("pageerror", lambda e: wrong.append(str(e)))
+    opened(page)
+    page.on("console", lambda m: wrong.append(m.text) if m.type == "error" else None)
+    assert not asked  # nothing is asked for until it is opened
+    page.locator("#rc-fold > summary").click()
+    words = page.locator("#rc-words")
+    expect(words).to_contain_text(
+        re.compile(r"\d+ % of the messages from .* aircraft arrived"), timeout=30000
+    )
+    expect(words).to_contain_text("are lost")
+    expect(page.locator("#rc-rings")).to_have_attribute(
+        "aria-label", re.compile(r"by distance: .*%")
+    )
+    expect(page.locator("#rc-levels")).to_have_attribute(
+        "aria-label", re.compile("strongest aircraft")
+    )
+    expect(page.locator("#rc-why")).to_contain_text("lost because the signal is weak")
+    expect(page.locator("#rc-why")).to_contain_text("Two messages came at the same moment")
+    expect(page.locator("#rc-way-words")).to_contain_text("is usual")
+    expect(page.locator("#rc-ships")).to_contain_text("Both channels were heard")
+    page.locator("#rc-table summary").click()
+    expect(page.locator("#rc-table")).to_contain_text("A position every")
+
+    # On the land: a layer that is off until somebody asks for it.
+    expect(page.locator("#rc-key")).to_have_count(0)
+    page.click("#rc-show")
+    expect(page.locator("#rc-key")).to_contain_text("filled from side to side")
+    expect(page.locator("#rc-on")).to_be_checked()
+    assert drawn(page) > 6
+    page.select_option("#rc-who", "ships")
+    expect(page.locator("#rc-key")).to_be_visible()
+    page.locator("#rc-on").uncheck()
+    expect(page.locator("#rc-key")).to_have_count(0)
+    assert len(asked) == 1  # the same question again costs nothing
+
+    # Other traffic sends when it likes: nothing to count.
+    page.select_option("#r3-kind", "aprs")
+    expect(page.locator("#rc-fold-body")).to_contain_text(
+        "Counted are aircraft and ships only", timeout=15000
+    )
+    page.select_option("#r3-kind", "adsb")
+    expect(page.locator("#rc-words")).to_be_visible(timeout=15000)
+    expect(page.locator("#rc-ships")).to_have_count(0)
+    expect(page.locator("#r3-err")).to_be_hidden()
+    assert not wrong
+
+
+def test_the_aircraft_that_are_never_heard(page):
+    """The demo's made-up comparison beside the box's own count, and every number of it."""
+    shaped(page)
+    words = page.locator("#r3-never-words")
+    expect(words).to_contain_text("The count above is too high", timeout=30000)
+    expect(words).to_contain_text(re.compile(r"\d+ %, corrected by adsb\.fi"))
+    expect(page.locator("#r3-never")).to_contain_text("made up in this demo")
+    chart = page.locator("#r3-never-chart")
+    expect(chart).to_have_attribute("role", "img")
+    expect(chart).to_have_attribute("aria-label", re.compile(r"20 to 50 km: \d+ % by the count"))
+    texts = chart.locator("text").all_text_contents()
+    over = [t for t in texts if re.fullmatch(r"\d+ points", t)]
+    assert len(over) == 5 and not [t for t in texts if re.fullmatch(r"[\d.,]+", t)], texts
+    # The box's own share of the chapter above stays the same number.
+    own = re.search(r"(\d+) % of", page.locator("#r3-missed-words").inner_text())[1]
+    said = re.search(r"its (\d+) % would be about (\d+) %", words.inner_text())
+    assert said[1] == own and int(said[2]) < int(own)
+    page.click("#r3-never-more summary")
+    expect(page.locator("#r3-never-runs tr:has(td)")).to_have_count(2)
+    expect(page.locator("#r3-never-runs")).to_contain_text("20 hours")
+    expect(page.locator("#r3-never-more")).to_contain_text("the same, corrected by adsb.fi")
+    # Nothing for a kind of signal that the service does not know.
+    page.select_option("#r3-kind", "aprs")
+    expect(page.locator("#r3-never")).to_be_empty()
+
+
+def test_what_the_never_heard_say_without_a_comparison(page):
+    """No comparison, one of the antenna before, and one that is too short."""
+    kept = {}
+
+    def answer(route):
+        got = route.fetch().json()
+        kept["change"](got)
+        route.fulfill(json=got)
+
+    page.route("**/api/reception/never*", answer)
+    kept["change"] = lambda d: d.update(runs=[])
+    shaped(page)
+    how = page.locator("#r3-never-how")
+    expect(how).to_contain_text("tick Missed aircraft (online data)", timeout=30000)
+    expect(how).to_contain_text("Compare 10 min")
+    expect(page.locator("#r3-never-chart")).to_have_count(0)
+    # The names in that sentence are those of the Map page.
+    source = page.evaluate("async () => (await fetch(document.querySelector('#r3-never-how a[href=\"/map\"]').href)).text()")  # fmt: skip
+    scripts = re.findall(r'src="(/static/[\w./-]+\.js)', source)
+    source += "".join(page.evaluate("async (u) => (await fetch(u)).text()", u) for u in scripts)
+    for name in ("Missed aircraft (online data)", "Compare 10 min", "1 hour"):
+        assert name in source, (name, scripts)
+
+    kept["change"] = lambda d: d.update(before=True, label="On the balcony")
+    page.select_option("#r3-days", "7")
+    expect(page.locator("#r3-never-before")).to_contain_text("“On the balcony”", timeout=15000)
+
+    def short(d):
+        d["total"]["over"] = None
+
+    kept["change"] = short
+    page.select_option("#r3-days", "30")
+    expect(page.locator("#r3-never-words")).to_contain_text("too little to say", timeout=15000)
+    expect(page.locator("#r3-never-chart")).to_have_count(0)
+
+
+def test_the_covered_space_as_a_file_to_print_or_to_open_in_blender(page):
+    shaped(page)
+    row = page.locator("#r3-solid")
+    expect(row).to_be_hidden()
+    page.click("#r3-solid-open")
+    expect(row).to_be_visible()
+    expect(page.locator("#r3-solid-words")).to_contain_text("notch in the foot points north")
+    page.select_option("#r3-solid-shape", "far")
+    page.select_option("#r3-solid-size", "80")
+    get = page.locator("#r3-solid-get")
+    with page.expect_download(timeout=60000) as got:
+        get.click()
+    assert re.fullmatch(r"reception-3d-far-80mm-[\d-]+\.stl", got.value.suggested_filename)
+    raw = got.value.path().read_bytes()
+    assert raw.startswith(b"sdrbox: 1 mm = ") and len(raw) == 84 + 50 * int.from_bytes(raw[80:84], "little")  # fmt: skip
+
+    page.select_option("#r3-solid-format", "glb")
+    expect(page.locator("#r3-solid-size")).to_be_hidden()
+    expect(page.locator("#r3-solid-words")).to_contain_text("no position, name or address")
+    with page.expect_download(timeout=60000) as got:
+        get.click()
+    assert re.fullmatch(r"reception-3d-space-[\d-]+\.glb", got.value.suggested_filename)
+    raw = got.value.path().read_bytes()
+    assert raw[:4] == b"glTF" and int.from_bytes(raw[8:12], "little") == len(raw)
+    # With the land around: said before the file is there.
+    page.check("#r3-solid-land")
+    expect(page.locator("#r3-solid-words")).to_contain_text("can find the antenna with it")
+    expect(get).to_have_attribute("href", re.compile("terrain=true"))
+    # The antenna pattern has no body to print.
+    page.click("#r3-dome")
+    expect(page.locator("#r3-solid-open")).to_be_hidden()
+    expect(row).to_be_hidden()
+
+
+# The last one: it leaves the server with an empty antenna setup.
 def test_a_new_antenna_setup_starts_empty_and_keeps_the_old_one(page):
     opened(page)
     page.locator("summary", has_text="I moved or changed the antenna").click()

@@ -55,6 +55,9 @@ def _live(sonde: dict) -> dict:
         "battery_v": sonde["battery_v"],
         "freq": sonde["frequency_hz"],
         "sent": sonde["time"],
+        # Since the watch heard it first: good frames, and those sent while it listened.
+        "frames_heard": sonde.get("frames_heard"),
+        "frames_possible": sonde.get("frames_possible"),
     }
 
 

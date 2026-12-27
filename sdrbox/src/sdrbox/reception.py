@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from . import coverage, reachkml, reachmiss, reachplan
+from . import coverage, reachkml, reachmiss, reachparts, reachplan
 from .airheight import AirHeights, undulation
 from .positions import Senders
 from .reach3d import (
@@ -114,6 +114,7 @@ MAX_PLAN_KM = 300.0
 MAX_SPOTS_KM = 20.0
 MAX_SPOTS = 6
 SPOT_FACTS = ("ground_m", "high_km2", "low_km2", "ground_pct")
+LADDER_FACTS = ("height_m", "high_km2", "low_km2", "ground_pct", "same_pct", "free_pct")
 TREND_S = 1800.0  # an answer over all kept blocks is good for this long
 HEALTH_S = 6 * 3600.0
 # How old the last position of a sender may be to count as live.
@@ -165,8 +166,9 @@ class History:
     # heard (levels) or not, for what the antenna misses (reachmiss.py).
     TABLES = ("cells", "watched")
 
-    def __init__(self, path: str | Path, read_only: bool = False):
+    def __init__(self, path: str | Path, read_only: bool = False, parts: Iterable = ()):
         self.path = str(path)
+        self.more = tuple(t for part in parts for t in part.tables)  # tables of the parts
         self._lock = threading.RLock()
         self.version = 0  # changes with every write: what a cached answer was made from
         if read_only:
@@ -175,7 +177,7 @@ class History:
             kept = self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             self._kept = {name for (name,) in kept}
             return
-        self._kept = set(self.TABLES)
+        self._kept = {*self.TABLES, *self.more}
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
@@ -209,6 +211,8 @@ class History:
                 CREATE TABLE IF NOT EXISTS facts (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 """
             )
+            for part in parts:
+                self._db.executescript(part.schema)
 
     def close(self) -> None:
         with self._lock:
@@ -235,6 +239,20 @@ class History:
     def set_facts(self, **facts: Any) -> None:
         with self._write() as db:
             self._facts(db, facts)
+
+    def save(self, work: Callable[[Any], None], **facts: Any) -> None:
+        """Rows of a part (reachparts.py) and its facts, in one transaction."""
+        with self._write() as db:
+            work(db)
+            self._facts(db, facts)
+
+    def rows(self, table: str, sql: str, params: tuple = ()) -> list[tuple]:
+        """The answer to a question about one table; empty where it is missing: read
+        only, and written by an older version."""
+        if table not in self._kept:
+            return []
+        with self._lock:
+            return self._db.execute(sql, params).fetchall()
 
     @staticmethod
     def _facts(db, facts: dict) -> None:
@@ -269,22 +287,22 @@ class History:
                 "SELECT id FROM setups ORDER BY id DESC LIMIT -1 OFFSET ?", (MAX_SETUPS,)
             ).fetchall()
             for (gone,) in old:
-                for table in self.TABLES:
+                for table in (*self.TABLES, *self.more):
                     db.execute(f"DELETE FROM {table} WHERE setup = ?", (gone,))
                 db.execute("DELETE FROM setups WHERE id = ?", (gone,))
         return sid
 
     def clear(self) -> None:
         with self._write() as db:
-            for table in (*self.TABLES, "setups", "grounds", "facts"):
+            for table in (*self.TABLES, *self.more, "setups", "grounds", "facts"):
                 db.execute(f"DELETE FROM {table}")
 
     # -- cells
     def add(self, batch: dict[int, dict[tuple, list]], facts: dict | None = None,
-            table: str = "cells") -> None:  # fmt: skip
+            table: str = "cells", more: Callable[[Any], None] | None = None) -> None:  # fmt: skip
         """Add {setup: {(day, kind, device, az, el, range, path): values}}, and
         move the cursor in the same transaction: a crash never counts a decode
-        twice."""
+        twice. `more` writes the rows that go with it."""
         with self._write() as db:
             db.executemany(
                 f"INSERT INTO {table} (setup, day, kind, device, az, el, rng, path, {self.COLUMNS})"
@@ -300,6 +318,8 @@ class History:
                 " km = max(km, excluded.km)",
                 [(sid, *key, *v) for sid, cells in batch.items() for key, v in cells.items()],
             )
+            if more:
+                more(db)
             self._facts(db, facts or {})
 
     def cells(self, setup: int, since_day: int | None = None, kind: str | None = None,
@@ -467,6 +487,7 @@ class Reception:
 
         self.manager = manager
         self.path = path
+        self.rfmap_dir: str | None = None  # registers and repeater lists (reachfixed.py)
         self.panel = panel or sdrdsp_json
         self.clock = clock
         self.note: str | None = None  # why nothing is collected
@@ -485,6 +506,7 @@ class Reception:
         self.air = AirHeights()
         self.senders = Senders()  # those whose messages do not say where they are
         self.watch = reachmiss.Watch()  # aircraft that were there and not heard
+        self.parts = reachparts.Clockwork(self)  # hours, counts, .. in modules of their own
         self._spaces: OrderedDict[tuple, dict] = OrderedDict()
         self._usual: dict[tuple[str, str], float] = {}  # level at 1 km, for live senders
         self._planning = threading.Lock()  # one comparison at a time: it costs seconds
@@ -498,6 +520,11 @@ class Reception:
         self._thread: threading.Thread | None = None
 
     # -- facts ----------------------------------------------------------------
+    @property
+    def places(self) -> int:
+        """Changes with the terrain and the heights of the antennas."""
+        return self._places
+
     @property
     def demo(self) -> bool:
         return bool(getattr(getattr(self.manager, "settings", None), "demo", False))
@@ -524,7 +551,7 @@ class Reception:
                         if beside == ":memory:"
                         else Path(beside).with_name("reception.db")
                     )
-                self._history = History(where)
+                self._history = History(where, parts=self.parts)
             return self._history
 
     def read_only(self, home: tuple[float, float]) -> None:
@@ -721,6 +748,8 @@ class Reception:
         with self._work:
             self.history().clear()
             self.watch = reachmiss.Watch()
+            for part in self.parts:
+                part.reset()
             self._caught_up = False
             self._place = self._site = None
         self._wake.set()
@@ -734,9 +763,12 @@ class Reception:
             return False
         with self._work:
             self.refresh_site(home)
+            for part in self.parts:
+                part.fault = None  # tried again, like the map itself after a full disk
             more = self._step(store, home, span)
             # Behind the receptions, whose heights by GPS it needs.
-            return more or self._watch_step(store, home, span)
+            more = more or self._watch_step(store, home, span)
+            return self._parts_step(store, home, span) or more
 
     def _step(self, store: Any, home: tuple[float, float], span: int) -> bool:
         hist = self.history()
@@ -780,6 +812,46 @@ class Reception:
                 merge(batch.setdefault(here["id"], {}), (int(ts // 86400), *cell[0]), cell[1])
         if batch or upto > cursor:
             hist.add(batch, {"cursor": upto, "last_ts": last_ts})
+        return upto < newest
+
+    def _parts_step(self, store: Any, home: tuple[float, float], span: int) -> bool:
+        """The same slice of the store for the parts that read decodes, each with a
+        cursor of its own: a part that is new starts with what is still there."""
+        more = False
+        for part in self.parts:
+            if part.kinds:
+                more |= bool(self.parts.one(part, lambda p: self._part_step(p, store, home, span)))
+        return more
+
+    def _part_step(self, part: Any, store: Any, home: tuple[float, float], span: int) -> bool:
+        hist, key = self.history(), f"part_{part.name}"
+        state = hist.fact(key) or {"cursor": 0, "ts": 0.0, "skip": 0.0}
+        rows, upto, newest = store.scan(state["cursor"], span, part.kinds)
+        if newest < state["cursor"]:  # another message database
+            hist.set_facts(**{key: {"cursor": 0, "ts": state["ts"], "skip": state["ts"]}})
+            return newest > 0
+        got, last = [], state["ts"]
+        for _, ts, station, kind, ident, text in rows:
+            last = max(last, ts)
+            device = self.device_of(station) if ts > state["skip"] else None
+            if device is None:
+                continue
+            try:
+                data = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(data, dict):
+                got.append(reachparts.Decode(ts, station, device, kind, ident or "", data))
+        setups = hist.setups()
+
+        def setup_at(ts: float) -> int | None:
+            here = self._setup_at(setups, home, ts)
+            return here["id"] if here else None
+
+        if got:
+            part.read(got, setup_at)
+        if upto > state["cursor"]:
+            hist.save(part.write, **{key: {"cursor": upto, "ts": last, "skip": state["skip"]}})
         return upto < newest
 
     def _placed(self, ts: float, kind: str, ident: str, data: Any) -> tuple[dict | None, str]:
@@ -845,10 +917,30 @@ class Reception:
             cell = self._place.cell(r, "adsb", device, ident, f.ts, None)
             if cell:
                 cell[1][LEVELS] = int(heard)
+                self._minute(here["id"], device, ident, f, heard, cell)
                 merge(batch.setdefault(here["id"], {}), (int(f.ts // 86400), *cell[0]), cell[1])
         if batch or upto > cursor:
-            hist.add(batch, {"watched": upto, "watched_ts": last_ts}, "watched")
+            hist.add(batch, {"watched": upto, "watched_ts": last_ts}, "watched", self._minutes)
         return upto < newest
+
+    def _minute(self, setup: int, device: str, ident: str, fix: Any, heard: bool,
+                cell: tuple) -> None:  # fmt: skip
+        self.parts.each(lambda part: part.minute(setup, device, ident, fix, heard, cell))
+
+    def _minutes(self, db: Any) -> None:
+        """The parts write what the minutes told them, each of them all or nothing."""
+
+        def write(part: Any) -> None:
+            db.execute("SAVEPOINT part")
+            try:
+                part.write(db)
+            except BaseException:
+                db.execute("ROLLBACK TO part")
+                raise
+            finally:
+                db.execute("RELEASE part")
+
+        self.parts.each(write)
 
     def _true_height(self, r: dict, ts: float, learn: bool = False) -> None:
         """An aircraft's height above the sea, like the terrain (airheight.py)."""
@@ -876,7 +968,9 @@ class Reception:
                 self._stop.wait(max(pause, 2 * (time.monotonic() - began)))
         today = int(self.clock() // 86400)
         if self._compacted != today:
-            self.history().compact(today)
+            hist = self.history()
+            hist.compact(today)
+            self.parts.each(lambda part: hist.save(lambda db: part.compact(db, today)))
             self._compacted = today
 
     def tick(self) -> None:
@@ -930,7 +1024,11 @@ class Reception:
 
             demo = Demo(home, self._place, (names[0], names[1]), self.clock(), self._demo_heights)
             site = hist.fact("site")
-            demo.fill(hist)
+            ids = demo.fill(hist)
+            for part in self.parts:  # made up as well: a fault here is one to see
+                part.reset()
+                part.demo(demo, ids)
+                hist.save(part.write)
             if site:
                 hist.set_facts(site=site)
 
@@ -1261,7 +1359,7 @@ class Reception:
             "note": self.note,
             "caught_up": self._caught_up or self.demo,
             "air": self._air_state(),
-        }
+        } | ({"faults": faults} if (faults := self.parts.faults()) else {})
 
     def _air_state(self) -> dict | None:
         """How far pressure altitudes are off at cruise height right now."""
@@ -1288,22 +1386,32 @@ class Reception:
             at, away = home, 0.0
         got = self.answer(30)
         height_now, high, low, share = self._yardstick(got)
-        key = (at, round(height, 1), height_now, self._places, json.dumps(got["judged"]))
+        hour = int(self.clock() // 3600)  # what was heard goes into it
+        key = (at, round(height, 1), height_now, self._places, hour, json.dumps(got["judged"]))
         with self._open:
             if key in self._plans:
                 return self._plans[key]
+        heard, unsure = self._heard(got, away)
         heights = reachplan.ladder(height, height_now)
         site = self._plan_run(
             self._terrain_args("reception-site", at, "--agl", ",".join(f"{h:g}" for h in heights))
         )
 
         def view(site: dict, h: float) -> dict:
-            name = f"{h:g}"
-            return reachplan.view(site["sight"][name], (site.get("cover") or {}).get(name),
-                                  float(site["ground_m"]), h, high, low, share)  # fmt: skip
+            name, ground = f"{h:g}", float(site["ground_m"])
+            out = reachplan.view(site["sight"][name], (site.get("cover") or {}).get(name),
+                                 ground, h, high, low, share)  # fmt: skip
+            if heard:
+                out |= heard.share(at, ground + h, Sight(site["sight"][name], h))
+            return out
 
-        then = view(site, round(height, 1))
-        now = view(site, round(height_now, 1)) if not away else self._view_now(got)
+        height = round(height, 1)
+        name, base = f"{height:g}", float(site["ground_m"]) + height
+        ladder = {h: view(site, h) for h in heights}
+        then = ladder[height]
+        now = ladder[round(height_now, 1)] if not away else self._view_now(got)
+        if heard and away:
+            now |= heard.share(*heard.here)
         blocked = (got["helper"] or {}).get("blocked") or []
         shadow = next((r for r in blocked if (r.get("up_to_deg") or 90) < 60), None)
         out = {
@@ -1316,17 +1424,42 @@ class Reception:
             "share_pct": round(100 * share),
             "now": now,
             "then": then,
-            "ladder": [
-                {k: v[k] for k in ("height_m", "high_km2", "low_km2", "ground_pct")}
-                for v in (view(site, h) for h in heights)
-            ],
+            "ladder": [{k: v[k] for k in LADDER_FACTS if k in v} for v in ladder.values()],
+            "heard": heard.report(at, base, Sight(site["sight"][name], height), high)
+            if heard
+            else None,
+            "unsure": unsure,  # why nobody can say how often
             "cells": site["relief"]["cells"],
             "radius_km": site["relief"]["radius_km"],
-            "cover": (site.get("cover") or {}).get(f"{round(height, 1):g}"),
+            "cover": (site.get("cover") or {}).get(name),
             "terrain_note": _tiles_note(site),
             **reachplan.compare(now, then, away, shadow),
         }
         return self._keep_plan(key, out)
+
+    def _heard(self, got: dict, away: float) -> tuple[reachplan.Heard | None, str | None]:
+        """What says how often aircraft would be heard at a place `away` km from here,
+        or why nobody can say."""
+        judged, setup = got["judged"], got.get("setup")
+        if away > reachplan.AROUND_KM:
+            return None, (
+                f"How often aircraft would be heard there cannot be said: the place is {away:.0f} km "
+                "away, and other aircraft fly around it than the ones watched from here."
+            )
+        if not judged or judged["kind"] != "adsb" or setup is None:
+            return None, "How often aircraft would be heard is not known: none were heard yet."
+        hist = self.history()
+        _, place, since = self._period(self.home(), hist.setups(), setup, got["days"])
+        cells = hist.cells(setup, since, "adsb", judged["device"], table="watched")
+        if not reachmiss.enough(cells):
+            n = sum(v[N] for v in cells.values())
+            return None, (
+                f"How often aircraft would be heard cannot be said yet: {n} minutes of aircraft were "
+                f"watched, and it takes {reachmiss.ENOUGH_MIN} from {reachmiss.ENOUGH_AIRCRAFT} "
+                "aircraft. Until then only the terrain counts."
+            )
+        one_way = judged["antenna"]["pattern"] == "directional"
+        return reachplan.Heard(cells, place, judged["device"], one_way), None
 
     def _yardstick(self, got: dict) -> tuple[float, float, float, float]:
         """What places are compared with: the antenna's height above the ground
@@ -1379,11 +1512,20 @@ class Reception:
         got = self.answer(30)
         height, within_km = round(height, 1), round(within_km, 1)
         height_now, high, low, share = self._yardstick(got)
-        key = ("spots", height, within_km, height_now, self._places, json.dumps(got["judged"]))
+        hour = int(self.clock() // 3600)
+        key = (
+            "spots",
+            height,
+            within_km,
+            height_now,
+            self._places,
+            hour,
+            json.dumps(got["judged"]),
+        )
         with self._open:
             if key in self._plans:
                 return self._plans[key]
-        now = self._view_now(got)
+        now, (heard, unsure) = self._view_now(got), self._heard(got, within_km)
         found = self._plan_run(
             self._terrain_args(
                 "reception-spots",
@@ -1399,8 +1541,10 @@ class Reception:
         rows = []
         for s in found["spots"]:
             v = reachplan.view(s["sight"], s["cover"], s["ground_m"], height, high, low, share)
+            at, base = (s["lat"], s["lon"]), float(s["ground_m"]) + height
             rows.append(
                 {k: v[k] for k in SPOT_FACTS}
+                | (heard.share(at, base, Sight(s["sight"], height)) if heard else {})
                 | {
                     "lat": s["lat"],
                     "lon": s["lon"],
@@ -1420,6 +1564,8 @@ class Reception:
                 "low_m": round(low),
                 "now": {k: now[k] for k in SPOT_FACTS} | {"height_m": now["height_m"]},
                 "spots": rows[:MAX_SPOTS],
+                "heard_pct": round(heard.now_pct, 1) if heard else None,  # as it stands
+                "unsure": unsure,
                 "terrain_note": _tiles_note(found),
             },
         )
@@ -1643,6 +1789,7 @@ def make_extension(args, config, manager):
 
         def __init__(self):
             self.engine = Reception(manager)
+            self.engine.rfmap_dir = getattr(args, "rfmap_dir", None)
 
         def attach(self, manager) -> None:
             manager.reception = self.engine
@@ -1701,6 +1848,9 @@ def make_extension(args, config, manager):
                 setup: int | None = None,
             ):
                 return await ask(eng.space, days, known_kind(kind), device or None, setup)
+
+            for part in eng.parts:
+                part.routes(app, ask)
 
             @app.get("/api/reception/site")
             async def site(fresh: bool = False):
@@ -1835,18 +1985,34 @@ def _print(res: dict, out) -> None:
         out.write(f"- {tip}\n")
 
 
+HEARD_NOTE = (
+    "* of the aircraft minutes: with the weak sides the antenna has now / with nothing beside it\n"
+)
+
+
 def _more(pct: float) -> str:
     return f"{1 + pct / 100:.0f} times" if pct >= 200 else f"{pct:+.0f} %"
 
 
+def _would_hear(v: dict) -> str:
+    """How often aircraft would be heard: with the weak sides of now, and without."""
+    both = (v.get("same_pct"), v.get("free_pct"))
+    return " / ".join(f"{p:.0f} %" for p in both if p is not None) or "-"
+
+
 def _print_plan(plan: dict, out) -> None:
-    out.write(plan["verdict"] + "\n\n")
-    out.write(f"{'antenna':>9} {'airliners':>13} {'low aircraft':>13} {'ground in sight':>16}\n")
+    words = plan["heard"]["words"] if plan["heard"] else plan["unsure"]
+    out.write(f"{words}\n{plan['verdict']}\n\n")
+    out.write(
+        f"{'antenna':>9} {'heard*':>13} {'airliners':>13} {'low aircraft':>13} {'ground in sight':>16}\n"
+    )
     for v in plan["ladder"]:
         seen = "-" if v["ground_pct"] is None else f"{v['ground_pct']:.1f} %"
         out.write(
-            f"{v['height_m']:>7g} m {v['high_km2']:>9,.0f} km² {v['low_km2']:>9,.0f} km² {seen:>16}\n"
+            f"{v['height_m']:>7g} m {_would_hear(v):>13} {v['high_km2']:>9,.0f} km² "
+            f"{v['low_km2']:>9,.0f} km² {seen:>16}\n"
         )
+    out.write(HEARD_NOTE)
 
 
 def _print_spots(found: dict, out) -> None:
@@ -1854,13 +2020,18 @@ def _print_spots(found: dict, out) -> None:
         f"Widest views within {found['within_km']:g} km, antenna {found['height_m']:g} m up, "
         f"against {found['now']['height_m']:g} m at the box. By terrain only.\n\n"
     )
-    out.write(f"{'place':<20} {'away':>12} {'ground':>8} {'airliners':>10} {'low aircraft':>13}\n")
+    out.write(
+        f"{'place':<20} {'away':>12} {'ground':>8} {'airliners':>10} {'low aircraft':>13} "
+        f"{'heard*':>13}\n"
+    )
     for s in found["spots"]:
         away = f"{s['km']:.1f} km {coverage.compass(s['azimuth'])}"
         out.write(
             f"{s['lat']:.5f}, {s['lon']:<9.5f} {away:>12} {s['ground_m']:>6.0f} m "
-            f"{_more(s['high_pct']):>10} {_more(s['low_pct']):>13}\n"
+            f"{_more(s['high_pct']):>10} {_more(s['low_pct']):>13} {_would_hear(s):>13}\n"
         )
+    now = found["heard_pct"]
+    out.write(HEARD_NOTE + (f"  Heard as it stands: {now:.0f} %.\n" if now is not None else ""))
 
 
 def _parse_place(text: str) -> tuple[float, float]:

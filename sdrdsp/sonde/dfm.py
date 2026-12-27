@@ -59,6 +59,11 @@ class Frame:
     exact: bool = field(default=True, compare=False)  # the setting needed no repair
     upright: bool = field(default=True, compare=False)
 
+    @property
+    def airtime(self) -> float:
+        """Seconds from its header to its end: the next one follows at once."""
+        return PERIOD_S
+
 
 class Fix(NamedTuple):
     time: float | None

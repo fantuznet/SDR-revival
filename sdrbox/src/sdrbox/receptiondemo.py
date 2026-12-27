@@ -32,6 +32,8 @@ class Demo:
         self.rng = random.Random(seed)
         # Every minute of every aircraft: (setup, aircraft, time, reception, heard)
         self.minutes: dict[tuple[int, str], list[tuple[float, dict, bool]]] = {}
+        # (serial number, start, direction, drift) of each balloon, for reachballoon.py
+        self.balloons: list[tuple[str, float, float, float]] = []
 
     @staticmethod
     def pattern(setup: int, az: float, deg: float) -> float:
@@ -117,6 +119,7 @@ class Demo:
             for hour in (0, 12):
                 t0 = first + day * 86400 + hour * 3600
                 az, km, drift = 231 + rng.uniform(-3, 3), 38.0, rng.uniform(0.2, 1.1)
+                self.balloons.append((f"RS{day:02d}{hour:02d}", t0, az, drift))
                 for minute in range(0, 95, 3):
                     alt = 600 + minute * 310
                     az2 = az - drift * minute * 0.8
@@ -139,7 +142,8 @@ class Demo:
                 for ts, r, was in minutes[max(0, heard[0] - AFTER) : heard[-1] + AFTER + 1]:
                     yield setup, ident, ts, r, was
 
-    def fill(self, history: History) -> None:
+    def fill(self, history: History) -> list[int]:
+        """Both antenna setups; returns their numbers."""
         history.clear()
         ids = [
             history.add_setup(self.now - self.DAYS * 86400, self.LABELS[0], self.home),
@@ -158,6 +162,7 @@ class Demo:
                 got[1][LEVELS] = int(heard)
                 merge(batch[ids[setup]], (int(ts // 86400), *got[0]), got[1])
         history.add(batch, table="watched")
+        return ids
 
 
 # (heading, passes that far to the side in km, metres up, km/h, minutes ahead,

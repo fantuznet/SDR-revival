@@ -19,9 +19,11 @@ Pure Python without numpy, and no I/O.
 from __future__ import annotations
 
 import bisect
+import copy
 import itertools
 import math
 import re
+import statistics
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from datetime import datetime
@@ -68,6 +70,7 @@ FIRST_DB = 35.0  # half heard at 56 km, before anything is known
 # made-up antennas came out best, and aircraft that were left out were told best.
 KEEP, REST = 0.02, 0.002
 OVERHEAD_DEG = 45.0
+WEAK_DB = 3.0  # below what the better directions reach: something stands there
 HILL_DB = 3.0  # more loss than this over an edge: the terrain is to blame
 ENOUGH_MIN = 120  # minutes heard and missed, below which nothing is said
 ENOUGH_AIRCRAFT = 10
@@ -91,10 +94,11 @@ FAR_KM = 500.0
 
 class Fix(tuple):
     """Where an aircraft was: (time, lat, lon, metres above the sea, km/h or None,
-    course or None, climb in m/s)."""
+    course or None, climb in m/s), and the level in dB where it was heard there."""
 
     __slots__ = ()
     ts, lat, lon, alt, kmh, course, climb = (property(lambda s, i=i: s[i]) for i in range(7))
+    level = property(lambda s: s[7] if len(s) > 7 else None)
 
 
 def fix_of(ts: float, r: dict, data: dict) -> Fix:
@@ -102,7 +106,7 @@ def fix_of(ts: float, r: dict, data: dict) -> Fix:
     speed, course = coverage._num(data.get("gs")), coverage._num(data.get("track"))
     climb = coverage._num(data.get("baro_rate")) or coverage._num(data.get("geom_rate")) or 0.0
     return Fix((ts, r["lat"], r["lon"], r["alt_m"], None if speed is None else speed * 1.852,
-                course, climb * 0.00508))  # fmt: skip
+                course, climb * 0.00508, r.get("level")))  # fmt: skip
 
 
 def _moved(f: Fix, seconds: float) -> Fix | None:
@@ -258,6 +262,21 @@ class Limits:
         got.sort()
         return got[int(0.75 * (len(got) - 1) + 0.5)] if got else FIRST_DB
 
+    def free(self) -> Limits:
+        """The same antenna with nothing beside it: a direction that is clearly weaker
+        than the better ones at that elevation becomes as good as they usually are."""
+        out = copy.copy(self)
+        out.db = [[*row] for row in self.db]
+        for e in range(len(BANDS) - 1):
+            sure = [self.db[a][e] for a in range(AZ_N) if self.sure[a][e] >= 8]
+            line = sorted(sure or [row[e] for row in self.db])
+            best = line[int(0.75 * (len(line) - 1) + 0.5)]
+            usual = statistics.median(g for g in line if g >= best - WEAK_DB)
+            for row in out.db:
+                if row[e] < usual - WEAK_DB:
+                    row[e] = usual
+        return out
+
 
 _MIDS = (0.3, 1.5, 3.0, 6.0, 11.0, 21.0, 42.0, 75.0)
 
@@ -396,6 +415,24 @@ def _gain(rows: list[tuple[int, int, float, float]], step: float) -> float:
     return more
 
 
+def flown(cells: dict[tuple, list]) -> list[float]:
+    """How far out (km) aircraft were at all, in each direction or beside it: nobody
+    flew further, so there is nothing to say about it."""
+    ends = [0.0] * AZ_N
+    for (_, _, az, *_), v in cells.items():
+        a = az * AZ_STEP // AZ_DEG
+        ends[a] = max(ends[a], v[KM])
+    return [max(ends[a - 1], ends[a], ends[(a + 1) % AZ_N]) for a in range(AZ_N)]
+
+
+def enough(cells: dict[tuple, list]) -> bool:
+    """Whether enough aircraft were there to say how often they are heard."""
+    who = 0
+    for v in cells.values():
+        who |= v[WHO]
+    return sum(v[N] for v in cells.values()) >= ENOUGH_MIN and who_count(who) >= ENOUGH_AIRCRAFT
+
+
 def judge(cells: dict[tuple, list], place: Place, device: str, ceiling_m: float) -> dict | None:
     """What was missed, why, and what more signal would bring; None while
     too little was watched. `cells`: minutes there (N) and heard (LEVELS)."""
@@ -403,16 +440,11 @@ def judge(cells: dict[tuple, list], place: Place, device: str, ceiling_m: float)
     who = 0
     for v in cells.values():
         who |= v[WHO]
-    if there < ENOUGH_MIN or who_count(who) < ENOUGH_AIRCRAFT:
+    if not enough(cells):
         return None
     limits = Limits(cells, place)
     usual = limits.usual()
-    # Nobody flew further out: there is nothing to say about it.
-    ends = [0.0] * AZ_N
-    for (_, _, az, *_), v in cells.items():
-        a = az * AZ_STEP // AZ_DEG
-        ends[a] = max(ends[a], v[KM])
-    ends = [max(ends[a - 1], ends[a], ends[(a + 1) % AZ_N]) for a in range(AZ_N)]
+    ends = flown(cells)
     sight, agl = place.sight(device)
     base = place.ground_m + agl
     reasons = dict.fromkeys(REASONS, 0)

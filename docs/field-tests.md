@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 40 of 291 points proven.
+Compared with the issues on 2026-12-27: 40 of 302 points proven.
 
 ### The computer and its radios
 
@@ -558,6 +558,24 @@ It takes some days of aircraft from the box's own antenna.
 - [ ] The reach at 1000 m fits a light aircraft or an approach that one can see.
 - [ ] The three shells turn smoothly on the PC and on a phone.
 - [ ] In Google Earth the two inner spaces look like the picture on the page.
+
+#### The new chapters and files of the 3D reception map
+
+[Issue 473](https://github.com/fantuznet/sdr-revival/issues/473) · 0 of 11 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](reception-3d.md#how-many-of-the-messages-arrive)
+
+It takes some days of aircraft from the box's own antenna; a second radio, a balloon or a 3D printer for some of them.
+
+- [ ] “Messages received”: after a day the share falls steadily with the distance.
+- [ ] “Messages received”: the share of the ships fits what one sees on the water.
+- [ ] “By hour of the day” finds something that is switched on at the same hours for three days.
+- [ ] “play a day” runs smoothly on the PC and on a phone, and agrees with the sky.
+- [ ] “Two antennas in one picture” with two radios on 1090 MHz for some days: the verdict is believable.
+- [ ] The planner's share for another height comes true a week after the antenna was raised.
+- [ ] “Weather balloons” after one whole flight: the share fits that of another decoder.
+- [ ] “Fixed senders”: the FM stations that are missing cannot be heard with a car radio either.
+- [ ] “Aircraft that are never heard” shows both counts after an hour of “Missed aircraft (online data)”.
+- [ ] The STL file is printed without support, and the .glb file opens in Blender.
+- [ ] On a Raspberry Pi: times, load and size of the database after a week.
 
 #### WiFi on the RF map
 
