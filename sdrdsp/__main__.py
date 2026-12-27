@@ -351,19 +351,25 @@ def cmd_record(args):
 
     from . import sigmf_io
     from .chains import Channelizer
+    from .devices import beside
     from .sources import open_source, watch_losses
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
+    rate = parse_hz(args.rate) if args.rate else None
+    tuned = freq
+    if args.channel and spec.kind != "file":
+        width = parse_hz(args.channel)
+        tuned = beside(spec.kind, freq, rate or spec.device.default_rate, width)
     src = open_source(
         spec,
-        freq=freq,
-        rate=parse_hz(args.rate) if args.rate else None,
+        freq=tuned,
+        rate=rate,
         gain=args.gain,
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
         ppm=args.ppm,
-        used=parse_hz(args.channel) if args.channel else None,
+        used=2 * abs(freq - tuned) + parse_hz(args.channel) if args.channel else None,
     )
     rate = src.sample_rate
     tb = gr.top_block("sdrdsp record")
@@ -854,7 +860,11 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
 
     rec = sub.add_parser("record", help="record IQ to SigMF, optionally only a narrow slice")
     hw(rec)
-    rec.add_argument("--channel", help="keep only this bandwidth around freq, e.g. 200k")
+    rec.add_argument(
+        "--channel",
+        help="keep only this bandwidth around freq, e.g. 200k; a HackRF or bladeRF is then tuned"
+        " beside it, where its rate leaves room",
+    )
     rec.add_argument("--format", choices=["cf32_le", "ci16_le"], default="ci16_le")
     rec.add_argument("--out", help="folder (default: current)")
     rec.add_argument("--label", default="")
