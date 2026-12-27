@@ -33,8 +33,14 @@ otherwise.
 One pass is decoded at a time, at the lowest priority for processor and disk, so
 that running receivers do not suffer. On an Intel i5 from 2012 a pass of 13 minutes
 took 2 minutes, up to 730 MB of memory (SatDump) and, for that time, 0.8 GB of disk.
-Each of the two programs has 30 minutes. A pass that a restart interrupted is decoded
-again.
+Each of the two programs has 30 minutes. A decoding that a restart interrupted begins
+anew.
+
+When the box restarts while it records, it records the rest of the pass by itself. That
+gives two recordings, and each one becomes a pass of its own in the panel, with its own
+time, as long as it has a minute or more. A restart that lasts until the satellite has
+set leaves the first part on the disk only: decode it with
+`sdrbox satpictures decode <recording>`.
 
 SatDump also ends with "Done!" when it found nothing. The panel therefore counts
 the frames in its files: "no picture, 0 frames" means that the signal was too weak

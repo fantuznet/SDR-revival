@@ -77,8 +77,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - **A DMR channel is no longer taken for TETRAPOL.** Two of five stretches of a real DMR control
   channel were called a TETRAPOL traffic channel by `sdrdsp tetrapol scan` and the decoder test.
   Such a channel repeats the same 60 ms, and by chance one part of it can look like TETRAPOL. The
-  reader now sees the repetition. Of 440 made-up DMR channels it took 6 for TETRAPOL before, now
-  none ([#489](https://github.com/fantuznet/SDR-revival/issues/489)).
+  reader now sees the repetition: none of those five stretches is taken for TETRAPOL any more,
+  and of 440 made-up DMR channels none instead of 6 ([#489](https://github.com/fantuznet/SDR-revival/issues/489)).
+- **Both parts of a satellite pass are decoded when the box restarts in the middle of it.** It
+  went on recording by itself, but only the longer part became a pass. The other one stayed on
+  the disk, and nothing said that it was there
+  ([docs/satellite-pictures.md](docs/satellite-pictures.md#what-happens-after-a-pass),
+  [#488](https://github.com/fantuznet/SDR-revival/issues/488)).
 - **A panel that fills up late no longer pushes away what you read.** On the Decoders page
   "Networks across radios" grew by up to 2,000 pixels when its answer came. Each panel now keeps
   the height it had on your last visit until then. On the first visit it still grows. "Clear
