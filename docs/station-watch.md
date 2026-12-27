@@ -56,6 +56,10 @@ takes it along. Hence the `sudo`: without it the command says that it may not, a
 changes nothing. To look only, membership in the group `plugdev` is enough. On Windows
 there is no `sudo` and none is needed.
 
+Version 0.25.1 wrote the stations of a command without `sudo` to
+`~/.local/share/sdrbox/stationwatch.json`, which no dashboard reads. Add them again with
+`sudo`, then delete that file.
+
 `show --json` prints the same for a script. `--file` uses another list: give the same
 one to `sdrbox serve --stationwatch-file`.
 

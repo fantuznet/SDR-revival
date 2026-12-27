@@ -541,8 +541,10 @@ def _cannot(do: str, file: Any, exc: OSError) -> str:
     return f"cannot {do} {file.path}: {exc.strerror or exc}"
 
 
-def _hint(args, out) -> None:
-    if not args.file and os.name == "posix":
+def _hint(args, out, denied: bool) -> None:
+    from .userdata import _is_root
+
+    if denied and not args.file and os.name == "posix" and not _is_root():
         out.write("It is the list of this box's dashboard: put sudo before the command.\n")
 
 
@@ -560,7 +562,7 @@ def _open(args, out) -> tuple[Any, Any, list[dict]] | None:
     entries = entries_of(file)
     if file.problem:
         out.write(f"error: {file.problem}\n")
-        _hint(args, out)
+        _hint(args, out, file.denied)
         return None
     return conf, file, entries
 
@@ -570,7 +572,7 @@ def _change(args, out, file: Any, key: str, value: dict | None) -> bool:
         file.update(key, value)
     except OSError as exc:
         out.write(f"error: {_cannot('change', file, exc)}\n")
-        _hint(args, out)
+        _hint(args, out, isinstance(exc, PermissionError))
         return False
     return True
 

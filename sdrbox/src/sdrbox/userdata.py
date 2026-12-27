@@ -89,21 +89,22 @@ class JsonFile:
     """A dict on disk, written atomically, re-read when another process changed it.
 
     Without a path it is kept in memory only. `problem` says why the file cannot be read;
-    what was read before then goes on to count. The log says it too, unless `tell` is false:
-    for a caller who shows it."""
+    what was read before then goes on to count, and `denied` that only the rights are missing.
+    The log says it too, unless `tell` is false: for a caller who shows it."""
 
     def __init__(self, path: str | Path | None, tell: bool = True):
         self.path = Path(path) if path is not None else None
         self.problem = ""
+        self.denied = False
         self._tell = tell
         self._lock = threading.Lock()
         self._read: tuple[int, int] | None = None  # which file: inode and time
         self._data: dict[str, Any] = {}
 
-    def _trouble(self, why: str) -> None:
+    def _trouble(self, why: str, denied: bool = False) -> None:
         if why and why != self.problem and self._tell:
             log.warning("%s", why)
-        self.problem = why
+        self.problem, self.denied = why, denied
 
     def load(self) -> dict[str, Any]:
         with self._lock:
@@ -112,14 +113,15 @@ class JsonFile:
             try:
                 found = self.path.stat()
                 if (found.st_ino, found.st_mtime_ns) != self._read:
-                    data = fileio.read_json(self.path)
+                    data = (_read_as_root if _is_root() else fileio.read_json)(self.path)
                     self._data = data if isinstance(data, dict) else {}
                     self._read = (found.st_ino, found.st_mtime_ns)
                     self._trouble("")
             except FileNotFoundError:
                 self._trouble("")
             except OSError as exc:  # it is there, so ask again the next time
-                self._trouble(f"cannot read {self.path}: {exc.strerror or exc}")
+                why = f"cannot read {self.path}: {exc.strerror or exc}"
+                self._trouble(why, isinstance(exc, PermissionError))
             except ValueError as exc:
                 self._data, self._read = {}, (found.st_ino, found.st_mtime_ns)
                 self._trouble(f"{self.path} is damaged: {exc}")
