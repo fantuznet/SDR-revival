@@ -11,6 +11,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.25.1] - 2026-12-27
+
+[SDR box v0.25.1](docs/releases/v0.25.1.md) repairs what the first night with 0.25.0
+and the open issues showed, most of all on the HackRF: no stations that do not exist,
+a gain search that chooses the same setting each time, and a check for a broken
+amplifier. It loses fewer messages and satellite passes and starts faster on Windows.
+New are a search by place in the message log, a watch over chosen DMR, TETRA and
+TETRAPOL stations, a test for the decoders and a map layer of the stations near you.
+
 ### Added
 
 - **Search the message log by place.** The Message log panel, `sdrbox messages search --near

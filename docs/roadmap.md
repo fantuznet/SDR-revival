@@ -5,7 +5,7 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.25.0 priorities
+## v0.25.1 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock. Every check on a real
@@ -59,7 +59,14 @@ tracks receiver and endurance records. Mobile geolocation, bearings from
 a real direction finder, conducted band-edge measurements and the voltage
 checks that remain need field evidence.
 
-## Baseline in v0.25.0
+## Baseline in v0.25.1
+
+[SDR box v0.25.1](releases/v0.25.1.md) keeps strong stations beside the band out of what a
+HackRF shows, checks its [receive amplifier](gain.md) and repairs its gain search. All three
+were checked on a real HackRF One on 27 December 2026. It adds a
+[search by place](traffic-map.md#a-busy-window) in the message log, a
+[watch over chosen stations](station-watch.md) and a [test for the decoders](decoder-test.md).
+Those have run on made-up data and recordings only.
 
 [SDR box v0.25.0](releases/v0.25.0.md) records and decodes [amateur
 satellites and the ISS](amateur-satellites.md), adds a [Point page](pointing.md)
