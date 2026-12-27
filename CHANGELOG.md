@@ -27,6 +27,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   no longer read the same results one after another, and the check for numbers and depths that
   a browser cannot take no longer costs ten times as much as reading itself
   ([#470](https://github.com/fantuznet/SDR-revival/issues/470)).
+- **Commands start faster.** `sdrbox netwatch show` or `sdrbox --version` loads what that
+  command needs, no longer the parts of all fifty commands: 0.1 s instead of 0.3 s on a PC
+  with Linux.
 
 ### Fixed
 
