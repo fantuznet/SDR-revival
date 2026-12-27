@@ -551,9 +551,10 @@ RADIO = re.compile(r"(?:^|/)\d{8}T\d{6}Z_([^_/]+)_[^/]*$")  # in the name of a r
 
 
 def passes_seen(notes: Iterable[dict], doppler: Callable[[str], dict], since: float) -> list[dict]:
-    """[azimuth, elevation, heard] every 10 s of each recorded pass whose satellite was
-    recognised by its Doppler curve. Most send in bursts: between two of them it counts
-    as heard. Direction and time of a real pass stay on the box: they give its place away."""
+    """[azimuth, elevation, heard, dB over the noise or None] every 10 s of each recorded
+    pass whose satellite was recognised by its Doppler curve. Most send in bursts: between
+    two of them it counts as heard, with the level of the nearer one. Direction and time of
+    a real pass stay on the box: they give its place away."""
     out = []
     for note in notes:
         began = _time(note.get("time"))
@@ -568,15 +569,20 @@ def passes_seen(notes: Iterable[dict], doppler: Callable[[str], dict], since: fl
         )
         if own is None or not doc.get("sky"):
             continue
-        looks = sorted(p[0] for p in own.get("looks") or [])
+        seen = sorted((p[0], p[3] if len(p) > 3 else None) for p in own.get("looks") or [])
+        looks = [t for t, _ in seen]
         hold = min(90.0, max(SAT_HOLD_S, 1.2 * (own.get("every_s") or 0.0)))
         dots = []
         for t, az, el, _ in doc["sky"]:
             if el < 0 or t > doc.get("seconds", t):
                 continue
             i = bisect.bisect_left(looks, t)
-            near = min((abs(looks[j] - t) for j in (i - 1, i) if 0 <= j < len(looks)), default=1e9)
-            dots.append([round(az, 1), round(el, 1), int(near <= hold)])
+            near = min(((abs(looks[j] - t), j) for j in (i - 1, i) if 0 <= j < len(looks)),
+                       default=(1e9, -1))  # fmt: skip
+            heard = near[0] <= hold
+            dots.append(
+                [round(az, 1), round(el, 1), int(heard), seen[near[1]][1] if heard else None]
+            )
         radio = RADIO.search(str(note.get("recording") or ""))
         if dots:
             out.append({"satellite": own["satellite"], "freq": own["freq"], "time": began,

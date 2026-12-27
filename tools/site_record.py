@@ -129,6 +129,7 @@ ONCE = [
     "/api/reception/balloons?days=30",
     "/api/reception/balloon?id=28",
     "/api/reception/fixed?days=30",
+    "/api/reception/bands?days=30",  # every band and source in one list
     "/api/reception/count?days=30",
     "/api/reception/never?days=30",
     "/api/reception/site",
@@ -354,7 +355,8 @@ def _survey(box: Box, name: str, receivers: list[dict]) -> str:
     time.sleep(1)
     box.post("/api/survey/finish")
     for _ in range(120):
-        if (box.get(f"/api/survey/{run['id']}") or {}).get("state") == "done":
+        got = box.get(f"/api/survey/{run['id']}") or {}
+        if got.get("state") == "done" and not got["bands_due"]:
             return run["id"]
         time.sleep(0.5)
     raise SystemExit(f"the survey {name!r} did not finish")

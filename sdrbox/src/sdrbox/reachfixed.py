@@ -23,7 +23,7 @@ import json
 import math
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import coverage, positions
 from .reach3d import _median
@@ -99,6 +99,16 @@ class Echoes:
             return None
         v = self._db[round(deg * self._turns / 360) % self._turns * self._rings + ring]
         return None if v == 255 else float(v)
+
+
+class Judged(NamedTuple):
+    """Every known sender, and what of them was heard, by the radio of each kind."""
+
+    senders: list[dict]
+    looks: list[tuple]  # device, kind, low, high, looks, seconds, last
+    rows: list[tuple]  # device, kind, Hz, code, times, sum of levels, levels, last, ..
+    radio: dict[str, str]
+    unplaced: list[tuple]  # (kind, Hz, times, sum of levels, levels, last) of those without a place
 
 
 class Fixed(Part):
@@ -302,6 +312,10 @@ class Fixed(Part):
         folder = getattr(self.engine, "rfmap_dir", None)
         return str(folder) if folder else "default", input_stamp(folder, terrain=False)
 
+    def known(self, home: tuple[float, float]) -> list[dict]:
+        """The senders of the registers and repeater lists around the box."""
+        return self._around((home[0], home[1]), 10.0, [], True)["senders"]
+
     def _around(self, home: tuple[float, float], agl: float, points: list[tuple],
                 lists: bool) -> dict:  # fmt: skip
         """Known senders and the cost of every way (sdrdsp.rfmap.fixed), kept until the
@@ -351,6 +365,32 @@ class Fixed(Part):
 
     def _put_together(self, hist: Any, number: int | None, place: Any, first: int,
                       device: str | None) -> dict:  # fmt: skip
+        got = self.judged(hist, number, place, first, device)
+        if got is None:
+            return self._empty(number)
+        out = got.senders
+        bands = [
+            self._band(kind, high, got.radio.get(kind), group, got.looks)
+            for (kind, high), group in _by_band(out).items()
+        ]
+        shown = sorted(out, key=_order)[:MAX_SHOWN]
+        credits = sorted({s["credit"] for s in shown if s.get("credit")})
+        return {
+            "setup": number,
+            "bands": bands,
+            "senders": [{k: s[k] for k in TOLD if s[k] is not None} for s in shown],
+            "mast_m": MAST_M,
+            "more": len(out) - len(shown),
+            "unplaced": len(got.unplaced),
+            "credits": credits,
+            "looked": True,
+            "enough_s": ENOUGH_S,
+            "demo": self.engine.demo,
+        }
+
+    def judged(self, hist: Any, number: int | None, place: Any, first: int,
+               device: str | None = None) -> Judged | None:  # fmt: skip
+        """Every known sender and what became of it; None when no radio looked for one."""
         where = " WHERE setup = ? AND day >= ? AND (? IS NULL OR device = ?)"
         args = (number, first, device, device)
         looks = self.rows(
@@ -370,37 +410,20 @@ class Fixed(Part):
             by[dev] = by.get(dev, 0.0) + (seconds or n)
         radio = {kind: max(sorted(by), key=lambda d: by[d]) for kind, by in used.items()}
         if not radio:
-            return self._empty(number)
+            return None
         any_radio = next(iter(radio.values()))
         heights: dict[float, list[str]] = {}
         for kind in NEEDS:
             heights.setdefault(place.height_of(radio.get(kind, any_radio)), []).append(kind)
         out: list[dict] = []
-        unplaced = 0
+        unplaced: list[tuple] = []
         for agl, kinds in heights.items():
             mine = [r for r in rows if r[1] in kinds and r[0] == radio.get(r[1])]
             found, lost = self._judge(place.home, agl, kinds, mine,
                                       [k for k in looks if k[0] == radio.get(k[1])])  # fmt: skip
             out += found
             unplaced += lost
-        bands = [
-            self._band(kind, high, radio.get(kind), group, looks)
-            for (kind, high), group in _by_band(out).items()
-        ]
-        shown = sorted(out, key=_order)[:MAX_SHOWN]
-        credits = sorted({s["credit"] for s in shown if s.get("credit")})
-        return {
-            "setup": number,
-            "bands": bands,
-            "senders": [{k: s[k] for k in TOLD if s[k] is not None} for s in shown],
-            "mast_m": MAST_M,
-            "more": len(out) - len(shown),
-            "unplaced": unplaced,
-            "credits": credits,
-            "looked": True,
-            "enough_s": ENOUGH_S,
-            "demo": self.engine.demo,
-        }
+        return Judged(out, looks, rows, radio, unplaced)
 
     def _empty(self, number: int | None) -> dict:
         return {"setup": number, "bands": [], "senders": [], "more": 0, "unplaced": 0,
@@ -408,9 +431,9 @@ class Fixed(Part):
                 "demo": self.engine.demo}  # fmt: skip
 
     def _judge(self, home: tuple[float, float], agl: float, kinds: list[str], rows: list[tuple],
-               looks: list[tuple]) -> tuple[list[dict], int]:  # fmt: skip
-        """The senders of some kinds, each with its way and what was heard of it, and how
-        many were heard whose place is not known."""
+               looks: list[tuple]) -> tuple[list[dict], list[tuple]]:  # fmt: skip
+        """The senders of some kinds, each with its way and what was heard of it, and
+        those that were heard and whose place is not known."""
         own: list[dict] = []  # those whose place the box knows from what it heard
         for r in rows:
             said = json.loads(r[10]) if r[10] else {}
@@ -445,22 +468,19 @@ class Fixed(Part):
             _heard(twin, row)
             placed += 1
         # Repeaters name no place: only a list tells which one it was.
-        unplaced = 0
+        unplaced: list[tuple] = []
         for r in rows:
-            if r[1] in ("dmr", "tetra"):
+            twin = None
+            if r[1] in ("dmr", "tetra") or (
+                r[4] and r[1] == "fm" and not (r[10] and "transmitter" in r[10])
+            ):
                 twin = _same_sender(out, {"kind": r[1], "hz": r[2], "code": r[3], "site": None}, r)
                 if twin is not None:
                     _heard(twin, r)
-                elif r[4]:
-                    unplaced += 1
-            elif r[4] and r[1] == "fm" and not (r[10] and "transmitter" in r[10]):
-                twin = _same_sender(out, {"kind": "fm", "hz": r[2], "code": r[3], "site": None}, r)
-                if twin is not None:
-                    _heard(twin, r)
-                else:
-                    unplaced += 1
-            elif r[4] and r[1] == "aprs" and r[8] is None:
-                unplaced += 1
+            elif r[1] != "aprs" or r[8] is not None:
+                continue
+            if twin is None and r[4]:
+                unplaced.append((r[1], r[2], *r[4:8]))
         # Digipeaters and base stations share one frequency: there it means nothing.
         busy = {(r[1], r[2]) for r in rows if r[4] and r[1] in SAME_HZ}
         out = [s for s in out if s["km"] <= WITHIN_KM or s["n"]]

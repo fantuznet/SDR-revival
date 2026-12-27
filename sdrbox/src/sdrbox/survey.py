@@ -10,14 +10,17 @@ above ground and where it sits (above the roof, attic, window...). Then:
 1. it starts the decoders it was asked for (as quick stations, the same as
    the radio menu; a radio busy with something else is left alone unless
    the answer says "take it over", and the station it replaced is started
-   again at the end),
+   again at the end). A radio can also take every source in turn
+   (surveyturns.py): aircraft, GPS, DMR, TETRA, FM, APRS, ships, ACARS,
+   weather balloons,
 2. listens for the chosen time; the panel shows the coverage building up,
 3. stops what it started, runs a short noise check per band on the radios
    that are now free (`sdrdsp noisemap`, one gain, receive only),
 4. reads the decodes with a position from the message store and turns them
    into coverage per radio and antenna, a composite of all of them, the
    terrain horizon (when terrain tiles are on the box), a comparison with
-   the previous survey, and advice (coverage.py).
+   the previous survey, and advice (coverage.py). What was heard on every
+   band, by source and direction, is a list of its own (surveybands.py).
 
 Surveys are kept as JSON in <state>/survey (default /var/lib/sdrbox/survey).
 
@@ -44,15 +47,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import coverage, fileio, netplan, origin
+from . import coverage, fileio, netplan, origin, surveyturns
 from .gainmodel import stored_stages
 from .paths import native
 
 OWNER = "antenna survey"
 DEFAULT_DIR = native("/var/lib/sdrbox/survey")
 JOBS = ("adsb", "ais", "aprs")
-CHOICES = (*JOBS, "gps", "running", "noise")
+CHOICES = ("all", *JOBS, "gps", "running", "noise")
 JOB_LABELS = {
+    "all": "Every source in turn (aircraft, GPS, DMR, TETRA, FM, APRS, ..)",
     "adsb": "Aircraft (ADS-B 1090 MHz)",
     "ais": "Ships (AIS 162 MHz)",
     "aprs": "APRS (144.800 MHz)",
@@ -66,6 +70,8 @@ JOB_BAND = {
     "aprs": (144.7e6, 144.9e6),
     "gps": (1573.42e6, 1577.42e6),
 }
+NEAR_FM_KM = 60.0
+NOISE_OF = {"all": JOBS}  # the bands a radio is checked on that took every source in turn
 GPS_EVERY_S = 90.0  # a GPS snapshot per sky-view radio this often while listening
 # HackRF: the highest round gain with the amplifier off (SoapyHackRF switches it on
 # from 52). At 30 dB its 8-bit steps hid every signal a real antenna brought.
@@ -298,6 +304,19 @@ def band_names(ids: Any, known: dict = NOISE_BANDS) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
+def source_names(device: str, raw: Any) -> list[str]:
+    """What a radio takes in turn; without an answer all but TETRAPOL."""
+    if raw is None:
+        return list(surveyturns.USUAL)
+    known = surveyturns.CHOICES
+    if not isinstance(raw, list) or (bad := [s for s in raw if s not in known]):
+        what = f"unknown source {bad[0]!r}" if isinstance(raw, list) else "sources must be a list"
+        raise SurveyError(f"{device}: {what}; one of {', '.join(known)}")
+    if not raw:
+        raise SurveyError(f"{device}: pick at least one source")
+    return [s for s in known if s in raw]
+
+
 def parse_setup(raw: Any, devices: list[str], bands: dict = NOISE_BANDS) -> dict:
     """The wizard's answers, checked. SurveyError says what is wrong."""
     if not isinstance(raw, dict):
@@ -328,9 +347,10 @@ def parse_setup(raw: Any, devices: list[str], bands: dict = NOISE_BANDS) -> dict
             ant = coverage.antenna(row.get("antenna"))
         except ValueError as exc:
             raise SurveyError(f"{dev}: {exc}") from None
-        receivers.append(
-            {"device": dev, "job": job, "antenna": ant, "take_over": bool(row.get("take_over"))}
-        )
+        rx = {"device": dev, "job": job, "antenna": ant, "take_over": bool(row.get("take_over"))}
+        if job == "all":
+            rx["sources"] = source_names(dev, row.get("sources"))
+        receivers.append(rx)
     parse_bands(raw.get("noise_bands", ""), bands)
     presets = band_names(raw.get("noise_presets"), bands)
     compare = str(raw.get("compare") or "auto")
@@ -461,6 +481,8 @@ class Survey:
         self._abandon = False
         self._thread: threading.Thread | None = None
         self._live: tuple[float, dict] | None = None
+        self._rotas: list[surveyturns.Rota] = []  # radios that take turns in this run
+        self.adding: set[str] = set()  # finished surveys whose bands are still worked out
 
     # -- facts ----------------------------------------------------------------
     @property
@@ -540,6 +562,9 @@ class Survey:
                 f = feats.get(job)
                 can[job] = {"ok": bool(f and f["ok"]), "why": (f or {}).get("why", "not available")}
             can["gps"] = self._gps_can(name)
+            turns = surveyturns.can(self.manager, name, feats, can["gps"])
+            why = "" if any(t["ok"] for t in turns.values()) else "it can take none of them"
+            can["all"] = {"ok": not why, "why": why}
             out.append(
                 {
                     "device": name,
@@ -549,6 +574,7 @@ class Survey:
                     "remote": bool(r.device is not None and r.device.remote),
                     "running": self._running_on(name),
                     "can": can,
+                    "turns": turns,
                 }
             )
         return out
@@ -586,6 +612,8 @@ class Survey:
                 "replaced": [],  # stations it stopped by taking a radio over
                 "noise": {},
                 "gps": [],  # radios taking GPS snapshots for the sky view
+                "turns": [],  # which station listened to what, from when to when
+                "rota": {},  # radios that take every source in turn: their plan
                 "notes": [],
                 "absent": [],  # radios not plugged in when it started
                 "result": None,
@@ -593,6 +621,7 @@ class Survey:
             self._wake.clear()
             self._abandon = False
             self._live = None
+            self._rotas = []
             try:
                 self._start_jobs(run)
                 self.folder.save(run)
@@ -655,19 +684,24 @@ class Survey:
                 run["gps"].append(dev)
                 continue
             if job in ("running", "noise"):
+                of_use = False
                 for j in running:
-                    if j["kind"] in JOBS:
+                    if job == "running" and self._listens(run, dev, j["station"]):
+                        of_use = True
+                    if j["kind"] in JOBS or of_use:
                         run["stations"][j["station"]] = dev
-                if job == "running" and not any(j["kind"] in JOBS for j in running):
+                if job == "running" and not of_use:
                     run["notes"].append(
-                        f"{dev}: nothing with positions (ADS-B, AIS, APRS) runs on it; it adds "
-                        "no coverage. Pick a job for it next time."
+                        f"{dev}: nothing that tells something about the antenna (ADS-B, AIS, "
+                        "APRS, networks, FM, ..) runs on it; it adds no coverage. Pick a job "
+                        "for it next time."
                     )
                 continue
             same = [j for j in running if j["kind"] == job]
             if same:
                 for j in same:
                     run["stations"][j["station"]] = dev
+                    self._listens(run, dev, j["station"])
                 continue
             if running and not rx["take_over"]:
                 run["notes"].append(
@@ -677,6 +711,9 @@ class Survey:
                 continue
             if kept := self.manager.kept(dev):
                 run["notes"].append(f"{dev}: left alone, it {kept}.")
+                continue
+            if job == "all":
+                self._start_turns(run, rx, running)
                 continue
             who = origin.current()
             try:
@@ -694,6 +731,52 @@ class Survey:
             ]
             run["started_here"].append(st.name)
             run["stations"][st.name] = dev
+            self._listens(run, dev, st.name)
+
+    def _listens(self, run: dict, device: str, station: str) -> bool:
+        return surveyturns.began(run, self.manager, device, station, run["started"])
+
+    def _start_turns(self, run: dict, rx: dict, running: list[dict]) -> None:
+        """This radio takes every source in turn: make the plan and start the first."""
+        dev = rx["device"]
+        able = next(r["turns"] for r in self.radios() if r["device"] == dev)
+        fm = local_bands(self.manager.config)["fm"][2:]
+        plan = surveyturns.plan(
+            self.manager, rx, able, run["setup"]["duration_s"], fm, self._known_fm(run)
+        )
+        for source, why in plan["cannot"].items():
+            run["notes"].append(f"{dev}: no turn for {surveyturns.whom([source])}: {why}.")
+        if plan["left_out"]:
+            run["notes"].append(
+                f"{dev}: too little time for {surveyturns.whom(plan['left_out'])}. "
+                "A quarter of an hour is enough for all of them."
+            )
+        if not plan["steps"]:
+            return
+        for j in running:
+            with contextlib.suppress(Exception):
+                self.manager.stop_station(j["station"])
+            if self.manager.config.stations.get(j["station"]):
+                run["replaced"].append(j["station"])
+        run["rota"][dev] = {**plan, "next": 0, "now": None, "began": 0.0, "until": None,
+                            "gps": False}  # fmt: skip
+        if any(step["turn"] == "gps" for step in plan["steps"]):
+            run["gps"].append(dev)
+        rota = surveyturns.Rota(self, run, dev)
+        self._rotas.append(rota)
+        rota.step(run["started"])
+
+    def _known_fm(self, run: dict) -> list[float]:
+        """Frequencies of the FM transmitters around, from the registers on the box."""
+        engine = getattr(self.manager, "reception", None)
+        if run["demo"] or engine is None:
+            return []
+        fixed = next((p for p in engine.parts if p.name == "fixed"), None)
+        try:
+            known = fixed.known(run["home"]) if fixed else []
+        except Exception:  # without them the slices are taken in a fixed order
+            return []
+        return [s["hz"] for s in known if s["kind"] == "fm" and s["km"] <= NEAR_FM_KM]
 
     # -- the run --------------------------------------------------------------
     def _main(self) -> None:
@@ -708,13 +791,17 @@ class Survey:
             asked: dict[str, float] = {}
             while True:
                 self._ask_gps(run, asked)
-                if self._wake.wait(max(0.0, min(5.0, run["ends"] - self.clock()))):
+                now = self.clock()
+                nap = min([5.0, run["ends"] - now, *(r.due(now) for r in self._rotas)])
+                if self._wake.wait(max(0.0, nap)):
                     break
+                self._take_turns(run)
                 if self.clock() >= run["ends"]:
                     break
             with self._lock:
                 run["state"] = "analysing"
                 run["listened_until"] = min(self.clock(), run["ends"])
+                surveyturns.ended(run, self.manager, run["listened_until"])
                 if not self._abandon:
                     self.folder.save(run)
             self._stop_jobs(run)
@@ -725,7 +812,7 @@ class Survey:
                 if run["setup"]["noise"]:
                     # Only radios this survey freed: the others still run their stations.
                     freed = {run["stations"][n] for n in run["started_here"]} | set(
-                        run.get("gps", [])
+                        [*run.get("gps", []), *run["rota"]]
                     )
                     after = [
                         rx
@@ -745,6 +832,8 @@ class Survey:
             with self._lock:
                 # The panel fetches a saved result immediately on seeing "done".
                 # Only publish that state after the file is atomically replaced.
+                if state == "done":
+                    self.adding.add(run["id"])
                 try:
                     self.folder.save({**run, "state": state})
                 except OSError:
@@ -753,6 +842,30 @@ class Survey:
                 run["state"] = state
                 with contextlib.suppress(OSError):
                     self.folder.prune()
+        if state == "done":
+            self.add_bands(run)
+
+    def add_bands(self, run: dict) -> None:
+        """What every source says about the antennas, added to a survey that is already there:
+        the sums take seconds, on a small computer longer, and neither the coverage nor the
+        radios nor the next survey wait for them."""
+        self.adding.add(run["id"])
+        try:
+            res = run["result"]
+            res["bands"] = self._bands(run, run["listened_until"], res["compare"])
+            with self._lock, contextlib.suppress(SurveyError, OSError):
+                self.folder.load(run["id"])  # deleted meanwhile: it stays away
+                self.folder.save(run)
+        finally:
+            self.adding.discard(run["id"])
+
+    def _take_turns(self, run: dict) -> None:
+        for rota in self._rotas:
+            now = self.clock()
+            if now < run["ends"] and rota.due(now) <= 0:
+                rota.step(now)
+                with self._lock, contextlib.suppress(OSError):
+                    self.folder.save(run)  # a restart then knows what was listened to
 
     def _ask_gps(self, run: dict, asked: dict[str, float]) -> None:
         """A snapshot on each sky-view radio every GPS_EVERY_S (the GPS
@@ -763,6 +876,8 @@ class Survey:
         from .gps import GpsError
 
         for dev in run.get("gps", []):
+            if dev in run["rota"]:  # it has turns for that
+                continue
             if self.clock() - asked.get(dev, -1e9) < GPS_EVERY_S:
                 continue
             asked[dev] = self.clock()
@@ -791,6 +906,8 @@ class Survey:
         return out
 
     def _stop_jobs(self, run: dict) -> None:
+        for rota in self._rotas:
+            rota.leave()
         for name in run["started_here"]:
             with contextlib.suppress(Exception):
                 self.manager.stop_station(name)
@@ -834,8 +951,9 @@ class Survey:
         extra += parse_bands(run["setup"]["noise_bands"], known)
         for rx in rows:
             dev = rx["device"]
-            own = job_band(rx["job"], self.manager.config)
-            wanted = ([own] if own else []) + extra
+            jobs = NOISE_OF.get(rx["job"], (rx["job"],))
+            own = [b for j in jobs if (b := job_band(j, self.manager.config))]
+            wanted = own + extra
             wanted = list(dict.fromkeys(wanted))
             r = self.manager.resolved.get(dev)
             driver = r.device.driver if r and r.device else ""
@@ -1036,9 +1154,11 @@ class Survey:
         skies = {
             r["device"]: (r["antenna"], self._gps_snapshots(run, r["device"], until))
             for r in run["setup"]["receivers"]
-            if r["job"] == "gps" and (run["demo"] or r["device"] in run.get("gps", []))
+            if (r["job"] == "gps" or "gps" in r.get("sources", ()))
+            and (r["device"] in run.get("gps", []) or (run["demo"] and r["job"] == "gps"))
         }
         mapping = self._station_map(run, obs)
+        obs = self._one_kind(run, obs, mapping)
         if live:
             ground, sky = 0.0, None
         else:
@@ -1060,8 +1180,37 @@ class Survey:
         res["noise_advice"] = coverage.noise_advice(run.get("noise") or {})
         res["terrain_status"] = run["terrain_status"]
         res["compare"] = self._comparison(run, res)
+        res["bands"] = None  # add_bands
         res["id"], res["name"], res["finished"] = run["id"], run["name"], self.clock()
         return res
+
+    @staticmethod
+    def _one_kind(run: dict, obs: list[dict], mapping: dict[str, str]) -> list[dict]:
+        """A radio that took every source in turn is judged by the one that shows most: how
+        far 1090 MHz reaches says nothing about 2 m, and both in one picture say something
+        wrong about each. The others are in the result band by band."""
+        seen: dict[str, dict[str, set]] = {}
+        for o in obs:
+            dev = mapping.get(o.get("station") or "")
+            if dev in run.get("rota", {}):
+                seen.setdefault(dev, {}).setdefault(o["kind"], set()).add(o.get("ident"))
+        main = {d: max(sorted(kinds), key=lambda k: len(kinds[k])) for d, kinds in seen.items()}
+        return [o for o in obs
+                if main.get(mapping.get(o.get("station") or "", ""), o["kind"]) == o["kind"]]  # fmt: skip
+
+    def _bands(self, run: dict, until: float, compared: dict | None) -> dict | None:
+        """Every source on every band (surveybands.py)."""
+        from . import surveybands
+
+        before = None
+        if compared:
+            with contextlib.suppress(SurveyError):
+                before = self.folder.load(compared["with"])
+        try:
+            return surveybands.result(self.manager, run, until, before, self.panel)
+        except Exception as exc:  # the coverage itself is worth keeping without it
+            run["notes"].append(f"No result band by band: {exc}")
+            return None
 
     def _comparison(self, run: dict, result: dict) -> dict | None:
         how = run["setup"]["compare"]
@@ -1116,6 +1265,7 @@ class Survey:
             return None
         out = {k: v for k, v in run.items() if k != "result"}
         out["now"] = self.clock()
+        out["spent"] = surveyturns.seconds_of(run, min(out["now"], run["ends"]))
         if run["state"] == "listening":
             if not self._live or self.clock() - self._live[0] >= LIVE_EVERY_S:
                 try:
@@ -1137,6 +1287,7 @@ class Survey:
                 run.get("ends") or 0, os.path.getmtime(self.folder._file(run["id"]))
             )
             run["replaced"] = []
+            surveyturns.ended({"turns": [], **run}, self.manager, run["listened_until"])
             try:
                 run["result"] = self.analyse(run)
                 run["state"] = "done"
@@ -1145,6 +1296,8 @@ class Survey:
                 run["notes"].append(f"survey failed: {exc}")
             run["finished"] = self.clock()
             self.folder.save(run)
+            if run["state"] == "done":
+                self.add_bands(run)
 
 
 # ---------------------------------------------------------------- dashboard
@@ -1206,6 +1359,10 @@ def make_extension(args, config, manager):
                 "current": eng.current(),
                 "surveys": [summary(r) for r in folder.all()],
                 "jobs": job_labels(eng.manager.config),
+                "sources": {
+                    k: {"label": surveyturns.LABELS[k], "usual": k in surveyturns.USUAL}
+                    for k in surveyturns.CHOICES
+                },
                 "antenna_types": {
                     k: {"pattern": v[0], "beamwidth": v[1], "label": v[2]}
                     for k, v in coverage.ANTENNA_TYPES.items()
@@ -1274,8 +1431,9 @@ def make_extension(args, config, manager):
 
             @app.get("/api/survey/{sid}")
             def one(sid: str):
+                due = sid in eng.adding  # asked first: true once too often does no harm
                 try:
-                    return folder.load(sid)
+                    return folder.load(sid) | {"bands_due": due}
                 except SurveyError as exc:
                     raise HTTPException(404, str(exc)) from None
 
@@ -1288,7 +1446,8 @@ def make_extension(args, config, manager):
                 ):
                     raise HTTPException(409, "that survey is running: abandon it first")
                 try:
-                    gone = folder.delete(sid)
+                    with eng._lock:  # not between two steps of add_bands
+                        gone = folder.delete(sid)
                 except SurveyError as exc:
                     raise HTTPException(404, str(exc)) from None
                 if not gone:
@@ -1340,6 +1499,11 @@ def _print(res: dict, out) -> None:
         out.write(f"All radios together: {comp['area_km2']:,} km²\n")
     for tip in (comp["advice"] if comp else []) + res.get("noise_advice", []):
         out.write(f"- {tip}\n")
+    if res.get("bands"):
+        from .reachbands import lines
+
+        out.write("Band by band:\n")
+        out.writelines(f"{line}\n" for line in lines(res["bands"]))
 
 
 def cmd_survey(args, out) -> int:

@@ -1259,7 +1259,10 @@ decode: a short wizard per radio (what to listen to, antenna type, heading
 of a directional one, height, where it sits), a timed listen with the map
 filling in, then coverage per antenna, the best radio per direction, gaps
 with their likely cause, the radio horizon and terrain skyline, a noise
-check per band, a comparison with the previous survey and advice. The RF
+check per band, a comparison with the previous survey and advice. With
+**Every source in turn** one radio goes round aircraft, GPS, repeaters,
+networks, FM transmitters, APRS, ships, ACARS and balloons, and the result
+says for each band what the antenna does there. The RF
 map's **antenna survey** checkbox shows the last survey's directions as
 wedges from the box. Details: [antenna-survey.md](antenna-survey.md).
 
@@ -1282,7 +1285,7 @@ direction and the level over time are there too.
 Below the picture are chapters that open on a click, listed under **Look closer** beside it:
 how many of the messages of aircraft and ships arrive, the hours of the day in which the
 antenna hears less than usual, two antennas in one picture, weather balloons, and transmitters
-that never move. **play a day** lets the aircraft of the last seven days fly through the picture,
+that never move. **Every band** puts all sources in one list. **play a day** lets the aircraft of the last seven days fly through the picture,
 and **File for a 3D printer or Blender** saves the covered space. Details:
 [reception-3d.md](reception-3d.md).
 

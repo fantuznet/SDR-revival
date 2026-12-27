@@ -8,6 +8,8 @@ own addresses under /api/reception/. It may
     read       decodes of the kinds it names, in the order they were stored
     minute     every minute the map knows an aircraft was there, heard or not
                (reachmiss.py), with the direction, height and distance of it
+    tick       every two minutes while the box runs: what is known now and never
+               stored, such as which radio listens to what
     write      its rows, in one transaction with how far it has read: a crash
                never counts a decode twice
     compact    drop or merge what is old, once a day
@@ -65,8 +67,11 @@ class Part:
                cell: tuple[tuple, list]) -> None:  # fmt: skip
         """An aircraft was there at `fix.ts`; `cell` is (key, values) of reach3d."""
 
+    def tick(self, now: float) -> None:
+        """The box runs, and has read what was stored. `write` follows."""
+
     def write(self, db: Any) -> None:
-        """Store what `read` and `minute` counted, and start again from nothing."""
+        """Store what was counted, and start again from nothing."""
 
     def compact(self, db: Any, today: int) -> None:
         """Once a day; `today` counts days since 1970."""
@@ -106,6 +111,7 @@ class Part:
 def parts(engine: Reception) -> list[Part]:
     """Every part, made for one reception map."""
     from .reachballoon import Balloons
+    from .reachbands import Bands
     from .reachcount import MessageCount
     from .reachfixed import Fixed
     from .reachhours import Hours
@@ -113,7 +119,9 @@ def parts(engine: Reception) -> list[Part]:
     from .reachsolid import Solid
     from .reachtwo import Two
 
-    return [part(engine) for part in (MessageCount, Hours, Two, Balloons, Fixed, Never, Solid)]
+    return [
+        part(engine) for part in (MessageCount, Hours, Two, Balloons, Fixed, Never, Solid, Bands)
+    ]
 
 
 class Clockwork:

@@ -612,6 +612,66 @@ Nothing here starts a radio. For a first look, press **Find stations** in **FM s
 slices between 88 and 108 MHz, and get the register of your country in **RF map** under
 **Open data**.
 
+## Every band
+
+The picture shows one kind of traffic best: aircraft. **Every band** puts together what the
+station receives on all of them, each band and radio apart, because an antenna that hears aircraft
+at 300 km can be deaf on 2 m. Every card names the band, the radio, the antenna, how long
+the box listened and with which gain. Under it each source has a small compass:
+
+- **Filled**: the share that was heard of what should be, with the whole ring for all of it. What was
+  missed is hatched.
+- **Outline only**: how far away it was heard, where nobody knows what should have been.
+- **Triangle**: clearly weaker there than elsewhere. A zigzag: hills end it there.
+
+![Every band, demo traffic: sentences across the bands, and cards for GPS, aircraft, balloons, satellites and FM with a small compass each](img/reception-3d-every.png)
+
+| Source | What gives its place or direction | What was missed |
+| --- | --- | --- |
+| Aircraft, in the air and on the ground | their own position | minutes in direct sight and within 60 % of the usual reach |
+| Ships, APRS, sensors with a GPS | their own position | |
+| ACARS | the same aircraft's ADS-B position | |
+| APRS digipeaters, AIS base stations | their own beacon | the [fixed senders](#senders-that-never-move) that should be heard |
+| FM transmitters, DMR and TETRA repeaters | registers and repeater lists | the fixed senders that should be heard |
+| TETRA cells and repeaters that no list names | none: level only | |
+| TETRAPOL cells (Polycom, INPT) | none: level only | |
+| GPS satellites | their orbit | satellites that stood above the land |
+| Weather and amateur satellites | the orbit, for recorded passes | steps of 10 s with the satellite above the land |
+| Weather balloons | their own position | in [their own chapter](#weather-balloons) |
+| WSPR, FT8 and FT4 | the locator in the message | |
+
+Above the cards stand sentences that need several bands:
+
+- **Is it the antenna or the house?** A direction that is weak on several bands points to a
+  wall, a mast or trees. One that is weak on one band only points to the antenna for that band, its
+  place or its cable, unless that band is much higher than the others: a wall stops high
+  frequencies first. Satellites do not count as proof that a side is free, because they are heard
+  over a wall.
+- **What is weak?** Every antenna hears low satellites and low aircraft worse, and in Europe the
+  GPS satellites in the north all stand low. So a direction is compared with what the others
+  hear at the same height above the horizon, and it is called weak only when chance cannot
+  explain it. Where there is nothing to compare with, the list says nothing.
+- **What did the change bring?** Transmitters, repeaters and cells always send with the same
+  power. When at least four were heard with this antenna setup and with the one before, on the same
+  radio at the same place, their level says how many dB the change brought, also where nobody knows
+  where they stand.
+- **Is it the gain?** When a band ran with two gains, the levels are mixed, and the sentence
+  says so.
+
+The table at the end lists the sources that brought nothing, says whether nobody listened or
+somebody did in vain, and names what to start. To let one radio go through them, use [every source
+in turn](antenna-survey.md#every-source-in-turn) in the antenna survey.
+
+Levels are those of each decoder and not calibrated: compare them within one band.
+
+What FM transmitters, repeaters and coast stations should sound like is worked out by
+`sdrdsp`. When that is busy or fails, the rest of the list stands and a line says what is missing and why.
+
+**What stays out.** Between 380 and 400 MHz the box counts how many cells it heard and how strong,
+and nothing else: no place, frequency or name. No single radio of a network is counted, nothing
+encrypted is opened, and this list asks no online service. The sources that could still be added are in
+[#521](https://github.com/fantuznet/SDR-revival/issues/521).
+
 ## What it needs
 
 - The box's position, set in [RF map](rf-map.md) with **Pick a spot…**.
@@ -633,6 +693,7 @@ not empty on a box that already ran.
 ```text
 sdrbox reception                  reach, advice, the share heard and why the rest is missed
 sdrbox reception --days 0 --json  everything kept, as the panel gets it
+sdrbox reception --bands          every band and source: heard, missed, time, gain
 sdrbox reception --height 15      what a mast of 15 m would bring here
 sdrbox reception --height 15 --at 46.6,7.1     the same at another place
 sdrbox reception --height 15 --spots 10        the best places within 10 km
@@ -874,7 +935,13 @@ the compass, the helper and the table still work.
   distance too.
 - Weather balloons and fixed senders were checked with made-up flights and transmitters only, not yet
   on a real antenna.
-- Short wave is not covered: positions over 800 km away are dropped.
+- Short wave is not in the picture: positions over 800 km away are dropped. **Every band** lists the
+  WSPR and FT8 stations by direction, and does not judge them, because there the ionosphere
+  decides what arrives.
+- **Every band** was checked with made-up receptions only, not on a real antenna
+  ([#520](https://github.com/fantuznet/SDR-revival/issues/520)). The time listened counts from the
+  version that brought it. Where the radio or its decoder sets the gain by itself, it says
+  "automatic" and not which gain that was.
 - The share heard, the reasons and what more signal would bring were checked against
   made-up antennas and one hour of a real one, which stood partly hidden.
   No antenna or cable has been changed yet to see whether the promised gain comes
@@ -931,7 +998,12 @@ distances. They show how many messages came, not how many of those that were sen
 [SPLAT!](https://www.qsl.net/k/kd2bd/splat.html) and the [Meshtastic Site
 Planner](https://github.com/meshtastic/meshtastic-site-planner) built on it draw
 coverage maps with the full Longley-Rice model, one frequency per run; use them
-to plan a transmitter. This map adds other bands than
+to plan a transmitter. For single bands, others draw what an antenna hears by direction:
+[SatNOGS stations](https://community.libre.space/t/station-demoded-data-az-el-plot-with-data-until-2019-09-18/4709)
+over azimuth and elevation, [gpsprof](https://man.archlinux.org/man/gpsprof.1.en) of gpsd for GPS
+satellites, and [WSPR](https://wspr.bsdworld.org/examples/F4WFX.html) to compare antennas on short wave.
+We found none that puts the bands of one antenna side by side with what each missed.
+This map adds other bands than
 ADS-B, the terrain on the way of each signal, the comparison between antenna
 setups, the planner and the advice, without an outside service.
 
@@ -956,6 +1028,7 @@ setups, the planner and the advice, without an outside service.
 | `GET /api/reception/balloons?days=30&device=&setup=` | weather balloons: frames received and sent by height above the horizon and by distance, and the flights |
 | `GET /api/reception/balloon?id=` | the way of one flight, a point a minute, with the frames since the point before and what the land hides |
 | `GET /api/reception/fixed?days=30&device=&setup=` | senders that never move: per band and direction how many should be heard and are, and for each sender the way, the loss, the dB to spare, the level and when it was heard |
+| `GET /api/reception/bands?days=30&setup=` | every band and radio: antenna, seconds listened, gains, and per source heard and due by direction and height above the horizon, reach, level; `findings` across bands, and `idle`: the sources without a result |
 | `GET /api/reception/solid?format=stl&shape=half&size=120&stretch=0` | the covered space for a 3D printer: `shape` is `far`, `half` or `most`, `size` the largest side in mm (40 to 400), `stretch=0` as tall as prints well. Takes `days`, `kind`, `device` and `setup` too |
 | `GET /api/reception/solid?format=glb&stretch=12&terrain=false` | all three shapes for Blender and other 3D programs. `terrain=true`: with the land, which shows where the antenna stands |
 | `GET /api/reception/trend` | level and area per day, and the warning if there is one |

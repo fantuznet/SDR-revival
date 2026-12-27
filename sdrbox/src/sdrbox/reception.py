@@ -988,7 +988,20 @@ class Reception:
             self.note = "Decodes are not stored (sdrbox serve --no-store), so there is no history."
             return
         self.catch_up(home, pause=0.02)
+        self.parts_tick()
         self.note = None
+
+    def parts_tick(self) -> None:
+        """What the parts note about now; kept in the history like the rest."""
+        now, hist = self.clock(), self.history()
+
+        def tick(part: Any) -> None:
+            if type(part).tick is not reachparts.Part.tick:
+                part.tick(now)
+                hist.save(part.write)
+
+        with self._work:
+            self.parts.each(tick)
 
     def _loop(self) -> None:
         self._stop.wait(5.0)  # let the stations start first
@@ -1713,13 +1726,16 @@ class Reception:
 
     def _sky(self, since: float, setups: list[dict]) -> dict | None:
         """The GPS panel's snapshots since the antenna was last changed."""
-        since = max(since, setups[-1]["started"] if setups else 0.0)
+        entries = self._sky_entries(max(since, setups[-1]["started"] if setups else 0.0))
+        return sky_dots(entries)
+
+    def _sky_entries(self, since: float) -> list[dict]:
         if self.demo:
             ant = coverage.antenna({"type": "collinear", "height_m": 9})
-            return sky_dots(coverage.demo_sky(ant, self.clock() - 7200, 7200))
+            return coverage.demo_sky(ant, self.clock() - 7200, 7200)
         path = getattr(getattr(self.manager, "gps", None), "results", None)
         if path is None:
-            return None
+            return []
         from .gps import _result_tail
 
         entries = []
@@ -1732,7 +1748,7 @@ class Reception:
                     and (coverage._num(e.get("time")) or 0) >= since
                 ):
                     entries.append(e)
-        return sky_dots(entries)
+        return entries
 
     def _limits(self, got: dict) -> list[dict]:
         """How far the terrain lets aircraft at some heights be seen."""
@@ -1804,6 +1820,7 @@ def _tiles_note(site: dict) -> str | None:
 
 def make_extension(args, config, manager):
     from .extensions import Extension
+    from .trafficmap import log_paths
 
     class ReceptionPanel(Extension):
         name = "reception"
@@ -1813,12 +1830,23 @@ def make_extension(args, config, manager):
         def __init__(self):
             self.engine = Reception(manager)
             self.engine.rfmap_dir = getattr(args, "rfmap_dir", None)
+            self.bands = next(p for p in self.engine.parts if p.name == "bands")
+            self.bands.logs = log_paths(args)
 
         def attach(self, manager) -> None:
             manager.reception = self.engine
+            subscribe = getattr(manager, "subscribe", None)
+            if subscribe is not None:
+                subscribe("stopped", self._stopped)
             checks = getattr(manager, "health_checks", None)
             if checks is not None:
                 checks.append(self.engine.health)
+
+        def _stopped(self, station: str) -> None:
+            """The time of a job that ends between two looks at what is running."""
+            if self.engine.note is None and not self.engine.demo:
+                with contextlib.suppress(Exception):  # stopping it must not fail here
+                    self.bands.count(station, stopped=True)
 
         def start(self) -> None:
             self.engine.start()
@@ -2090,6 +2118,19 @@ def _other_place(eng: Reception, args, out) -> int:
     return 0
 
 
+def _bands(eng: Reception, args, out) -> int:
+    """Every source on every band (reachbands.py)."""
+    from .reachbands import lines
+
+    part = next(p for p in eng.parts if p.name == "bands")
+    found = part.answer(args.days)
+    if args.json:
+        out.write(json.dumps(found) + "\n")
+    else:
+        out.writelines(f"{line}\n" for line in lines(found))
+    return 0 if found["rows"] else 1
+
+
 def cmd_reception(args, out) -> int:
     """What the running service has collected; reads only."""
     from types import SimpleNamespace
@@ -2128,6 +2169,8 @@ def cmd_reception(args, out) -> int:
             Path(args.kml).write_text(text, encoding="utf-8")
             out.write(f"Wrote {args.kml}. It holds the exact position of the antenna.\n")
             return 0
+        if args.bands:
+            return _bands(eng, args, out)
         res = eng.answer(args.days)
         missed = eng.space(args.days)["missed"]
     except sqlite3.OperationalError as exc:
@@ -2156,6 +2199,8 @@ def add_commands(sub) -> None:
     )
     p.add_argument("--days", type=int, default=30, help="how far back (0: everything kept)")
     p.add_argument("--json", action="store_true", help="the numbers, as the 3D panel gets them")
+    p.add_argument("--bands", action="store_true",
+                   help="every band and source: heard, missed, time listened, gain")  # fmt: skip
     p.add_argument("--height", type=float, metavar="M",
                    help="what the antenna would see from M metres above the ground")  # fmt: skip
     p.add_argument("--at", metavar="PLACE",

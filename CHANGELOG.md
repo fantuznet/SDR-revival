@@ -11,7 +11,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- **Every band in one list.** A new chapter of the 3D reception map puts together all that the
+  antenna receives, each band and radio apart: aircraft, ships, APRS, ACARS, weather balloons,
+  sensors, GPS and weather satellites, FM transmitters, DMR and TETRA repeaters, networks without a
+  published place, WSPR and FT8. Each has a small compass with what was heard and, where that can be
+  known, what was missed, with the time listened and the gain. Sentences across the bands tell a
+  weak antenna from a wall beside it, and steady senders tell how many dB a change of the antenna
+  brought. Also as `sdrbox reception --bands`
+  ([docs](docs/reception-3d.md#every-band)).
+- **Antenna survey: every source in turn.** One radio goes round aircraft, GPS, repeaters,
+  networks, FM transmitters, APRS, ships, ACARS and balloons in about a quarter of an hour, and the
+  result says band by band what the antenna does. Polycom and other TETRAPOL networks take part only when
+  ticked, with a count and a level
+  ([docs](docs/antenna-survey.md#every-source-in-turn)). Both were checked on made-up
+  radios only ([#520](https://github.com/fantuznet/SDR-revival/issues/520)).
+
+### Fixed
+
+- **The GPS sky view no longer reports a wall in the north that is not there.** In Europe the
+  GPS satellites in the north stand low or nearly overhead, and every antenna hears low ones worse. In a
+  calculated day of satellite positions an antenna in the open was told that its view to the
+  north is blocked. Now a direction is compared with what the others hear at the same height.
 
 ## [0.26.0] - 2026-12-27
 

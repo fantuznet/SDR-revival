@@ -1460,6 +1460,14 @@ class Store:
             ).fetchall()
         return [tuple(r) for r in rows], upto, high
 
+    def ids_between(self, since: float, until: float) -> tuple[int, int] | None:
+        """(first, last) id of what was received between two times, for scan()."""
+        with self._reading() as db:
+            low, high = db.execute(
+                "SELECT min(id), max(id) FROM messages WHERE ts BETWEEN ? AND ?", (since, until)
+            ).fetchone()
+        return None if low is None else (low, high)
+
     def idents(self, kind: str, since: float, q: str | None = None) -> list[dict]:
         """Per sender of one kind since `since`: count, first, last, stations, latest message."""
         where, params = "kind = ? AND ts >= ?", [kind, since]

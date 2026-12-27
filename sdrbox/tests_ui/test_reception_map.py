@@ -922,6 +922,32 @@ PART = """
 """
 
 
+def test_every_band_in_one_list(page):
+    """The chapter with all sources: a compass for each, the time that was listened, what
+    several bands say together, and what to start for the sources that brought nothing."""
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#r3-card")
+    fold = page.locator("#r3-every-fold")
+    expect(fold).to_be_attached(timeout=30000)
+    fold.locator("> summary").click()
+    air = fold.locator('[data-band="1090"]')
+    expect(air).to_contain_text("Aircraft, 1090 MHz", timeout=60000)
+    expect(air).to_contain_text("minutes in which an aircraft was in direct sight")
+    expect(air).to_contain_text("Listened")
+    assert fold.locator("[data-band]").count() >= 8
+    # Every source has its compass, except where nobody publishes a place.
+    expect(fold.locator('[data-band="gov"] svg')).to_have_count(0)
+    expect(fold.locator('[data-band="gov"]')).to_contain_text("place unknown")
+    expect(fold.locator('[data-band="gov"]')).not_to_contain_text("399")
+    expect(fold.locator('[data-findings] [data-kind="change"]').first).to_contain_text(
+        "steady senders arrive"
+    )
+    expect(fold.locator("[data-idle]")).to_contain_text("nobody listened")
+    page.set_viewport_size({"width": 390, "height": 840})
+    assert fold.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+
+
 def test_a_part_in_a_file_of_its_own(page):
     """The hooks at the end of reception.js: a chapter, a layer, points to click."""
     page.add_init_script(PART)

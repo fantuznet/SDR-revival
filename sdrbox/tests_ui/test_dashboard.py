@@ -1530,6 +1530,49 @@ def test_antenna_survey_panel(page):
     page.wait_for_timeout(500)
 
 
+def test_antenna_survey_with_every_source_in_turn(page):
+    """One radio goes round: which sources, what runs now, and the result band by band."""
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#sv-card")
+    rows = page.locator("#sv-radios tr[data-dev]")
+    expect(rows).to_have_count(6, timeout=15000)
+    for k in range(6):
+        rows.nth(k).locator(".sv-use").set_checked(
+            rows.nth(k).get_attribute("data-dev") == "hackrf"
+        )
+    hack = page.locator('#sv-radios tr[data-dev="hackrf"]')
+    turns = hack.locator(".sv-turns")
+    expect(turns).to_be_hidden()  # a question for the radio that goes round only
+    hack.locator(".sv-job").select_option("all")
+    expect(turns.locator("summary")).to_have_text("9 of 10 sources")
+    turns.locator("summary").click()
+    # Polycom and the like only for whoever ticks it.
+    expect(turns.locator('[value="tetrapol"]')).not_to_be_checked()
+    for source in ("sonde", "acars", "ships", "gps"):
+        turns.locator(f'[value="{source}"]').uncheck()
+    expect(turns.locator("summary")).to_have_text("5 of 10 sources")
+    if hack.locator(".sv-take").count():
+        hack.locator(".sv-take").check()
+    page.fill("#sv-name", "Round")
+    page.uncheck("#sv-noise")
+    page.select_option("#sv-dur", "300")
+    page.click("#sv-start")
+    progress = page.locator("#sv-progress")
+    expect(progress).to_contain_text("hackrf: now aircraft", timeout=15000)
+    expect(progress).to_contain_text("Listened so far: aircraft")
+    page.click("#sv-finish")
+    each = page.locator("#sv-each")
+    expect(each).to_contain_text("Band by band", timeout=60000)
+    expect(each.locator('[data-band="1090"] svg[role="img"]')).to_have_count(1)
+    expect(each.locator('[data-band="1090"]')).to_contain_text("hackrf")
+    # It was finished before the other sources had their turn.
+    expect(each.locator("[data-band]")).to_have_count(1)
+    expect(each).to_contain_text("Made up")
+    page.locator("#sv-list [data-del]").first.click()
+    expect(each).to_be_hidden()
+
+
 def test_traffic_map_page(page, server):
     """Map page: the demo's made-up traffic on every layer, the list, details
     for a station, a layer off, replaying the window and back to live."""

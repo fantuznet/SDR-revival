@@ -6,7 +6,9 @@
 // per antenna from the decodes with a position, the best radio per
 // direction, gaps with their likely cause, the radio horizon (and terrain
 // skyline when tiles are on the box), a noise check per band, a comparison
-// with the previous survey, and advice. Receive only.
+// with the previous survey, and advice. A radio can also take every source in
+// turn (aircraft, GPS, networks, FM, APRS, ..): what each of them says about the
+// antenna is listed band by band (reachbands.js). Receive only.
 //
 // The form is built once and only rebuilt when the radios change; refreshes
 // rewrite the progress and result parts.
@@ -34,7 +36,8 @@
           <div id="sv-presets" class="small" style="display:grid;gap:4px 14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-top:4px"></div>
           <div class="muted small">Each radio checks the bands it reaches; the band of its own job is always checked.</div></details>
         <div class="muted small" style="margin-top:6px">Aircraft (ADS-B) show the antenna best: they are in every direction. Ships only show where there is water,
-          APRS only where there are stations. GPS satellites show which part of the sky an antenna sees (for satellite antennas). A radio busy with another station is left alone unless you tick "take over"; that station is started again afterwards.</div>
+          APRS only where there are stations. GPS satellites show which part of the sky an antenna sees (for satellite antennas).
+          With "Every source in turn" one radio goes through all of them, and through repeaters, networks and FM transmitters, in rounds of about a quarter of an hour: the result says for each band what the antenna does there. A radio busy with another station is left alone unless you tick "take over"; that station is started again afterwards.</div>
       </details>
       <div class="err small" id="sv-err" role="alert" style="white-space:pre-wrap"></div>
       <div id="sv-progress"></div>
@@ -62,6 +65,7 @@
           </div>
           <div id="sv-result" class="small" style="min-width:0;overflow:auto"></div>
         </div>
+        <div id="sv-each" class="small" hidden></div>
       </div>
       <h3>Earlier surveys</h3>
       <div style="max-height:220px;overflow:auto"><table id="sv-list" class="small"></table></div>
@@ -76,6 +80,7 @@
   const VERDICT = {good: "ok", fair: "warn", poor: "fail", "no data": ""};
   const when = (t) => sdrbox.when(t, {none: ""});
   const mins = (s) => (s >= 3600 ? `${(s / 3600).toFixed(s % 3600 ? 1 : 0)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
+  const first = (s) => s[0].toUpperCase() + s.slice(1);
   const km = (v) => (v == null ? "—" : units.dist(v, 0));
   const area = (km2) => units.area(km2, (v) => Math.round(v).toLocaleString());
   async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
@@ -104,12 +109,18 @@
     const types = Object.entries(ov.antenna_types).map(([id, t]) => `<option value="${id}" ${(ant.type || "collinear") === id ? "selected" : ""}>${esc(t.label)}</option>`).join("");
     const places = Object.entries(ov.places).map(([id, l]) => `<option value="${id}" ${(ant.place || "outdoor-high") === id ? "selected" : ""}>${esc(l)}</option>`).join("");
     const val = (v) => (v == null ? "" : esc(String(v)));
+    const picked = new Set(prev.sources || Object.keys(ov.sources).filter((id) => ov.sources[id].usual));
+    const sources = Object.entries(ov.sources).map(([id, s]) => {
+      const t = r.turns[id];
+      return `<div><label ${t.ok ? "" : `class="muted" title="${esc(t.why)}"`}><input type="checkbox" class="sv-source" value="${id}" ${picked.has(id) && t.ok ? "checked" : ""} ${t.ok ? "" : "disabled"}> ${esc(first(s.label))}${t.ok ? "" : ` · ${esc(t.why)}`}</label></div>`;
+    }).join("");
     return `<tr data-dev="${esc(r.device)}">
       <td><label><input type="checkbox" class="sv-use" ${!prev.off && (prev.device || !ov.last_setup) ? "checked" : ""} ${r.problem ? "disabled" : ""}> <b>${esc(r.device)}</b></label>
         <div class="muted">${esc(r.driver)}${r.problem ? " · " + esc(r.problem) : ""}</div><div class="muted">now: ${busyText}</div>
         ${r.bias_tee ? '<div class="note warn">Noise check uses antenna DC. Check the load before starting.</div>' : ""}</td>
       <td data-label="Listens to"><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
-        ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}</td>
+        ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}
+        <details class="sv-turns" hidden style="max-width:260px"><summary></summary>${sources}</details></td>
       <td data-label="Antenna"><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:270px">${types}</select>
         <div><input class="sv-label" placeholder="antenna name (optional)" aria-label="Name of the antenna on ${esc(r.device)} (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px"></div></td>
       <td class="sv-dir" data-label="Direction"><label>points <input class="sv-heading" inputmode="decimal" value="${val(ant.heading)}" placeholder="°" style="width:52px" aria-label="Heading in degrees from north"></label>
@@ -127,6 +138,13 @@
     if (dir && !beam.value && t.beamwidth) beam.placeholder = `${t.beamwidth}°`;
     // A long choice may be cut off in a narrow select: the full text on hover.
     for (const sel of tr.querySelectorAll("select")) sel.title = sel.selectedOptions[0]?.textContent || "";
+  }
+
+  // Which sources take turns: asked only for a radio that takes them all.
+  function syncTurns(tr) {
+    const turns = tr.querySelector(".sv-turns"), all = [...turns.querySelectorAll(".sv-source:enabled")];
+    turns.hidden = tr.querySelector(".sv-job").value !== "all";
+    turns.querySelector("summary").textContent = `${all.filter((c) => c.checked).length} of ${all.length} sources`;
   }
 
   // The Direction column only when one of the antennas is directional.
@@ -151,6 +169,9 @@
       : `<tr><td class="empty">No radios in the stations file.</td></tr>`;
     $("sv-radios").querySelectorAll("tr[data-dev]").forEach((tr) => {
       syncDirectional(tr);
+      syncTurns(tr);
+      tr.querySelector(".sv-turns").addEventListener("change", () => syncTurns(tr));
+      tr.querySelector(".sv-job").addEventListener("change", () => syncTurns(tr));
       tr.querySelector(".sv-type").addEventListener("change", () => { syncDirectional(tr); syncDirectionColumn(); });
       for (const sel of tr.querySelectorAll(".sv-job, .sv-place")) sel.addEventListener("change", () => syncDirectional(tr));
     });
@@ -185,6 +206,7 @@
         ...(off ? {off: true} : {}),
         device: tr.dataset.dev,
         job: q(".sv-job").value,
+        ...(q(".sv-job").value === "all" ? {sources: [...tr.querySelectorAll(".sv-source:checked")].map((c) => c.value)} : {}),
         take_over: !!(q(".sv-take") && q(".sv-take").checked),
         antenna: {
           type: t,
@@ -474,7 +496,7 @@
     shownNoise = run.noise || {};
     const res = run.result || run.preview;
     const sameRun = shown?.runId === run.id;
-    shown = res && !res.error ? {...res, demo: run.demo, runId: run.id} : null;
+    shown = res && !res.error ? {...res, demo: run.demo, runId: run.id, due: !!run.bands_due} : null;
     $("sv-view").hidden = !shown;
     if (!shown) return;
     $("sv-title").textContent = `${run.name}${run.result ? "" : " (so far)"}`;
@@ -520,8 +542,25 @@
           return `<td style="border-left:3px solid ${ov.status_colours[s.status]}">${km(s.range_km)}${s.horizon_pct != null ? ` <span class="muted">${s.horizon_pct} %</span>` : ""} · ${s.targets}</td>`;
         }).join("")}</tr>`).join("")}
       </table></div><div class="muted">Furthest target · share of the radio horizon · targets heard.</div></details>`}`);
+    showBands();
     draw();
     (shown.sky || []).forEach((v, k) => drawSky($(`sv-sky-${k}`), v));
+  }
+
+  // Every source on every band, for the time of this survey. It comes a little later.
+  function showBands() {
+    const d = shown?.bands, el = $("sv-each"), due = !d && !!shown?.due;
+    el.hidden = !d && !due;
+    if (due) patch(el, `<h3>Band by band</h3><div class="muted" role="status">Working out what each source says about the antenna…</div>`);
+    else if (d) patch(el, `<h3>Band by band <span class="sub">everything this survey heard, by source and direction</span></h3>${d.demo ? `<div class="muted">Made up, and of another antenna than the picture above: these are the bands of the demo of the 3D reception map.</div>` : ""}${window.sdrboxBands.html(d)}`);
+  }
+  window.addEventListener("sdrbox-theme", showBands);
+
+  // What the radios that take turns do now, and how long each source had so far.
+  function turnsNow(cur) {
+    const rows = Object.entries(cur.rota || {}).map(([dev, p]) => `<div class="small">${esc(dev)}: ${p.now ? `now ${esc(p.now.sources.map((s) => ov.sources[s].label.split(":")[0]).join(" and "))}, ${mins(Math.max(0, Math.round(p.until - cur.now)))} more` : "waiting for the radio"}</div>`);
+    const spent = Object.entries(cur.spent || {}).filter(([id, s]) => rows.length && ov.sources[id] && s >= 1);
+    return rows.join("") + (spent.length ? `<div class="small muted">Listened so far: ${spent.map(([id, s]) => `${esc(ov.sources[id].label.split(":")[0])} ${mins(Math.round(s))}`).join(" · ")}</div>` : "");
   }
 
   function skyCard(v, k) {
@@ -536,7 +575,7 @@
           ${v.gaps.length ? `<div>Blocked: ${v.gaps.map((g) => `${esc(g.label)} ${esc(g.toward)}`).join(", ")}</div>` : ""}
           ${v.advice.length ? `<ul style="margin:4px 0 0 18px;padding:0">${v.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
           <div class="muted">Centre: straight up; edge: the horizon; rings: 30° and 60° above it. Filled: heard, hollow: not heard.</div>
-          ${noiseRows((shownNoise || {})[v.device])}
+          ${shown.receivers.some((r) => r.device === v.device) ? "" : noiseRows((shownNoise || {})[v.device])}
         </div>
       </div>
     </div>`;
@@ -593,6 +632,7 @@
       patch($("sv-progress"), `<div class="job"><b>${esc(cur.name)}</b> · ${cur.state === "listening" ? `listening, ${mins(left)} left` : "analysing (noise check, terrain)…"}
         <div style="height:6px;background:var(--line);border-radius:3px;margin:6px 0"><div style="height:6px;width:${pct}%;background:var(--accent);border-radius:3px"></div></div>
         <div class="small">${counts ? "Decodes with a position so far: " + counts : "Waiting for the first positions…"}</div>
+        ${cur.state === "listening" ? turnsNow(cur) : ""}
         ${(cur.notes || []).map((n) => `<div class="small muted">${esc(units.words(n))}</div>`).join("")}
         ${cur.state === "listening" ? `<div class="row"><button id="sv-finish" class="primary">Finish now and analyse</button><button id="sv-abandon">Abandon</button></div>` : ""}</div>`);
       if (cur.state === "listening" && cur.preview && shownId === cur.id) showResult(cur);
@@ -630,6 +670,7 @@
         if (current.state === "failed") $("sv-err").textContent = units.words(current.notes.join(" "));
       }
     }
+    if (shown?.due && shown.runId === shownId) await open(shownId, false);
     // The demo website opens on a result, not on the questions.
     if (window.SDRBOX_REPLAY && shownId === null) {
       const done = ov.surveys.find((s) => s.state === "done");
@@ -689,9 +730,10 @@
     }
   });
 
-  // Once, then every 30 s; every 3 s while a survey listens (the map fills in).
+  // Once, then every 30 s; every 3 s while a survey listens (the map fills in) or its
+  // bands are still to come.
   sdrbox.panels.push({ render() {
-    const active = ov && ov.current && ["listening", "analysing"].includes(ov.current.state);
+    const active = ov && ov.current && ["listening", "analysing"].includes(ov.current.state) || shown?.due;
     if (Date.now() - last > (active ? 3000 : 30000)) return load();
   } });
 })();

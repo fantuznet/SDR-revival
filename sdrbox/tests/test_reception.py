@@ -1521,6 +1521,11 @@ def test_cli_reads_what_the_service_collected(tmp_path, monkeypatch):
 
     assert json.loads(text)["missed"] is None
 
+    code, text = run("--bands")
+    assert code == 0 and "Aircraft, 1090 MHz on rtl" in text and "Nobody listened: " in text
+    code, text = run("--bands", "--json")
+    assert code == 0 and json.loads(text)["rows"][0]["sources"][0]["id"] == "aircraft"
+
     # What was missed; and nothing about it from a history that an older version kept.
     flights(store, time.time())
     while eng.step(HOME):

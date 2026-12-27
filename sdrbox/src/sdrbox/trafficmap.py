@@ -485,6 +485,76 @@ def dial_before(logs: list[Path], start: int) -> float | None:
     return None
 
 
+def ft8_log_spots(path: Path, since: float, until: float, notes: list[str]) -> list[dict]:
+    """The FT8 and FT4 spots of the logs of WSJT-X and JTDX at `path` (ft8_files)."""
+    logs, spots = ft8_files(path), []
+    for jtdx in (False, True):
+        older = [log for log in logs if of_jtdx(log) == jtdx]
+        spots += _ft8_log(older, since, until, notes) if older else []
+    return spots
+
+
+def _ft8_log(older: list[Path], since: float, until: float, notes: list[str]) -> list[dict]:
+    """The spots of one program: from its newest log and, if needed, the one before."""
+    from .radiolog import TAIL_BYTES, TAIL_RECORDS, tail_from
+
+    lines: list[str] = []
+    while older:
+        log = older.pop(0)
+        start, newest = tail_from(log)
+        lines = newest + lines
+        if newest and not any(_WSJTX_LINE.match(x) or _JTDX_ANY.match(x) for x in newest):
+            notes.append(
+                f"{log.name} is not written as WSJT-X 2.1, JTDX 2.2 or newer do, so the "
+                "FT8 spots in it are not on the map."
+            )
+        first = next((h.time for h in ft8_heard(lines)), None)
+        if first and first <= since:
+            break  # the file before this one is older still
+        with contextlib.suppress(OSError):
+            if len(lines) >= TAIL_RECORDS or log.stat().st_size > TAIL_BYTES:
+                if first:
+                    notes.append(
+                        f"Busy FT8 log: only its newest {len(lines):,} messages are on "
+                        f"the map, from {datetime.fromtimestamp(first, UTC):%H:%M} UTC on."
+                    )
+                break
+    told = next((x for x in lines if _JTDX_LINE.match(x) or _JTDX_DIAL.match(x)), "")
+    mhz = dial_before([log, *older], start) if _JTDX_LINE.match(told) else None
+    spots = ft8_spots(lines, since, until, mhz)
+    if lost := sum(s["band"] is None for s in spots):
+        notes.append(
+            f"The band of {lost:,} FT8 spots is unknown: {log.name} has no line with the "
+            f"frequency in the {DIAL_BYTES // 1_000_000} MB before them."
+        )
+    return spots
+
+
+def log_paths(args: Any) -> tuple[Path, Path]:
+    """(the log of WSPR, that of FT8 or its folder), as `sdrbox serve` was told."""
+    from .radiolog import WSPR_LOG
+
+    return (
+        Path(getattr(args, "wspr_log", None) or WSPR_LOG),
+        Path(getattr(args, "ft8_log", None) or FT8_LOG),
+    )
+
+
+def _wspr_reader() -> Any:
+    try:
+        from sdrdsp.inventions import wspr
+    except ImportError:
+        return WsprLite
+    return wspr
+
+
+def wspr_log_spots(path: Path, since: float, until: float) -> list[dict]:
+    """The spots of an ALL_WSPR.TXT."""
+    from .radiolog import tail_lines
+
+    return wspr_spots(tail_lines(path), since, until, _wspr_reader())
+
+
 # -- satellites -----------------------------------------------------------
 
 
@@ -710,10 +780,8 @@ def _parse_layers(raw: str | None) -> set[str]:
 
 def make_extension(args, config, manager):
     from .extensions import Extension
-    from .radiolog import TAIL_BYTES, TAIL_RECORDS, WSPR_LOG, tail_from, tail_lines
 
-    wspr_log = Path(getattr(args, "wspr_log", None) or WSPR_LOG)
-    ft8_log = Path(getattr(args, "ft8_log", None) or FT8_LOG)
+    wspr_log, ft8_log = log_paths(args)
     sections = getattr(config, "sections", None) or {}
     map_conf = sections.get("map") if isinstance(sections.get("map"), dict) else {}
 
@@ -884,52 +952,12 @@ def make_extension(args, config, manager):
         def _ft8(self, since: float, until: float, notes: list[str]) -> list[dict]:
             if demo():
                 return ft8_spots(_demo_ft8(until), since, until)
-            logs, spots = ft8_files(ft8_log), []
-            for jtdx in (False, True):
-                older = [log for log in logs if of_jtdx(log) == jtdx]
-                spots += self._ft8_log(older, since, until, notes) if older else []
-            return spots
-
-        def _ft8_log(self, older: list[Path], since: float, until: float, notes) -> list[dict]:
-            """The spots of one program: from its newest log and, if needed, the one before."""
-            lines: list[str] = []
-            while older:
-                log = older.pop(0)
-                start, newest = tail_from(log)
-                lines = newest + lines
-                if newest and not any(_WSJTX_LINE.match(x) or _JTDX_ANY.match(x) for x in newest):
-                    notes.append(
-                        f"{log.name} is not written as WSJT-X 2.1, JTDX 2.2 or newer do, so the "
-                        "FT8 spots in it are not on the map."
-                    )
-                first = next((h.time for h in ft8_heard(lines)), None)
-                if first and first <= since:
-                    break  # the file before this one is older still
-                with contextlib.suppress(OSError):
-                    if len(lines) >= TAIL_RECORDS or log.stat().st_size > TAIL_BYTES:
-                        if first:
-                            notes.append(
-                                f"Busy FT8 log: only its newest {len(lines):,} messages are on "
-                                f"the map, from {datetime.fromtimestamp(first, UTC):%H:%M} UTC on."
-                            )
-                        break
-            told = next((x for x in lines if _JTDX_LINE.match(x) or _JTDX_DIAL.match(x)), "")
-            mhz = dial_before([log, *older], start) if _JTDX_LINE.match(told) else None
-            spots = ft8_spots(lines, since, until, mhz)
-            if lost := sum(s["band"] is None for s in spots):
-                notes.append(
-                    f"The band of {lost:,} FT8 spots is unknown: {log.name} has no line with the "
-                    f"frequency in the {DIAL_BYTES // 1_000_000} MB before them."
-                )
-            return spots
+            return ft8_log_spots(ft8_log, since, until, notes)
 
         def _wspr(self, since: float, until: float) -> list[dict]:
-            try:
-                from sdrdsp.inventions import wspr
-            except ImportError:
-                wspr = WsprLite  # type: ignore[assignment]
-            lines = _demo_wspr(until) if demo() else tail_lines(wspr_log)
-            return wspr_spots(lines, since, until, wspr)
+            if demo():
+                return wspr_spots(_demo_wspr(until), since, until, _wspr_reader())
+            return wspr_log_spots(wspr_log, since, until)
 
         def satellites(self) -> dict:
             now = time.time()
