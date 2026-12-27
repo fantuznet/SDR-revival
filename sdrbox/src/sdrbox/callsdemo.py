@@ -132,10 +132,13 @@ def lines(channels: list, now: float, count: int) -> list[dict]:
     return [one, {"event": "calls", "t": now, "channels": status, **total}]
 
 
-def run(channels: list) -> None:  # pragma: no cover - a job of its own
+def run(
+    channels: list, seconds: float | None = None
+) -> None:  # pragma: no cover - a job of its own
+    end = time.monotonic() + seconds if seconds is not None else float("inf")
     count = 0
-    while True:
+    while time.monotonic() < end:
         for line in lines(channels, time.time(), count):
             print(json.dumps(line), flush=True)
         count += 1
-        time.sleep(20)
+        time.sleep(max(0, min(20, end - time.monotonic())))
