@@ -11,7 +11,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- **Networks across radios: also what a paired box heard.** When this box keeps the messages of
+  another one, the panel has a choice of box: this one, another, or all together, with each
+  network and each channel once and the name of the box before its radio. At the command line
+  `sdrbox netwatch show --box attic` or `--all-boxes`. The radios are still planned from what
+  this box heard ([docs/network-watch.md](docs/network-watch.md#what-another-box-heard),
+  [#470](https://github.com/fantuznet/SDR-revival/issues/470)).
+
+### Fixed
+
+- **Windows: the report button on the System page works**, not only `sdrbox doctor` on the
+  command line. The report says which commit a download was built from, and the page no longer
+  offers steps that exist on Linux only
+  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 
 ## [0.25.0] - 2026-12-27
 
@@ -276,12 +290,6 @@ colours. Much of it has not met a real signal yet: the release notes say what.
   [#473](https://github.com/fantuznet/SDR-revival/issues/473).
 - **Networks across radios: which bands are worth a radio.** Beside each band stands how many
   channels were heard there in the period shown.
-- **Networks across radios: also what a paired box heard.** When this box keeps the messages of
-  another one, the panel has a choice of box: this one, another, or all together, with each
-  network and each channel once and the name of the box before its radio. At the command line
-  `sdrbox netwatch show --box attic` or `--all-boxes`. The radios are still planned from what
-  this box heard ([docs/network-watch.md](docs/network-watch.md#what-another-box-heard),
-  [#470](https://github.com/fantuznet/SDR-revival/issues/470)).
 
 ### Changed
 
@@ -513,10 +521,6 @@ colours. Much of it has not met a real signal yet: the release notes say what.
   confidence "high", and idle TETRAPOL channels "analogue FM with CTCSS 100 Hz". Each system is
   now known by its own clock, also in noise, and what fits nothing is called `unclear`
   ([#468](https://github.com/fantuznet/SDR-revival/issues/468)).
-- **Windows: the report button on the System page works**, not only `sdrbox doctor` on the
-  command line. The report says which commit a download was built from, and the page no longer
-  offers steps that exist on Linux only
-  ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
 
 ## [0.24.0] - 2026-12-26
 
