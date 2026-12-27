@@ -135,6 +135,16 @@ def test_state_is_told_by_shape_at_night(page):
       return out;
     }"""
     assert len({page.evaluate(look, k) for k in ("ok", "warn", "fail")}) == 3
+    # The same in the plan of the radios: what its legend shows differs without a colour.
+    page.locator("#rp-card").scroll_into_view_if_needed()
+    marks = page.locator("#rp-key .rp-seg").evaluate_all(
+        """(all) => all.map((e) => {
+          const s = getComputedStyle(e);
+          return [s.height, s.boxShadow.includes("inset"), s.backgroundImage].join();
+        })"""
+    )
+    assert len(marks) == 6
+    assert len(set(marks[:5])) == 5  # the last one, in between, is only fainter
 
 
 # What is pressed or filled in, and tables that go over the edge of their place.
@@ -168,6 +178,12 @@ def test_every_page_fits_a_finger_and_a_phone(server):
         for path in PATHS:
             pg.goto(server["url"] + path)
             pg.wait_for_timeout(2500)
+            no_sideways_scroll(pg)
+            # A browser lays a fold out only when it is opened: what is in it counts too.
+            pg.evaluate(
+                "document.querySelectorAll('main details:has(table)').forEach((d) => { d.open = true; })"
+            )
+            pg.wait_for_timeout(250)
             no_sideways_scroll(pg)
             look = pg.evaluate(PHONE_LOOK)
             assert look == {"low": [], "zoom": [], "wide": []}, path
