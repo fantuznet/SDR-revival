@@ -262,7 +262,7 @@ jobs:
     # update and responsive-map boundaries without tripling the full suite.
     name: Dashboard in a browser
     runs-on: ubuntu-24.04
-    timeout-minutes: 25  # 6 to 7 minutes in December 2026
+    timeout-minutes: 35  # 16 to 18 minutes at the end of December 2026
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -285,11 +285,14 @@ jobs:
         working-directory: sdrbox
         run: python -m pytest -q tests_ui/test_dashboard.py::test_page_budget
       - name: Full Chromium browser tests
+        id: chromium
         working-directory: sdrbox
         run: >-
           python -m pytest -q tests_ui -n auto --dist loadgroup --durations=10
           --deselect tests_ui/test_dashboard.py::test_page_budget
       - name: Firefox and WebKit smoke tests
+        # Also after a failure in Chromium: one run then tells both.
+        if: ${{ !cancelled() && steps.chromium.conclusion != 'skipped' }}
         working-directory: sdrbox
         env:
           SDRBOX_SMOKE_BROWSERS: firefox,webkit

@@ -31,7 +31,7 @@ Take the newest [release](https://github.com/fantuznet/sdr-revival/releases) and
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.24.0                      # the newest one
+SDRBOX_RELEASE=vX.Y.Z                       # the number of the newest one
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs
@@ -77,6 +77,9 @@ Then look at each band in **Live spectrum**, on the same page:
   nothing is on the air there.
 - **A signal that gets weaker when you turn the amplifier on** is a broken amplifier, not a
   bad antenna ([Troubleshooting](troubleshooting.md#a-hackrf-hears-less-with-its-amplifier-on)).
+- **A line that never moves or stops**: **Station check-up** on the System page says whether
+  it comes in through the antenna or from the radio itself, and whether a 10 MHz clock leaks
+  ([checkup.md](checkup.md)). It is new in 0.25.0 and was not tried on a real radio yet.
 
 Then press **Tune now** in **Gain & sensitivity** for the bands you will use
 ([gain.md](gain.md)).
@@ -129,8 +132,11 @@ after a pass.
 
 **That day:** Meteor-M2-4, straight overhead, gave 19 pictures without a click.
 Meteor-M2-3 flew just as high and gave none: it is much weaker
-([why](troubleshooting.md#a-satellite-gives-no-picture)). What the amateur satellites give
-on a real antenna is still open ([#422](https://github.com/fantuznet/sdr-revival/issues/422)).
+([why](troubleshooting.md#a-satellite-gives-no-picture)). Three passes of amateur satellites
+were recorded, and the box knew the satellites by their
+[Doppler shift](amateur-satellites.md#the-doppler-shift). All were too weak to read, so a
+picture or packets from one are still to come
+([#422](https://github.com/fantuznet/sdr-revival/issues/422)).
 
 ## 6. Put two boxes on one page
 

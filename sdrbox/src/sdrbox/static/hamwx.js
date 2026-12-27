@@ -248,7 +248,7 @@
     const seen = new Set();
     const best = (b.best || []).filter((x) => !seen.has(x.band) && seen.add(x.band)).slice(0, 6).map((x) => `<li><b>${esc(x.band)}</b> ${local(x.from)}–${local(x.to)} ${esc((x.modes || []).join(", "))} <span class="muted">${esc(units.words((x.why || [])[0] || ""))}</span></li>`).join("");
     const iono = (sw.ionosonde || [])[0];
-    return `<h3>Band outlook, next 24 h <span class="age">(local hours; green = open, from the planning model)</span></h3>
+    return `<h3>Band outlook, next 24 h <span class="age">(local hours; the stronger, the more open; from the planning model)</span></h3>
       <div style="overflow:auto"><table class="grid" style="width:auto;border-collapse:separate;border-spacing:1px">${head}${sun}${rows}</table></div>
       ${b.rules ? `<div class="small muted" style="margin-top:4px">Amateur bands of ${esc(b.rules)}, ${esc(b.classes || "all licence classes")}. ${esc(units.words((b.notes || []).join(" ")))}</div>` : ""}
       <div class="small" style="margin-top:6px">MUF now: ${muf} · foF2 <b>${num(b.fof2_mhz, 1)}</b> MHz (${esc(b.fof2_source)})${iono ? ` · nearest ionosonde ${esc(iono.station)} ${far(iono.distance_km)}: foF2 ${iono.fof2} MHz, MUF(3000) ${num(iono.mufd, 1)} MHz at ${utc(iono.t)}` : ""}</div>
@@ -519,7 +519,7 @@
           <div class="age">Pressure (hPa)</div>${line(hrs.map((h) => [h.t, h.pressure_hpa]), "Pressure, next 24 hours", {h: 30})}</div>
         <div>${days ? `<table class="small">${days}</table>` : ""}
           <div class="small" style="margin-top:6px"><b>Tropo, next 24 h</b>${tr ? `: strongest bending ${local(tr.t + "Z")} (${esc(tr.state)}, ${num(tr.gradient)} N/km)` : ": no pressure-level data"}</div>${trStrip}
-          <div class="age">green = duct, light green = super-refraction (VHF/UHF beyond the horizon)</div></div>
+          <div class="age">strong = duct, light = super-refraction (VHF/UHF beyond the horizon)</div></div>
       </div>
       <div class="age">${esc(w.attribution || "")}</div>`;
   }

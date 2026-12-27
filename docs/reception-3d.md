@@ -250,7 +250,7 @@ to 300 km away, with the round heights from 2 to 30 m in the same go.
   much from height: airliners are nearly always over the hills.
 - **Ground in sight**: the share of the land within 50 km that is seen
   directly. That is what counts for APRS, sensors and hand-held radios.
-- The green line in the picture and in the compass chart is the new reach.
+- The new reach is the green line in the picture, and the solid line in the compass chart.
 - The part of the possible range this antenna really reaches is known from
   its receptions and applied to both sides. So the comparison is about the
   place, not about a better antenna.
