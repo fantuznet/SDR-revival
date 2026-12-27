@@ -484,19 +484,22 @@ def test_a_user_who_may_not_change_the_list_is_told_so(box_folder, tmp_path, mon
     def refused(*_a, **_k):
         raise PermissionError(13, "Permission denied")
 
+    def advised(said):  # Windows has no sudo
+        return ("put sudo before the command" in said) == (os.name == "posix")
+
     monkeypatch.setattr(userdata, "_writable", lambda path: False)
     monkeypatch.setattr(userdata, "_is_root", lambda: False)
     with monkeypatch.context() as m:
         m.setattr(userdata.tempfile, "mkstemp", refused)
         code, said = _command(tmp_path, "add", "dmr", "439.1M")
-    assert code == 2 and "Permission denied" in said and "sudo" in said and "watching" not in said
+    assert code == 2 and "Permission denied" in said and advised(said) and "watching" not in said
     assert not (tmp_path / "home").exists()
     _command(tmp_path, "add", "dmr", "439.1M")
     with monkeypatch.context() as m:
         m.setattr(userdata.fileio, "read_json", refused)
         for argv in (["show"], ["add", "dmr", "439.2M"], ["remove", "dmr:439100000"]):
             code, said = _command(tmp_path, *argv)
-            assert code == 2 and "cannot read" in said and "sudo" in said
+            assert code == 2 and "cannot read" in said and advised(said)
         assert caplog.records == []  # said once, not again in the log
     mine = str(tmp_path / "mine.json")
     assert _command(tmp_path, "add", "dmr", "439.3M", "--file", mine)[0] == 0

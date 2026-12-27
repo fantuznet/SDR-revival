@@ -240,6 +240,13 @@ aircraft band, where 49.6 dB had shown 42 aircraft instead of 18
 signals do not grow by 3 dB or more in at least two of the steps above it. Near the top of the
 ladder there is nothing left to compare with, and the tuner stays below the small step.
 
+Tried on the same stick on 2026-12-27, the search of 0.25.1 and the repaired one in turn: in the
+first band 8.7 dB before and 49.6 dB after, twice each; on the aircraft band 29.7, 33.8 and 49.6 dB
+before, 44.5 and 49.6 dB after. The last 5 dB of the table gave 1.4 to 1.6 dB in signal to noise
+there. The search does not always reach them, because the steady signal it compares in the
+aircraft band is a line of the stick's own clock, at 38 times 28.8 MHz
+([#522](https://github.com/fantuznet/SDR-revival/issues/522)).
+
 A radio hands its samples out in blocks, 55 ms long for a HackRF at 2.4 MS/s, and the ones from
 before a change of gain come first. The tuner therefore waits by the clock until they are gone.
 It also waits for the first samples before it sets a gain at all. A HackRF whose gain is set right

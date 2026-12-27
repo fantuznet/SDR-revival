@@ -115,8 +115,9 @@ a slow box the Transmit page and the login no longer ignore you.
   real RTL-SDR it took one such step for compression and chose 8.7 dB in one band and 33.8 dB for
   aircraft, where 49.6 dB had shown 42 aircraft instead of 18. A step now counts as compression only
   if the signals do not grow on above it. Results that the old rule may have limited are measured
-  again at the next start of a station; a pinned gain stays, so tune and pin such a band again
-  ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step),
+  again at the next start of a station; a pinned gain stays, so tune and pin such a band again.
+  On the same stick the repaired search chose 49.6 dB in the first band, twice, and 44.5 and 49.6 dB
+  for aircraft ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step),
   [#501](https://github.com/fantuznet/SDR-revival/issues/501)).
 - The dashboard's system data name the commit of a Windows download too.
 - **Polycom, TETRA and DMR in the band menus.** The live spectrum and the noise check of the antenna
