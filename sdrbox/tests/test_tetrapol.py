@@ -7,7 +7,7 @@ import pytest
 from sdrbox import dmr_heard, fleetnode, netdemo, netplan, networks, tetra, tetrapol
 
 NOW = 1_800_000_000.0
-FIRST, STEP = 360_005_000, 10_000  # where channel 0 of the made-up network lies
+FIRST, STEP = 360_000_000, 10_000  # where channel 0 of the made-up network lies
 
 
 def _hz(number):
@@ -95,7 +95,7 @@ def test_a_carrier_is_one_row_however_exactly_it_was_measured():
     off = {**cell, "frequency_hz": cell["frequency_hz"] - 1900, "traffic_share": 0.35}
     raw = _raw(("a@x", _line(391e6, [cell])), ("a@y", _line(391e6, [off])))
     (row,) = raw["rows"]
-    assert row["frequency_hz"] == 391_055_000 and set(row["radios"]) == {"a@x", "a@y"}
+    assert row["frequency_hz"] == 391_050_000 and set(row["radios"]) == {"a@x", "a@y"}
     assert row["traffic_share"] == 0.45 and row["granted"] == {
         (3105 + 30, 41): 4, (3070, 42): 2, (3385, 43): 2,
     }  # fmt: skip
@@ -115,15 +115,15 @@ def test_a_cell_places_its_channels_and_neighbours():
     }  # fmt: skip
     ch = {c["frequency_hz"]: c for c in net["channels"]}
     assert {hz: c["state"] for hz, c in ch.items()} == {
-        391_055_000: "heard", 393_455_000: "heard", 391_355_000: "heard", 390_705_000: "heard",
-        393_855_000: "heard", 391_655_000: "heard", 394_655_000: "covered",
+        391_050_000: "heard", 393_450_000: "heard", 391_350_000: "heard", 390_700_000: "heard",
+        393_850_000: "heard", 391_650_000: "heard", 394_650_000: "covered",
     }  # fmt: skip
-    lost = ch[394_655_000]
+    lost = ch[394_650_000]
     assert lost["neighbour"] and lost["number"] == 3465 and lost["number_by"] == ["rule"]
-    told = ch[391_355_000]
+    told = ch[391_350_000]
     assert told["site"] == "3-2-5" and told["handed_out"] == 2 and told["number"] == 3135
-    assert told["encryption"].startswith("encrypted") and ch[393_455_000]["encryption"] is None
-    kept = ch[391_655_000]
+    assert told["encryption"].startswith("encrypted") and ch[393_450_000]["encryption"] is None
+    kept = ch[391_650_000]
     assert kept["use"] == "data" and kept["number"] == 3165 and kept["site"] == "3-2-5"
     assert not kept["handed_out"] and kept["role"] == "traffic" and "use" not in told
     sites = {s["id"]: s for s in net["sites"]}
@@ -151,7 +151,7 @@ def test_cells_of_another_network_do_not_blur_the_rule():
 
 
 def test_without_a_rule_a_number_stays_a_number():
-    view = _view(_raw(*_scene(391.055e6, rate=100e3)))  # the cell alone
+    view = _view(_raw(*_scene(391.05e6, rate=100e3)))  # the cell alone
     (net,) = view["networks"]
     assert net["numbers"]["placed"] == 0 and net["numbers"]["rule"] is None
     states = {c.get("number"): c["state"] for c in net["channels"]}
@@ -160,7 +160,7 @@ def test_without_a_rule_a_number_stays_a_number():
     )
     # Then a planner has nowhere to send a radio, and says nothing of it.
     targets = networks.targets(view, networks.build(None, None, str)[1])
-    assert [round(t.hz) for t in targets if t.system == "tetrapol"] == [391_055_000]
+    assert [round(t.hz) for t in targets if t.system == "tetrapol"] == [391_050_000]
 
 
 def test_a_neighbour_that_is_too_weak_to_name_itself_keeps_its_number():
@@ -170,26 +170,26 @@ def test_a_neighbour_that_is_too_weak_to_name_itself_keeps_its_number():
     lines[1][1]["result"]["carriers"] = [
         {**weak, "level_db": 3.0} if c["frequency_hz"] == weak["frequency_hz"] else c
         for c in carriers
-    ] + [{**netdemo.POL_CARRIERS[2], "frequency_hz": 393_005_000, "level_db": 4.0}]
+    ] + [{**netdemo.POL_CARRIERS[2], "frequency_hz": 393_000_000, "level_db": 4.0}]
     view = _view(_raw(*lines))
     (net,) = view["networks"]
     near = next(c for c in net["channels"] if c.get("number") == 3345)
     assert near["state"] == "heard" and near["role"] == "control"
     assert near["site"] == "channel 3345"
     (other,) = view["others"]  # nobody hands it out: whose it is stays open
-    assert other["frequency_hz"] == 393_005_000 and other["system"] == "tetrapol"
+    assert other["frequency_hz"] == 393_000_000 and other["system"] == "tetrapol"
 
 
 def test_a_second_control_channel_and_one_that_nobody_claims():
     cell = {**netdemo.POL_CARRIERS[0], "level_db": 12.0}
     own = [[3165, 44, "control"]]
     others = [{**c, "level_db": 9.0} for c in netdemo.POL_CARRIERS[1:]]
-    lost = {**others[-1], "frequency_hz": 392_005_000, "scrambling_code": 50}
+    lost = {**others[-1], "frequency_hz": 392_000_000, "scrambling_code": 50}
     view = _view(_raw(("a@x", _line(392.2e6, [{**cell, "own": own}, *others, lost], 5e6))))
     (net,), (other,) = view["networks"], view["others"]
     kept = next(c for c in net["channels"] if c.get("number") == 3165)
-    assert kept["use"] == "more control" and kept["frequency_hz"] == 391_655_000
-    assert other["frequency_hz"] == 392_005_000 and other["use"] == "data"
+    assert kept["use"] == "more control" and kept["frequency_hz"] == 391_650_000
+    assert other["frequency_hz"] == 392_000_000 and other["use"] == "data"
 
 
 def test_what_calls_say_of_encryption():
