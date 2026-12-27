@@ -205,6 +205,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/dashboard.md](docs/dashboard.md#light-dark-and-night)). Tested in browsers on a
   computer. The check with phones outside is
   [#450](https://github.com/fantuznet/SDR-revival/issues/450).
+- **TETRAPOL networks (Polycom, INPT) in the network watch** ([docs/tetrapol.md](docs/tetrapol.md)).
+  The box's own reader tells which cells are on the air, their channels and neighbours, how full
+  they are, and whether calls are marked as encrypted. It reads only what a cell tells every
+  radio: no speech, no messages, no numbers of radios or groups, no decryption, also where
+  something is sent in clear.
+  - The panel "Networks across radios" shows TETRAPOL beside TETRA and DMR. The band
+    `tetrapol-390` is off until somebody picks it
+  - Channel numbers get their frequency from the even grid of a network
+  - `sdrdsp tetrapol` does the same for a recording
+
+  TETRAPOL-kit reads the same made-up signal in CI. On real networks the reader read four of five
+  carriers and ran live for some minutes. Hours of listening and the planner are still to be tried
+  ([#461](https://github.com/fantuznet/SDR-revival/issues/461)).
 
 ### Changed
 

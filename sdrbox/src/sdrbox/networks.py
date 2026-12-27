@@ -1,16 +1,16 @@
-"""One view per DMR or TETRA network, put together from what several radios heard.
+"""One view per DMR, TETRA or TETRAPOL network, put together from what several radios heard.
 
 The TETRA and DMR panels list channels. A network is more than that: cells or
 sites, their control channels, the channels those hand out and the cells next
-door. `build` joins the rows of both monitors (tetra.py, dmr_heard.py) into
+door. `build` joins the rows of the monitors (tetra.py, dmr_heard.py, tetrapol.py) into
 that shape and says for every channel which radio hears it and how well, or
 that a radio looked there in vain, or that no radio has looked yet. `targets`
 turns the same view into what the planner (netplan.py) sends radios to.
 
 A network is known by what it broadcasts: country and network code for TETRA,
-model and network number for DMR Tier III. Channels that do not say belong to
-no network and are listed on their own. DMR names its channels by number:
-dmr_numbers.py finds the frequencies.
+model and network number for DMR Tier III, two numbers for TETRAPOL. Channels that
+do not say belong to no network and are listed on their own. DMR and TETRAPOL name
+their channels by number: dmr_numbers.py and tetrapol.py find the frequencies.
 
 A network that has a control channel in the chosen bands is followed wherever it
 leads: its neighbour cells or sites, their neighbours, and all the channels
@@ -20,13 +20,18 @@ they hand out, in the bands or not.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from itertools import combinations
 from typing import Any
 
-from . import dmr_numbers
+from . import dmr_numbers, tetrapol
 from .monitors import BLOCK_S
-from .netplan import USABLE, Band, Target
+from .netplan import SYSTEMS, USABLE, Band, Target
 
-SAME_HZ = {"tetra": 6_250, "dmr": 4_500}  # nearer than this it is the same channel
+SAME_HZ = {
+    "tetra": 6_250,
+    "dmr": 4_500,
+    "tetrapol": 4_500,
+}  # nearer than this it is the same channel
 MAX_CHANNELS = 300  # per network
 VAIN_LOOKS = 40  # a neighbour or a guess never heard in so many looks is left alone
 DEAF_LOOKS = 8  # a radio that misses a control channel this often does not hear it
@@ -78,11 +83,11 @@ class Looks:
             system: {round(r["freq"]): r["last"] for r in reversed(rows)}
             for system, rows in self.by_system.items()
         }
-        for system, at in times.items():
-            for hz, last in at.items():
-                out[(system,), hz] = last
-        for hz in times.get("tetra", {}).keys() & times.get("dmr", {}).keys():
-            out[("tetra", "dmr"), hz] = min(times["tetra"][hz], times["dmr"][hz])
+        for n in range(1, len(SYSTEMS) + 1):
+            for systems in combinations(SYSTEMS, n):
+                at = [times.get(s, {}) for s in systems]
+                for hz in set(at[0]).intersection(*at[1:]):
+                    out[systems, hz] = min(t[hz] for t in at)
         return out
 
     def view(self) -> list[dict]:
@@ -132,8 +137,8 @@ def _heard(system: str, row: dict, role: str, site: Any, looks: Looks, device_of
         "role": role,
         "site": site,
         "state": HEARD,
-        "encryption": row["encryption"],
-        "colour_code": row["colour_code"],
+        "encryption": row.get("encryption"),
+        "colour_code": row.get("colour_code"),
         "first": row["first"],
         "last": row["last"],
         "heard": row["heard"],
@@ -143,7 +148,10 @@ def _heard(system: str, row: dict, role: str, site: Any, looks: Looks, device_of
         "handed_out": 0,
         "hands_out": sum(row["granted"].values()),
     }
-    if system == "tetra":
+    if system == "tetrapol":
+        ch["traffic_share"] = row["traffic_share"]
+        ch["scrambling_code"] = row["scrambling_code"]
+    elif system == "tetra":
         ch["traffic_share"] = row["traffic_share"]
     else:
         ch["calls"] = {
@@ -346,21 +354,121 @@ def _dmr(
     return list(nets.values()), others
 
 
+def _tetrapol(rows: list[dict], looks: Looks, device_of) -> tuple[list[_Network], list[dict]]:
+    """TETRAPOL: cells say who they are, traffic channels do not. One of those belongs to the
+    cell that hands out its number, or that says it keeps the channel for data."""
+    nets: dict[str, _Network] = {}
+    cells = [r for r in rows if r["network"] and r["site"]]
+    cells.sort(key=lambda r: -r["last"])
+    rest = [r for r in rows if not (r["network"] and r["site"])]
+    traffic = [(r["frequency_hz"], code) for r in rest for code in r["codes"]]
+    for r in cells:
+        net = nets.setdefault(r["network"], _Network("tetrapol", r["network"]))
+        ch = _heard("tetrapol", r, "control", r["site"], looks, device_of)
+        ch["encryption"] = tetrapol.encryption(r["marked"])
+        net.channels.append(ch)
+        net.site(r["site"], location_area=r["location_area"], simulcast=r["simulcast"], heard=True)
+    taken: set[int] = set()
+    for name, net in nets.items():
+        mine = [r for r in cells if r["network"] == name]
+        handed = {key for r in mine for key in r["granted"]}
+        handed |= {(number, code) for r in mine for number, code, _ in r["own"]}
+        near = {n for r in mine for n in r["neighbours"]}
+        # Cells announce those of their own network, so only these are candidates.
+        controls = [r["frequency_hz"] for r in mine]
+        rule = tetrapol.numbering(handed, near, controls, traffic)
+        named = {n for n, _ in handed} | near
+        if named:
+            net.facts["numbers"] = {
+                "named": len(named),
+                "placed": len(named) if rule else 0,
+                "rule": {"step_hz": rule.step_hz, "fits": rule.fits} if rule else None,
+                "disputed": [],
+            }
+        _tetrapol_names(net, mine, rest, taken, rule, looks, device_of)
+    others = []
+    for r in rest:
+        if r["frequency_hz"] not in taken:
+            role = "control" if r["kind"] == "control" else "traffic"
+            ch = _heard("tetrapol", r, role, None, looks, device_of)
+            others.append({**ch, "use": "data"} if r["kind"] == "data" else ch)
+    return list(nets.values()), others
+
+
+def _tetrapol_names(
+    net: _Network,
+    cells: list[dict],
+    rest: list[dict],
+    taken: set[int],
+    rule: tetrapol.Numbering | None,
+    looks: Looks,
+    device_of,
+) -> None:
+    """The channels that the cells of a network name by number: heard, or announced only."""
+    by_rule = {"by": ["rule"]} if rule else None
+
+    def find(number: int) -> tuple[int | None, dict | None]:
+        hz = rule.hz(number) if rule else None
+        had = net.near(hz) or next((c for c in net.channels if c.get("number") == number), None)
+        return hz, had
+
+    def add(hz: int | None, role: str, site: str, last: float, **more) -> dict:
+        there = (x for x in rest if hz and abs(x["frequency_hz"] - hz) < SAME_HZ["tetrapol"])
+        if heard := next(there, None):
+            taken.add(heard["frequency_hz"])
+            ch = {**_heard("tetrapol", heard, role, site, looks, device_of), **more}
+        else:
+            ch = _announced("tetrapol", hz, role, site, looks, last=last, **more)
+        net.channels.append(ch)
+        return ch
+
+    for r in cells:
+        for number, _, use in r["own"]:
+            hz, ch = find(number)
+            if ch is None:
+                ch = add(hz, "traffic", r["site"], r["last"])
+            if ch["role"] == "traffic":
+                ch["use"] = "data" if use == "data" else "more control"
+            _number(ch, number, by_rule)
+    marked = [(key, n) for r in cells for key, n in r["marked"].items()]
+    for r in cells:
+        for (number, _), times in r["granted"].items():
+            hz, ch = find(number)
+            if ch is None:
+                ch = add(hz, "traffic", r["site"], r["last"])
+                own = {key: n for key, n in marked if key[0] == number}
+                ch["encryption"] = tetrapol.encryption(own)
+            _number(ch, number, by_rule)
+            ch["handed_out"] += times
+    for r in cells:
+        for number in r["neighbours"]:
+            hz, ch = find(number)
+            if ch is None:
+                site = f"channel {number}"
+                ch = add(hz, "control", site, r["last"], neighbour=True)
+                net.site(site, **({"heard": True} if ch["state"] == HEARD else {}))
+            _number(ch, number, by_rule)
+            if ch["role"] == "control" and ch["site"] != r["site"]:
+                net.names.setdefault(r["site"], set()).add(ch["site"])
+
+
 def build(
     tetra: dict | None,
     dmr: dict | None,
     device_of: Callable[[str], str],
     plans: Mapping | None = None,
+    pol: dict | None = None,
 ) -> tuple[dict, Looks]:
-    """The combined view of what monitors.Heard.raw gave for both systems. `plans`: your own
-    lists of DMR channel numbers (netplan.Conf)."""
-    found = {"tetra": tetra or {}, "dmr": dmr or {}}
+    """The combined view of what monitors.Heard.raw gave for TETRA, DMR and TETRAPOL (`pol`).
+    `plans`: your own lists of DMR channel numbers (netplan.Conf)."""
+    found = {"tetra": tetra or {}, "dmr": dmr or {}, "tetrapol": pol or {}}
     looks = Looks({name: raw.get("seen", []) for name, raw in found.items()}, device_of)
     nets, others = _tetra(found["tetra"].get("rows", []), looks, device_of)
     more, rest = _dmr(found["dmr"].get("rows", []), looks, device_of, plans)
-    views = [n.view() for n in [*nets, *more]]
-    views.sort(key=lambda n: (n["system"] != "tetra", n["last"] is None, n["id"]))
-    others = sorted([*others, *rest], key=lambda c: c["frequency_hz"])
+    third, left = _tetrapol(found["tetrapol"].get("rows", []), looks, device_of)
+    views = [n.view() for n in [*nets, *more, *third]]
+    views.sort(key=lambda n: (SYSTEMS.index(n["system"]), n["last"] is None, n["id"]))
+    others = sorted([*others, *rest, *left], key=lambda c: c["frequency_hz"])
     view = {
         "networks": views,
         "others": others[:MAX_CHANNELS],

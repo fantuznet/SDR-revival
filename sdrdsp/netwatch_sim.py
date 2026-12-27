@@ -1,4 +1,4 @@
-"""Made-up DMR and TETRA networks for `sdrdsp netwatch`, without a radio.
+"""Made-up DMR, TETRA and TETRAPOL networks for `sdrdsp netwatch`, without a radio.
 
 One scene, seen by as many made-up radios as you like. `sim` is a perfect one,
 `sim:ppm=1.5,rate=2.4M` has a clock 1.5 ppm fast. A radio hears only what fits
@@ -9,9 +9,10 @@ other cell and sends radios to three carriers, one of them far from the rest.
 TETRA 901-8888 is encrypted. The DMR Tier III network 31 has a control channel
 that names itself by number, names a second site and hands out a channel 4 MHz
 further up, whose frequency it announces. Then there is an amateur repeater of
-its own.
+its own. The TETRAPOL network 99-1 has two cells. The first one names the other
+and sends radios to three traffic channels, all by number only.
 
-901 is the shared code no country uses. Nothing is transmitted.
+901 is the shared code no country uses, 99 a made-up one. Nothing is transmitted.
 """
 
 from __future__ import annotations
@@ -25,11 +26,15 @@ from .dmr.link import ControlChannel, SystemCode
 from .netwatch import BLOCK_S, WANTED_RATE, Slice, WatchError, watch
 from .tetra import mac, mle
 from .tetra import synth as tetra_synth
+from .tetrapol import link
+from .tetrapol import synth as tetrapol_synth
 from .units import parse_hz
 
 MAIN, TRAFFIC, FAR, NEXT = 420.1125e6, 420.5125e6, 426.7375e6, 424.0125e6
 CLOSED = 413.4e6
 CONTROL, GRANTED, SITE_6, REPEATER = 456.2e6, 460.4e6, 458.9e6, 438.7e6
+POL_CELL, POL_NEXT = 391.055e6, 393.455e6
+POL_TRAFFIC = {391.355e6: 41, 390.705e6: 42, 393.855e6: 43}  # carrier -> scrambling code
 EDGE_HZ = 20_000
 
 
@@ -64,11 +69,32 @@ def dmr_channels() -> list[dmr_synth.Channel]:
     ]
 
 
+def tetrapol_carriers() -> list[tetrapol_synth.Carrier]:
+    number = tetrapol_synth.channel_number
+    one = {"country": 99, "network": 1, "version": 1, "base_network": 3, "switch": 2}
+    grants = [link.Grant(number(hz), code, True) for hz, code in POL_TRAFFIC.items()]
+    return [
+        tetrapol_synth.Carrier(
+            POL_CELL,
+            21,
+            link.SystemInfo(False, **one, location_area=7, station=5),
+            neighbours=(link.Neighbour(number(POL_NEXT)),),
+            grants=tuple(grants),
+            busy=0.6,
+        ),
+        tetrapol_synth.Carrier(
+            POL_NEXT, 22, link.SystemInfo(False, **one, location_area=8, station=6), busy=0.2
+        ),
+        *(tetrapol_synth.Carrier(hz, code) for hz, code in POL_TRAFFIC.items()),
+    ]
+
+
 def scene(centre_hz: float, rate: float, seconds: float, seed: int = 1) -> np.ndarray:
     """What a radio tuned to centre_hz receives, noise included."""
     half = rate / 2 - EDGE_HZ
     cells = [c for c in tetra_cells() if abs(c.dl_hz - centre_hz) < half]
     channels = [c for c in dmr_channels() if abs(c.freq_hz - centre_hz) < half]
+    carriers = [c for c in tetrapol_carriers() if abs(c.hz - centre_hz) < half]
     n = round(seconds * rate)
     r = np.random.default_rng(seed)
     x = 0.01 * (r.normal(size=n) + 1j * r.normal(size=n))
@@ -78,6 +104,8 @@ def scene(centre_hz: float, rate: float, seconds: float, seed: int = 1) -> np.nd
     if channels:
         part = dmr_synth.scene(channels, centre_hz, rate, seconds, seed=seed)
         x[: len(part)] += 0.3 * part[:n]
+    if carriers:
+        x += tetrapol_synth.scene(carriers, centre_hz, rate, seconds, seed=seed)[:n]
     return x.astype(np.complex64)
 
 
@@ -122,16 +150,17 @@ class Radio:
 
 def demo() -> dict:
     """Two made-up radios share the scene: one stays on the control channels' slices."""
-    heard: dict[str, dict[int, dict]] = {"tetra": {}, "dmr": {}}
+    heard: dict[str, dict[int, dict]] = {"tetra": {}, "dmr": {}, "tetrapol": {}}
     errors = []
 
     def listen(radio: Radio, slices: list[str]) -> None:
         def keep(line: dict) -> None:
-            rows = line["result"]["carriers" if line["name"] == "tetra" else "channels"]
+            rows = line["result"]["channels" if line["name"] == "dmr" else "carriers"]
             if line["name"] == "dmr":
                 errors.append(line["result"].get("radio_error_ppm"))
+            step = 5000 if line["name"] == "tetrapol" else 6250
             for row in rows:
-                heard[line["name"]][round(row["frequency_hz"] / 6250) * 6250] = row
+                heard[line["name"]][round(row["frequency_hz"] / step) * step] = row
 
         def captures():
             for s in map(Slice.parse, slices):
@@ -140,9 +169,12 @@ def demo() -> dict:
 
         watch(captures(), radio.rate, emit=keep)
 
-    listen(Radio(1.024e6), ["tetra:420.3M", "dmr:456.4M"])
-    listen(Radio(1.024e6, ppm=2.0), ["tetra:426.6M", "tetra:424.2M", "dmr:460.5M"])
-    tetra, dmr = heard["tetra"], heard["dmr"]
+    listen(Radio(1.024e6), ["tetra:420.3M", "dmr:456.4M", "tetrapol:391M"])
+    listen(
+        Radio(1.024e6, ppm=2.0), ["tetra:426.6M", "tetra:424.2M", "dmr:460.5M", "tetrapol:393.6M"]
+    )
+    tetra, dmr, tetrapol = heard["tetra"], heard["dmr"], heard["tetrapol"]
+    cell = tetrapol.get(int(POL_CELL), {})
     main, control = tetra.get(int(MAIN), {}), dmr.get(int(CONTROL), {})
     checks = {
         "control_channel_names_the_next_cell": [
@@ -162,6 +194,17 @@ def demo() -> dict:
         "radio_error_from_tetra_corrects_dmr": errors[-1] is not None
         and abs(errors[-1] - 2.0) < 0.3
         and abs(dmr.get(int(GRANTED), {}).get("frequency_hz", 0) - GRANTED) < 150,
+        "tetrapol_cell_names_the_next_one_by_number": cell.get("site") == "3-2-5"
+        and cell.get("neighbours") == [tetrapol_synth.channel_number(POL_NEXT)]
+        and tetrapol.get(int(POL_NEXT), {}).get("site") == "3-2-6",
+        "tetrapol_calls_are_marked_as_encrypted": [g["encrypted"] > 0 for g in cell["granted"]]
+        == [True] * 3
+        if cell
+        else False,
+        "tetrapol_traffic_is_heard": all(
+            tetrapol.get(int(hz), {}).get("scrambling_code") == code
+            for hz, code in POL_TRAFFIC.items()
+        ),
     }
     return {
         "ok": all(checks.values()),
