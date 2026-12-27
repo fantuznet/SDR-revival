@@ -332,7 +332,10 @@ def test_the_network_watch_tells_it_with_every_result(monkeypatch, capsys):
 
 
 def test_the_gain_test_warns(monkeypatch, capsys):
-    monkeypatch.setitem(sys.modules, "SoapySDR", Soapy([OVERFLOW] * 3 + [1000] * 150 + [OVERFLOW]))
+    soapy = Soapy([OVERFLOW] * 3 + [1000] * 100 + [OVERFLOW])
+    monkeypatch.setitem(sys.modules, "SoapySDR", soapy)
+    # The gain settles for a while by the clock: here the samples are the clock.
+    monkeypatch.setattr(autotune.time, "monotonic", lambda: soapy.count / 1e6)
     monkeypatch.setattr(
         autotune, "run", lambda radio, *a, **k: {"warnings": [], "n": len(radio.grab(0.1))}
     )

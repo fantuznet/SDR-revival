@@ -110,7 +110,7 @@ made-up signals only.
 
 | Kind | Experiments | Each update |
 | --- | --- | --- |
-| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
+| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, sync-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
 | text, fed from a radio by sdrdsp | aprs (Dire Wolf), ism-census (rtl_433), pmr446, spectrum-watch, coax-light (power sweep) | the last lines, every `--every` s |
 | text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather, gps-watch and sky-bingo (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
 | not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data), johnson-noise, gain-linearity (measurement steps), fuzz (makes its own inputs) | record, then `run` |
@@ -135,7 +135,7 @@ Airspy R2 and the HackRF One, with no converter fitted:
 
 | Experiment | Airspy R2 | HackRF One | Why not |
 | --- | --- | --- | --- |
-| meteors, hydrogen, presence, navaids, trunk-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
+| meteors, hydrogen, presence, navaids, trunk-id, sync-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
 | aprs, ism-census, pmr446, coax-light | yes | yes | coax-light: the Airspy sweeps from 24 MHz |
 | clocks, wspr | with a SpyVerter | yes | HF: the Airspy R2 starts at 24 MHz (clocks: measure a harmonic, `--freq 30M`) |
 | spectrum-watch | `--span` below 1.8 GHz | yes (hackrf_sweep) | 2.4 GHz is above the Airspy R2 |

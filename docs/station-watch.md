@@ -17,8 +17,9 @@ never decodes voice or messages and never reads who is talking.
   `quiet_after` seconds after the station was last heard, and has not heard it. A
   station simply not looked at since it was last heard is not counted quiet (no
   radio has had the chance to miss it). This is the one that raises an alert.
-- **Nobody listening** — no radio is covering that frequency now, so silence says
-  nothing. This never alerts.
+- **Nobody listening** — no radio is covering that frequency now, or none has come
+  back to it since the station was last heard, so silence says nothing. This never
+  alerts.
 
 The **error rate** is the share of the signalling the box could not read (its
 check sums failed); the **load** is the share of the time slots that carried a

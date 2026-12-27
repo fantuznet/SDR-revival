@@ -323,7 +323,7 @@ class Opened(Exception):
         ("iq hackrf 145M --rate 2M --channel 250k --out fd:3", 250e3, (2, 1.75e6)),
         ("iq hackrf 145M --center 145.25M --channel 250k --out fd:3", 750e3, (1, 1.75e6)),
         ("record hackrf 145M --rate 4M --seconds 1", None, (2, 5e6)),
-        # tuned 200 kHz beside the channel (#486)
+        # tuned 200 kHz beside the channel (#487)
         ("record hackrf 145M --channel 48k --seconds 1", 448e3, (1, 1.75e6)),
         ("adsb hackrf", 2e6, (1, 2.5e6)),
         ("invent live meteors hackrf --seconds 1", 508e3, (2, 1.75e6)),
