@@ -591,6 +591,15 @@ rows) and a click on a sender searches for its messages. When the messages of
 [paired boxes](fleet.md#one-message-log) are kept here too, it also has a choice of
 box: all, this one or another. The CSV holds what the filters show.
 
+### Search by place
+
+**From around** in the Message log takes a place and a distance, and shows only messages that
+were sent from there: `46.5, 7.0`, a locator such as `JN36mm`, or the word `box` for where this
+box stands. It works together with the other filters, over the whole log. On the
+[Map](traffic-map.md), the details of each sender have a link to it. After an update it takes
+some minutes until older messages are found by place, and the panel says up to when
+([how it works](../sdrbox/README.md#search-by-place)).
+
 ## Clean up recordings
 
 The **Clean up recordings** panel shows how full the data disk is and, for
