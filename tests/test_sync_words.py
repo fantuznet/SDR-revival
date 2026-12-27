@@ -59,6 +59,23 @@ def test_no_false_positive_on_noise_or_other_signals():
         assert sw.classify(x, rate)["system"] is None, kind
 
 
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
+def test_a_foreign_frame_length_is_not_called_m17(seed):
+    # M17's sync is only eight symbols, so it can line up with another signal by
+    # chance. A TETRA time slot (14 ms = 68 symbols at 4800 baud) is where it was
+    # seen to: its eight symbols recur at 68, not at M17's 192-symbol frame. Such a
+    # signal must be left unnamed, not called M17. Here M17's own sync is made to
+    # recur at 68 symbols, the TETRA slot, which is exactly that trap.
+    iq, rate = sw.simulate("M17", seed=seed, seconds=0.6, snr_db=18.0, period=68)
+    assert sw.classify(iq, rate)["system"] != "M17"
+
+
+def test_m17_is_still_named_when_it_recurs_at_its_own_frame():
+    # The guard must not refuse a real M17: its sync at the true 192-symbol frame.
+    iq, rate = sw.simulate("M17", seed=2, seconds=0.6, snr_db=18.0)
+    assert sw.classify(iq, rate)["system"] == "M17"
+
+
 def test_sync_templates_match_the_published_values():
     # The C4FM dibit mapping 01->+3, 00->+1, 10->-1, 11->-3, confirmed against the
     # P25 and M17 specs. Guard a couple of derived templates against silent drift.

@@ -1057,11 +1057,17 @@ the lower part (40th percentile) of the grid, which stays high for a sync that
 lands on almost every frame but collapses for a chance peak that lands only once;
 it is multiplied by the sync word's length so a long, distinctive word (24
 symbols for P25) wins a near-tie over a short one (8 for M17) that noise can
-match. The best, most-repeated match names the mode; if none stands out, the
-channel is called none. On made-up signals the demo names all seven correctly,
-including recordings cut at an arbitrary point and with a slow clock error, and
-across seeds and noise down to about 14 dB SNR none are confused; noise, analogue
-FM and TETRAPOL (not a voice mode) are correctly left unnamed. Only the sync word
+match. M17's eight-symbol sync is short enough to line up with another signal by
+chance, so it carries one extra guard: it is scored on how well it recurs at its
+**own** 192-symbol frame, and named only when it does nearly as well there as at
+any period. A 14 ms TETRA time slot, whose eight symbols happen to match M17's
+sync but repeat every 68 symbols rather than 192, is therefore left unnamed
+instead of called M17. The best, most-repeated match names the mode; if none
+stands out, the channel is called none. On made-up signals the demo names all
+seven correctly, including recordings cut at an arbitrary point and with a slow
+clock error, and across seeds and noise down to about 14 dB SNR none are
+confused; noise, analogue FM, TETRAPOL and a TETRA slot under M17's sync (not a
+voice mode of its own) are correctly left unnamed. Only the sync word
 is read — a fixed, public preamble — never the voice or data, so it works the
 same on encrypted traffic and keeps only a label, a confidence and the scores.
 Tried on made-up signals only so far.
