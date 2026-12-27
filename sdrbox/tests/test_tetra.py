@@ -129,6 +129,21 @@ def test_a_day_lists_what_was_heard_hours_ago_while_the_monitor_runs(box, monkey
     assert res["scans"] == 137
 
 
+def test_a_look_without_the_cells_own_message_leaves_its_main_carrier(box):
+    """On a real cell 77 of 517 looks held no such message. When the last one was among them,
+    the cell became a traffic channel and counted as not heard."""
+    store, now, st = box.manager.message_store, time.time(), "invent-tetra@hackrf"
+    mute = {"location_area": None, "main_carrier": False, "cell_hz": None}
+    store.add(st, _block([_carrier(420_112_500, cell_hz=420_112_500)]), now - 60)
+    store.add(st, _block([_carrier(420_112_500, **mute)]), now - 5)
+    (row,) = box.get("/api/tetra").json()["carriers"]
+    assert row["main_carrier"] is True and row["location_area"] == 7
+    # A carrier that names another one as the main one of its cell is a traffic channel.
+    store.add(st, _block([_carrier(420_112_500, main_carrier=False, cell_hz=420_512_500)]), now)
+    (row,) = box.get("/api/tetra").json()["carriers"]
+    assert row["main_carrier"] is False
+
+
 def test_traffic_is_the_share_of_all_looks_not_of_the_last_one(box):
     """A look lasts 2.5 s: one between two calls must not make a busy channel read 0 %."""
     store, now, st = box.manager.message_store, time.time(), "invent-tetra@hackrf"

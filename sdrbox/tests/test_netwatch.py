@@ -234,6 +234,17 @@ def test_a_channel_nobody_listens_to_is_a_gap_and_two_radios_on_one_are_compared
     assert ch[420_512_500]["state"] == "covered" and ch[420_512_500]["looks"] == 2
 
 
+def test_a_cell_stays_a_cell_when_the_last_look_missed_its_message(box):
+    store, now = box.manager.message_store, box.now[0]
+    main = {**netdemo.CARRIERS[0], "level_db": 12.0, "granted": [], "neighbours": []}
+    mute = {**main, "location_area": None, "main_carrier": False, "cell_hz": None}
+    store.add("a", _line("tetra", 420.4e6, carriers=[main]), now - 60)
+    store.add("a", _line("tetra", 420.4e6, carriers=[mute]), now - 5)
+    (net,) = box.get("/api/netwatch").json()["networks"]
+    assert [(c["frequency_hz"], c["role"]) for c in net["channels"]] == [(MAIN, "control")]
+    assert [(s["id"], s["heard"]) for s in net["sites"]] == [(MAIN, True)]
+
+
 def test_a_neighbour_out_of_reach_is_given_up_but_stays_in_the_view(box):
     store, now = box.manager.message_store, box.now[0]
     main = {**netdemo.CARRIERS[0], "level_db": 12.0, "granted": []}
