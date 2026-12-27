@@ -6,7 +6,10 @@ fields that describe a network: system identity, neighbour sites and channel
 numbers, the channel and time slot a grant sends radios to, the kind of
 signalling, the manufacturer, whether a call is flagged as encrypted. The
 blocks also hold radio and talkgroup addresses, talker aliases and positions.
-Those bits are dropped here and appear in no result.
+The network parsers drop those and return none of them. One source radio address
+is read back only by ``source_address`` below, for the gated coverage view alone
+(behind the test-mode permit, clear DMR only); a plain network watch never calls
+it, so its results stay free of addresses.
 """
 
 from __future__ import annotations
@@ -227,3 +230,27 @@ def parse_lc(lc: np.ndarray) -> dict | None:
 def parse_pi(block: np.ndarray) -> dict:
     """Algorithm identifier of a privacy header. Key number and vector are dropped."""
     return {"algorithm": f"0x{bits_int(block[:8]):02X}", "fid": bits_int(block[8:16])}
+
+
+# --- For the gated coverage view only ----------------------------------------
+# What the network parsers above deliberately drop. This is read ONLY by the
+# gated coverage reader (sdrbox/digicoverage.py), behind the time-limited
+# test-mode permit, for a clear DMR call -- never by a plain network watch,
+# which still sees no address, and never for an encrypted call (the caller
+# checks that with parse_lc) or the Polycom band (the permit never covers it).
+
+FULL_LC_BITS = 72
+
+
+def source_address(lc: np.ndarray) -> int | None:
+    """The transmitting radio's ID from a voice full link control, or None.
+
+    TS 102 361-2: a group (FLCO 0) or individual (FLCO 3) voice full LC ends with
+    the target address (24 bits) then the source address (24 bits). A talker-alias
+    or position LC carries no call source and returns None. This reads the layout
+    only; the caller must already hold a test-mode permit for the channel and must
+    have checked the call is not encrypted.
+    """
+    if len(lc) < FULL_LC_BITS or bits_int(lc[2:8]) not in (0, 3):
+        return None
+    return bits_int(lc[48:72])

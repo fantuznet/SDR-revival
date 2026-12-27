@@ -32,6 +32,7 @@ from typing import Any
 from .extensions import Extension
 
 GATE_KIND = "test"  # only the time-limited test mode unlocks the coverage view
+POLYCOM_HZ = (380e6, 400e6)  # never read, drawn or listed, whatever the switch says
 LOCKED = (
     "The digital coverage view is off. It reads radios for a coverage test, so it opens "
     "only in test mode, which an operator turns on by hand with a name and a reason for a "
@@ -66,6 +67,31 @@ def view_state(grant: Any) -> dict:
         "until": told["until"],
         "channels": told["channels"],
     }
+
+
+def _polycom(hz: float) -> bool:
+    return POLYCOM_HZ[0] <= hz < POLYCOM_HZ[1]
+
+
+def terminal_id(lc: Any, hz: float, now: float | None = None) -> int | None:
+    """The source radio ID of a CLEAR DMR voice call on this channel, in test mode.
+
+    None unless an active test-mode grant covers this channel and the call is not
+    flagged encrypted. The Polycom band (380-400 MHz) is never read, whatever the
+    switch says. Nothing else about the radio is taken here: one source address, so
+    a coverage test can tell radios apart.
+    """
+    from sdrdsp.dmr import link
+
+    if _polycom(hz):
+        return None
+    grant = _grant(now)
+    if grant is None or not grant.covers(hz):
+        return None
+    told = link.parse_lc(lc)
+    if told is None or told["privacy"]:  # not a plain call, or flagged encrypted
+        return None
+    return link.source_address(lc)
 
 
 class DigitalCoverage(Extension):

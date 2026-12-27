@@ -118,6 +118,22 @@ def test_parsers_drop_addresses():
         assert link.parse_lc(alias) is None
 
 
+def test_the_gated_coverage_view_reads_one_source_address():
+    """The one exception to the rule above: the gated coverage view reads the
+    transmitting radio's ID back from a clear voice LC. The network parsers never
+    call source_address, so a plain watch still reads no address (see above)."""
+    lc = np.zeros(72, np.uint8)
+    lc[48:72] = coding.int_bits(0xABCDEF, 24)  # the source radio of a group call
+    assert link.source_address(lc) == 0xABCDEF
+    individual = lc.copy()
+    individual[2:8] = coding.int_bits(3, 6)
+    assert link.source_address(individual) == 0xABCDEF
+    alias = lc.copy()
+    alias[2:8] = coding.int_bits(4, 6)  # a talker-alias LC carries no call source
+    assert link.source_address(alias) is None
+    assert link.source_address(lc[:40]) is None  # too short to hold a source
+
+
 def test_result_does_not_depend_on_who_talks():
     """Other addresses, speech and data in the same calls: the same answer."""
     ch = synth.Channel(colour=2, slots=("encrypted", "data"), system=HOME, fid=0x10)

@@ -4,18 +4,30 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sdrbox import digicoverage
 from sdrdsp.calls import permit
+from sdrdsp.dmr import coding, link
 
 DMR_HZ = 439_100_000.0
+POLYCOM_HZ = 391_050_000.0  # inside 380-400 MHz
 
 
 def _test_grant(channels=()):
     return permit.Grant("test", who="HB9XYZ", reason="coverage test", channels=tuple(channels))
+
+
+def _voice_lc(source: int, flco: int = 0, encrypted: bool = False) -> np.ndarray:
+    """A DMR voice full LC with a known source radio, as the gated reader sees one."""
+    lc = np.zeros(72, np.uint8)
+    lc[2:8] = coding.int_bits(flco, 6)  # 0 group, 3 individual, 4 talker alias
+    lc[16:24] = coding.int_bits(0x40 if encrypted else 0, 8)  # privacy bit at lc[17]
+    lc[48:72] = coding.int_bits(source, 24)
+    return lc
 
 
 @pytest.fixture
@@ -88,3 +100,45 @@ def test_the_data_endpoint_opens_with_test_mode_and_carries_the_grant(ext, monke
     body = resp.json()
     assert body["grant"]["unlocked"] is True and body["grant"]["who"] == "HB9XYZ"
     assert body["placed"] == [] and body["radios"] == []  # no radio data in slice 1
+
+
+# --- the gated terminal-ID reader (slice 2) -----------------------------------
+
+
+def test_a_clear_call_gives_its_source_only_inside_test_mode(monkeypatch):
+    lc = _voice_lc(0x112233)
+    monkeypatch.setattr(permit, "test_mode", lambda now=None: None)
+    assert digicoverage.terminal_id(lc, DMR_HZ) is None  # no test mode: nothing read
+    monkeypatch.setattr(permit, "test_mode", lambda now=None: _test_grant())
+    assert digicoverage.terminal_id(lc, DMR_HZ) == 0x112233
+
+
+def test_the_grant_must_cover_the_channel(monkeypatch):
+    far = DMR_HZ + 1_000_000  # well past NEAR_HZ
+    monkeypatch.setattr(permit, "test_mode", lambda now=None: _test_grant(channels=(far,)))
+    assert digicoverage.terminal_id(_voice_lc(0x112233), DMR_HZ) is None
+    monkeypatch.setattr(permit, "test_mode", lambda now=None: _test_grant(channels=(DMR_HZ,)))
+    assert digicoverage.terminal_id(_voice_lc(0x112233), DMR_HZ) == 0x112233
+
+
+def test_the_polycom_band_is_never_read_whatever_the_switch(monkeypatch):
+    # A test grant that even names the Polycom channel does not open it.
+    monkeypatch.setattr(permit, "test_mode", lambda now=None: _test_grant(channels=(POLYCOM_HZ,)))
+    assert digicoverage.terminal_id(_voice_lc(0x112233), POLYCOM_HZ) is None
+
+
+def test_an_encrypted_call_is_not_read(monkeypatch):
+    monkeypatch.setattr(permit, "test_mode", lambda now=None: _test_grant())
+    assert digicoverage.terminal_id(_voice_lc(0x112233, encrypted=True), DMR_HZ) is None
+
+
+def test_a_talker_alias_lc_has_no_call_source(monkeypatch):
+    monkeypatch.setattr(permit, "test_mode", lambda now=None: _test_grant())
+    assert digicoverage.terminal_id(_voice_lc(0x112233, flco=4), DMR_HZ) is None
+
+
+def test_the_reader_does_not_reach_into_link_parse_lc_result():
+    # source_address and parse_lc read the same LC without either touching the other.
+    lc = _voice_lc(0x0A0B0C)
+    assert link.parse_lc(lc) == {"privacy": False, "fid": 0}
+    assert link.source_address(lc) == 0x0A0B0C
