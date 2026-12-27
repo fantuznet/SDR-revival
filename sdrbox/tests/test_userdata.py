@@ -67,6 +67,7 @@ def test_root_does_not_read_through_a_link(monkeypatch, tmp_path):
 def test_a_file_that_cannot_be_read_is_a_problem_and_not_an_empty_list(
     monkeypatch, tmp_path, caplog
 ):
+    monkeypatch.setattr(userdata, "_is_root", lambda: False)
     path = tmp_path / "list.json"
     JsonFile(path).update("a", {"name": "A"})
     file = JsonFile(path)
@@ -79,8 +80,9 @@ def test_a_file_that_cannot_be_read_is_a_problem_and_not_an_empty_list(
         assert file.load() == {}
         assert before.load() == {"a": {"name": "A"}}  # what it knew goes on to count
     assert "cannot read" in file.problem and "Permission denied" in before.problem
+    assert file.denied and before.denied
     assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 2  # once for each
-    assert file.load() == {"a": {"name": "A"}} and file.problem == ""
+    assert file.load() == {"a": {"name": "A"}} and file.problem == "" and not file.denied
 
 
 def _refused(_path):

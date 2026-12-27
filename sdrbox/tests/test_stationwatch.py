@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import os
 import time
 from io import StringIO
 from types import SimpleNamespace
@@ -484,6 +485,7 @@ def test_a_user_who_may_not_change_the_list_is_told_so(box_folder, tmp_path, mon
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(userdata, "_writable", lambda path: False)
+    monkeypatch.setattr(userdata, "_is_root", lambda: False)
     with monkeypatch.context() as m:
         m.setattr(userdata.tempfile, "mkstemp", refused)
         code, said = _command(tmp_path, "add", "dmr", "439.1M")
@@ -501,7 +503,25 @@ def test_a_user_who_may_not_change_the_list_is_told_so(box_folder, tmp_path, mon
     assert list(JsonFile(mine).load()) == ["dmr:439300000"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="there is no root")
+def test_sudo_is_no_advice_for_root_or_for_a_damaged_list(box_folder, tmp_path, monkeypatch):
+    """As root it said that a link "is damaged", and to put sudo before the command."""
+    path = box_folder / "stationwatch.json"
+    for root in (True, False):
+        path.write_text("{")
+        monkeypatch.setattr(userdata, "_is_root", lambda root=root: root)
+        code, said = _command(tmp_path, "add", "dmr", "439.1M")
+        assert code == 2 and "is damaged" in said and "put sudo" not in said
+    monkeypatch.setattr(userdata, "_is_root", lambda: True)
+    path.rename(tmp_path / "elsewhere.json")
+    path.symlink_to(tmp_path / "elsewhere.json")
+    code, said = _command(tmp_path, "add", "dmr", "439.1M")
+    assert code == 2 and "it is a link" in said
+    assert "damaged" not in said and "put sudo" not in said
+
+
 def test_a_list_that_cannot_be_read_is_a_warning(box_folder, monkeypatch):
+    monkeypatch.setattr(userdata, "_is_root", lambda: False)  # root reads in a way of its own
     now = time.time()
     manager = _manager(*demo_view(now))
     first = stationwatch.StationWatch(manager, manager.config, allow_edit=True)
@@ -524,7 +544,6 @@ def test_a_list_that_cannot_be_read_is_a_warning(box_folder, monkeypatch):
         ext.routes(app)
         client = TestClient(app)
         assert "Permission denied" in client.get("/api/stationwatch").json()["problem"]
-        m.setattr(userdata, "_is_root", lambda: False)
         refusal = client.post("/api/stationwatch/add", json={"system": "dmr", "freq": "439.2M"})
         assert refusal.status_code == 409 and "Permission denied" in refusal.json()["detail"]
         section = SimpleNamespace(
