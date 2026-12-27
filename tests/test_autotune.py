@@ -318,6 +318,7 @@ class R820tStick:
     tuner is full (dBFS), however far the gain goes up."""
 
     rate = 2.4e6
+    kind = "rtlsdr"
     TABLE = (0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4,
              28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6)  # fmt: skip
     GIVES = (0, 0.3, 0.9, 2.7, 4.4, 7.2, 8.6, 9.9, 11.5, 13.0, 14.3, 17.3, 18.8, 21.9, 23.2,
@@ -361,6 +362,84 @@ def test_a_full_tuner_is_still_compression(mode, full_at, most):
     assert most - 11 <= res["best"]["total"] <= most, res["reason"]
     above = next(s for s in res["steps"] if not s["usable"])
     assert above["why"] == "compression" and above["top_dbfs"] < -15
+
+
+class AircraftBand:
+    """A steady carrier and the stick's own clock at the last tuning point (#522)."""
+
+    rate = 2.4e6
+    kind = "rtlsdr"
+    centres = (1086e6, 1090e6, 1094.1e6)
+
+    def __init__(self, clock_hz=1094.4e6, carrier_db=None, noise_rise=0):
+        self.clock_hz, self.carrier_db, self.noise_rise = clock_hz, carrier_db, noise_rise
+        self.rng = np.random.default_rng(522)
+        self.freq = self.centres[-1]
+        self.captures = 0
+
+    def tune(self, freq):
+        self.freq = freq
+
+    def set(self, cand):
+        self.gain = cand["gain_db"]
+
+    def grab(self, seconds):
+        self.captures += 1
+        n = int(self.rate * seconds)
+        t = np.arange(n) / self.rate
+        x = 0.001 * (self.rng.normal(size=n) + 1j * self.rng.normal(size=n))
+        if self.gain >= 48:
+            x *= 10 ** (self.noise_rise / 20)
+        if self.freq == self.centres[-1]:
+            x += 0.01 * np.exp(2j * np.pi * (self.clock_hz - self.freq) * t)
+        if self.carrier_db:
+            x += 10 ** (self.carrier_db[self.gain] / 20) * np.exp(-2j * np.pi * 300e3 * t)
+        return x.astype(np.complex64)
+
+
+@pytest.mark.parametrize("offset", [-109e3, 0, 109e3])
+def test_only_an_rtl_leaves_its_own_clock_out_of_the_signal_measurements(offset):
+    radio = AircraftBand(1094.4e6 + offset)
+    ladder = R820tStick.LADDER[-3:]
+    rtl = autotune.run(radio, ladder, radio.centres, mode="full", dwell=0.02)
+    assert rtl["best_index"] == 2
+    assert all(s["snr_db"] is None and s["signal_rise_db"] is None for s in rtl["steps"])
+    # The raw spectral peak still includes the line.
+    assert rtl["peak_dbfs"] == pytest.approx(-40, abs=2)
+    radio.kind = "hackrf"
+    other = autotune.run(radio, ladder, radio.centres, mode="full", dwell=0.02)
+    assert other["steps"][1]["compressed"] and other["snr_db"] > 30
+
+
+def test_a_signal_outside_the_clock_window_still_counts():
+    radio = AircraftBand(1094.4e6 + 125e3)
+    out = autotune.run(radio, R820tStick.LADDER[-3:], [radio.freq], dwell=0.02)
+    assert out["steps"][1]["compressed"] and out["snr_db"] > 30
+
+
+@pytest.mark.parametrize("rise, noise, best", [(1.4, 0, 2), (0.2, 0, 0), (1.4, 1, 0)])
+def test_a_short_step_near_the_top_needs_a_confirmed_snr_improvement(rise, noise, best):
+    carrier = {44.5: -45, 48.0: -45 + rise, 49.6: -45 + rise + 0.2}
+    radio = AircraftBand(carrier_db=carrier, noise_rise=noise)
+    out = autotune.run(radio, R820tStick.LADDER[-3:], [radio.freq], dwell=0.02)
+    assert out["steps"][1]["signal_rise_db"] == pytest.approx(rise, abs=0.1)
+    assert out["best_index"] == best
+    assert radio.captures == 3 + 2 * autotune.CONFIRM
+
+
+def test_the_clock_cannot_hide_a_clipped_or_nearly_full_converter():
+    class LoudClock(AircraftBand):
+        def grab(self, seconds):
+            x = super().grab(seconds)
+            t = np.arange(len(x)) / self.rate
+            amplitude = {44.5: 0, 48.0: 0.8, 49.6: 1.0}[self.gain]
+            return x + amplitude * np.exp(2j * np.pi * (self.clock_hz - self.freq) * t)
+
+    radio = LoudClock()
+    out = autotune.run(radio, R820tStick.LADDER[-3:], [radio.freq], dwell=0.02)
+    assert out["best_index"] == 0
+    assert "headroom" in out["steps"][1]["why"]
+    assert "clips" in out["steps"][2]["why"]
 
 
 def test_the_stored_airspy_sweep_of_issue_358():
@@ -530,6 +609,7 @@ def test_a_capture_holds_nothing_from_before_the_gain_change(monkeypatch, busy_s
     monkeypatch.setattr(autotune.time, "monotonic", lambda: LateSoapy.now)
     soapy = SimpleNamespace(Device=LateSoapy, SOAPY_SDR_RX=1, SOAPY_SDR_CF32="CF32")
     radio = autotune.SoapyCapture(kind, 98.5e6, 1e6, {}, soapy=soapy)
+    assert radio.kind == kind
     for db in (-3.0, -40.0, -10.0, -60.0):
         want = pytest.approx(10 ** (db / 20), rel=1e-3)
         LateSoapy.now += busy_s  # the last capture is looked at, and samples go on coming
