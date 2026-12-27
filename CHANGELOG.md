@@ -74,6 +74,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **A DMR channel is no longer taken for TETRAPOL.** Two of five stretches of a real DMR control
+  channel were called a TETRAPOL traffic channel by `sdrdsp tetrapol scan` and the decoder test.
+  Such a channel repeats the same 60 ms, and by chance one part of it can look like TETRAPOL. The
+  reader now sees the repetition. Of 440 made-up DMR channels it took 6 for TETRAPOL before, now
+  none ([#489](https://github.com/fantuznet/SDR-revival/issues/489)).
 - **A panel that fills up late no longer pushes away what you read.** On the Decoders page
   "Networks across radios" grew by up to 2,000 pixels when its answer came. Each panel now keeps
   the height it had on your last visit until then. On the first visit it still grows. "Clear
