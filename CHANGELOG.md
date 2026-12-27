@@ -11,7 +11,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- **Decodes are no longer lost when another program holds the message log.** `sdrbox` waited
+  5 seconds for its turn to write and then threw the message away. Now it keeps up to 20,000 of
+  them in memory, in their order, stores them as soon as it can, and the health check says so.
+  A replay waits up to a minute and always ends its run. Two programs that write without a pause
+  get their turn sooner: the longest wait measured fell from 5 s to 1 s
+  ([#474](https://github.com/fantuznet/SDR-revival/issues/474)).
+- **A replayed recording no longer loses its last packet.** Dire Wolf leaves as soon as its
+  input ends, also in the middle of a packet. `sdrdsp rx file:... --out fd:N` now ends with a
+  second of silence. Of 120 replays on a busy computer 3 lost the packet before, none now
+  ([#467](https://github.com/fantuznet/SDR-revival/issues/467)).
+- `sdrbox fleet share --new` says that boxes paired before are shut out until they join again,
+  and that `--control` and `--messages` alone keep the code
+  ([#462](https://github.com/fantuznet/SDR-revival/issues/462)).
 
 ## [0.25.0] - 2026-12-27
 

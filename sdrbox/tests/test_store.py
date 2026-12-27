@@ -833,3 +833,151 @@ def test_a_deletion_that_had_to_give_up_leaves_the_store_working(tmp_path):
     store.add("ism", {"n": 2}, received=3.0)
     assert store.purge(2.0) == 1 and store.count() == 1
     store.close()
+
+
+# -- while another program holds the database (issue 474) ----------------------
+
+
+@contextlib.contextmanager
+def held(store):
+    """Another program writes, and does not come to an end."""
+    other = sqlite3.connect(store.path, isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    finally:
+        other.execute("COMMIT")
+        other.close()
+
+
+def test_a_deletion_reads_and_writes_in_one_turn(tmp_path, monkeypatch):
+    """It looks for the newest message to go before it deletes. Another program that
+    wrote in between made it fail at once, without waiting for its turn."""
+    store = Store(tmp_path / "m.db")
+    store.add("ism", {"n": 1}, received=1.0)
+    other = sqlite3.connect(store.path, isolation_level=None, timeout=0)
+    note = store._note_deleted
+    between = []
+
+    def noted(newest):
+        try:
+            other.execute("INSERT OR REPLACE INTO store_meta VALUES ('other', 'x')")
+        except sqlite3.OperationalError as exc:
+            between.append(str(exc))
+        note(newest)
+
+    monkeypatch.setattr(store, "_note_deleted", noted)
+    assert store.purge(2.0) == 1
+    assert between == ["database is locked"]  # it has to wait for the end
+    other.close()
+    store.close()
+
+
+def test_decodes_wait_in_memory_while_the_database_is_held(tmp_path, mgr):
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 20")
+    ext = StoreExtension(store)
+    ext.attach(mgr)
+    mgr.run_ids = {"ism": 7}
+    t0 = time.time() - 60
+    with held(store):
+        for n in range(3):
+            mgr.publish("ism", {"model": "Oregon", "n": n}, t0 + n)
+        mgr.run_ids = {}
+        mgr.publish("ism", {"model": "Oregon", "n": 3}, t0 + 3)
+        assert ext.waiting.store() == 0 and len(ext.waiting) == 4  # still held: nothing is lost
+        (told,) = ext.waiting.health()
+        assert told.status == "WARN" and "4 decodes wait in memory" in told.detail
+    assert store.count() == 0
+    mgr.publish("ism", {"model": "Oregon", "n": 4}, t0 + 4)  # behind the ones that wait
+    assert store.count() == 0
+    ext.tick(now=time.time())
+    got = sorted(store.search()["items"], key=lambda m: m["id"])
+    assert [m["data"]["n"] for m in got] == [0, 1, 2, 3, 4]
+    assert [m["time"] for m in got] == pytest.approx([t0 + n for n in range(5)])
+    assert store.run_messages(7) and len(store.run_messages(7)) == 3
+    assert not len(ext.waiting) and ext.waiting.health() == []
+    mgr.publish("ism", {"model": "Oregon", "n": 5}, t0 + 5)
+    assert store.count() == 6  # directly again
+    store.close()
+
+
+def test_only_one_decoder_finds_out_that_the_database_is_held(tmp_path):
+    """The others must not wait one after another: their stations would lose samples."""
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 300")
+    waiting = store_mod.Waiting(store)
+    with held(store):
+        began = time.monotonic()
+        threads = [
+            threading.Thread(target=waiting.add, args=([(f"s{n}", {"n": n}, None, None)],))
+            for n in range(8)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        assert len(waiting) == 8 and time.monotonic() - began < 8 * 0.3
+    assert waiting.store() == 8 and store.count() == 8
+    store.close()
+
+
+def test_what_waits_has_limits_and_a_full_disk_does_not_block_it(tmp_path, monkeypatch):
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 1")
+    waiting = store_mod.Waiting(store, most=3, room=100)
+    with held(store):
+        waiting.add([("s", {"n": n}, 1.0, None) for n in range(5)])
+        assert len(waiting) == 3
+        big = store_mod.Waiting(store, room=100)
+        big.add([("s", {"t": "x" * 200}, 1.0, None), ("s", {"n": 1}, 1.0, None)])
+        assert len(big) == 1
+    assert "2 decodes could not be stored" in waiting.health()[0].detail
+    assert waiting.store() == 3 and waiting._bytes == 0
+    assert "wait in memory" not in waiting.health()[0].detail
+
+    with held(store):
+        waiting.add([("s", {"n": 9}, 1.0, None)])
+
+    def full(rows, run_id=None):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(store, "add_many", full)
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        waiting.store()
+    assert len(waiting) == 0  # the next turn goes on with the clean-up
+    assert "3 decodes could not" in waiting.health()[0].detail
+    hour = time.monotonic() + store_mod.LOST_SHOWN + 1
+    monkeypatch.setattr(store_mod.time, "monotonic", lambda: hour)
+    assert waiting.health() == []
+    store.close()
+
+
+def test_aircraft_wait_too(tmp_path):
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 1")
+    ext = StoreExtension(store)
+    now = time.time()
+    _aircraft(tmp_path / "aircraft.json", now, [{"hex": "4ca1b2", "flight": "EIN1", "seen": 0}])
+    with held(store):
+        assert ext.poller.poll_file("adsb", tmp_path / "aircraft.json", now) == 1
+    assert ext.waiting.store() == 1 and store.search(q="EIN1")["total"] == 1
+    store.close()
+
+
+def test_work_that_can_wait_tries_for_longer(tmp_path):
+    store = Store(tmp_path / "m.db")
+    store._db.execute("PRAGMA busy_timeout = 10")
+    run = store.start_run("replay", "s", "file", {})
+    with held(store):
+        with pytest.raises(sqlite3.OperationalError):
+            store.add_many([("s", {"n": 1}, None, None)])
+        with pytest.raises(sqlite3.OperationalError):
+            store.end_run(run, "done", patience=0.05)
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(held(store))
+        threading.Timer(0.2, stack.close).start()
+        store.add_many([("s", {"n": 1}, None, None)], run_id=run, patience=10)
+    store.end_run(run, "done", patience=1)
+    assert store.count() == 1 and store.run(run)["state"] == "done"
+    store.close()

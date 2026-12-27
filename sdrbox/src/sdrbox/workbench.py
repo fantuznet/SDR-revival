@@ -79,6 +79,7 @@ MODE_CUTOFF_HZ = {"wbfm": 100_000, "nbfm": 6500, "am": 4500, "iq": 20_000}
 RTL433_FORMATS = {"cu8": "cu8", "ci8": "cs8", "ci16_le": "cs16", "cf32_le": "cf32"}
 REPLAY_DECODERS = ("direwolf", "multimon", "rtl_433")
 MAX_REPLAYS = 2
+STORE_PATIENCE_S = 60.0  # a replay can wait while another program writes to the message log
 REPLAY_LINE_MAX = 64 << 10
 REPLAY_READ_CHUNK = 4096
 CAPTURE_META_MAX = 4 << 20
@@ -890,7 +891,7 @@ class Replays:
 
         overflow: list[str] = []
 
-        def fail_output(exc: _ReplayOutputOverflow) -> None:
+        def fail_output(exc: Exception) -> None:
             message = str(exc)
             overflow.append(message)
             errors.append(message)
@@ -917,10 +918,13 @@ class Replays:
                         (label, msg, time.time(), None if decoder == "sdrdsp" else decoder)
                     )
                     if len(batch) >= 200:
-                        self.store.add_many(batch, run_id=run_id)
+                        self.store.add_many(batch, run_id=run_id, patience=STORE_PATIENCE_S)
                         batch = []
             except _ReplayOutputOverflow as exc:
                 fail_output(exc)
+            except sqlite3.Error as exc:
+                batch = []  # tried for long enough
+                fail_output(RuntimeError(f"cannot store the messages: {exc}"))
             code = proc.wait()
             err_t.join(5)
             with self._lock:
@@ -937,25 +941,28 @@ class Replays:
             else:
                 state = "failed"
         finally:
-            if batch:
-                self.store.add_many(batch, run_id=run_id)
+            try:
+                if batch:
+                    self.store.add_many(batch, run_id=run_id, patience=STORE_PATIENCE_S)
+            except sqlite3.Error as exc:
+                state = "failed"
+                errors.append(f"cannot store the last messages: {exc}")
             wall = time.monotonic() - t0
             seconds = capture.get("seconds") or 0
-            self.store.end_run(
-                run_id,
-                state,
-                {
-                    "exit_code": code,
-                    "wall_s": round(wall, 3),
-                    "capture_s": seconds,
-                    "realtime_x": round(seconds / wall, 2) if seconds and wall else None,
-                    "kinds": dict(kinds),
-                    "log_tail": list(errors)[-10:],
-                },
-            )
-            with self._lock:
-                self._procs.pop(run_id, None)
-                self._threads.pop(run_id, None)
+            stats = {
+                "exit_code": code,
+                "wall_s": round(wall, 3),
+                "capture_s": seconds,
+                "realtime_x": round(seconds / wall, 2) if seconds and wall else None,
+                "kinds": dict(kinds),
+                "log_tail": list(errors)[-10:],
+            }
+            try:
+                self.store.end_run(run_id, state, stats, patience=STORE_PATIENCE_S)
+            finally:
+                with self._lock:
+                    self._procs.pop(run_id, None)
+                    self._threads.pop(run_id, None)
 
 
 # -- comparing runs ------------------------------------------------------------------

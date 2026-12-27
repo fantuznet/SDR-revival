@@ -30,8 +30,8 @@ import sqlite3
 import sys
 import threading
 import time
-from collections import OrderedDict
-from collections.abc import Iterable, Iterator
+from collections import OrderedDict, deque
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -77,6 +77,12 @@ RESUME_BEFORE = 3600.0  # after a new or restored database: looked at again from
 OUT_OF_ORDER = 600.0  # an aircraft is stored up to a minute late: no sign of another database
 MAX_FOLLOWED_DATA = 32 << 10  # longer details of a message are not handed to another box
 ROOM_SAMPLES = 200  # messages looked at to tell how long they are
+BUSY_WAIT = 5.0  # seconds a write waits while another program writes to the file
+# Decodes that wait in memory while another program holds the database for longer.
+MAX_WAITING = 20_000
+MAX_WAITING_BYTES = 16 << 20
+WAITING_STEP = 500  # of them in one transaction
+LOST_SHOWN = 3600.0  # seconds for which the health check tells of decodes that were lost
 # What a message takes: its text is in the row, in the search index and there as words.
 ROW_ROOM = "100 + 4 * length(text) + length(data)"
 DEAD_WORDS = "dead_words"  # in store_meta: deleted messages whose words are in the index
@@ -468,6 +474,14 @@ def _iso(ts: float) -> str:
 # -- the store ------------------------------------------------------------
 
 
+def is_busy(exc: BaseException) -> bool:
+    """Whether another program holds the database: the same write works a little later."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if not isinstance(exc, sqlite3.OperationalError) or code is None:
+        return False
+    return code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 class Store:
     """Thread-safe SQLite message store (WAL).
 
@@ -489,7 +503,9 @@ class Store:
         self._idle_lock = threading.Lock()
         self._readers = threading.BoundedSemaphore(READERS)
         self._closed = False
-        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self._db = sqlite3.connect(
+            self.path, timeout=BUSY_WAIT, check_same_thread=False, isolation_level=None
+        )
         self._db.row_factory = sqlite3.Row
         with self._lock:
             # Two processes opening a new database at once (the service and a
@@ -636,6 +652,24 @@ class Store:
                         db.close()
 
     # -- writing ---------------------------------------------------------
+    @contextlib.contextmanager
+    def writing(self) -> Iterator[sqlite3.Connection]:
+        """One transaction, kept whole or not at all. Work out first what is to be
+        written: other threads and programs that write wait until this ends.
+
+        IMMEDIATE takes the turn to write at once. A transaction that reads before it
+        writes would otherwise fail without any waiting when another program wrote in
+        between, because it can no longer build on what it read."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._db
+                self._db.execute("COMMIT")
+            except BaseException:  # left open, it would refuse every message from then on
+                self._db.execute("ROLLBACK")
+                self._count = None  # what was added to it did not happen
+                raise
+
     def add(
         self,
         station: str,
@@ -647,60 +681,62 @@ class Store:
         return self.add_many([(station, data, received, decoder)], run_id=run_id)[0]
 
     def add_many(
-        self, rows: list[tuple[str, dict, float | None, str | None]], run_id: int | None = None
+        self,
+        rows: list[tuple[str, dict, float | None, str | None]],
+        run_id: int | None = None,
+        patience: float = 0.0,
     ) -> list[int]:
-        ids: list[int] = []
-        with self._lock:
-            self._db.execute("BEGIN")
+        """Store messages, all of them or none. While another program holds the database
+        it is tried again for `patience` seconds more: for work that can wait."""
+        ready = []
+        for station, data, received, decoder in rows:
+            kind, ident, label = classify(data, decoder)
+            text = _search_text(station, kind, data)
+            when = time.time() if received is None else received
+            saved = json.dumps(data, default=str)
+            ready.append((when, station, kind, ident, label, text, saved, run_id))
+        return self._patiently(lambda: self._add_ready(ready), patience)
+
+    @staticmethod
+    def _patiently(write: Callable[[], Any], patience: float) -> Any:
+        end = time.monotonic() + patience
+        while True:
             try:
-                for station, data, received, decoder in rows:
-                    kind, ident, label = classify(data, decoder)
-                    text = _search_text(station, kind, data)
-                    cur = self._db.execute(
-                        "INSERT INTO messages(ts, station, kind, ident, label, text, data, run_id)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            time.time() if received is None else received,
-                            station,
-                            kind,
-                            ident,
-                            label,
-                            text,
-                            json.dumps(data, default=str),
-                            run_id,
-                        ),
+                return write()
+            except sqlite3.OperationalError as exc:
+                if not is_busy(exc) or time.monotonic() >= end:
+                    raise
+
+    def _add_ready(self, ready: list[tuple]) -> list[int]:
+        ids: list[int] = []
+        with self.writing() as db:
+            for row in ready:
+                cur = db.execute(
+                    "INSERT INTO messages(ts, station, kind, ident, label, text, data, run_id)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    row,
+                )
+                if self.fts:
+                    db.execute(
+                        "INSERT INTO messages_fts(rowid, text) VALUES (?, ?)",
+                        (cur.lastrowid, row[5]),
                     )
-                    if self.fts:
-                        self._db.execute(
-                            "INSERT INTO messages_fts(rowid, text) VALUES (?, ?)",
-                            (cur.lastrowid, text),
-                        )
-                    ids.append(cur.lastrowid)
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+                ids.append(cur.lastrowid)
             self._counted(len(ids))
         return ids
 
     def purge(self, older_than: float) -> int:
         """Delete messages received before the given epoch time, here or by another box."""
-        with self._lock:
-            self._db.execute("BEGIN")
-            try:
-                newest = "SELECT max(ts) FROM messages WHERE ts < ?"
-                self._note_deleted(self._db.execute(newest, (older_than,)).fetchone()[0])
-                if self.fts:
-                    self._db.execute(
-                        "DELETE FROM messages_fts WHERE rowid IN"
-                        " (SELECT id FROM messages WHERE ts < ?)",
-                        (older_than,),
-                    )
-                n = self._db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
-                self._db.execute("COMMIT")
-            except BaseException:  # left open, it would refuse every message from then on
-                self._db.execute("ROLLBACK")
-                raise
+        with self.writing() as db:
+            newest = "SELECT max(ts) FROM messages WHERE ts < ?"
+            self._note_deleted(db.execute(newest, (older_than,)).fetchone()[0])
+            if self.fts:
+                db.execute(
+                    "DELETE FROM messages_fts WHERE rowid IN"
+                    " (SELECT id FROM messages WHERE ts < ?)",
+                    (older_than,),
+                )
+            n = db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
             self._counted(-n)
         return n + self._drop_of_boxes("ts < ?", (older_than,))
 
@@ -751,25 +787,19 @@ class Store:
         """Delete this box's oldest messages in one go, at most `rows` of them, and none
         received at `before` or later. The last one stored stays: SQLite would give its number
         to the next one, and whoever follows the log goes by the numbers."""
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                oldest = self._db.execute(
-                    "SELECT id, ts FROM messages WHERE ts < ? AND id < (SELECT max(id) FROM messages)"
-                    " ORDER BY ts, id LIMIT ?",
-                    (math.inf if before is None else before, rows),
-                ).fetchall()
-                ids = [(r["id"],) for r in oldest]
-                self._note_deleted(oldest[-1]["ts"] if oldest else None)
-                if self.fts:
-                    self._db.executemany("DELETE FROM messages_fts WHERE rowid = ?", ids)
-                self._db.executemany("DELETE FROM messages WHERE id = ?", ids)
-                if (dead := self._meta(self._db, DEAD_WORDS)) is not None:
-                    self._set_meta(DEAD_WORDS, str(int(dead) + len(ids)))
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+        with self.writing() as db:
+            oldest = db.execute(
+                "SELECT id, ts FROM messages WHERE ts < ? AND id < (SELECT max(id) FROM messages)"
+                " ORDER BY ts, id LIMIT ?",
+                (math.inf if before is None else before, rows),
+            ).fetchall()
+            ids = [(r["id"],) for r in oldest]
+            self._note_deleted(oldest[-1]["ts"] if oldest else None)
+            if self.fts:
+                db.executemany("DELETE FROM messages_fts WHERE rowid = ?", ids)
+            db.executemany("DELETE FROM messages WHERE id = ?", ids)
+            if (dead := self._meta(db, DEAD_WORDS)) is not None:
+                self._set_meta(DEAD_WORDS, str(int(dead) + len(ids)))
             self._counted(-len(ids))
         return len(ids)
 
@@ -780,21 +810,15 @@ class Store:
         `begin` starts it, over the whole index."""
         if not self.fts:
             return False
-        with self._lock:
-            before = self._db.total_changes
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                self._db.execute(
-                    "INSERT INTO messages_fts(messages_fts, rank) VALUES ('merge', ?)",
-                    (-pages if begin else pages,),
-                )
-                worked = self._db.total_changes - before >= 2  # as the FTS5 manual says
-                if begin:
-                    self._set_meta(DEAD_WORDS, "0")
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+        with self.writing() as db:
+            before = db.total_changes
+            db.execute(
+                "INSERT INTO messages_fts(messages_fts, rank) VALUES ('merge', ?)",
+                (-pages if begin else pages,),
+            )
+            worked = db.total_changes - before >= 2  # as the FTS5 manual says
+            if begin:
+                self._set_meta(DEAD_WORDS, "0")
         return worked
 
     def _note_deleted(self, newest: float | None) -> None:
@@ -1069,42 +1093,41 @@ class Store:
     ) -> int:
         """Store messages of another box and where to go on, both or neither. Rows:
         time, station, kind, ident, label, data. One that is here already stays one."""
+        ready = []
+        for r in rows:
+            station, kind, data = r["station"], r["kind"], r["data"]
+            text = f"{box} {_search_text(station, kind, data)}"
+            saved = json.dumps(data)
+            room = BOX_TEXT_TIMES * len(text.encode()) + len(saved) + BOX_ROW_BYTES
+            said = json.dumps([station, kind, r["ident"], r["label"], data], sort_keys=True)
+            mark = hashlib.blake2b(said.encode(), digest_size=8).digest()
+            ready.append(
+                (box, r["time"], station, kind, r["ident"], r["label"], text, saved, room, mark)
+            )
         added = size = 0
-        with self._lock:
-            self._db.execute("BEGIN")
-            try:
-                self._db.execute(
-                    "INSERT INTO box_log(box, source, after_id, after_ts) VALUES (?, ?, ?, ?)"
-                    " ON CONFLICT(box) DO UPDATE SET source = excluded.source,"
-                    " after_id = excluded.after_id, after_ts = coalesce(excluded.after_ts, after_ts)",
-                    (box, source, after, at),
+        with self.writing() as db:
+            db.execute(
+                "INSERT INTO box_log(box, source, after_id, after_ts) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(box) DO UPDATE SET source = excluded.source,"
+                " after_id = excluded.after_id, after_ts = coalesce(excluded.after_ts, after_ts)",
+                (box, source, after, at),
+            )
+            for row in ready:
+                cur = db.execute(
+                    "INSERT OR IGNORE INTO box_messages"
+                    "(box, ts, station, kind, ident, label, text, data, size, mark)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    row,
                 )
-                for r in rows:
-                    station, kind, data = r["station"], r["kind"], r["data"]
-                    text = f"{box} {_search_text(station, kind, data)}"
-                    saved = json.dumps(data)
-                    room = BOX_TEXT_TIMES * len(text.encode()) + len(saved) + BOX_ROW_BYTES
-                    said = json.dumps([station, kind, r["ident"], r["label"], data], sort_keys=True)
-                    cur = self._db.execute(
-                        "INSERT OR IGNORE INTO box_messages"
-                        "(box, ts, station, kind, ident, label, text, data, size, mark)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (box, r["time"], station, kind, r["ident"], r["label"], text, saved, room,
-                         hashlib.blake2b(said.encode(), digest_size=8).digest()),
-                    )  # fmt: skip
-                    if cur.rowcount < 1:
-                        continue
-                    added, size = added + 1, size + room
-                    if self.fts:
-                        self._db.execute(
-                            "INSERT INTO box_messages_fts(rowid, text) VALUES (?, ?)",
-                            (cur.lastrowid, text),
-                        )
-                self._count_of_box(box, added, size)
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+                if cur.rowcount < 1:
+                    continue
+                added, size = added + 1, size + row[8]
+                if self.fts:
+                    db.execute(
+                        "INSERT INTO box_messages_fts(rowid, text) VALUES (?, ?)",
+                        (cur.lastrowid, row[6]),
+                    )
+            self._count_of_box(box, added, size)
         return added
 
     def _count_of_box(self, box: str, messages: int, size: int) -> None:
@@ -1119,32 +1142,27 @@ class Store:
             any_ = f"SELECT 1 FROM box_messages WHERE {which} LIMIT 1"
             if self._db.execute(any_, params).fetchone() is None:
                 return 0
-            self._db.execute("BEGIN IMMEDIATE")  # it reads first, and another process may write
-            try:
-                counts = self._db.execute(
-                    f"SELECT box, count(*), sum(size) FROM box_messages WHERE {which} GROUP BY box",
+        with self.writing() as db:
+            counts = db.execute(
+                f"SELECT box, count(*), sum(size) FROM box_messages WHERE {which} GROUP BY box",
+                params,
+            ).fetchall()
+            if counts and self.fts:
+                db.execute(
+                    "DELETE FROM box_messages_fts WHERE rowid IN"
+                    f" (SELECT id FROM box_messages WHERE {which})",
                     params,
-                ).fetchall()
-                if counts and self.fts:
-                    self._db.execute(
-                        "DELETE FROM box_messages_fts WHERE rowid IN"
-                        f" (SELECT id FROM box_messages WHERE {which})",
-                        params,
-                    )
-                    # Deleted words leave the index only when it is merged. Without this
-                    # it grows to several times the limit; the work goes with the size.
-                    self._db.execute(
-                        "INSERT INTO box_messages_fts(box_messages_fts, rank) VALUES ('merge', ?)",
-                        (-min(1 + sum(size for *_, size in counts) // 8192, BOX_MERGE_PAGES),),
-                    )
-                if counts:
-                    self._db.execute(f"DELETE FROM box_messages WHERE {which}", params)
-                for box, n, size in counts:
-                    self._count_of_box(box, -n, -size)
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+                )
+                # Deleted words leave the index only when it is merged. Without this
+                # it grows to several times the limit; the work goes with the size.
+                db.execute(
+                    "INSERT INTO box_messages_fts(box_messages_fts, rank) VALUES ('merge', ?)",
+                    (-min(1 + sum(size for *_, size in counts) // 8192, BOX_MERGE_PAGES),),
+                )
+            if counts:
+                db.execute(f"DELETE FROM box_messages WHERE {which}", params)
+            for box, n, size in counts:
+                self._count_of_box(box, -n, -size)
         return sum(n for _, n, _ in counts)
 
     def trim_boxes(self, times: int = 4) -> int:
@@ -1194,12 +1212,16 @@ class Store:
             )
             return cur.lastrowid
 
-    def end_run(self, run_id: int, state: str, stats: dict | None = None) -> None:
-        with self._lock:
-            self._db.execute(
-                "UPDATE runs SET ended = ?, state = ?, stats = ? WHERE id = ?",
-                (time.time(), state, json.dumps(stats or {}, default=str), run_id),
-            )
+    def end_run(
+        self, run_id: int, state: str, stats: dict | None = None, patience: float = 0.0
+    ) -> None:
+        row = (time.time(), state, json.dumps(stats or {}, default=str), run_id)
+
+        def write() -> None:
+            with self.writing() as db:
+                db.execute("UPDATE runs SET ended = ?, state = ?, stats = ? WHERE id = ?", row)
+
+        self._patiently(write, patience)
 
     def close_dangling_runs(self, keep: Iterable[int] = ()) -> int:
         """Runs left 'running' by a crash or restart of sdrbox; the ids in keep are live."""
@@ -1521,6 +1543,7 @@ class AircraftPoller:
         self.max_seen = max_seen
         self._last: dict[tuple[str, str], tuple[float, tuple]] = {}
         self._mtimes: dict[Path, float] = {}
+        self.add: Callable[[list], Any] = store.add_many
         # Called with the rows just stored: aircraft never pass through the
         # live feed, so rules (autopilot.py) hear about them here.
         self.on_rows: Any = None
@@ -1559,11 +1582,101 @@ class AircraftPoller:
         for k in [k for k, (t, _) in self._last.items() if t < cutoff]:
             del self._last[k]
         if rows:
-            self.store.add_many(rows)
+            self.add(rows)
             if self.on_rows is not None:
                 with contextlib.suppress(Exception):  # a broken listener must not stop storing
                     self.on_rows(rows)
         return len(rows)
+
+
+# -- while another program holds the database ------------------------------
+
+
+class Waiting:
+    """Decodes on their way into the store. When another program holds the database for
+    longer than a write waits (BUSY_WAIT), they stay in memory, in their order, until
+    `store` gets through. Meanwhile no decoder waits: a station whose output nobody
+    reads loses samples.
+    """
+
+    def __init__(self, store: Store, most: int = MAX_WAITING, room: int = MAX_WAITING_BYTES):
+        self.target = store
+        self.most, self.room = most, room
+        self._rows: deque[tuple[tuple, int | None, int]] = deque()  # (row, its run, its size)
+        self._bytes = 0
+        self._lost = 0
+        self._lost_at = -math.inf
+        self._lock = threading.Lock()  # of the four above
+        self._turn = threading.Lock()  # only one at a time finds out that the database is held
+
+    def __len__(self) -> int:
+        return len(self._rows)
+
+    def _lose(self, n: int) -> None:
+        now = time.monotonic()
+        self._lost = n + (self._lost if now - self._lost_at < LOST_SHOWN else 0)
+        self._lost_at = now
+
+    def add(self, rows: list[tuple[str, dict, float | None, str | None]], run_id=None) -> None:
+        with self._turn:
+            if not self._rows:
+                try:
+                    self.target.add_many(rows, run_id=run_id)
+                    return
+                except sqlite3.OperationalError as exc:
+                    if not is_busy(exc):
+                        raise
+            now = time.time()
+            with self._lock:
+                for station, data, received, decoder in rows:
+                    size = len(json.dumps(data, default=str))
+                    if len(self._rows) >= self.most or self._bytes + size > self.room:
+                        self._lose(1)
+                        continue
+                    when = now if received is None else received
+                    self._rows.append(((station, data, when, decoder), run_id, size))
+                    self._bytes += size
+
+    def store(self) -> int:
+        """Store what waits, as far as the database allows it: how many."""
+        stored = 0
+        while self._rows:
+            with self._lock:
+                run, some = self._rows[0][1], []
+                for row, of, _ in itertools.islice(self._rows, WAITING_STEP):
+                    if of != run:
+                        break
+                    some.append(row)
+            try:
+                self.target.add_many(some, run_id=run)
+                stored += len(some)
+            except sqlite3.OperationalError as exc:
+                if is_busy(exc):
+                    break
+                self._drop(len(some))  # a full disk: they must not stand in the way of a clean-up
+                with self._lock:
+                    self._lose(len(some))
+                raise
+            self._drop(len(some))
+        return stored
+
+    def _drop(self, n: int) -> None:
+        with self._lock:
+            for _ in range(n):
+                self._bytes -= self._rows.popleft()[2]
+
+    def health(self) -> list:
+        from .health import Result
+
+        said = []
+        if n := len(self):
+            said.append(
+                f"another program writes to {self.target.path} without a pause:"
+                f" {n} decodes wait in memory"
+            )
+        if self._lost and time.monotonic() - self._lost_at < LOST_SHOWN:
+            said.append(f"{self._lost} decodes could not be stored and are lost")
+        return [Result("sdrbox", "message log", "WARN", "; ".join(said))] if said else []
 
 
 # -- feature wiring -------------------------------------------------------
@@ -1636,6 +1749,8 @@ class StoreExtension(Extension):
         self.retention_days = retention_days
         self.poll_interval = poll_interval
         self.poller = AircraftPoller(store, aircraft_interval)
+        self.waiting = Waiting(store)
+        self.poller.add = self.waiting.add
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_purge = 0.0
@@ -1660,6 +1775,7 @@ class StoreExtension(Extension):
         checks = getattr(manager, "health_checks", None)
         if checks is not None:
             checks.append(self.room.health)
+            checks.append(self.waiting.health)
         self.poller.on_rows = self._aircraft_decoded
         manager.subscribe("message", self.on_message)
         manager.subscribe("line", self.on_line)
@@ -1677,7 +1793,7 @@ class StoreExtension(Extension):
 
     def on_message(self, station: str, received: float, data: dict) -> None:
         run_id = (getattr(self.manager, "run_ids", None) or {}).get(station)
-        self.store.add(station, data, received, self._decoder(station), run_id=run_id)
+        self.waiting.add([(station, data, received, self._decoder(station))], run_id)
 
     def on_line(self, station: str, received: float, line: str) -> None:
         decoder = self._decoder(station) or ""
@@ -1737,6 +1853,7 @@ class StoreExtension(Extension):
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         try:
+            self.waiting.store()
             self.poll_aircraft()
             if now - self._last_purge >= 3600 or self._too_old_left:
                 self.purge(now)
@@ -1758,6 +1875,8 @@ class StoreExtension(Extension):
         self._stop.set()
         if self._thread:
             self._thread.join(5)
+        with contextlib.suppress(sqlite3.Error):  # the last chance for what still waits
+            self.waiting.store()
         with self._parser_lock:
             self._parsers.clear()
 
