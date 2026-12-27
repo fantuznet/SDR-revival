@@ -22,12 +22,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   [#501](https://github.com/fantuznet/SDR-revival/issues/501)).
 - The dashboard's system data name the commit of a Windows download too.
 
-### Changed
-
-- The search by place was tried on a real message log, 29,934 messages of one night: it found
-  exactly what a second count found, in 0.2 to 0.4 s ([README](sdrbox/README.md#search-by-place),
-  [#481](https://github.com/fantuznet/SDR-revival/issues/481)).
-
 ## [0.25.1] - 2026-12-27
 
 [SDR box v0.25.1](docs/releases/v0.25.1.md) repairs what the first night with 0.25.0
