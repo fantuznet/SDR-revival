@@ -29,7 +29,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([#470](https://github.com/fantuznet/SDR-revival/issues/470)).
 - **Commands start faster.** `sdrbox netwatch show` or `sdrbox --version` loads what that
   command needs, no longer the parts of all fifty commands: 0.1 s instead of 0.3 s on a PC
-  with Linux.
+  with Linux. `sdrdsp` does the same, so a decoder or recording opens its radio sooner.
 
 ### Fixed
 
@@ -55,6 +55,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   rtlsdr_get_device_usb_strings(0) failed` any more at each look at a stick that another program
   uses, and the dashboard ends with exit code 0 after Ctrl-Break, not with 3
   ([#430](https://github.com/fantuznet/SDR-revival/issues/430)).
+- `sdrbox doctor` calls a HackRF, bladeRF or RTL stick that is not connected "none found" in
+  its summary, no longer "exit 1".
 
 ## [0.25.0] - 2026-12-27
 

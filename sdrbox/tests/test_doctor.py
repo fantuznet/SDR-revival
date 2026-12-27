@@ -101,6 +101,31 @@ def test_report_sections_summary_grep_and_redaction(tmp_path):
     assert [c[0] for c in calls] == ["cat", "hackrf_info", "dmesg"]
 
 
+@pytest.mark.parametrize(
+    "tool, says, summary",
+    [
+        ("rtl_test", "No supported devices found.", "- radio: none found"),
+        (
+            "hackrf_info",
+            "hackrf_info version: 2024.02.1\nNo HackRF boards found.",
+            "- radio: none found",
+        ),
+        (
+            "bladeRF-cli",
+            "\n  No devices are available. If one is attached, ensure",
+            "- radio: none found",
+        ),
+        ("bladeRF-cli", "No bladeRF device(s) available.\n", "- radio: none found"),
+        ("hackrf_info", "hackrf_open() failed: Access denied (-1000)", "- radio: exit 1"),
+        ("sdrbox", "no devices found", "- radio: exit 1"),
+    ],
+)
+def test_a_radio_that_is_not_there_is_no_fault(tool, says, summary):
+    probe = doctor.Probe("radio", [tool])
+    text = doctor.report(runner=lambda _argv, _t: (1, says), probes=[probe], files=[], computed=[])
+    assert summary in text.splitlines()
+
+
 def test_local_overrides_lists_only_shadowed_paths(tmp_path):
     unit = "sdrbox-backup.service"
     local = tmp_path / "etc/systemd/system" / unit

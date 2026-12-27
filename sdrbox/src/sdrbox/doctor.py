@@ -121,6 +121,13 @@ WINDOWS_PROBES: tuple[Probe, ...] = (
     ),
 )
 
+# What rtl_test, hackrf_info and bladeRF-cli say, with an exit code of their own, when there
+# is no such radio: not a fault of the tool.
+NO_RADIO_RE = re.compile(
+    r"(?i)\bno (?:(?:supported|hackrf|bladerf) )?(?:devices?|device\(s\)|boards?)"
+    r"(?: are)? (?:found|available)\b"
+)
+
 # Never copied into a report, whatever file or command they appear in.
 SECRET_RE = re.compile(r"(?i)(token|password|passwd|secret|api[_-]?key)(\s*[:=]\s*)\S+")
 # Reports are pasted into public issues: not where the antenna is, nor who the user is.
@@ -346,6 +353,8 @@ def report(
     for p in probes:
         code, text = runner(p.argv, p.timeout)
         note = "" if code == 0 else ("missing" if code == 127 else f"exit {_exit_code(code)}")
+        if code not in (0, 127) and p.argv[0] in RADIO_TOOLS and NO_RADIO_RE.search(text):
+            note = "none found"
         if note:
             summary.append(f"- {p.title}: {note}")
         out.append(_section(p.title, redact(_tail(text, p.grep)), note))

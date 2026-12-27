@@ -42,6 +42,7 @@ With --events, rx, multi and record print one JSON object per line on stdout
 """
 
 import argparse
+import importlib
 import json
 import math
 import os
@@ -729,12 +730,17 @@ def cmd_country(args):
 # ------------------------------------------------------------------ parser
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """The whole command line (tests compare it with the docs)."""
+def build_parser(only: str | None = None) -> argparse.ArgumentParser:
+    """The whole command line (tests compare it with the docs). With `only` without the
+    commands of other modules but that one, so that a station does not wait for them."""
     p = argparse.ArgumentParser(
         prog="sdrdsp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    def part(command: str, module: str) -> None:
+        if only in (None, command):
+            importlib.import_module(module, __package__ or "sdrdsp").add_parser(sub)
 
     devices = sub.add_parser("devices", help="list supported and attached radios")
     devices.add_argument(
@@ -893,9 +899,7 @@ def build_parser() -> argparse.ArgumentParser:
     sat.add_argument("--json", action="store_true")
     sat.set_defaults(fn=cmd_downlink)
 
-    from .doppler import add_parser as add_doppler
-
-    add_doppler(sub)
+    part("doppler", ".doppler")
 
     iq = sub.add_parser("iq", help="stream a slice of the band as ci16_le IQ to a decoder (fd:3)")
     hw(iq)
@@ -905,9 +909,7 @@ def build_parser() -> argparse.ArgumentParser:
     iq.add_argument("--realtime", action="store_true", help="play a recording at its real speed")
     iq.set_defaults(fn=cmd_iq)
 
-    from .edge_iq import add_parser as add_edge_iq
-
-    add_edge_iq(sub)
+    part("edge-iq", ".edge_iq")
 
     ts = sub.add_parser("testsignal", help="write a synthetic SigMF recording (no hardware)")
     ts.add_argument("base", help="output path without extension")
@@ -932,97 +934,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ts.set_defaults(fn=cmd_testsignal)
 
-    from .bench import add_parser as add_bench
-
-    add_bench(sub)
-
-    from .perf import add_parser as add_perf
-
-    add_perf(sub)
-
-    from .accel.cli import add_parser as add_accel
-    from .hostcaps import add_parser as add_cpu
-    from .volk import add_parser as add_volk
-
-    add_cpu(sub)
-    add_volk(sub)
-
-    add_accel(sub)
-    from .waterfall import add_parser as add_waterfall
-
-    add_waterfall(sub)
-    from .spectrum import add_parser as add_spectrum
-
-    add_spectrum(sub)
-
-    from .dabcal import add_parser as add_calibrate
-    from .listen import add_parser as add_listen
-    from .mlat import add_parser as add_adsb_sync
-    from .noisemap import add_parser as add_noisemap
-    from .steady import add_parser as add_steady
-    from .tdoa import add_parser as add_tdoa
-
-    add_calibrate(sub)
-    add_listen(sub)
-    add_noisemap(sub)
-    add_steady(sub)
-    from .autotune import add_parser as add_autotune
-
-    add_autotune(sub)
-    add_tdoa(sub)
-    add_adsb_sync(sub)
-
-    from .inventions.cli import add_parser as add_invent
-
-    add_invent(sub)
-
-    from .context.cli import add_parser as add_context
-    from .propagation.cli import add_parser as add_prop
-    from .rfmap.cli import add_parser as add_rfmap
-    from .weak.cli import add_parser as add_weak
-
-    add_weak(sub)
-    add_context(sub)
-    add_prop(sub)
-    add_rfmap(sub)
-
-    from .gnss.cli import add_parser as add_gps
-
-    add_gps(sub)
-
-    from .calls.cli import add_parser as add_calls
-    from .dmr.cli import add_parser as add_dmr
-    from .tetra.cli import add_parser as add_tetra
-    from .tetrapol.cli import add_parser as add_tetrapol
-
-    add_dmr(sub)
-    add_tetra(sub)
-    add_tetrapol(sub)
-    add_calls(sub)
-
-    from .netwatch import add_parser as add_netwatch
-
-    add_netwatch(sub)
-
-    from .spacewx import add_parser as add_spacewx
-
-    add_spacewx(sub)
-
-    from .adsb import add_parser as add_adsb
-
-    add_adsb(sub)
-
-    from .beacons import add_parser as add_beacons
-
-    add_beacons(sub)
-
-    from .hub.cli import add_parser as add_hub
-
-    add_hub(sub)
-
-    from .gadgets.cli import add_parser as add_gadget
-
-    add_gadget(sub)
+    part("bench", ".bench")
+    part("perf", ".perf")
+    part("cpu", ".hostcaps")
+    part("volk", ".volk")
+    part("accel", ".accel.cli")
+    part("waterfall", ".waterfall")
+    part("spectrum", ".spectrum")
+    part("calibrate", ".dabcal")
+    part("listen", ".listen")
+    part("noisemap", ".noisemap")
+    part("steady", ".steady")
+    part("autotune", ".autotune")
+    part("tdoa", ".tdoa")
+    part("adsb-sync", ".mlat")
+    part("invent", ".inventions.cli")
+    part("weak", ".weak.cli")
+    part("context", ".context.cli")
+    part("prop", ".propagation.cli")
+    part("rfmap", ".rfmap.cli")
+    part("gps", ".gnss.cli")
+    part("dmr", ".dmr.cli")
+    part("tetra", ".tetra.cli")
+    part("tetrapol", ".tetrapol.cli")
+    part("calls", ".calls.cli")
+    part("netwatch", ".netwatch")
+    part("spacewx", ".spacewx")
+    part("adsb", ".adsb")
+    part("beacons", ".beacons")
+    part("hub", ".hub.cli")
+    part("gadget", ".gadgets.cli")
 
     tx = sub.add_parser(
         "tx-test", help="low-power CW/NBFM/APRS/playback test with ID (licensed hams)"
@@ -1111,12 +1052,21 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def parse(argv: list[str]) -> argparse.Namespace:
+    if not argv or argv[0].startswith("-"):  # --help
+        return build_parser().parse_args(argv)
+    parser = build_parser(argv[0])
+    # What it says about a mistake lists all the commands.
+    parser.error = lambda _message: build_parser().parse_args(argv)
+    return parser.parse_args(argv)
+
+
 def main(argv=None):
     # Before anything imports GNU Radio: VOLK's profile for this CPU (sdrdsp.volk).
     from .volk import apply_env
 
     apply_env()
-    args = build_parser().parse_args(argv)
+    args = parse(sys.argv[1:] if argv is None else argv)
     # `sudo sdrdsp ...`: what it caches in /var/lib/sdrbox goes back to sdrbox.
     from .boxdirs import at_exit
 
