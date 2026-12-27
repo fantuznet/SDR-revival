@@ -77,7 +77,7 @@ def _relative(a, b) -> tuple[float, float]:
     cross = b * a.conj()
     unit = cross / np.abs(cross)
     centre = unit.mean()
-    spread = float(np.max(np.abs(np.angle(unit * centre.conjugate(), deg=True))))
+    spread = float(np.ptp(np.angle(unit * centre.conjugate(), deg=True)))
     if abs(centre) < 0.98 or spread > MAX_PHASE_DEG:
         raise ValueError("unstable relative phase within a window")
     return float(np.angle(centre, deg=True)), spread
@@ -141,11 +141,12 @@ def phase_pair(a, b, freq, spacing, axis, reference, starts, count) -> dict:
     if abs(drift) > MAX_PHASE_DEG:
         raise ValueError("reference phase changed, repeat without retuning or restarting")
     known = 360 * spacing / geometry["wavelength_m"] * math.cos(math.radians(reference - axis))
-    phase = _wrap(test - before - drift / 2 + known)
+    fraction = (starts[1] - starts[0]) / (starts[2] - starts[0])
+    phase = _wrap(test - before - drift * fraction + known)
     return {
         **geometry,
         "reference_change_deg": drift,
-        "max_block_deviation_deg": max(row[1] for row in measured),
+        "max_block_span_deg": max(row[1] for row in measured),
         "phase_b_minus_a_deg": phase,
         "candidate_bearings_deg": candidates(freq, spacing, axis, phase),
         "warning": "Conditional on alignment and stable phase. Cross-check with another axis.",
@@ -172,6 +173,8 @@ def switched(looks) -> dict:
     if max(gaps) > 45:
         raise ValueError("cover the whole circle with gaps of 45 degrees or less")
     peak = max(levels, key=levels.get)
+    if sum(math.isclose(v, levels[peak], abs_tol=1e-6) for v in levels.values()) > 1:
+        raise ValueError("tied strongest headings, sweep again with smaller steps")
     margin = levels[peak] - max(v for a, v in levels.items() if abs(_wrap(a - peak)) >= 90)
     if margin < 3:
         raise ValueError("no clear directional peak over the opposite half of the sweep")

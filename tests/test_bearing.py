@@ -145,3 +145,30 @@ def test_single_receiver_sweep(capsys):
     ):
         with pytest.raises(ValueError):
             bearing.switched(bad)
+
+
+def test_interpolate_wrapped_reference_at_the_actual_test_time(tmp_path):
+    # Eight degrees change over ten intervals. Test at one tenth of that time.
+    x = np.arange(11 * N)
+    a = 0.2 * np.exp(2j * np.pi * x / 8)
+    phase = 179 + 0.8 * x / N
+    phase[N : 2 * N] += 360 * FREQ * 0.8 * 0.5 / C
+    b = a * np.exp(1j * np.radians(phase))
+    left, right = [
+        sigmf_io.write_samples(tmp_path / name, data, 80000, FREQ - 10000)
+        for name, data in (("a", a), ("b", b))
+    ]
+    result = bearing.phase_pair(left, right, FREQ, 0.8, 90, 0, [0, N, 10 * N], N)
+    assert result["candidate_bearings_deg"] == [30, 150]
+
+
+def test_opposing_small_phase_changes_exceed_the_span_limit():
+    with pytest.raises(ValueError, match="unstable"):
+        bearing._relative(np.ones(8), np.exp(1j * np.radians([9, -9] * 4)))
+
+
+def test_tied_peak_is_independent_of_sweep_order():
+    looks = [(a, -60, -50 if a <= 45 else -60, -60) for a in range(0, 360, 45)]
+    for order in (looks, looks[::-1]):
+        with pytest.raises(ValueError, match="tied"):
+            bearing.switched(order)

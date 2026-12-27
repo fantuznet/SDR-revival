@@ -54,7 +54,7 @@ python3 -m sdrdsp bearing switch \
 B peaks at 90°. Repeat in reverse with smaller steps before saving a bearing.
 The tool subtracts the average of the two A readings from B. It requires 8–72
 headings, no gap over 45°, at most 2 dB change between bracketing readings
-and a peak at least 3 dB above the opposite half. These are screening rules.
+and a unique peak at least 3 dB above the opposite half. These are screening rules.
 A short fade between A readings can still fool them. If the two sweeps
 disagree, keep both measurements and withhold the bearing.
 
@@ -85,7 +85,8 @@ python3 -m sdrdsp bearing phase A.sigmf-meta B.sigmf-meta \
 ```
 
 The tool measures B minus A at the tone in eight blocks per window. It removes
-the reference offset using a circular midpoint. For a distant source near
+the reference offset by interpolating the shorter phase arc at the time of
+the test. For a distant source near
 the horizon, corrected phase in cycles equals spacing in wavelengths times
 the cosine of the angle from the A-to-B axis, modulo one cycle. The command
 reports every matching horizontal bearing. In the synthetic test, 30° and
