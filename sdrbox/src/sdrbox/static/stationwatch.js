@@ -15,7 +15,7 @@
       <div class="muted small" id="sw-off" hidden></div>
       <div id="sw-add" hidden style="margin:8px 0">
         <div class="row" style="flex-wrap:wrap;align-items:flex-end">
-          <label class="small">System <select id="sw-system" aria-label="System"><option value="dmr">DMR</option><option value="tetra">TETRA</option><option value="tetrapol">TETRAPOL</option></select></label>
+          <label class="small">System <select id="sw-system" aria-label="System"><option value="dmr">DMR</option><option value="tetra">TETRA</option><option value="tetrapol">TETRAPOL (Polycom, INPT)</option></select></label>
           <label class="small">Frequency <input id="sw-freq" type="text" maxlength="40" style="width:120px" placeholder="439.1M" aria-label="Frequency"></label>
           <label class="small">Name <input id="sw-name" type="text" maxlength="60" style="width:150px" placeholder="optional" aria-label="Name"></label>
           <button class="primary" id="sw-add-btn">Watch it</button>
