@@ -58,7 +58,9 @@ sdrbox gain amp hackrf 392M     # another band, where no FM station is strong
 ```
 
 It listens to FM radio for a few seconds with the amplifier off, on, off and on
-again, and compares the stations that stand out. The answer stays with the radio
+again, and compares the stations that stand out. A station of your own on that
+radio pauses for it when you tick **pause the station**; an OpenWebRX+ station you
+stop first. The answer stays with the radio
 in the panel and in `sdrbox gain show`. The tuner then never tries a broken
 amplifier, also not with `hackrf_rx_amp`. After a repair, check again. With
 fewer than 3 steady signals there is no verdict. The box does not transmit while
