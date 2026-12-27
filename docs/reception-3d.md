@@ -900,8 +900,9 @@ the compass, the helper and the table still work.
 - An aircraft that is missed because two messages came at once looks like one that is
   usually heard there. Above busy airspace that share grows. [Counting the
   messages](#how-many-of-the-messages-arrive) tells the two apart, with the box's own decoder.
-- The share of the messages received was checked with made-up traffic only. It has not been
-  counted on a real antenna yet, neither for aircraft nor for ships
+- The share of the messages received was checked with made-up traffic, and counted once on a real
+  antenna for two hours of aircraft: it fell with the distance from 43 to 16 % and rose with the
+  level, as it should. A whole day and ships are still to come
   ([#473](https://github.com/fantuznet/SDR-revival/issues/473), which lists the checks for all
   the chapters). It cannot say whether two messages at
   once, interference or a slow computer took those that are lost at any level.
