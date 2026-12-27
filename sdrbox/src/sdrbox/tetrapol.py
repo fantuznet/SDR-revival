@@ -5,11 +5,11 @@ store. `new_reader` folds them into one row per carrier, as tetra.py does for TE
 of networks across radios shows them (networks.py); there is no panel of one radio alone.
 
 A TETRAPOL cell names channels by number: the cells next door, the channels it sends radios
-to, and those it keeps for data and signalling. Which frequency a number is does not stand in the published interface, but in one
-network the numbers go up with the frequency in even steps. `numbering` finds the first
-channel and the step from numbers that were announced and carriers that were heard: a
-channel that is handed out comes with a scrambling code for the call, and the carrier there
-then has the same.
+to, and those it keeps for data and signalling. Which frequency a number is does not stand in
+the published interface, but in one network the numbers go up with the frequency in even steps.
+`numbering` finds the first channel and the step from numbers that were announced and carriers
+that were heard: a channel that is handed out comes with a scrambling code for the call, and the
+carrier there then has the same.
 
 Receive only: no speech, no messages, no numbers of radios or groups, no decryption.
 """

@@ -353,7 +353,8 @@ class News:
         self.last: dict[tuple, float] = {}
         self.blocks: dict[tuple, int] = {}  # since the last line of a slice and system
         self.ends: dict[tuple, list[float]] = {}  # when each of these was over
-        self.traffic: dict[tuple, dict[int, list]] = {}  # carrier -> [shares added up, how many]
+        # carrier -> [shares added up, of how many blocks, whether it is looked at in turns]
+        self.traffic: dict[tuple, dict[int, list]] = {}
 
     def heard(self, where: Slice, system: str, result: dict, end: float = 0.0) -> None:
         """Count a block, whether it is printed or not."""
@@ -366,9 +367,11 @@ class News:
             sums = self.traffic.setdefault(key, {})
             for c in result["carriers"]:
                 if (share := c.get("traffic_share")) is not None:
-                    total = sums.setdefault(round(c["frequency_hz"] / 6250), [0.0, 0])
-                    total[0] += share
-                    total[1] += 1
+                    total = sums.setdefault(round(c["frequency_hz"] / 6250), [0.0, 0, False])
+                    blocks = c.get("blocks", 1)  # more for one that is looked at in turns
+                    total[0] += share * blocks
+                    total[1] += blocks
+                    total[2] = "blocks" in c
 
     def told(self, where: Slice, system: str, result: dict) -> dict:
         """How many blocks the line that is printed now stands for, and when the others were:
@@ -377,8 +380,12 @@ class News:
         key = where.hz, system
         sums = self.traffic.pop(key, {})
         for c in result["carriers"] if system in CARRIERS else ():
-            if total := sums.get(round(c["frequency_hz"] / 6250)):
-                c["looks"] = {"blocks": total[1], "traffic_share": round(total[0] / total[1], 3)}
+            if total := sums.pop(round(c["frequency_hz"] / 6250), None):
+                c["looks"] = {
+                    "blocks": round(total[1]), "traffic_share": round(total[0] / total[1], 3)
+                }  # fmt: skip
+        if waiting := {at: total for at, total in sums.items() if total[2]}:
+            self.traffic[key] = waiting  # told when it is their turn in a line
         *before, end = self.ends.pop(key, [0.0])
         silent: list[list[float]] = []
         for t in before if system == "dmr" else ():
@@ -474,7 +481,7 @@ def watch(
             meta = sigmf_io.write_samples(Path(tmp) / "block", x, rate, s.hz)
             for system in s.systems:
                 try:
-                    result = decoders[system].run(str(meta), {})
+                    result = decoders[system].run(str(meta), {"turn": block})
                 except Exception as exc:  # one bad block must not end a night's watch
                     emit({**head, "name": system, "error": str(exc), **tail})
                     continue

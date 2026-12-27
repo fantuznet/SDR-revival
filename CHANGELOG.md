@@ -222,7 +222,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   - `sdrdsp tetrapol` does the same for a recording
 
   TETRAPOL-kit reads the same made-up signal in CI. On real networks the reader read four of five
-  carriers and ran live for some minutes. Hours of listening and the planner are still to be tried
+  carriers, and the network watch ran for an hour on one Airspy: 37 cells of two networks, no lost
+  samples. Two radios together and days of listening are still to be tried
   ([#461](https://github.com/fantuznet/SDR-revival/issues/461)).
 - **The antenna's coverage as a body in space, with what it misses and why**
   ([docs/reception-3d.md](docs/reception-3d.md#how-often-what-is-missed-and-why)). The 3D

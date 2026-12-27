@@ -163,6 +163,31 @@ def test_without_a_rule_a_number_stays_a_number():
     assert [round(t.hz) for t in targets if t.system == "tetrapol"] == [391_050_000]
 
 
+@pytest.mark.parametrize("how", ["granted", "neighbours", "own"])
+def test_a_number_from_one_broken_message_costs_no_slice(how):
+    """Outside of the band a channel has to be named twice, or heard. Inside, once is enough."""
+    lines = _scene(391e6, 393.7e6)
+
+    def planned(*more):
+        view = _view(_raw(*lines, *more))
+        looks = networks.build(None, None, str, None, _raw(*lines))[1]
+        band = netplan.parse_bands(["tetrapol-390"])
+        return {round(t.hz) for t in networks.targets(view, looks, band)}
+
+    def named(number):
+        said = {"granted": [number, 45, 1, 1, 0], "neighbours": number, "own": [number, 45, "data"]}
+        cell = {**netdemo.POL_CARRIERS[0], "level_db": 20.0, how: [said[how]]}
+        return "netwatch@one", _line(391e6, [cell])
+
+    before, out, inside = planned(), _hz(211), _hz(3222)
+    assert netdemo.POL_CELL in before and not before & {out, inside}
+    assert planned(named(211)) == before
+    assert planned(named(211), named(211)) == before | {out}
+    assert planned(named(3222)) == before | {inside}
+    heard = {"frequency_hz": out, "kind": "traffic", "scrambling_code": 45, "level_db": 9.0}
+    assert planned(named(211), ("netwatch@one", _line(out, [heard]))) == before | {out}
+
+
 def test_a_neighbour_that_is_too_weak_to_name_itself_keeps_its_number():
     weak = {**netdemo.POL_CARRIERS[1], "network": None, "site": None, "location_area": None}
     lines = _scene(391e6, 393.7e6)

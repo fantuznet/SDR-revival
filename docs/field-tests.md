@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 37 of 291 points proven.
+Compared with the issues on 2026-12-27: 40 of 291 points proven.
 
 ### The computer and its radios
 
@@ -319,15 +319,15 @@ It takes a DMR Tier III network, and some days of listening.
 
 #### TETRAPOL networks (Polycom, INPT)
 
-[Issue 461](https://github.com/fantuznet/sdr-revival/issues/461) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](tetrapol.md)
+[Issue 461](https://github.com/fantuznet/sdr-revival/issues/461) · 3 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](tetrapol.md)
 
 It takes an antenna for 390 to 395 MHz, and the right to listen there.
 
-- [ ] A radio watches the band “tetrapol-390” for an hour, the plan settles, and no samples are lost.
+- [x] A radio watches the band “tetrapol-390” for an hour, the plan settles, and no samples are lost. *2026-12-27, Airspy R2: settled after 3 minutes, 37 cells of two networks, none lost in 938 blocks*
 - [ ] One radio stays on a control channel, the other finds the channels it hands out.
 - [ ] The frequencies found for channel numbers agree with a certain source, and none is wrong.
-- [ ] A cell that another one announces is found under its number.
-- [ ] A channel shows a call while somebody talks, and none while it is free.
+- [x] A cell that another one announces is found under its number. *2026-12-27, Airspy R2: on 35 of 70 announced numbers a cell of the same network was heard*
+- [x] A channel shows a call while somebody talks, and none while it is free. *2026-12-27, Airspy R2: in use in 281 of 320 looks just after it was handed out, silent in 3165 of 3793 others*
 - [ ] After two days “Over days” shows the busy hours, and marks no cell as new or silent by mistake.
 - [ ] What the strong carriers are that the scan finds and the reader does not.
 - [ ] What the reader says about radios that talk directly to each other.

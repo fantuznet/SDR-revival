@@ -5,7 +5,9 @@ a radio's clock moves both. So the search looks for humps as wide as a TETRAPOL 
 instead of going through a raster, and the receiver finds the exact frequency.
 
 Budgets: MAX_CARRIERS places are looked at per scan (strongest first), each over at most
-DECODE_SECONDS of the recording.
+DECODE_SECONDS of the recording. A watch scans one block after the other, and in a busy slice the
+same weak carriers would be left out every time. There the last TURNS places go round: each
+block looks at others of the weaker carriers, for the same work.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from .. import fastfft
 from . import phy, receiver
 
 MAX_CARRIERS = 24
+TURNS = 8  # places of these that go round among the weaker carriers
 DECODE_SECONDS = 4.0  # a cell names itself every 2 s
 MIN_SECONDS = 0.5
 THRESHOLD_DB = 5.0
@@ -57,6 +60,20 @@ def candidates(x: np.ndarray, rate: float) -> list[tuple[float, float]]:
     return found
 
 
+def chosen(
+    found: list[tuple[float, float]], many: int, turn: int | None = None
+) -> list[tuple[float, float, float]]:
+    """[(offset, dB, how many blocks one look stands for)] of the places to look at.
+
+    `found` begins with the strongest. `turn` counts the blocks of a watch."""
+    if turn is None or len(found) <= many or many <= TURNS:
+        return [(*f, 1.0) for f in found[:many]]
+    sure, rest = found[: many - TURNS], sorted(found[many - TURNS :])
+    at = turn * TURNS  # by frequency: levels change from block to block, and so would the turns
+    going = [rest[(at + i) % len(rest)] for i in range(TURNS)]
+    return [*((*f, 1.0) for f in sure), *((*f, len(rest) / TURNS) for f in going)]
+
+
 def _networks(carriers: list[dict]) -> list[dict]:
     found: dict[tuple, dict] = {}
     for c in carriers:
@@ -73,7 +90,13 @@ def _networks(carriers: list[dict]) -> list[dict]:
     return [{**n, "cells": len(n["cells"])} for n in found.values()]
 
 
-def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MAX_CARRIERS):
+def scan_iq(
+    x: np.ndarray,
+    rate: float,
+    centre_hz: float,
+    max_carriers: int = MAX_CARRIERS,
+    turn: int | None = None,
+) -> dict:
     x = np.asarray(x)
     if len(x) < MIN_SECONDS * rate:
         raise ValueError(f"record at least {MIN_SECONDS:g} s")
@@ -86,11 +109,12 @@ def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MA
     size = _fast_length(len(x))
     spec = fastfft.fft(x[:size])
     carriers: list[dict] = []
-    for offset, db in found[:max_carriers]:
+    for offset, db, blocks in chosen(found, max_carriers, turn):
         c = receiver.decode_channel(spec, rate, centre_hz, offset)
         if any(abs(c["frequency_hz"] - had["frequency_hz"]) < 4_000 for had in carriers):
             continue
-        carriers.append({**c, "level_db": round(db, 1)})
+        c["level_db"] = round(db, 1)
+        carriers.append(c if blocks == 1 else {**c, "blocks": blocks})
     return {
         "centre_hz": centre_hz,
         "rate": rate,
@@ -115,12 +139,12 @@ def _fast_length(n: int) -> int:
     return n
 
 
-def scan_recording(meta_path, max_carriers: int = MAX_CARRIERS) -> dict:
+def scan_recording(meta_path, max_carriers: int = MAX_CARRIERS, turn: int | None = None) -> dict:
     from .. import sigmf_io
 
     meta = sigmf_io.read_meta(meta_path)
     rate = float(meta["sample_rate"])
     x = sigmf_io.read_samples(meta_path, 0, math.ceil(DECODE_SECONDS * rate))
-    out = scan_iq(x, rate, float(meta["frequency"] or 0), max_carriers)
+    out = scan_iq(x, rate, float(meta["frequency"] or 0), max_carriers, turn)
     out["recording"] = str(meta_path)
     return out
