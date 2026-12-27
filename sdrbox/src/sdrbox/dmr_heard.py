@@ -31,6 +31,7 @@ def _sighting(ch: dict, when: float, station: str) -> dict:
     return {
         "frequency_hz": round(ch["frequency_hz"]),
         "level_db": ch["level_db"],
+        "read_share": ch.get("read_share"),
         "type": ch["type"] if ch["type"] in TYPES else TYPES[0],
         "colour_code": ch["colour_code"],
         "system": ch["system"],

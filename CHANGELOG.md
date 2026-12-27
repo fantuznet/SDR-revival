@@ -11,7 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- **Station watch.** A short list of DMR, TETRA and TETRAPOL stations to keep an eye on, on the
+  Decoders page and in `sdrbox stationwatch`. For each one it shows whether it is on the air,
+  on which level, with how many errors and how busy, and when it was last heard, and it raises
+  a health problem (so the box's alerts go out) when one that a radio is listening to goes quiet,
+  clearing when it comes back. The network view now carries an error rate (the share of
+  signalling that failed its check sum). See [docs/station-watch.md](docs/station-watch.md).
 
 ## [0.25.0] - 2026-12-27
 

@@ -48,6 +48,7 @@ FACTS = (
     "air_encryption",
     "encryption",
     "traffic_share",
+    "read_share",
     "level_db",
     "cell_hz",
 )
