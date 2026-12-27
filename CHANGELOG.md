@@ -396,6 +396,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   back with the newest entry alone. Now the change is refused, or tried again for a second on
   Windows, where a file cannot be replaced while a program reads it. A damaged file is kept as
   `<name>.broken` ([#436](https://github.com/fantuznet/SDR-revival/issues/436)).
+- **Network watch: a slice full of TETRA cells no longer ends it.** Sixteen cells with their
+  neighbours came to more than the 32 kB that the dashboard accepted as one line, so it would
+  have stopped the watch at the same slice each time. A new watch also no longer shows the last
+  look of the one before ([#463](https://github.com/fantuznet/SDR-revival/issues/463)).
 
 ## [0.24.0] - 2026-12-26
 

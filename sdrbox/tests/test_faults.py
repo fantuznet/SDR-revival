@@ -7,6 +7,7 @@ and nothing (threads, processes, file descriptors) is left behind.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -160,6 +161,41 @@ def test_maximum_output_line_is_accepted_but_log_tail_is_small(sup):
     assert len(job.log) == 1
     assert len(job.log[0]) <= MAX_LOG_LINE_CHARS + 100
     assert "truncated" in job.log[0]
+
+
+def test_a_full_result_of_the_network_watch_arrives_whole(sup, tmp_path):
+    """Sixteen TETRA cells in one slice, each with its neighbours: more than 32 kB."""
+    monitor = pytest.importorskip("sdrdsp.inventions.tetra_monitor")
+    first, step, net = 390_012_500, 25_000, {"mcc": 1, "mnc": 1, "country": None, "colour_code": 1}
+    near = [
+        {"main_carrier_hz": first + step * k, "location_area": k, "network": "1-1", "load": "low"}
+        for k in range(16 * 12)
+    ]
+    carriers = [
+        {
+            "frequency_hz": first + 12 * step * i, "level_db": 20.5, "tetra": True, "network": net,
+            "cell": {"location_area": i, "is_main_carrier": True, "air_encryption": True,
+                     "main_carrier_hz": first + 12 * step * i, "security": {"text": "class 3"}},
+            "neighbours": near[12 * i : 12 * i + 12],
+            "granted": [{"carrier_hz": first + step * k, "times": 9} for k in range(8)],
+            "encryption": "encrypted", "traffic_share": 0.25, "radio_error_ppm": 0.1,
+        }
+        for i in range(16)
+    ]  # fmt: skip
+    found = {**net, "carriers": carriers, "location_areas": list(range(16)), "neighbours": near}
+    result = monitor._compact(
+        {"radio_error_ppm": 0.1, "carriers": carriers, "networks": [{**found, "security": []}],
+         "tetra_carriers": 16, "candidates": 16, "capped": False}
+    )  # fmt: skip
+    line = tmp_path / "line.json"
+    line.write_text(json.dumps({"event": "invent", "name": "tetra", "result": result}))
+    assert 32 * 1024 < line.stat().st_size < MAX_OUTPUT_LINE_BYTES / 4
+    got = []
+    sup.on_message = lambda job, msg: got.append(msg["result"])
+    code = f"import sys; print(open({str(line)!r}).read())"
+    job = sup.start("j", "dev", [PY, "-c", code], restart=False)
+    assert wait_for(lambda: job.state == "finished"), list(job.log)
+    assert got == [result]
 
 
 def test_partial_and_broken_json_lines(sup):
