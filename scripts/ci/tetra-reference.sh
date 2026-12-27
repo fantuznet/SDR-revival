@@ -43,7 +43,7 @@ if scripts/13-voice-codecs.sh tetra </dev/null >"$src/refused" 2>&1 || [[ -e $CO
 fi
 grep -q "keeps the copyright" "$src/refused"
 url=$(sed -n 's/^ETSI_URL="\(.*\)"$/\1/p' scripts/13-voice-codecs.sh)
-if curl --fail --location --silent --show-error --retry 5 --retry-all-errors --max-time 300 \
+if curl --fail --location --silent --show-error --retry 8 --retry-max-time 300 --retry-all-errors --max-time 300 \
   -o "$src/etsi.zip" "$url"; then
   sha256sum "$src/etsi.zip"
   scripts/13-voice-codecs.sh tetra --yes --zip "$src/etsi.zip" | tail -n 1

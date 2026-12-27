@@ -59,7 +59,7 @@ def test_phone_layout(server):  # noqa: F811
         go(pg, "decode")
         show(pg, "#msg-table")
         expect(pg.locator("#msg-total")).to_contain_text("Showing", timeout=15000)
-        assert max(right_edges(pg, "#msg-kind, #msg-since, #msg-csv")) <= PHONE["width"]
+        assert max(right_edges(pg, "#msg-kind, #msg-since, #msg-csv, #msg-near")) <= PHONE["width"]
         assert pg.locator("#msg-kind").bounding_box()["width"] >= 80
         show(pg, "#sn-grid")
         assert pg.locator("#sn-window").bounding_box()["width"] >= 100

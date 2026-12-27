@@ -45,6 +45,15 @@ def _near(rows: list[dict], own: str | None) -> list[dict]:
     ]
 
 
+def _read_share(c: dict) -> float | None:
+    """Of the blocks that carry signalling, the share whose check sum was right. Slots with a
+    call in them say nothing: they are counted, never read."""
+    signalling = c.get("signalling") or {}
+    good = c.get("bsch_ok", 0) + sum(signalling.get("pdus", {}).values())
+    bad = c.get("sync_bursts", 0) - c.get("bsch_ok", 0) + signalling.get("crc_failures", 0)
+    return round(good / (good + bad), 3) if good + bad else None
+
+
 def _compact(scan: dict) -> dict:
     """What a live block keeps: one row per carrier, the networks, no raw details. All of it is
     one line for the dashboard, and for other boxes at most 32 kB."""
@@ -71,6 +80,7 @@ def _compact(scan: dict) -> dict:
                 "granted": c.get("granted", []),
                 "encryption": c.get("encryption"),
                 "traffic_share": c.get("traffic_share"),
+                "read_share": _read_share(c),
                 "radio_error_ppm": c.get("radio_error_ppm"),
             }
         )

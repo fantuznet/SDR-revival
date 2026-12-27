@@ -58,6 +58,8 @@ def recording(data: Path, name="iq/2026-12-26/20261226T034010Z_airspy_137.9000MH
               rate=2.5e6, seconds=0.1, age=0.0, **fields) -> Path:  # fmt: skip
     base = data / name
     base.parent.mkdir(parents=True, exist_ok=True)
+    stamp = base.name[:16]
+    at = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ") if satpictures.STAMP.match(base.name) else START
     samples = Path(f"{base}.sigmf-data")
     samples.write_bytes(os.urandom(int(rate * seconds) * 4))
     meta = Path(f"{base}.sigmf-meta")
@@ -65,7 +67,7 @@ def recording(data: Path, name="iq/2026-12-26/20261226T034010Z_airspy_137.9000MH
         "global": {"core:datatype": "ci16_le", "core:sample_rate": rate,
                    "core:version": "1.2.0", **fields},
         "captures": [{"core:sample_start": 0, "core:frequency": 137.9e6,
-                      "core:datetime": "2026-12-26T03:40:10Z"}],
+                      "core:datetime": f"{at:%Y-%m-%dT%H:%M:%SZ}"}],
         "annotations": [],
     }))  # fmt: skip
     for path in (samples, meta):
@@ -249,24 +251,52 @@ def test_the_full_recording_stays(box, why):
 
 def test_the_recording_of_a_pass_is_found(box):
     end = START + timedelta(minutes=13)
-    find = lambda: satpictures.find_recording(box.data, "meteor", "meteor-m2-4", START, end)  # noqa: E731
-    assert find() is None
+    find = lambda: satpictures.find_recordings(box.data, "meteor", "meteor-m2-4", START, end)  # noqa: E731
+    assert find() == []
     day = "iq/2026-12-26/"
     recording(box.data, day + "20261226T034009Z_airspy_137.9000MHz_meteor-m2-4", seconds=0.01)
     recording(box.data, day + "20261226T034012Z_airspy_137.9000MHz_meteor-m2-3")
     recording(box.data, day + "20261226T020012Z_airspy_137.9000MHz_meteor-m2-4")
-    assert find().name.startswith("20261226T034009Z")
-    # A recorder that started twice left two files: the longer one counts.
+    assert [one.name[:16] for one in find()] == ["20261226T034009Z"]
+    # A recorder that started twice left two files: the longer one comes first.
     longer = recording(
         box.data, "recordings/meteor/20261226T034112Z_airspy_137.9000MHz_meteor-m2-4", seconds=0.02
     )
-    assert find() == longer
+    assert find()[0] == longer and len(find()) == 2
     # A scheduled `sdrdsp record` job runs under the satellite's name, its folder too.
     longest = recording(
         box.data, "recordings/meteor-m2-4/20261226T034212Z_airspy_137.9000MHz_meteor-m2-4",
         seconds=0.03,
     )  # fmt: skip
-    assert find() == longest
+    assert find()[0] == longest
+
+
+def test_a_restart_in_the_middle_of_a_pass_gives_two_passes(box, monkeypatch):
+    """Issue 488: the box went on recording 4 s later, and the first part was never decoded."""
+    monkeypatch.setattr(satpictures, "PART_S", 0.05)
+    name = "iq/2026-12-26/20261226T03{}Z_airspy_137.9000MHz_meteor-m2-4"
+    recording(box.data, name.format("4010"), seconds=0.06)
+    recording(box.data, name.format("4614"), seconds=0.1)
+    recording(box.data, name.format("4610"), seconds=0.01)  # the start that failed in between
+    run = SimpleNamespace(
+        schedule="passes", satellite="METEOR-M2-4", label="meteor-m2-4", station="meteor",
+        start=START, end=START + timedelta(minutes=13), max_elevation=29.0, northbound=True,
+    )  # fmt: skip
+    worker = Worker(box.decoder)
+    states = []
+    decode = box.decoder.decode
+    monkeypatch.setattr(
+        box.decoder, "decode",
+        lambda note: states.append([n["state"] for n in box.decoder.passes()]) or decode(note),
+    )  # fmt: skip
+    worker.do("pass", (run, METEOR))
+    assert states[0] == ["waiting", "waiting"]  # another restart now would lose neither
+    got = box.decoder.passes()
+    assert [n["id"][:16] for n in got] == ["20261226T034614Z", "20261226T034010Z"]
+    assert all(n["state"] == "done" and n["schedule"] == "passes" for n in got)
+    recording(box.data, name.format("4900"), seconds=0.2)
+    worker.do("pass", (run, METEOR))  # a longer one: the others are not decoded again
+    assert len(states) == 3 and len(box.decoder.passes()) == 3
 
 
 def test_the_worker_goes_on_after_a_restart_and_an_error(box):

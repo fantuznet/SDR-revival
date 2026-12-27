@@ -136,7 +136,7 @@ def test_state_is_told_by_shape_at_night(page):
     }"""
     assert len({page.evaluate(look, k) for k in ("ok", "warn", "fail")}) == 3
     # The same in the plan of the radios: what its legend shows differs without a colour.
-    page.locator("#rp-card").scroll_into_view_if_needed()
+    show(page, "#rp-card")
     marks = page.locator("#rp-key .rp-seg").evaluate_all(
         """(all) => all.map((e) => {
           const s = getComputedStyle(e);

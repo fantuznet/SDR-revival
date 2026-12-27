@@ -2,7 +2,7 @@
 
 A feature is a module listed in FEATURES. It may define any of:
 
-    add_commands(subparsers)                 extra `sdrbox <cmd>` subcommands
+    add_commands(subparsers)                 extra `sdrbox <cmd>` subcommands, see COMMANDS
     add_serve_args(parser)                   extra `sdrbox serve` options
     make_extension(args, config, manager)    returns an Extension or None
 
@@ -14,12 +14,15 @@ dashboard panel as static/<script>.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Iterable
 from types import ModuleType
 from typing import Any
 
 # Launch hooks run in this order, and panels appear in it (see PANEL_ORDER).
 FEATURES: list[str] = [
     "sdrbox.openwebrx",
+    # first on the Decoders page: a one-glance summary of the digital decoders below
+    "sdrbox.decoders_overview",
     "sdrbox.store",
     "sdrbox.spectrum",
     "sdrbox.workbench",
@@ -88,6 +91,12 @@ FEATURES: list[str] = [
     "sdrbox.dmr",
     # after tetra and dmr: joins what both hear
     "sdrbox.netwatch",
+    # after netwatch: watches a chosen few of the channels it hears
+    "sdrbox.stationwatch",
+    # after netwatch: runs every reader on one recording and compares later
+    "sdrbox.decodertest",
+    # after netwatch: places the fixed DMR/TETRA stations it hears on the map
+    "sdrbox.digistations",
     "sdrbox.calls",
     # after scheduler: rates its passes, then decodes the ones it recorded
     "sdrbox.satplan",
@@ -105,6 +114,63 @@ FEATURES: list[str] = [
     "sdrbox.guide",
     "sdrbox.fieldtests",
 ]
+
+# The module behind each command: `sdrbox netwatch show` loads that one, not all of them.
+# Virus scanners look at every file a program opens, so on Windows that is felt.
+COMMANDS = {
+    "adsb": "sdrbox.adsb",
+    "alerts": "sdrbox.alerts",
+    "backup": "sdrbox.backup",
+    "bench": "sdrbox.bench",
+    "bias-tee": "sdrbox.biastee",
+    "board": "sdrbox.board",
+    "calibrate": "sdrbox.calibration",
+    "calls": "sdrbox.callsigns",
+    "captures": "sdrbox.workbench",
+    "checkup": "sdrbox.checkup",
+    "clean": "sdrbox.clean",
+    "clock": "sdrbox.clockref",
+    "decodertest": "sdrbox.decodertest",
+    "doctor": "sdrbox.doctor",
+    "drivers": "sdrbox.windrivers",
+    "extras": "sdrbox.components",
+    "fieldtests": "sdrbox.fieldtests",
+    "firmware": "sdrbox.firmware",
+    "fleet": "sdrbox.fleet",
+    "gain": "sdrbox.gain",
+    "gps": "sdrbox.gps",
+    "gpsdo": "sdrbox.bodnar",
+    "gpu": "sdrbox.gpu",
+    "messages": "sdrbox.store",
+    "netwatch": "sdrbox.netwatch",
+    "nodes": "sdrbox.remotes",
+    "openwebrx": "sdrbox.openwebrx",
+    "perf": "sdrbox.perf",
+    "plan": "sdrbox.radioplan",
+    "pointing": "sdrbox.pointing",
+    "power-cycle": "sdrbox.power",
+    "profile": "sdrbox.profile",
+    "reception": "sdrbox.reception",
+    "recordings": "sdrbox.recordings",
+    "regions": "sdrbox.regions",
+    "replay": "sdrbox.workbench",
+    "restore": "sdrbox.backup",
+    "rtl-eeprom": "sdrbox.rtleeprom",
+    "rtl-serial": "sdrbox.rtlserial",
+    "runs": "sdrbox.workbench",
+    "satpictures": "sdrbox.satpictures",
+    "satplan": "sdrbox.satplan",
+    "schedule": "sdrbox.scheduler",
+    "sensors": "sdrbox.sensors",
+    "setup": "sdrbox.wizard",
+    "stationwatch": "sdrbox.stationwatch",
+    "storage": "sdrbox.storage",
+    "survey": "sdrbox.survey",
+    "tdoa": "sdrbox.tdoa",
+    "tune": "sdrbox.tune",
+    "tx": "sdrbox.txguard",
+    "usb-reset": "sdrbox.refwatch",
+}
 
 
 # The dashboard's pages, in the order of its top row (docs/dashboard.md):
@@ -170,8 +236,8 @@ class Extension:
         return None
 
 
-def modules() -> list[ModuleType]:
-    return [importlib.import_module(m) for m in FEATURES]
+def modules(names: Iterable[str] | None = None) -> list[ModuleType]:
+    return [importlib.import_module(m) for m in (FEATURES if names is None else names)]
 
 
 def build(args: Any, config: Any, manager: Any) -> list[Extension]:

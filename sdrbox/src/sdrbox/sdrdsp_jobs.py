@@ -59,6 +59,7 @@ INVENT_LIVE: dict[str, tuple[float | None, float, float]] = {
     "presence": (433.92e6, 8000, 60),
     "navaids": (113.0e6, 48000, 10),
     "trunk-id": (446.00625e6, 96000, 5),
+    "sync-id": (446.10625e6, 96000, 5),
     "tetra": (420e6, 2.4e6, 2.5),
     "dmr": (438.8e6, 2.4e6, 2.5),
     "radiosonde": (403e6, 2.4e6, 2.5),

@@ -93,6 +93,7 @@ TIDY_S = 60.0
 TIDY_ALL_S = 3600.0  # every pass, not only the newest ones
 KEEP_DAYS = 14  # recordings of amateur satellites, when /etc/sdr-box.conf says nothing
 START_SLACK = timedelta(minutes=2)
+PART_S = 60.0  # a second recording of a pass counts from this length: shorter is a failed start
 INSTALL = "SatDump is not installed (component more-decoders)"
 
 
@@ -256,16 +257,16 @@ def frames(folder: Path) -> int | None:
     return sum(p.stat().st_size for p in files) // CADU if files else None
 
 
-def find_recording(
+def find_recordings(
     data: Path, station: str, label: str, start: datetime, end: datetime
-) -> Path | None:
-    """The .sigmf-meta a pass left: the longest one that began during it."""
+) -> list[Path]:
+    """The .sigmf-meta files that began during a pass, the longest first."""
     start, end = start.astimezone(UTC), end.astimezone(UTC)
     days = {f"{t:%Y-%m-%d}" for t in (start, end)}
     # record-iq.sh sorts by day; `sdrdsp record` by the name the run was given.
     folders = [data / "iq" / d for d in sorted(days)]
     folders += [data / "recordings" / name for name in dict.fromkeys((label, station))]
-    best: tuple[int, Path] | None = None
+    found: list[tuple[int, Path]] = []
     for folder in folders:
         with contextlib.suppress(OSError):
             for path in folder.glob(f"*_{label}{SUFFIX}"):
@@ -276,9 +277,9 @@ def find_recording(
                 if not start - START_SLACK <= at < end:
                     continue
                 size = path.with_suffix(".sigmf-data").stat().st_size
-                if size and (best is None or size > best[0]):
-                    best = (size, path)
-    return best[1] if best else None
+                if size:
+                    found.append((size, path))
+    return [path for _, path in sorted(found, key=lambda one: -one[0])]
 
 
 def describe(meta: Path) -> tuple[float, float, datetime]:
@@ -682,29 +683,48 @@ class Worker:
     def do(self, kind: str, what: Any) -> None:
         if kind == "pass":
             run, how = what
-            meta = find_recording(self.decoder.data, run.station, run.label, run.start, run.end)
-            if meta is None:
+            found = find_recordings(self.decoder.data, run.station, run.label, run.start, run.end)
+            if not found:
                 log.warning("%s: no recording of %s found", run.schedule, run.satellite)
                 return
-            more = {"schedule": run.schedule, "max_elevation": run.max_elevation}
-            if isinstance(how, Decode):
-                north = run.northbound
-                note = self.decoder.add(meta, how, run.satellite, northbound=north, **more)
-            else:
-                from . import satsignals
-
-                note = satsignals.add(self.decoder, meta, how, **more)
+            # A restart of the box in the middle of a pass leaves two parts of it. All are noted
+            # before the first is decoded: what then waits is decoded after another restart too.
+            notes = [self._noted(m, run, how) for m in (found[0], *self._parts(found[1:]))]
         else:
             note = self.decoder.note(what)
-            if note is None:
-                return
-        self.active = note["id"]
-        self.changed += 1
-        try:
-            self.decoder.decode(note)
-        finally:
-            self.active = None
+            notes = [note] if note else []
+        for note in notes:
+            self.active = note["id"]
             self.changed += 1
+            try:
+                self.decoder.decode(note)
+            finally:
+                self.active = None
+                self.changed += 1
+
+    def _noted(self, meta: Path, run: Any, how: Any) -> dict:
+        more = {"schedule": run.schedule, "max_elevation": run.max_elevation}
+        if isinstance(how, Decode):
+            north = run.northbound
+            return self.decoder.add(meta, how, run.satellite, northbound=north, **more)
+        from . import satsignals
+
+        return satsignals.add(self.decoder, meta, how, **more)
+
+    def _parts(self, metas: list[Path]) -> list[Path]:
+        """Of the shorter recordings of a pass, those that are long enough and not noted yet."""
+        from . import satsignals
+
+        have = set()
+        for note in self.decoder.passes():
+            have.add(self.decoder.recording(note))
+            have.add(self.decoder.data / str(note.get("full") or ""))
+        out = []
+        for meta in metas:
+            with contextlib.suppress(PictureError):
+                if meta not in have and satsignals.length(meta) >= PART_S:
+                    out.append(meta)
+        return out
 
 
 def make_extension(args, config, manager):

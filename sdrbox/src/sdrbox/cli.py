@@ -358,6 +358,7 @@ def cmd_serve(args, out) -> int:
         secure_cookie=args.secure_cookie or tls,
         max_event_clients=args.event_clients,
     )
+    oscompat.end_well_on_break()
     # Open dashboards hold /api/events streams; without a time limit they
     # would keep sdrbox (and its jobs) from stopping until systemd kills it.
     uvicorn.run(
@@ -754,7 +755,8 @@ def cmd_certificate(args, out) -> int:
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(modules: list[str] | None = None) -> argparse.ArgumentParser:
+    """The whole command line, or only the commands of these feature modules."""
     p = argparse.ArgumentParser(prog="sdrbox", description="Run several SDRs from one place")
     p.add_argument("--version", action="version", version=f"sdrbox {__version__}")
     p.add_argument("--config", default=str(cfg.DEFAULT_PATH), help="stations file")
@@ -914,7 +916,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     certificate.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     certificate.set_defaults(func=cmd_certificate)
-    for mod in extensions.modules():
+    for mod in extensions.modules(modules):
         if hasattr(mod, "add_serve_args"):
             mod.add_serve_args(serve)
         if hasattr(mod, "add_commands"):
@@ -922,8 +924,30 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def needed(argv: list[str]) -> list[str] | None:
+    """The feature modules that the command in ``argv`` takes, None for all of them."""
+    words = iter(argv)
+    for word in words:
+        if word == "--version" or word in ("devices", "check", "status", "token", "certificate"):
+            return []
+        if word in ("--config", "--simulate"):
+            next(words, None)
+        elif not word.startswith(("--config=", "--simulate=")):
+            module = extensions.COMMANDS.get(word)  # `serve` has options of all of them
+            return [module] if module else None
+    return None
+
+
+def parse(argv: list[str]) -> argparse.Namespace:
+    modules = needed(argv)
+    parser = build_parser(modules)
+    if modules is not None:  # what it says about a mistake lists all the commands
+        parser.error = lambda _message: build_parser().parse_args(argv)
+    return parser.parse_args(argv)
+
+
 def main(argv: list[str] | None = None, out=None) -> int:
-    args = build_parser().parse_args(argv)
+    args = parse(sys.argv[1:] if argv is None else argv)
     if Path(args.config) != Path(cfg.DEFAULT_PATH):
         # The jobs take the position and the licence from the same stations file
         # (sdrdsp/site.py), not from the one of an installed box.

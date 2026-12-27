@@ -134,8 +134,9 @@ after a pass.
 Meteor-M2-3 flew just as high and gave none: it is much weaker
 ([why](troubleshooting.md#a-satellite-gives-no-picture)). Three passes of amateur satellites
 were recorded, and the box knew the satellites by their
-[Doppler shift](amateur-satellites.md#the-doppler-shift). All were too weak to read, so a
-picture or packets from one are still to come
+[Doppler shift](amateur-satellites.md#the-doppler-shift). All were too weak to read. In the
+night after it the box read the Morse of ARICA-2 and CO-65 by itself, and pieces of CO-66.
+A picture or packets from one are still to come
 ([#422](https://github.com/fantuznet/sdr-revival/issues/422)).
 
 ## 6. Put two boxes on one page

@@ -35,6 +35,7 @@ MODULES = (
     "coax_light",
     "crystal_tempco",
     "trunk_id",
+    "sync_words",
     "trunk_stats",
     "tetra_monitor",
     "dmr_monitor",

@@ -94,6 +94,15 @@ def test_on_one_frequency_only_the_strongest(tmp_path):
     assert len(fixed.senders(tmp_path, *HOME, 200)) == 1
 
 
+def test_a_country_full_of_fm_does_not_crowd_out_a_repeater(tmp_path, monkeypatch):
+    monkeypatch.setattr(fixed, "MOST", 5)
+    register(tmp_path, *[mast(20 + n, [(88 + n) * 1e6, f"S{n}", None]) for n in range(9)])
+    write(tmp_path, "repeaters.json", [repeater(90, 438.5e6, "DMR", "DEMO-1")])
+    assert {s["kind"] for s in fixed.senders(tmp_path, *HOME, 200)} == {"fm"}
+    got = fixed.senders(tmp_path, *HOME, 200, ("dmr", "tetra"))
+    assert [s["name"] for s in got] == ["DEMO-1"]
+
+
 def test_free_sight_costs_nothing_and_a_wall_costs_what_the_book_says():
     lat, lon = north(20)
     [free] = fixed.ways(Flat(), (*HOME, 200.0), [(lat, lon, 100e6, 200.0)])

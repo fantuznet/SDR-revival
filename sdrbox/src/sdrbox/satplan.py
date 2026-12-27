@@ -71,7 +71,9 @@ MIN_REPORTS = 3
 
 
 class PlanError(ValueError):
-    pass
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.page = text  # as in satpass.SatError
 
 
 NO_PLACE = "the position of the box is not set: Tracking page, or `location:`"
@@ -635,6 +637,12 @@ def make_extension(args, config, manager):
         def routes(self, app):
             from fastapi import Body, HTTPException
 
+            def said(exc: PlanError | satpass.SatError) -> str:
+                """What the page may show of an error; the rest stays in the log."""
+                if exc.page != str(exc):
+                    log.warning("satellite passes: %s", exc)
+                return exc.page
+
             @app.get("/api/satplan")
             def plan(hours: float = 24):
                 self._asked.set()
@@ -656,7 +664,7 @@ def make_extension(args, config, manager):
                 try:
                     return self.planner.one(satellite, start)
                 except (PlanError, satpass.SatError) as exc:
-                    raise HTTPException(404, str(exc)) from None
+                    raise HTTPException(404, said(exc)) from None
 
             @app.post("/api/satplan/choose")
             def choose(
@@ -667,7 +675,7 @@ def make_extension(args, config, manager):
                 try:
                     self.planner.choose(satellite, start, record)
                 except PlanError as exc:
-                    raise HTTPException(409, str(exc)) from None
+                    raise HTTPException(409, said(exc)) from None
                 except OSError as exc:
                     raise HTTPException(500, f"could not save: {exc}") from None
                 return {"ok": True}

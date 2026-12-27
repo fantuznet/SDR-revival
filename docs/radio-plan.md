@@ -54,6 +54,8 @@ The panel is drawn on the Overview only. The [kiosk](kiosk.md) and the
 
 - A run remembers what ran before it and starts that again at its end. If a booking and a
   schedule follow each other, the station from before the first one comes back.
+- A run that records takes its radio 8 seconds before its time, because opening the radio takes
+  that long. Another run is not cut for that: right after one it starts on time.
 - If somebody stops the run, frees the radio or starts something else on it, the box leaves
   the radio to them. The run then ends as "cut short after 12 min", with the name of who did it.
 - A radio that was freed by hand is free again after a run.

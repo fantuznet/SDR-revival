@@ -190,21 +190,41 @@ def test_diagnostics_report_in_simulation(client, monkeypatch):
 
 def test_windows_says_linux_only(client, tmp_path, monkeypatch):
     monkeypatch.setattr(system, "WINDOWS", True)
+    monkeypatch.setenv("SDRBOX_ROOT", str(tmp_path / "data"))
     d = client.get("/api/system/storage").json()
     assert d["windows"] is True and d["wear"] is None and d["clean"] is None
     assert d["usage"]["total"] > 0  # free space works everywhere
     d = client.get("/api/system/backups").json()
     assert d["unsupported"] is True and "Not on Windows" in d["problem"]
-    assert d["archives"] == []
+    assert f"in {tmp_path / 'data'}: stop the dashboard" in d["problem"]
+    assert d["archives"] == [] and d["commands"] == {}
+    d = client.get("/api/system/biastee").json()
+    assert "sdrbox bias-tee set RADIO on|off" in d["commands"]  # there is no sudo there
     for r in (
         client.post("/api/system/backups"),
         client.post("/api/system/backups/verify", json={"name": "sdrbox-backup-x.tar.gz"}),
         client.get("/api/system/backups/plan", params={"name": "sdrbox-backup-x.tar.gz"}),
-        client.post("/api/system/report"),
     ):
         assert r.status_code == 501 and "Linux tool" in r.json()["detail"]
-    assert client.get("/api/system/report").json()["unsupported"] is True
+    d = client.get("/api/system/host").json()
+    assert d["tune"] == [] and d["board"]["key"] == "pc"
+    assert not any("sudo" in c or "tune" in c for c in d["commands"].values())
     assert not (tmp_path / "backups").exists() or list((tmp_path / "backups").iterdir()) == []
+
+
+def test_the_report_button_works_on_windows(client, monkeypatch):
+    from sdrbox import doctor
+
+    ran = []
+    monkeypatch.setattr(system, "WINDOWS", True)
+    monkeypatch.setattr(doctor.oscompat, "WINDOWS", True)
+    monkeypatch.setattr(doctor, "run", lambda argv, timeout: ran.append(argv[0]) or (0, "ok"))
+    assert client.get("/api/system/report").json()["command"] == "sdrbox doctor"
+    assert client.post("/api/system/report").status_code == 200
+    d = wait_job(client, "/api/system/report")
+    assert d["ok"], d
+    assert "Stations file check" in d["result"] and "sudo" not in d["result"].split("## ")[0]
+    assert set(ran) == {"cmd"}  # simulated radios: no radio's tool
 
 
 def test_report_probes_share_one_time_budget(monkeypatch):
@@ -354,7 +374,8 @@ def test_bad_alerts_section(example_config_path, tmp_path):
         assert d["configured"] is False and "alerts" in d["error"]
 
 
-def test_host_in_simulation(client):
+def test_host_in_simulation(client, monkeypatch):
+    monkeypatch.setattr(system, "WINDOWS", False)  # test_windows_says_linux_only has the other
     d = client.get("/api/system/host").json()
     assert d["simulate"] is True and d["gpus"] == [] and d["throttled"] is None
     assert d["updates"] == []

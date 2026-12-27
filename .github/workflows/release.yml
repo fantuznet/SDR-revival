@@ -95,7 +95,7 @@ jobs:
           SYFT_VERSION: 1.58.0
         run: |
           archive="$RUNNER_TEMP/syft.tar.gz"
-          curl --fail --location --retry 5 --retry-all-errors \
+          curl --fail --location --retry 8 --retry-max-time 300 --retry-all-errors \
             "https://github.com/anchore/syft/releases/download/v$SYFT_VERSION/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
             --output "$archive"
           echo "$SYFT_SHA256  $archive" | sha256sum --check --strict

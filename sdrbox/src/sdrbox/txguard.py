@@ -5,7 +5,7 @@ as four receivers, and a few milliwatts into an antenna a metre away can
 overload, or with an amplifier destroy, a receiver's input stage. Before a
 transmission `sdrdsp tx-test` asks sdrbox here; sdrbox stops every running
 receive station tuned near the TX frequency (and the ones listed under
-`pause`), frees the transmitting radio if a station holds it, and starts
+`pause`, and every HackRF whose receive amplifier is on), frees the transmitting radio if a station holds it, and starts
 them all again when the transmission ends, or after `max_seconds` at the
 latest if the transmitter never says it is done.
 
@@ -35,7 +35,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import origin
+from . import origin, rxamp
 from .config import Config, ConfigError, Station
 from .extensions import Extension
 from .leases import DeviceBusy
@@ -169,6 +169,17 @@ def affected(
     return out
 
 
+def at_risk(
+    manager: Any, guard: GuardConfig, freq: int, span: tuple[int, int] | None = None
+) -> dict[str, str]:
+    """affected() for the box as it runs: with the stations started from a radio's menu, and
+    with the HackRFs whose amplifier a transmission on any frequency can break."""
+    config = manager.config
+    if quick := getattr(manager, "quick", {}):
+        config = replace(config, stations={**quick, **config.stations})
+    return rxamp.listening(manager, config.stations.values()) | affected(config, guard, freq, span)
+
+
 @dataclass
 class Session:
     id: str
@@ -278,6 +289,11 @@ class TxGuard(Extension):
                     raise GuardBusy("the TX page is on air, stop it with /api/tx/stop")
                 if console_arm_id is not None:
                     raise GuardBusy("another transmission (sdrdsp tx-test) holds the TX guard")
+            if trial := getattr(self.manager, "amp_on_trial", None):
+                raise GuardBusy(
+                    f"{trial} receives with its amplifier on for a test, which a transmission "
+                    "can break. Try again in a few seconds"
+                )
             running = set()
             for name, job in self.manager.supervisor.jobs().items():
                 # A stuck receiver may still be listening even if its old
@@ -341,11 +357,7 @@ class TxGuard(Extension):
             for st in self.manager.free_device(name):
                 s.freed.append(st)
                 s.paused.setdefault(st, "holds the transmitting radio")
-        config = self.manager.config
-        quick = getattr(self.manager, "quick", {})
-        if quick:  # stations started from a radio's menu are guarded the same
-            config = replace(config, stations={**quick, **config.stations})
-        for st, reason in affected(config, self.guard, freq, span).items():
+        for st, reason in at_risk(self.manager, self.guard, freq, span).items():
             if st in running and st not in s.paused:
                 self.manager.stop_station(st)
                 s.paused[st] = reason

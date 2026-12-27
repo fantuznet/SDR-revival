@@ -92,6 +92,7 @@ LIVE: dict[str, Live] = {
     "presence": Live("iq", 433.92e6, 8000, 60, hint="any steady carrier crossing the room"),
     "navaids": Live("iq", 113.0e6, 48000, 10, hint="a VOR (108-118 MHz) centred"),
     "trunk-id": Live("iq", 446.00625e6, 96000, 5, hint="one PMR/trunked channel centred"),
+    "sync-id": Live("iq", 446.10625e6, 96000, 5, hint="one digital-voice channel centred"),
     "tetra": Live(  # like dmr
         "iq",
         420e6,
@@ -456,7 +457,8 @@ def radio_blocks(
     off = 0.0
     if spec.kind != "airspy" and not lv.centred:
         off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
-    src = open_source(spec, freq=freq + off, **hw)
+    used = None if wide else 2 * abs(off) + rate
+    src = open_source(spec, freq=freq + off, used=used, **hw)
     yield from iq_blocks(src, freq, rate, seconds, lv.max_samples, lv.align, lost=lost)
 
 

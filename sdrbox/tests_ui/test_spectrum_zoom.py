@@ -21,7 +21,7 @@ def live(page):
     page.click("#sp-go")
     expect(page.locator("#sp-info")).to_contain_text("simulated band", timeout=15000)
     page.wait_for_function("() => document.querySelector('#sp-meas').textContent.includes('floor')")
-    page.locator("#sp-wf").scroll_into_view_if_needed()
+    show(page, "#sp-wf")
     yield page
     page.click("#sp-stop")
 
@@ -140,7 +140,7 @@ def test_wheel_drag_and_keyboard(live):
 
 def test_pick_a_part_on_the_overview(live):
     """Drag across the overview to look closer there, then drag that window."""
-    live.locator("#sp-over").scroll_into_view_if_needed()
+    show(live, "#sp-over")
     live.mouse.move(*point(live, "#sp-over", 0.1))
     live.mouse.down()
     live.mouse.move(*point(live, "#sp-over", 0.3), steps=4)

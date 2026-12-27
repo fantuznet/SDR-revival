@@ -46,7 +46,7 @@ jobs:
         run: npx --yes markdownlint-cli2@0.24.2 '**/*.md'
       - name: Check relative links and anchors with pinned lychee
         run: |
-          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
+          curl --fail --location --silent --show-error --retry 8 --retry-max-time 300 --retry-all-errors \
             https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz \
             -o "$RUNNER_TEMP/lychee.tar.gz"
           printf '1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a  %s\n' "$RUNNER_TEMP/lychee.tar.gz" | sha256sum --check
@@ -54,7 +54,7 @@ jobs:
           "$RUNNER_TEMP/lychee" --offline --include-fragments --no-progress './**/*.md'
       - name: Lint every GitHub workflow with pinned actionlint
         run: |
-          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
+          curl --fail --location --silent --show-error --retry 8 --retry-max-time 300 --retry-all-errors \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
             -o "$RUNNER_TEMP/actionlint.tar.gz"
           printf '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  %s\n' "$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
@@ -114,7 +114,7 @@ jobs:
       matrix:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25  # about 13 minutes at the end of December 2026, more on a slow computer
     container: ${{ vars.CI_REGISTRY || (github.run_attempt == '2' && 'public.ecr.aws/docker/library') || 'mirror.gcr.io/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
@@ -133,7 +133,7 @@ jobs:
           /tmp/venv/bin/pip install -q -e './sdrbox[web,test,sat]' pytest-cov numpy
       - name: Run tests with a coverage floor
         working-directory: sdrbox
-        run: /tmp/venv/bin/pytest -q --cov=sdrbox --cov-report=term-missing:skip-covered --cov-fail-under=85
+        run: /tmp/venv/bin/pytest -q --durations=20 --cov=sdrbox --cov-report=term-missing:skip-covered --cov-fail-under=85
       - name: Coverage table in the run summary
         if: ${{ !cancelled() }}
         working-directory: sdrbox
@@ -581,7 +581,7 @@ jobs:
           if [ -n "$out" ]; then echo "$out"; exit 1; fi  # sh in a container: no [[
       - name: Autoinstall against Subiquity's pinned JSON schema
         run: |
-          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
+          curl --fail --location --silent --show-error --retry 8 --retry-max-time 300 --retry-all-errors \
             https://raw.githubusercontent.com/canonical/subiquity/cc0fea212e80e82c8618b63a4a55ab7e08a73e5f/autoinstall-schema.json \
             -o /tmp/autoinstall-schema.json
           echo 'beb72fefb590af5dfaaa615f6836c56fd74451f31b21dca631cb8c414f45a2ae  /tmp/autoinstall-schema.json' | sha256sum --check

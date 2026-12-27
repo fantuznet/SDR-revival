@@ -23,6 +23,9 @@ The dashboard's Map page (/map) draws one layer per kind of traffic:
          &layers=aprs,adsb      which layers (default all)
          &boxes=1               also what the other boxes of the fleet heard in
                                 the last hour (fleet.py)
+         &area=46,6,47,8        what is in view (south,west,north,east): when the
+                                window holds more decodes than one answer may
+                                read, only those from there (places.py)
     GET /api/map/satellites     where the satellites are, their footprints
                                 and ground tracks (-30 .. +90 min)
 
@@ -49,7 +52,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import landing, regions
+from . import landing, places, regions
 from .adsb import read_json
 from .fileio import FileBoundaryError, find_line_back
 from .paths import native
@@ -778,8 +781,37 @@ def make_extension(args, config, manager):
         def stop(self) -> None:
             self._stop.set()
 
+        @staticmethod
+        def _stored(store, asked: dict, area: places.Area | None) -> tuple[dict, bool, list[str]]:
+            """The newest decodes that `asked` finds, whether they are only those in the
+            area, and what to say about them. All of them as long as there is room: a map
+            that has them can be moved without asking again."""
+            advice, where = "Pick a shorter time.", ""
+            whole = store.search(**asked, limit=0)["total"] if area else 0
+            found = store.search(**asked, limit=MAX_ROWS, area=area) if whole > MAX_ROWS else None
+            in_view = found is not None and "complete_since" not in found
+            if in_view:
+                advice, where = "Zoom in or pick a shorter time.", " in view"
+            else:  # also for some minutes after an update, until the index by place is made
+                found = store.search(**asked, limit=MAX_ROWS)
+            read, total = len(found["items"]), found["total"]
+            if total > read:
+                note = (
+                    f"only the newest {read:,} of {total:,} decodes{where} are on the map. {advice}"
+                )
+            elif in_view:
+                note = f"of {whole:,} decodes, the {total:,} in view are on the map."
+            else:
+                return found, False, []
+            return found, in_view, [f"Busy window: {note}"]
+
         def traffic(
-            self, window: float, until: float | None, layers: set[str], boxes: bool = False
+            self,
+            window: float,
+            until: float | None,
+            layers: set[str],
+            boxes: bool = False,
+            area: places.Area | None = None,
         ) -> dict:
             now = time.time()
             live = until is None
@@ -791,7 +823,7 @@ def make_extension(args, config, manager):
             rows: list[dict] = []
             kinds = [k for k in STORE_KINDS if _layer(k) in layers]
             store = getattr(manager, "message_store", None)
-            truncated = False
+            truncated = in_view = False
             if store is None:
                 notes.append(
                     "The message store is off, so there is no history: live aircraft only."
@@ -800,14 +832,10 @@ def make_extension(args, config, manager):
                 # Store end times are exclusive. Include this clock tick in a live
                 # view without moving the reported window or admitting future rows.
                 end = math.nextafter(now, math.inf) if live else until
-                res = store.search(kind=",".join(kinds), since=since, until=end, limit=MAX_ROWS)
+                asked = {"kind": ",".join(kinds), "since": since, "until": end}
+                res, in_view, notes = self._stored(store, asked, area)
                 rows = res["items"]
                 truncated = res["total"] > len(rows)
-                if truncated:
-                    notes.append(
-                        f"Busy window: only the newest {len(rows):,} of {res['total']:,} decodes "
-                        "are on the map. Pick a shorter time."
-                    )
             if "adsb" in layers and until >= now - 5:
                 rows += live_aircraft(adsb_paths(manager), now)
             if demo():
@@ -827,6 +855,9 @@ def make_extension(args, config, manager):
                 "demo": demo(),
                 "units": regions.units(manager.config),
                 "truncated": truncated,
+                "area": {k: getattr(area, k) for k in ("south", "west", "north", "east")}
+                if in_view
+                else None,
                 "layers": {
                     k: tracks.get(k, []) for k in LAYERS if k in layers and k not in SQUARE_LAYERS
                 },
@@ -911,6 +942,7 @@ def make_extension(args, config, manager):
             }
 
         def routes(self, app):
+            from fastapi import HTTPException, Query
             from fastapi.responses import FileResponse
 
             from .web import STATIC
@@ -931,16 +963,22 @@ def make_extension(args, config, manager):
                     "online": "/api/adsb/online" in paths,
                     "reception": "/api/reception/layer" in paths,
                     "fox": "/api/fox/layer" in paths,
+                    "digital": "/api/map/digital" in paths,
                 }
 
             @app.get("/api/map/traffic")
             def traffic(
-                window: float = 3600,
-                until: float | None = None,
+                window: float = Query(3600, allow_inf_nan=False),
+                until: float | None = Query(None, allow_inf_nan=False),
                 layers: str | None = None,
                 boxes: bool = False,
+                area: str | None = None,
             ):
-                found = self.traffic(window, until, _parse_layers(layers), boxes)
+                try:
+                    view = places.read_area(inside=area)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from None
+                found = self.traffic(window, until, _parse_layers(layers), boxes, view)
                 return {**found, "extras": extras()}
 
             @app.get("/api/map/satellites")

@@ -3,11 +3,14 @@ and every --help renders. (sdrbox's side: sdrbox/tests/test_consistency.py.)
 """
 
 import importlib.util
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from sdrdsp.__main__ import build_parser
+from sdrdsp.__main__ import build_parser, main
 
 pytestmark = pytest.mark.consistency
 
@@ -29,3 +32,38 @@ def test_docs_show_every_sdrdsp_command_and_only_real_ones():
 def test_every_sdrdsp_subcommand_has_help_that_renders():
     problems = _cli_docs().help_problems("sdrdsp", build_parser())
     assert problems == [], "\n".join(problems)
+
+
+def _commands(parser):
+    return parser._subparsers._group_actions[0].choices
+
+
+def test_a_command_alone_is_the_same_as_among_all():
+    """`sdrdsp adsb` builds the command line without the other modules' commands. A module
+    listed under another command's name would be missing there."""
+    for name, command in _commands(build_parser()).items():
+        alone = _commands(build_parser(name))
+        assert name in alone, f"sdrdsp {name}: wrong name in build_parser"
+        assert alone[name].format_help() == command.format_help()
+
+
+def test_a_station_does_not_load_the_other_commands():
+    """A radio opened seconds later on a Windows PC, because all of them were read first."""
+    code = (
+        "import sys; from sdrdsp.__main__ import parse; parse(['adsb', 'rtlsdr']); "
+        "print(*(m for m in sys.modules if m.startswith('sdrdsp.')))"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+    loaded = r.stdout.split()
+    assert "sdrdsp.adsb" in loaded and "sdrdsp.netwatch" not in loaded, r.stderr
+    assert len(loaded) < 40
+
+
+def test_a_mistake_in_sdrdsp_still_names_all_commands(capsys):
+    for argv in (["nonsense"], ["adsb", "rtlsdr", "--no-such-option"], []):
+        with pytest.raises(SystemExit) as end:
+            main(argv)
+        assert end.value.code == 2
+        told = capsys.readouterr().err
+        assert not argv or ("netwatch" in told and "tx-bands" in told)

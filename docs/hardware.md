@@ -25,6 +25,8 @@ and [full-duplex RX/TX wiring](bladerf.md#full-duplex-rxtx-cabling).
 | PortaPack + Mayhem | screen and controls on the HackRF | firmware | | | [Mayhem firmware](https://github.com/portapack-mayhem/mayhem-firmware) |
 
 The HackRF's amplifiers break easily: [what to avoid](transmit.md#do-not-break-the-hackrf).
+Below 8 MS/s its own filter is too wide for the rate, so strong stations beside the band show
+up inside it: [what the tools do about it](troubleshooting.md#the-same-station-twice-on-a-hackrf).
 
 For pictures with a free licence (for slides, a wiki), search Wikimedia
 Commons, e.g. [HackRF One](https://commons.wikimedia.org/w/index.php?search=HackRF+One&title=Special:MediaSearch&type=image),

@@ -135,6 +135,7 @@ operation.
 | Experiment: presence (live) | yes | yes | yes | yes |
 | Experiment: navaids (live) | yes | yes | yes | with XB-200 |
 | Experiment: trunk-id (live) | yes | yes | yes | yes |
+| Experiment: sync-id (live) | yes | yes | yes | yes |
 | Experiment: tetra (live) | yes | yes | yes | yes |
 | Experiment: dmr (live) | yes | yes | yes | yes |
 | Experiment: radiosonde (live) | yes | yes | yes | yes |

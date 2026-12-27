@@ -478,6 +478,30 @@ def test_trunk_id_run_from_a_recording(tmp):
         trunk_id.simulate("gsm")
 
 
+@pytest.mark.parametrize(
+    "kind, system",
+    [
+        ("dmr", "DMR"),
+        ("tetra", "TETRA"),
+        ("tetrapol", "TETRAPOL"),
+        ("analog", "analogue FM with CTCSS 88.5"),
+    ],
+)
+def test_trunk_id_looks_at_the_channel_and_not_at_a_wide_recording(tmp, monkeypatch, kind, system):
+    """0.8 s at 2.5 MS/s took 20 s, most of it for what the filter had taken away (#458)."""
+    from sdrdsp.inventions import trunk_id
+
+    iq, _ = trunk_id.simulate(kind, 4)
+    wide = np.repeat(iq, 25)  # 2.4 MS/s; its images beside the channel are filtered away
+    seen = []
+    identify = trunk_id.identify
+    monkeypatch.setattr(trunk_id, "identify", lambda x, r: seen.append(r) or identify(x, r))
+    res = trunk_id.run(_sigmf(tmp, kind, wide, 2.4e6, 460.5e6), {})
+    assert res["system"].startswith(system), res
+    assert seen == [96e3]
+    assert trunk_id.run(_sigmf(tmp, "same", iq, 96e3, 460.5e6), {})["system"] == res["system"]
+
+
 def test_trunk_stats_erlang_and_inputs(tmp):
     from sdrdsp.inventions import trunk_stats
 

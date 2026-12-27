@@ -207,9 +207,30 @@ def hover_centre(page, selector):
     el.hover(position={"x": size[0] / 2, "y": size[1] / 2})
 
 
+# Whether the page has seen that the panel around this element is near the window, and has begun
+# to draw it. It notices with the next picture. Other pages than the dashboard have no such panels.
+NOTICED = """async (el) => {
+  if (typeof panelBox === "undefined") return true;
+  const box = [...panelBox.values()].find((b) => b?.contains(el));
+  if (!box || box.classList.contains("folded")) return true;
+  const picture = () => new Promise((done) => { requestAnimationFrame(done); setTimeout(done, 1000); });
+  await picture(); await picture();
+  return near.has(box) && begun.has(box);
+}"""
+
+
 def show(page, selector):
-    """Panels render only near the viewport (and fetch their data then): scroll there."""
-    page.locator(selector).first.scroll_into_view_if_needed()
+    """Panels render only near the viewport (and fetch their data then): scroll there.
+
+    The panels above may fill up in that moment and push this one away before the page has
+    noticed it. It then stays empty for good: look for it again, as a reader would."""
+    el = (page.locator(selector) if isinstance(selector, str) else selector).first
+    for _ in range(40):
+        el.scroll_into_view_if_needed()
+        if el.evaluate(NOTICED):
+            return
+        page.wait_for_timeout(250)
+    raise AssertionError(f"the page does not draw the panel of {selector}")
 
 
 def test_login_then_live_dashboard(page):
@@ -809,7 +830,7 @@ def test_rfmap_real_map_and_position(page, server):
     assert pi3["location"] == {"lat": 47.4, "lon": 8.5}
     page.check("#rm-overlay")
     # The box's spot is the canvas centre: hover there lists both stations.
-    page.locator("#rm-canvas").scroll_into_view_if_needed()
+    show(page, "#rm-canvas")
     hover_centre(page, "#rm-canvas")
     expect(page.locator("#rm-tip")).to_contain_text("2 stations here")
     expect(page.locator("#rm-tip")).to_contain_text("pi4")
@@ -1200,7 +1221,7 @@ def test_ham_info_panel(page):
     log_in(page)
     go(page, "ham")
     card = page.locator("#hw-card")
-    card.scroll_into_view_if_needed()
+    show(page, "#hw-card")
     # Saved SWPC responses, no network: the indices, warnings and band grid.
     expect(page.locator("#hw-body .tile").first).to_be_visible(timeout=30000)
     expect(card).to_contain_text("Solar flux")
@@ -1225,7 +1246,7 @@ def test_ham_info_magnetic_field_weather_and_position(page, server):
     log_in(page)
     go(page, "ham")
     card = page.locator("#hw-card")
-    card.scroll_into_view_if_needed()
+    show(page, "#hw-card")
     expect(page.locator("#hw-body .tile").first).to_be_visible(timeout=30000)
     # The model, the nearest observatory, the indices and the weather (saved replies).
     expect(card).to_contain_text("Magnetic field here")
@@ -1520,6 +1541,8 @@ def test_traffic_map_page(page, server):
     for name in ("APRS stations", "Aircraft (ADS-B)", "Ships (AIS)", "WSPR spots", "Satellites"):
         expect(layers).to_contain_text(name)
     expect(page.locator("#list-body tr", has_text="HB9DMO-9")).to_have_count(1)
+    # The satellites come in an answer of their own, after the list.
+    page.wait_for_function("() => sdrmap.state().counts.sats > 0")
     counts = page.evaluate("sdrmap.state().counts")
     assert counts["aprs"] >= 2 and counts["adsb"] >= 3 and counts["ais"] >= 2
     assert counts["wspr"] > 0 and counts["ft8"] > 0 and counts["sats"] == 1

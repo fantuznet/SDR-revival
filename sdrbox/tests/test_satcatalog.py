@@ -1,6 +1,7 @@
 """The list of amateur satellites, and where the radio is tuned for a pass."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ from sdrbox import satcatalog
 
 EVENT = datetime(2027, 1, 2, 12, tzinfo=UTC)
 AFTER = datetime(2027, 1, 20, tzinfo=UTC)
+GUIDE = Path(__file__).parents[2] / "docs/amateur-satellites.md"
 
 
 def config(**satellites):
@@ -45,6 +47,26 @@ def test_each_transmitter_fits_its_recording():
                 away = abs(d.freq - t.freq)
                 assert away >= satcatalog.BESIDE_HZ - 1, f"{sat.name}: on the middle"
                 assert away + d.freq * satcatalog.DOPPLER + 4e3 < 0.4 * t.channel, sat.name
+
+
+def test_morse_beside_the_packets_is_looked_for_too():
+    """Many send their name in Morse on the channel of their packets. Two did on 27 December
+    2026, and the box read nothing, as its list had only the packets."""
+    for name in ("ORIGAMISAT-2", "MARINA", "KOSEN-1", "KOSTKA", "GRBBETA", "LASARSAT", "CROCUBE"):
+        (link,) = satcatalog.builtin().find(name).downlinks
+        assert "cw" in link.modes and len(link.modes) > 1, name
+
+
+def test_the_guide_says_who_sends_morse():
+    rows = {}
+    for line in GUIDE.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) == 4 and cells[1].isdigit():
+            rows[int(cells[1])] = cells[3]
+    catalog = satcatalog.builtin().satellites
+    assert set(rows) == {s.norad for s in catalog}
+    for sat in catalog:
+        assert ("Morse" in rows[sat.norad]) == any("cw" in d.modes for d in sat.downlinks), sat.name
 
 
 def test_the_iss_during_its_picture_event_and_after():

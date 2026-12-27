@@ -99,6 +99,21 @@ class BladeRf1:
         return ((np.round(x.real) + 1j * np.round(x.imag)) / 2048).astype(np.complex64)
 
 
+def test_a_hackrf_is_tuned_with_its_amplifier_off():
+    """Issue 428: over 51 dB SoapyHackRF switches it on, and the tuner took that on ten of
+    eleven bands of a radio whose amplifier was broken."""
+    ladder = autotune.default_ladder("hackrf")
+    assert all(step["elements"]["AMP"] == 0 and "gain" not in step for step in ladder)
+    totals = [step["total"] for step in ladder]
+    assert totals == sorted(set(totals)) and (totals[0], totals[-1]) == (16, 102)
+
+
+def test_the_hackrf_ladder_is_the_dashboards():
+    gainmodel = pytest.importorskip("sdrbox.gainmodel")
+    ours = [step["elements"] for step in autotune.default_ladder("hackrf")]
+    assert ours == [step["stages"] for step in gainmodel.ladder("hackrf")]
+
+
 @pytest.mark.parametrize("mode", ["quick", "full"])
 @pytest.mark.parametrize("at_lowest", [2.16, 1.5])
 def test_a_bladerf1_gets_enough_gain_for_ads_b(mode, at_lowest):
@@ -256,6 +271,47 @@ def test_a_floor_that_outruns_the_signals_is_overload():
         assert steps[21]["why"] == "intermodulation"
 
 
+class HackRfOnFm:
+    """A HackRF on FM broadcast: 8 bits, eight stations 300 kHz apart, no overload before
+    the converter is full. The strongest sample is at -24 dBFS with a gain of 24 dB."""
+
+    rate = 2.4e6
+
+    def __init__(self, seed):
+        self.rng = np.random.default_rng(seed)
+        t = np.arange(int(self.rate)) / self.rate
+        part = np.arange(len(t)) * 40 // len(t)
+        self.air, self.total = np.zeros(len(t), np.complex64), 0
+        for off in np.arange(-1.1e6, 1.1e6, 0.3e6):
+            loud = self.rng.choice([0.0, 0.05, 0.3, 1.0], 40)[part] * 75e3
+            notes = self.rng.uniform(100, 5000, (3, 40))
+            music = sum(np.cos(2 * np.pi * f[part] * t) for f in notes) / 3
+            phase = 2 * np.pi * (off * t + np.cumsum(loud * music) / self.rate)
+            level = 10 ** (self.rng.uniform(-35, 0) / 20)
+            self.air += (level * np.exp(1j * phase)).astype(np.complex64)
+        self.air *= np.float32(10 ** (-48 / 20) / np.abs(self.air).max())
+
+    def set(self, cand):
+        self.total = cand["total"]
+
+    def grab(self, seconds):
+        n = int(self.rate * seconds)
+        start = self.rng.integers(len(self.air) - n)
+        x = self.air[start : start + n] * np.float32(10 ** (self.total / 20))
+        x = x + 0.003 * (self.rng.normal(0, 1, n) + 1j * self.rng.normal(0, 1, n))
+        steps = [np.clip(np.round(part * 128), -128, 127) for part in (x.real, x.imag)]
+        return ((steps[0] + 1j * steps[1]) / 128).astype(np.complex64)
+
+
+def test_music_on_a_hackrf_is_no_overload():
+    """A real one stopped at LNA 8, VGA 16 on 98.5 MHz, 24 dB below full scale."""
+    ladder, picks = autotune.default_ladder("hackrf")[:5], []
+    for seed in (2, 5, 15, 17, 20):  # with two more captures: 32, 32, 24, 24, 32 dB
+        res = autotune.run(HackRfOnFm(seed), ladder, [98.5e6], mode="full", dwell=0.1)
+        picks.append(res["best"]["total"])
+    assert picks == [40] * len(picks)  # the next step fills the converter
+
+
 def test_the_stored_airspy_sweep_of_issue_358():
     # floor_db of steps 0, 4, 5, 6, 7, 8, 9, 10, 14, 18, 21 at 433.92 MHz
     floors = {0: -99.97, 4: -98.86, 5: -96.73, 6: -94.19, 7: -94.35, 8: -94.42, 9: -94.11,
@@ -307,6 +363,7 @@ def test_autotune_uses_the_attached_airspy_rates(monkeypatch, capsys, requested,
         setupStream=lambda *_: "stream",
         getStreamMTU=lambda *_: 1024,
         activateStream=lambda *_: None,
+        readStream=lambda *_, **__: SimpleNamespace(ret=0, flags=0),
         deactivateStream=lambda *_: None,
         closeStream=lambda *_: None,
     )
@@ -368,3 +425,88 @@ def test_cli_rejects_empty_ladder_with_failure_status():
     )
     assert result.returncode == 2
     assert "non-empty" in result.stderr
+
+
+class LateSoapy:
+    """A radio on a clock of its own. Like SoapyHackRF it hands out whole transfers, keeps those
+    that nobody fetched, and a gain change shows only in samples taken after it."""
+
+    MTU = 20_000  # 20 ms at 1 MS/s, as 55 ms of a HackRF at 2.4 MS/s
+    now = 0.0
+
+    def __init__(self, args):
+        self.gains = [(0.0, 0.0)]  # (since when, dB)
+        self.fetched, self.rate = 0, 0.0
+        LateSoapy.now = 0.0
+
+    def __getattr__(self, name):
+        return lambda *a: None
+
+    def hasGainMode(self, d, c):
+        return False
+
+    def listGains(self, d, c):
+        return ["LNA"]
+
+    def setSampleRate(self, d, c, rate):
+        self.rate = rate
+
+    def getSampleRate(self, d, c):
+        return self.rate
+
+    def getStreamMTU(self, stream):
+        return self.MTU
+
+    def setGain(self, d, c, name, db):
+        self.gains.append((LateSoapy.now, db))
+
+    def readStream(self, stream, buffs, n, timeoutUs=0):
+        transfer = self.fetched // self.MTU
+        LateSoapy.now = max(LateSoapy.now, (transfer + 1) * self.MTU / self.rate)
+        n = min(n, (transfer + 1) * self.MTU - self.fetched)
+        at = (self.fetched + np.arange(n)) / self.rate
+        since, db = np.array(self.gains).T
+        buffs[0][:n] = 10 ** (db[np.searchsorted(since, at, side="right") - 1] / 20)
+        self.fetched += n
+        return SimpleNamespace(ret=n, flags=0)
+
+
+@pytest.mark.parametrize("kind", ["rtlsdr", "hackrf"])  # the second one runs faster (hackrf.py)
+@pytest.mark.parametrize("busy_s", [0.0, 0.013, 0.2])
+def test_a_capture_holds_nothing_from_before_the_gain_change(monkeypatch, busy_s, kind):
+    """On a real HackRF the search chose 24, 40, 52 and 68 dB for one station: the loud end of
+    the step before was still in the capture, and the new gain seemed to overload."""
+    monkeypatch.setattr(autotune.time, "monotonic", lambda: LateSoapy.now)
+    soapy = SimpleNamespace(Device=LateSoapy, SOAPY_SDR_RX=1, SOAPY_SDR_CF32="CF32")
+    radio = autotune.SoapyCapture(kind, 98.5e6, 1e6, {}, soapy=soapy)
+    for db in (-3.0, -40.0, -10.0, -60.0):
+        want = pytest.approx(10 ** (db / 20), rel=1e-3)
+        LateSoapy.now += busy_s  # the last capture is looked at, and samples go on coming
+        radio.set({"elements": {"LNA": db}})
+        x = radio.grab(0.05)
+        assert len(x) == 50_000
+        assert np.abs(x).max() == want and np.abs(x).min() == want, db
+
+
+def test_no_gain_change_before_the_first_samples(monkeypatch):
+    """A real HackRF went deaf in 1 of 10 to 50 starts when its gain was set right after the
+    start, and stayed so for the next programs on that frequency."""
+    log = []
+
+    class Logged(LateSoapy):
+        def activateStream(self, stream):
+            log.append("start")
+
+        def setGain(self, *a):
+            log.append("gain")
+            super().setGain(*a)
+
+        def readStream(self, *a, **kw):
+            log.append("samples")
+            return super().readStream(*a, **kw)
+
+    monkeypatch.setattr(autotune.time, "monotonic", lambda: LateSoapy.now)
+    soapy = SimpleNamespace(Device=Logged, SOAPY_SDR_RX=1, SOAPY_SDR_CF32="CF32")
+    radio = autotune.SoapyCapture("hackrf", 98.5e6, 1e6, {}, soapy=soapy)
+    radio.set({"elements": {"LNA": 8}})
+    assert log.index("samples") < log.index("gain") and log[0] == "start"

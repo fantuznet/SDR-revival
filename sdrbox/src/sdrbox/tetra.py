@@ -48,6 +48,7 @@ FACTS = (
     "air_encryption",
     "encryption",
     "traffic_share",
+    "read_share",
     "level_db",
     "cell_hz",
 )
@@ -185,8 +186,8 @@ def new_reader() -> monitors.Heard:
     return monitors.Heard(NAME, _sightings, _add)
 
 
-def reader(manager: Any) -> monitors.Heard:
-    return monitors.shared(manager, NAME, new_reader)
+def reader(manager: Any, box: str | None = None) -> monitors.Heard:
+    return monitors.shared(manager, NAME, new_reader, box)
 
 
 def make_extension(args, config, manager):

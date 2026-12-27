@@ -50,9 +50,10 @@ def _near(hz: int, la: int) -> dict:
 
 
 CARRIERS = (
-    _cell(MAIN, MAIN, 7, 0.15, neighbours=[_near(424_012_500, 8), _near(429_987_500, 9)],
+    _cell(MAIN, MAIN, 7, 0.15, read_share=1.0,
+          neighbours=[_near(424_012_500, 8), _near(429_987_500, 9)],
           granted=[{"carrier_hz": 420_512_500, "times": 3}, {"carrier_hz": 426_737_500, "times": 1}]),
-    _cell(420_512_500, MAIN, 7, 0.6),
+    _cell(420_512_500, MAIN, 7, 0.6, read_share=0.82),
     _cell(426_737_500, MAIN, 7, 0.3),
     _cell(424_012_500, 424_012_500, 8, 0.2),
     _cell(428_400_000, 428_400_000, 70, 0.4, network=CLOSED_NET, colour_code=9,
@@ -80,7 +81,7 @@ def _pol_grant(hz: int, code: int, times: int) -> list[int]:
 POL_CELL, POL_NEXT, POL_SILENT = 391_050_000, 393_450_000, 394_650_000
 POL_DATA = 391_650_000
 POL_CARRIERS = (
-    _pol(POL_CELL, POL_CODE, "3-2-5", 0.55, location_area=7,
+    _pol(POL_CELL, POL_CODE, "3-2-5", 0.55, read_share=0.91, location_area=7,
          neighbours=[_pol_number(POL_NEXT), _pol_number(POL_SILENT)],
          granted=[_pol_grant(391_350_000, 41, 2), _pol_grant(390_700_000, 42, 1),
                   _pol_grant(393_850_000, 43, 1)],
@@ -109,7 +110,7 @@ def _channel(hz: int, voice: int = 0, **more) -> dict:
 
 CHANNELS = (
     _channel(438_700_000, 20),
-    _channel(CONTROL_5, type="tier3", colour_code=3, system=SITE_5, control_channel=True,
+    _channel(CONTROL_5, type="tier3", colour_code=3, system=SITE_5, control_channel=True, read_share=0.97,
              neighbours=[{**SITE_6, "channel": 44, "online": True},
                          {**SITE_5, "site": 7, "channel": 45, "online": True}],
              channel_plan=[{"channel": 206, "frequency_hz": 438_212_500}],
@@ -117,7 +118,7 @@ CHANNELS = (
              own_control_channels=[{"channel": 12, "colour_code": 3, "active": True}]),
     _channel(CONTROL_6, type="tier3", colour_code=4, system=SITE_6, control_channel=True),
     _channel(BY_TIMING, type="tier3", colour_code=3, system=SITE_5),
-    _channel(438_212_500, 30, type="tier3", colour_code=3, system=SITE_5, makers=["Motorola"],
+    _channel(438_212_500, 30, type="tier3", colour_code=3, system=SITE_5, makers=["Motorola"], read_share=0.74,
              encryption="encrypted"),
 )  # fmt: skip
 
@@ -173,7 +174,9 @@ def lines(device: str, given: dict, clock: Callable[[], float] = time.time) -> I
     slices = parse_slices("slices", given.get("slices"))
     search = parse_slices("search", given.get("search"))
     blocks = max(1, round(parse_dwell(given.get("dwell")) / BLOCK_S))
-    rate = float(given.get("rate") or RATES["airspy"])
+    # No rate: sdrdsp would pick it for the radio, here the radio's name has to say which.
+    own = next((r for driver, r in RATES.items() if driver in device), RATES["airspy"])
+    rate = float(given.get("rate") or own)
     count = 0
     while slices or search:
         at = [(s, False) for s in slices]

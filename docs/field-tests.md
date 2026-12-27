@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 40 of 302 points proven.
+Compared with the issues on 2026-12-27: 45 of 307 points proven.
 
 ### The computer and its radios
 
@@ -304,12 +304,12 @@ It takes two radios for 400 to 470 MHz.
 
 #### Channel numbers, neighbour sites and the history of a network
 
-[Issue 416](https://github.com/fantuznet/sdr-revival/issues/416) · 1 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](network-watch.md#history-over-days)
+[Issue 416](https://github.com/fantuznet/sdr-revival/issues/416) · 2 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](network-watch.md#history-over-days)
 
 It takes a DMR Tier III network, and some days of listening.
 
 - [ ] From one control channel the radios find the other sites by themselves.
-- [ ] Channel numbers get a frequency, and none comes out as contradicted.
+- [x] Channel numbers get a frequency, and none comes out as contradicted. *2026-12-27, Airspy R2 and HackRF One: 12 of 24 numbers of two networks, 10 of them by the timing of calls, none contradicted*
 - [ ] A frequency found by the timing of calls agrees with a certain source.
 - [ ] Frequencies guessed from the grid are heard.
 - [ ] The load of the control channel agrees with the DMR networks panel.
@@ -387,20 +387,20 @@ It takes an antenna for 137 MHz outdoors, SatDump.
 
 #### Amateur satellites and the ISS
 
-[Issue 422](https://github.com/fantuznet/sdr-revival/issues/422) · 0 of 11 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md)
+[Issue 422](https://github.com/fantuznet/sdr-revival/issues/422) · 4 of 11 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md)
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
-- [ ] “Satellites worth recording” lists tonight's passes with reasons.
-- [ ] The radio goes to the satellite's frequency for a pass, and back to its station after it.
+- [x] “Satellites worth recording” lists tonight's passes with reasons. *2026-12-27, Airspy R2: 89 passes of 33 satellites with their reasons, and four AMSAT reports*
+- [x] The radio goes to the satellite's frequency for a pass, and back to its station after it. *2026-12-27, Airspy R2: a night of passes, recorded and decoded without a click, and back to the network watch after each*
 - [ ] A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027.
 - [ ] A picture of RS40S on 437.625 MHz.
 - [ ] Packets at 9600 baud of LASARsat or GRBBeta.
 - [ ] The Morse beacon of RS-44 on 435.605 MHz.
 - [ ] APRS packets of SONATE-2 on 145.825 MHz.
-- [ ] The result says how far the signal was from its frequency: less than 3 kHz, or the radio's clock is off.
+- [x] The result says how far the signal was from its frequency: less than 3 kHz, or the radio's clock is off. *2026-12-27, Airspy R2: between 0 and 0.8 kHz on every signal, with a 10 MHz GPS clock*
 - [ ] A recording without a signal is deleted after 15 minutes, one with a signal stays 14 days.
-- [ ] What a decode costs the other radios, and how long it takes for a pass of 10 minutes.
+- [x] What a decode costs the other radios, and how long it takes for a pass of 10 minutes. *2026-12-27, Airspy R2: 16 to 35 s for a pass of 8 to 10 minutes, once 130 s; a HackRF beside it lost no samples*
 - [ ] With gr-satellites its telemetry stands beside the packets.
 
 #### What the Doppler shift of a pass tells
@@ -409,7 +409,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
-- [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-26, Airspy R2: four satellites named in three recordings, within 0.4 ppm of their listed frequencies*
+- [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-27, Airspy R2: ten satellites named, eight of them within 0.7 ppm of their listed frequencies*
 - [ ] In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz.
 - [ ] After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same.
 - [ ] A pass on a radio with its own crystal shows the error that its calibration has.
@@ -717,6 +717,18 @@ It takes a Raspberry Pi 4 with an antenna for 1090 MHz.
 - [ ] Half an hour with the own decoder and half an hour with readsb: messages, aircraft with a position, and the share of the processor.
 - [ ] The station's log never says that the computer is too busy for the weakest aircraft.
 - [ ] Whether two helper processes start in dense traffic is written down.
+
+#### The index by place on a real message log
+
+[Issue 481](https://github.com/fantuznet/sdr-revival/issues/481) · 0 of 5 proven · [how it works](dashboard.md#search-by-place)
+
+It takes a box with some weeks of messages, best a Raspberry Pi 3 or 4.
+
+- [ ] After the update the dashboard is there as fast as before, and the stations go on receiving.
+- [ ] How long the index took is written down, with the number of messages and the computer.
+- [ ] After a restart in the middle it goes on where it was.
+- [ ] How long a search around the box over the whole log takes is written down.
+- [ ] The Map over 7 days says “in view”, and moving it brings the aircraft of that part.
 
 #### Windows with real radios
 

@@ -34,6 +34,8 @@ STEADY = 0.5  # what is left of a frame when all are averaged: of frames that di
 STEADY_FIT = 0.95  # the average of a repeated frame has few errors, or is no TETRAPOL
 SAME_STEPS = 0.95  # of a carrier that repeats a frame, this share of bits comes again
 SURE_READ, SURE_MARGIN = 0.8, 0.1  # no need to try another place
+DMR_FRAMES = 3  # 60 ms: a DMR channel at rest repeats its two bursts after so many frames
+DMR_AGAIN, DMR_NEXT = 0.8, 0.7  # bits that come again then, and at most from frame to frame
 CONTROL, TRAFFIC, OTHER = "control", "traffic", "data"
 NO_CELL_FRAMES = 110  # a cell names itself in every 100 frames: with these read, it is none
 
@@ -132,6 +134,8 @@ def _read(places: list[phy.Frames]) -> tuple[phy.Frames, int, np.ndarray, np.nda
             continue
         kind, data = coding.decode_frames(coded, code)
         share = float(np.mean(kind != coding.BROKEN))
+        if share < SURE_READ and _is_dmr(run.soft.ravel()):
+            continue
         if len(kind) >= MIN_FRAMES and share >= MIN_READ and share * margin > best:
             best, found = share * margin, (run, code, kind, data)
             if share > SURE_READ and margin > SURE_MARGIN:
@@ -148,11 +152,23 @@ def _at_rest(kind: np.ndarray, bits: np.ndarray) -> int:
     return int(same.sum()) + 1 if same.mean() > 0.5 else 0
 
 
+def _again(soft: np.ndarray, frames: int = 1) -> float:
+    """The share of bits that come again after so many frames, whatever they say. 0 when
+    the stretch is too short to tell."""
+    steps, later = soft[1:] * soft[:-1] < 0, frames * phy.FRAME_BITS
+    again = steps[later:] == steps[:-later]
+    return float(again.mean()) if len(again) >= MIN_FRAMES * phy.FRAME_BITS else 0.0
+
+
 def _repeats(soft: np.ndarray) -> bool:
-    """Whether the bits come again after the length of a frame, whatever they say."""
-    steps = soft[1:] * soft[:-1] < 0
-    again = steps[phy.FRAME_BITS :] == steps[: -phy.FRAME_BITS]
-    return len(again) >= MIN_FRAMES * phy.FRAME_BITS and float(again.mean()) >= SAME_STEPS
+    return _again(soft) >= SAME_STEPS
+
+
+def _is_dmr(soft: np.ndarray) -> bool:
+    """A DMR channel at rest sends the same 60 ms for ever. Cut into frames of 20 ms these are
+    three different ones, and one of three fits by chance far more often than MIN_READ expects
+    of noise. The traffic of a TETRAPOL carrier comes again by two thirds at the most."""
+    return _again(soft, DMR_FRAMES) >= DMR_AGAIN and _again(soft) < DMR_NEXT
 
 
 def _piece(x: np.ndarray, heard: _Heard) -> None:

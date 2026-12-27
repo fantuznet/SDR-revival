@@ -377,8 +377,9 @@ the mainland. A test looks up 250 towns, most of them on islands. One or two
 points on each of the 4,300 pieces of land of Natural Earth's map were looked up
 once as well: the Azores, Madeira, the Caribbean Netherlands and Svalbard were
 wrong, and are put right.
-On the British bases in Cyprus and in the north of that island the message says
-"at sea", because the map has no country for them. Nothing is sent there either.
+The British bases in Cyprus and the north of that island have no country in the
+map. The message says so ("at sea, or on land without a country in the box's
+map"), and nothing is sent there either.
 
 ## What is still open
 

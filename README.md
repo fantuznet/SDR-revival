@@ -150,11 +150,11 @@ permanent install or Raspberry Pi card. Import from a data disk is opt-in
 On a Debian 13 or Ubuntu 26.04 PC, install from a reviewed release tag rather
 than mutable `main`. Check the latest stable tag on the
 [Releases page](https://github.com/fantuznet/SDR-revival/releases); replace
-`v0.25.0` below when a newer release is available. On Ubuntu, enable universe
+`v0.25.1` below when a newer release is available. On Ubuntu, enable universe
 first with `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.25.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.25.1 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box
@@ -167,7 +167,7 @@ to that tag, then rerun the installer:
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.25.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.25.1          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs
@@ -334,7 +334,7 @@ Detailed reference:
 | [docs/satellite-pictures.md](docs/satellite-pictures.md) | **Pictures from weather satellites** (`sdrbox satpictures`, dashboard Decoders page): Meteor-M passes are recorded, cut down to the satellite's channel (`sdrdsp reduce`), decoded with SatDump and shown with their number of frames |
 | [docs/amateur-satellites.md](docs/amateur-satellites.md) | **Amateur satellites and the ISS** (`sdrbox satplan`, `sdrdsp downlink`, dashboard Decoders page): which of some thirty satellites are worth recording tonight and why, one station tuned for each pass, then pictures (SSTV), packets (1200 and 9600 baud) and Morse beacons without the Doppler shift. The Doppler curve of a pass names every satellite in the recording and says how far off its frequency is. On the first real passes the curves worked; nothing was decoded from one yet |
 | [docs/tetrapol.md](docs/tetrapol.md) | **TETRAPOL networks** (Polycom, INPT; `sdrdsp tetrapol`, and in the network watch): which cells are on the air, their channels, neighbours and load, and whether calls are marked as encrypted, from what a cell tells every radio; no speech, no messages, no radio or group numbers, no decryption; tested on synthetic signals, against TETRAPOL-kit and for an hour on real networks |
-| [docs/network-watch.md](docs/network-watch.md) | **DMR, TETRA and TETRAPOL networks across several radios** (`sdrbox netwatch`, dashboard Decoders page): some radios stay on the control channels, the others visit the channels those hand out and search the bands; one view per network with who hears what; the plan follows the networks to their neighbour sites, DMR and TETRAPOL channel numbers get their frequencies, and the load of each site is kept for a year. Tested on made-up networks, and with two real radios on TETRA and one DMR network |
+| [docs/network-watch.md](docs/network-watch.md) | **DMR, TETRA and TETRAPOL networks across several radios** (`sdrbox netwatch`, dashboard Decoders page): some radios stay on the control channels, the others visit the channels those hand out and search the bands; one view per network with who hears what, also what a paired box heard; the plan follows the networks to their neighbour sites, DMR and TETRAPOL channel numbers get their frequencies, and the load of each site is kept for a year. Tested on made-up networks, and with two real radios on TETRA and one DMR network |
 | [docs/clear-traffic.md](docs/clear-traffic.md) | **Clear DMR and TETRA calls** (`sdrdsp calls`, dashboard Decoders page): records calls that are not encrypted, with the share of wrong bits, and makes sound of them with voice decoders that you build yourself; keeps clear text messages too. Amateur bands at any time, other channels only in test mode or with a switch of the box's administrator; nothing encrypted is ever kept. Tested on made-up signals and, for DMR speech, one public off-air sample, not yet with the box's own radios |
 | [docs/inventions.md](docs/inventions.md) | **Inventions**: 40 receive-only experiments (one is a fuzzer for the box's own parsers) with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification, TETRA and DMR network monitors, weather balloons on the map, FM stations by name with distant reception, GPS interference seen through aircraft, trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
 | [docs/data-sharing.md](docs/data-sharing.md) | **Data hub** (`sdrdsp hub`): fetch space weather, WSPR, OpenSky, SatNOGS, SondeHub, aprs.fi and APRS-IS data; export your decodes as JSON lines, GeoJSON or CSV; share with WSPRnet and APRS-IS (opt-in, off by default) |

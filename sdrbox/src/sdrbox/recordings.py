@@ -1268,7 +1268,7 @@ def parse_size(text: str | None) -> int | None:
         if t and t[-1] in mult:
             return int(float(t[:-1]) * mult[t[-1]])
         return int(float(t))
-    except ValueError:
+    except (ValueError, OverflowError):
         raise RecordingsError(f"bad size {text!r}: use 500M, 2G") from None
 
 
@@ -1292,8 +1292,10 @@ def choices_from(body: dict) -> dict:
     if isinstance(folders, str):
         folders = [f for f in folders.split(",") if f]
     ids = body.get("ids")
+    if not isinstance(folders or [], list) or not isinstance(ids or [], list):
+        raise RecordingsError("folders and ids are lists")
     return {
-        "folders": list(folders) if folders else None,
+        "folders": [str(f) for f in folders] if folders else None,
         "older_than_s": parse_age(body.get("older_than")),
         "larger_than": parse_size(body.get("larger_than")),
         "ids": [str(i) for i in ids] if ids else None,

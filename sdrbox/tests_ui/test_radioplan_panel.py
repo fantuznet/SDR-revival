@@ -11,7 +11,7 @@ import urllib.request
 
 import pytest
 import yaml
-from test_dashboard import EXAMPLE, TOKEN, expect, free_port, log_in, playwright
+from test_dashboard import EXAMPLE, TOKEN, expect, free_port, log_in, playwright, show
 
 
 @pytest.fixture(scope="module")
@@ -75,7 +75,7 @@ def page(server):
         pg.goto(server["url"])
         log_in(pg)
         expect(pg.locator("#live")).to_have_text("live", timeout=15000)
-        pg.locator("#rp-card").scroll_into_view_if_needed()
+        show(pg, "#rp-card")
         expect(lane(pg, "hackrf")).to_be_visible(timeout=15000)
         yield pg
         browser.close()
@@ -132,7 +132,7 @@ def test_book_a_radio_and_a_start_asks_first(page):
     expect(lane(page, "hackrf").locator("[data-more]")).not_to_have_attribute("data-end", end)
     start(page, "explore")
     ask.get_by_role("button", name="Take the radio now").click()
-    page.locator("#rp-card").scroll_into_view_if_needed()  # a panel out of sight is not drawn
+    show(page, "#rp-card")  # a panel out of sight is not drawn
     expect(lane(page, "hackrf")).to_contain_text("runs explore", timeout=15000)
     expect(lane(page, "hackrf").get_by_role("button", name="Book")).to_be_visible()
 
@@ -169,7 +169,7 @@ def test_a_booking_for_later_and_calling_it_off(page):
 
 def test_the_panel_fits_a_phone(page):
     page.set_viewport_size({"width": 360, "height": 740})
-    page.locator("#rp-card").scroll_into_view_if_needed()
+    show(page, "#rp-card")
     lane(page, "airspy").get_by_role("button", name="Book").click()
     expect(page.locator("#rp-form")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

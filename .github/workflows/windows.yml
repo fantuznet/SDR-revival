@@ -28,7 +28,7 @@ jobs:
   sdrbox:
     name: sdrbox tests (Windows)
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 35  # about 18 minutes at the end of December 2026, more on a slow computer
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +63,8 @@ jobs:
         run: ./packaging/windows/discover.ps1
       - name: Build the zip and the setup program
         shell: pwsh
+        env:
+          SDRBOX_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: ./packaging/windows/build.ps1 -Out dist
       - name: Upload both
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

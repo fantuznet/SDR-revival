@@ -185,7 +185,7 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
     except ImportError as exc:
         raise GadgetError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
-    from .. import gainenv
+    from .. import gainenv, hackrf
     from ..devices import bypass_unused_xb200, driver_settings, parse_spec
 
     spec = parse_spec(spec_text)
@@ -194,7 +194,10 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
     for key, value in settings.items():
         dev.writeSetting(key, value)
     bypass_unused_xb200(dev, spec.kind, freq, dict(settings))
-    dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
+    times, width = hackrf.plan(rate) if spec.kind == "hackrf" else (1, 0.0)
+    dev.setSampleRate(SOAPY_SDR_RX, 0, rate * times)
+    if width:
+        dev.setBandwidth(SOAPY_SDR_RX, 0, width)
     dev.setFrequency(SOAPY_SDR_RX, 0, freq)
 
     def set_stage(name, db):
@@ -213,6 +216,7 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
         )
     st = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32)
     dev.activateStream(st)
+    reader = hackrf.reader(dev, times)
     buf = np.empty(block, np.complex64)
     loss = streamloss.Loss(rate)
     teller = streamloss.Teller(loss)
@@ -221,7 +225,7 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
         while seconds is None or time.monotonic() - t0 < seconds:
             got = 0
             while got < block:
-                sr = dev.readStream(st, [buf[got:]], block - got, timeoutUs=1_000_000)
+                sr = reader.readStream(st, [buf[got:]], block - got, timeoutUs=1_000_000)
                 if sr.ret == streamloss.TIMEOUT:
                     raise GadgetError("the radio sends no samples (timeout)")
                 if sr.ret > 0:

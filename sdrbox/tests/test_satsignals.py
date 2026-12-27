@@ -428,8 +428,8 @@ def test_the_recording_of_sdrdsp_is_found(tmp_path):
     base = folder / "20261231T200002Z_airspy_437.6875MHz_iss"
     Path(f"{base}.sigmf-data").write_bytes(b"1234")
     Path(f"{base}.sigmf-meta").write_text("{}")
-    got = satpictures.find_recording(tmp_path, "amsat", "iss", start, start + timedelta(minutes=9))
-    assert got and got.name == f"{base.name}.sigmf-meta"
+    got = satpictures.find_recordings(tmp_path, "amsat", "iss", start, start + timedelta(minutes=9))
+    assert [one.name for one in got] == [f"{base.name}.sigmf-meta"]
 
 
 def test_command_line(heard, orbit, tmp_path, monkeypatch, capsys):

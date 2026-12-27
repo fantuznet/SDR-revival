@@ -26,6 +26,7 @@ Receive only: network and cell identity, layout, load and encryption flags. No
 voice, no messages, no radio or talkgroup numbers, no decryption.
 
     GET  /api/netwatch?hours=24          networks, radios, bands, the running watch
+         &box=attic, or &box=*           the networks as a paired box, or all, heard them
     GET  /api/netwatch/history?days=7    load and presence per site over time
     POST /api/netwatch/plan              {"radios": [...], "bands": [...], "dwell": 10,
                                           "follow": true}
@@ -41,8 +42,10 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 from . import (
@@ -59,6 +62,7 @@ from . import (
 from .config import Station
 from .extensions import Extension
 from .leases import DeviceBusy
+from .store import ALL_BOXES
 from .txguard import automation_session
 from .units import format_hz
 
@@ -80,14 +84,26 @@ class NotNow(netplan.PlanError):
     """The ask is fine, the radios are not free for it."""
 
 
+class OtherBox(Exception):
+    """What a paired box heard cannot be shown."""
+
+    def __init__(self, status: int, why: str):
+        super().__init__(why)
+        self.status = status
+
+
 def station_name(device: str) -> str:
     return f"{NAME}@{device}"
 
 
 def device_of(stations: dict[str, Station]) -> Callable[[str], str]:
-    """The radio behind a stored result: its station, or what follows the @."""
+    """The radio behind a stored result: its station, or what follows the @. That of a
+    paired box ("attic/netwatch@airspy") has the name of the box in front."""
 
     def find(station: str) -> str:
+        box, inner, theirs = station.partition("/")
+        if inner:
+            return f"{box} {theirs.rpartition('@')[2]}"
         st = stations.get(station)
         return st.device if st else station.rpartition("@")[2]
 
@@ -98,6 +114,47 @@ def _join(raw: dict[str, dict], device: Callable[[str], str], plans: Any) -> tup
     return networks.build(raw.get("tetra"), raw.get("dmr"), device, plans, raw.get("tetrapol"))
 
 
+def whose(store: Any, asked: str | None) -> tuple[str | None, ...]:
+    """The boxes to show the results of, None for this one."""
+    if not asked:
+        return (None,)
+    kept = list(store.boxes()) if store is not None else []
+    if asked == ALL_BOXES:
+        return (None, *kept)
+    if asked not in kept:
+        raise OtherBox(404, f"no messages of a box named {asked} are kept here")
+    return (asked,)
+
+
+def _raw(manager: Any, store: Any, hours: float, now: float, boxes: tuple = (None,)) -> dict:
+    """What the radios of these boxes heard, by system."""
+    # All of them first: what one reads it shares with those that are there.
+    readers = {n: [m.reader(manager, box) for box in boxes] for n, m in READERS.items()}
+    return {
+        name: of_boxes[0].together([r.raw(store, hours, now) for r in of_boxes])
+        for name, of_boxes in readers.items()
+    }
+
+
+@contextmanager
+def _of_others(boxes: tuple) -> Iterator[None]:
+    """Another box may run another version, or send anything: that is not our failure."""
+    try:
+        yield
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        names = ", ".join(box for box in boxes if box)
+        if not names:
+            raise
+        log.warning("the network results of %s cannot be read: %r", names, exc)
+        raise OtherBox(502, f"the network results of {names} cannot be read here") from None
+
+
+def _without_details(raw: dict[str, dict]) -> int:
+    """Results of a paired box that say only how long they were. Each reader counts those
+    of a network watch, since nothing says which system they are about."""
+    return max((found["without_details"] for found in raw.values()), default=0)
+
+
 def radio_of(name: str, spec: Any, driver: str = "") -> netplan.Radio:
     """What the planner needs to know about a configured radio."""
     driver = driver or spec.match.get("driver", "")
@@ -105,7 +162,10 @@ def radio_of(name: str, spec: Any, driver: str = "") -> netplan.Radio:
         raise netplan.PlanError(f"{name}: sdrdsp has no source for {driver or 'this radio'}")
     # Without the converter: these bands reach the radio directly.
     ranges = tuple(capabilities.ranges(driver, dict(spec.options)))
-    return netplan.Radio(name, ranges, netplan.RATES[driver], set_rate=driver != "airspy")
+    # An Airspy R2 and a Mini differ, and a HackRF runs faster than its slices: at a rate it is
+    # told, strong stations beside a slice fold into it.
+    own = driver in ("airspy", "hackrf")
+    return netplan.Radio(name, ranges, netplan.RATES[driver], set_rate=not own)
 
 
 def plan_view(plan: netplan.Plan, dwell: float) -> dict:
@@ -155,14 +215,14 @@ class Coordinator:
 
     # -- what was heard -------------------------------------------------------------
 
-    def heard(self, hours: float = HOURS) -> tuple[dict, networks.Looks, dict[str, dict]]:
+    def heard(
+        self, hours: float = HOURS, boxes: tuple = (None,)
+    ) -> tuple[dict, networks.Looks, dict[str, dict]]:
         """(the combined view, where radios listened, the newest word of each station)"""
-        store, now = getattr(self.manager, "message_store", None), self.clock()
-        raw = {}
-        if store is not None:
-            for name, module in READERS.items():
-                raw[name] = module.reader(self.manager).raw(store, hours, now)
+        store = getattr(self.manager, "message_store", None)
+        raw = {} if store is None else _raw(self.manager, store, hours, self.clock(), boxes)
         view, looks = self._build(raw)
+        view["without_details"] = _without_details(raw)
         latest: dict[str, dict] = {}
         for found in raw.values():
             for station, word in found["latest"].items():
@@ -549,13 +609,22 @@ class NetWatch(Extension):
         if self._thread:
             self._thread.join(5)
 
-    def state(self, hours: float) -> dict:
+    def state(self, hours: float, box: str | None = None) -> dict:
+        """Everything the panel shows. `box`: the networks as a paired box heard them, or
+        ALL_BOXES for every one together. The radios and their plan are always our own."""
+        store = getattr(self.manager, "message_store", None)
+        boxes = whose(store, box)
         view, looks, latest = self.watch.heard(hours)
+        if boxes != (None,):
+            with _of_others(boxes):
+                view, looks, _ = self.watch.heard(hours, boxes)
         watch = self.watch.view(latest)
         bands = netplan.parse_bands(watch["bands"]) if watch else self.conf.bands
         return {
             "hours": hours,
-            "store": getattr(self.manager, "message_store", None) is not None,
+            "box": box or None,
+            "boxes": list(store.boxes()) if store is not None else [],
+            "store": store is not None,
             **view,
             "looks": looks.view(),
             "bands": bands_view(bands),
@@ -587,8 +656,12 @@ class NetWatch(Extension):
                 raise HTTPException(409 if isinstance(exc, NotNow) else 422, str(exc)) from None
 
         @app.get("/api/netwatch")
-        def state(hours: float = HOURS):
-            return self.state(max(0.1, min(hours, monitors.MAX_HOURS)))
+        def state(hours: float = HOURS, box: str | None = None):
+            hours = max(0.1, min(hours, monitors.MAX_HOURS))
+            try:
+                return self.state(hours, box)
+            except OtherBox as exc:
+                raise HTTPException(exc.status, str(exc)) from None
 
         @app.get("/api/netwatch/history")
         def history(days: float = 7.0):
@@ -634,6 +707,16 @@ def add_commands(sub) -> None:
         q.add_argument(
             "--db", help="message database (default: the stations file's, else the box's)"
         )
+    for q in (show, summary):
+        boxes = q.add_mutually_exclusive_group()
+        boxes.add_argument("--box", help="what this paired box heard (docs/fleet.md)")
+        boxes.add_argument(
+            "--all-boxes",
+            dest="box",
+            action="store_const",
+            const=ALL_BOXES,
+            help="this box and every paired one together",
+        )
     show.set_defaults(func=cmd_show)
     plan.add_argument("--radio", action="append", help="a device of the stations file, repeat it")
     plan.add_argument("--band", action="append", help="an id from `netwatch bands`, repeat it")
@@ -652,6 +735,7 @@ def add_commands(sub) -> None:
 
 
 NOTHING = "No DMR, TETRA or TETRAPOL network heard in this period.\n"
+TOO_LONG = "they were too long to hand over. Up to 0.24.0 a box hands over 8 kB, since then 32 kB."
 
 
 def _stored(args) -> tuple[Any, dict, networks.Looks]:
@@ -660,17 +744,24 @@ def _stored(args) -> tuple[Any, dict, networks.Looks]:
     from .store import Store, default_path
 
     conf = cfg.load(args.config)
-    raw = {}
+    raw, asked = {}, getattr(args, "box", None)
     path = default_path(conf, args.db)
-    if path.exists():
-        store = Store(path)
-        try:
-            for name, module in READERS.items():
-                raw[name] = module.new_reader().raw(store, max(0.1, args.hours), time.time())
-        finally:
+    store = Store(path) if path.exists() else None
+    try:
+        boxes = whose(store, asked)
+        with _of_others(boxes):
+            if store is not None:
+                raw = _raw(SimpleNamespace(), store, max(0.1, args.hours), time.time(), boxes)
+            view, looks = _join(raw, device_of(conf.stations), netplan.given_plans(conf))
+    finally:
+        if store is not None:
             store.close()
-    view, looks = _join(raw, device_of(conf.stations), netplan.given_plans(conf))
-    return conf, view, looks
+    return conf, {**view, "without_details": _without_details(raw)}, looks
+
+
+def _note_missing(view: dict, out) -> None:
+    if n := view["without_details"]:
+        out.write(f"{n} results of other boxes came without their details: {TOO_LONG}\n")
 
 
 def _state(ch: dict) -> str:
@@ -692,7 +783,7 @@ def cmd_show(args, out) -> int:
 
     try:
         _, view, looks = _stored(args)
-    except cfg.ConfigError as exc:
+    except (cfg.ConfigError, OtherBox) as exc:
         out.write(f"error: {exc}\n")
         return 2
     if args.json:
@@ -700,6 +791,7 @@ def cmd_show(args, out) -> int:
         return 0
     if not view["networks"] and not view["others"]:
         out.write(NOTHING)
+        _note_missing(view, out)
         return 1
     for net in view["networks"]:
         about = [f"{len(net['sites'])} sites", f"{net['heard']} channels heard"]
@@ -721,6 +813,7 @@ def cmd_show(args, out) -> int:
             mhz = f"  {ch['frequency_hz'] / 1e6:.5f}"
             rows.append([mhz, ch["system"].upper(), ch["encryption"] or "", _state(ch)])
         _table(rows, out)
+    _note_missing(view, out)
     return 0
 
 
@@ -744,7 +837,7 @@ def cmd_summary(args, out) -> int:
 
     try:
         _, view, _ = _stored(args)
-    except cfg.ConfigError as exc:
+    except (cfg.ConfigError, OtherBox) as exc:
         out.write(f"error: {exc}\n")
         return 2
     found = [networks.summary(net) for net in view["networks"]]
@@ -753,6 +846,7 @@ def cmd_summary(args, out) -> int:
         return 0 if found else 1
     if not found:
         out.write(NOTHING)
+        _note_missing(view, out)
         return 1
     for k, n in enumerate(found, 1):
         unit = "sites" if n["system"] == "dmr" else "cells"
@@ -776,6 +870,7 @@ def cmd_summary(args, out) -> int:
                 f"{f' ({how})' if how else ''}, {x['confirmed']} heard there, "
                 f"{x['disputed']} contradicted\n"
             )
+    _note_missing(view, out)
     return 0
 
 

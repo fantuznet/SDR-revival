@@ -160,7 +160,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox status` | Configured devices, presence, the job each would run |
 | `sdrbox serve` | Run the autostart stations, health checks, schedules and the dashboard |
 | `sdrbox openwebrx render` | Print the OpenWebRX+ device config sdrbox would write (dry run) |
-| `sdrbox messages search [words] [--kind --station --box --all-boxes --since --until]` | Search stored decodes (`--json`, `--csv`) |
+| `sdrbox messages search [words] [--kind --station --box --all-boxes --since --until --near --km]` | Search stored decodes, also [by place](#search-by-place) (`--json`, `--csv`) |
 | `sdrbox messages stats` | Stored decodes per kind and station |
 | `sdrbox schedule list [--hours 24]` | Upcoming scheduled runs and satellite passes, conflicts resolved |
 | `sdrbox plan [show]`, `sdrbox plan book RADIO --for 30m`, `sdrbox plan with RADIO -- COMMAND`, `sdrbox plan end ID` | Who gets which radio; keep one for a while, or for one program ([docs/radio-plan.md](../docs/radio-plan.md)) |
@@ -318,6 +318,41 @@ this box's own messages unless it asks for others: `box=attic`, or `box=*` for a
 The dashboard's Message log panel (Decoders page) searches it; `since`/`until` take epoch
 seconds, ISO 8601 or `15m`/`2h`/`7d` (ago).
 
+### Search by place
+
+```bash
+sdrbox messages search --near 46.5,7.0 --km 20 --since 7d
+sdrbox messages search --near box --km 5 --kind aprs   # around `location:` in the stations file
+sdrbox messages search --near=-33.9,18.4               # "=" when it begins with a minus
+```
+
+This finds messages that say where they were sent from: aircraft, ships, APRS, weather
+balloons and any other decode with a latitude and longitude. `--near` also takes a locator
+of 6 or 8 characters; `--km` is 10 without it and at most 2000. The API has the same as
+`near=` and `km=`, and `area=south,west,north,east` for a rectangle.
+
+An index of the places makes it fast (`places.py`). sdrbox makes it by itself:
+
+- New messages are in the search at once, and in the index within ten minutes.
+- After an update, sdrbox reads the older messages in the background, newest first, for one
+  second in six. Until it is through, a search says from when on it is complete. A restart or a
+  power cut loses nothing: it goes on where it was.
+- On the command line, a search first finishes the index as far back as it needs it.
+- The index takes about 75 bytes for each message with a place, a twelfth of an aircraft's.
+  That counts towards `max_mb`.
+
+Measured with 1,000,000 made-up messages (890 MB) on a server processor:
+
+| | |
+| --- | --- |
+| Making the index, beside a decoder that stored 50 messages a second | 53 s of work, so about 5 minutes at one second in six; about 13 minutes on a fifth of one core |
+| The longest a decoder waited meanwhile | 0.05 s, or 0.17 s on a fifth of one core |
+| Within 5, 50 and 300 km, over the whole log | 0.04, 0.13 and 0.25 s |
+
+A real log and a Raspberry Pi are still to be tried
+([#481](https://github.com/fantuznet/SDR-revival/issues/481)). An older sdrbox can go on with
+the file: it takes no notice of the index, and the next newer one adds what is missing.
+
 ## Schedules and satellite passes
 
 A `schedules:` section starts a station at set times or for every pass of
@@ -342,8 +377,10 @@ schedules:
 - `at:` takes `[days] HH:MM[,HH:MM]` or `[days] every N m|h`, where days is
   `daily` (default), `weekdays`, `weekends`, `mon,wed,fri` or `mon-fri`.
   Times are the box's local time.
-- Satellite passes run from AOS to LOS. Recorder stations record exactly
-  that long into files named by start time and satellite, e.g.
+- Satellite passes run from AOS to LOS. A station that records starts 8 seconds
+  before its time, because opening the radio takes that long, so its file can
+  begin a little early. After another run on the same radio it starts on time.
+  Files are named by start time and satellite, e.g.
   `20261210T103643Z_airspy_137.9000MHz_meteor-m2-3.sigmf-data`.
   Meteor passes are then decoded with SatDump, if it is installed; `decode:`
   changes or stops that ([satellite-pictures.md](../docs/satellite-pictures.md)).
@@ -391,7 +428,7 @@ listeners are connected. See
 `GET /api/status`, `GET /api/feed?station=`, `GET|POST /api/health`,
 `POST /api/stations/{name}/start|stop`, `POST /api/devices/{name}/free`,
 `POST /api/refresh`, `GET /api/openwebrx/render`, `POST /api/openwebrx/sync`,
-`GET /api/messages?q=&kind=&station=&box=&since=&until=&limit=&offset=`,
+`GET /api/messages?q=&kind=&station=&box=&since=&until=&near=&km=&area=&limit=&offset=`,
 `GET /api/messages/stats`, `GET /api/messages/export.csv` (same filters),
 `GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`,
 `GET /api/radioplan?hours=24`, `POST /api/radioplan/book`,

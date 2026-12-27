@@ -386,7 +386,7 @@ class Balloons(Part):
             return await ask(self.flights, days, setup, device or None)
 
         @app.get("/api/reception/balloon")
-        async def balloon(id: int = Query(ge=1)):
+        async def balloon(id: int = Query(ge=1, lt=2**63)):
             return await ask(self.flight, id)
 
     # -- the demo

@@ -23,7 +23,7 @@ the demo website is this page fed a recording of
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, [Who gets which radio](radio-plan.md), Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
 | **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps; [Field tests](field-tests.md): what was tried on real radios and what was not |
-| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
+| **Decoders** | `/decode` | Digital decoders overview (networks, channels heard and watched stations at a glance), Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Station watch](station-watch.md), [Decoder test](decoder-test.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -591,6 +591,15 @@ rows) and a click on a sender searches for its messages. When the messages of
 [paired boxes](fleet.md#one-message-log) are kept here too, it also has a choice of
 box: all, this one or another. The CSV holds what the filters show.
 
+### Search by place
+
+**From around** in the Message log takes a place and a distance, and shows only messages that
+were sent from there: `46.5, 7.0`, a locator such as `JN36mm`, or the word `box` for where this
+box stands. It works together with the other filters, over the whole log. On the
+[Map](traffic-map.md), the details of each sender have a link to it. After an update it takes
+some minutes until older messages are found by place, and the panel says up to when
+([how it works](../sdrbox/README.md#search-by-place)).
+
 ## Clean up recordings
 
 The **Clean up recordings** panel shows how full the data disk is and, for
@@ -738,6 +747,11 @@ radios are divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
 
 ## Clear calls panel
+
+The **Station watch** panel (Decoders page) is a short list of DMR, TETRA and TETRAPOL
+stations to keep an eye on, on top of the network watch. For each one it shows whether it is
+on the air, its level, error rate, load and when it was last heard, and it alerts when one a
+radio is listening to goes quiet. See [station-watch.md](station-watch.md).
 
 The **Clear calls** panel (Decoders page) records DMR and TETRA calls that are not encrypted,
 on up to 16 channels of one radio (a TETRA carrier counts as two), and lists them with

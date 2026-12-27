@@ -12,7 +12,7 @@ import urllib.request
 
 import pytest
 import yaml
-from test_dashboard import EXAMPLE, expect, free_port, playwright
+from test_dashboard import EXAMPLE, expect, free_port, playwright, show
 
 NASTY = "<img src=x onerror=window.HACKED=1>\"'&"
 
@@ -342,7 +342,7 @@ def test_windows_needs_no_sudo(open_fleet):
 def test_a_phone_shows_everything_without_scrolling_sideways(open_fleet, scheme):
     page = open_fleet(viewport={"width": 360, "height": 740}, color_scheme=scheme)
     expect(page.locator(".fl-box")).to_have_count(4, timeout=15000)
-    page.locator("#fl-stations").scroll_into_view_if_needed()
+    show(page, "#fl-stations")
     expect(page.locator("#fl-stations .st-act button").first).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
     for part in ("#fl-boxes", "#fl-stations"):
@@ -357,5 +357,5 @@ def test_a_box_added_while_the_page_is_open(open_fleet, fleet_server):
         fh.write("\nremotes:\n  barn: {host: 127.0.0.1}\n")
     expect(box(page, "barn")).to_contain_text("not paired", timeout=15000)
     expect(page.locator(".fl-box")).to_have_count(2)  # the made-up ones are gone
-    page.locator("#p-fleet-add").scroll_into_view_if_needed()
+    show(page, "#p-fleet-add")
     expect(page.locator("#p-fleet-add")).to_contain_text("sudo sdrbox fleet join")

@@ -58,7 +58,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import streamloss
+from . import hackrf, streamloss
 from .units import parse_hz
 
 SYSTEMS = ("tetra", "dmr", "tetrapol")
@@ -67,7 +67,8 @@ BLOCK_S = 2.5
 SETTLE_S = 0.1  # thrown away after tuning: old samples are still on their way
 MAX_RATE = 10e6
 WANTED_RATE = 2.4e6
-HACKRF_FILTER_HZ = 3.5e6  # at twice the rate: flat over the part of a slice that counts
+SLICE_USED = 0.8  # of the rate: the part of a slice that counts
+CHOSEN_RATE = 4e6  # from here on a HackRF runs at the rate somebody chose, no faster
 NARROW_FILTER = 0.625  # of a rate somebody chose: keeps out more, the edges get 5 dB weaker
 MAX_SLICES = 64
 DWELL_S = (BLOCK_S, 3600.0)
@@ -133,28 +134,6 @@ def visits(
 # -- radios: .rate, tune(hz), read(n), skip(n), close() -------------------------------
 
 
-# A filter that halves the rate: flat to 0.4 of the new rate, 43 dB down from 0.6 on. Every
-# second tap is 0 but the middle one, and it is the same from both ends: 8 products a sample.
-# scipy.signal.firwin(31, 0.5, window=("kaiser", 5.0))
-HALF_SIDE = (-0.00078, 0.00294, -0.0072, 0.01468, -0.02725, 0.04936, -0.09697, 0.3152)
-HALF_MORE = 30  # samples it needs beyond two for each that comes out
-HALF_STEP = 1 << 15  # samples at a time: they stay in the processor's cache
-
-
-def halve(raw: np.ndarray) -> np.ndarray:
-    """Every second sample of `raw`, without what would fold in. 2 n + HALF_MORE give n."""
-    n = (len(raw) - HALF_MORE) // 2
-    even, half = raw[::2].copy(), len(HALF_SIDE)
-    out = raw[2 * half - 1 : 2 * (half + n) - 1 : 2] * np.float32(1 - 2 * sum(HALF_SIDE))
-    pair = np.empty(n, np.complex64)
-    for k, tap in enumerate(HALF_SIDE):
-        other = 2 * half - 1 - k
-        np.add(even[k : k + n], even[other : other + n], out=pair)
-        pair *= np.float32(tap)
-        out += pair
-    return out
-
-
 class SoapyRadio:
     """A radio through SoapySDR, tuned again and again."""
 
@@ -185,12 +164,16 @@ class SoapyRadio:
         check_tuning(spec.kind, first_hz + self.up, rate, self.settings)
         for key, value in self.settings.items():
             dev.writeSetting(key, str(value))
-        self.times = 2 if spec.kind == "hackrf" and not chosen else 1
+        self.times, width = 1, 0.0  # how much faster the radio itself runs, and its filter
+        if spec.kind == "hackrf" and chosen >= CHOSEN_RATE:
+            width = NARROW_FILTER * rate
+        elif spec.kind == "hackrf":
+            self.times, width = hackrf.plan(rate, SLICE_USED * rate)
+        self.reader = hackrf.reader(dev, self.times)
         dev.setSampleRate(rx, 0, rate * self.times)
         confirm_rate(dev, rx, rate * self.times)
-        if spec.kind == "hackrf":
-            narrow = HACKRF_FILTER_HZ if self.times > 1 else NARROW_FILTER * rate
-            dev.setBandwidth(rx, 0, narrow)
+        if width:
+            dev.setBandwidth(rx, 0, width)
         self.ppm = float(hw.get("ppm") or 0) if dev.hasFrequencyCorrection(rx, 0) else 0.0
         self.tune(first_hz)
         if dev.hasGainMode(rx, 0):
@@ -217,10 +200,11 @@ class SoapyRadio:
             self.dev.setFrequencyCorrection(self.rx, 0, self.ppm)
 
     def _fill(self, out: np.ndarray, wanted: bool = True) -> None:
+        source = self.reader if wanted else self.dev
         got, last = 0, time.monotonic()
         while got < len(out) and not self.stopping.is_set():
             part = out[got : got + (1 << 16)]
-            sr = self.dev.readStream(self.stream, [part], len(part), timeoutUs=500_000)
+            sr = source.readStream(self.stream, [part], len(part), timeoutUs=500_000)
             if sr.ret > 0:
                 got, last = got + sr.ret, time.monotonic()
             elif time.monotonic() - last > NO_SAMPLES_S:
@@ -232,16 +216,7 @@ class SoapyRadio:
 
     def read(self, n: int) -> np.ndarray:
         x = np.empty(n, np.complex64)
-        if self.times == 1:
-            self._fill(x)
-            return x
-        raw = np.empty(2 * HALF_STEP + HALF_MORE, np.complex64)
-        self._fill(raw[:HALF_MORE])
-        for at in range(0, n, HALF_STEP):
-            two = 2 * min(HALF_STEP, n - at)
-            self._fill(raw[HALF_MORE : HALF_MORE + two])
-            x[at : at + HALF_STEP] = halve(raw[: HALF_MORE + two])
-            raw[:HALF_MORE] = raw[two : two + HALF_MORE].copy()
+        self._fill(x)
         return x
 
     def skip(self, n: int) -> None:
@@ -251,6 +226,7 @@ class SoapyRadio:
         while n > 0:
             self._fill(spare[: min(n, len(spare))], wanted=False)
             n -= len(spare)
+        self.reader = hackrf.reader(self.dev, self.times)  # forgets what came before
 
     def close(self) -> None:
         self.dev.deactivateStream(self.stream)

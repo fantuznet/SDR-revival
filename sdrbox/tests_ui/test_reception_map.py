@@ -583,9 +583,41 @@ def test_the_land_says_how_signals_get_here_and_on_which_bands(page):
     expect(page.locator("#r3-err")).to_be_hidden()
 
 
+def test_land_colours_chosen_before_the_land_is_there(page):
+    """On a slow computer the receptions stayed on top of them, and the picture too far away."""
+    waiting, first = [], []
+    page.route("**/api/reception/land?*", lambda route: waiting.append(route))
+    # Chosen while the page still waits for its first answer: from then on, the colours that
+    # need the terrain cannot be chosen until it is there.
+    page.route("**/api/reception?*", lambda route: first.append(route))
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#r3-card")
+    page.select_option("#r3-land", "ways")
+    page.unroute("**/api/reception?*")
+    for route in first:
+        route.continue_()
+    expect(page.locator("#r3-compass svg")).to_be_visible(timeout=30000)
+    # Not to_be_disabled(): for a list in a label, older versions of Playwright answer for the list.
+    expect(page.locator('#r3-land option[value="ways"]')).to_have_js_property("disabled", True)
+    for _ in range(100):
+        if waiting:
+            break
+        page.wait_for_timeout(100)
+    assert len(waiting) == 1
+    points = page.locator("#r3-points")
+    expect(points).to_be_checked()
+    waiting[0].continue_()
+    expect(points).not_to_be_checked(timeout=60000)
+    page.select_option("#r3-land", "height")
+    expect(points).to_be_checked()
+
+
 def test_a_click_on_the_land_lists_its_bands(page):
     with_land(page)
     page.select_option("#r3-land", "ways")
+    # The receptions step aside as soon as the land itself is there.
+    expect(page.locator("#r3-points")).not_to_be_checked(timeout=60000)
     page.click('[data-look="top"]')
     stage = page.locator("#r3-stage")
     stage.scroll_into_view_if_needed()
@@ -859,6 +891,7 @@ def test_how_many_of_the_messages_arrive(page):
         re.compile(r"\d+ % of the messages from .* aircraft arrived"), timeout=30000
     )
     expect(words).to_contain_text("are lost")
+    expect(page.locator("#rc-compare")).to_contain_text("loses whole aircraft")
     expect(page.locator("#rc-rings")).to_have_attribute(
         "aria-label", re.compile(r"by distance: .*%")
     )

@@ -41,6 +41,7 @@ Test files are named after the module they test (`test_store.py` for
 | File | Quality | Examples |
 | --- | --- | --- |
 | `test_properties.py`, `tests/test_properties_dsp.py` | correctness for any input | any stations file is accepted or refused with a message, never a traceback; frequencies round-trip; captures read back what was written |
+| `test_odd_input.py` | stability | every address of the dashboard answers odd input with a sentence: numbers that are none, a text cut in the middle of an emoji, a list where a mapping belongs. New pages and forms are found by themselves |
 | `test_faults.py` | stability | decoders that crash, hang, flood, print raw bytes, ignore SIGTERM or fork; start/stop churn leaks no threads, processes or files |
 | `test_integrity.py` | integrity | the message database after a killed writer, two processes on one file, an old schema; backups that are edited, truncated, bit-flipped or full of symlinks |
 | `test_backup_sources.py` | integrity | what a backup leaves out, refuses and names: links, pipes, files and databases that change or are replaced while they are read, a full disk, every size limit |
@@ -173,8 +174,9 @@ failures, so every Linux job starts with the
   **OpenWebRX+ user command** job warns that its check did not run instead
   of failing. Any other pull error, such as a digest that does not exist,
   still fails.
-- **Pinned downloads** use `curl --retry 5 --retry-all-errors` and are still
-  checked by SHA-256.
+- **Pinned downloads** use `curl --retry 8 --retry-max-time 300 --retry-all-errors`:
+  about four minutes of waiting, because a download server once refused for a whole minute.
+  They are still checked by SHA-256.
 
 Retries are only for fetching. Tests are never retried (see below), with one
 exception that says so in its log: when GNSS-SDR ends well but finds no

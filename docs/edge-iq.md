@@ -114,7 +114,8 @@ the station before reassigning a numeric UID.
   [bias tee](bias-tee.md) is off before connecting a load. The Airspy
   uses its lowest advertised supported rate (`sdrdsp iq` with
   `--rate native` on Airspy). RTL-SDR uses 2.4 MS/s,
-  HackRF and bladeRF use 2 MS/s. The node runs the existing
+  HackRF and bladeRF use 2 MS/s; the HackRF itself runs at 4, so that nothing beside its
+  band [folds in](troubleshooting.md#the-same-station-twice-on-a-hackrf). The node runs the existing
   `sdrdsp iq` channelizer. Check the station log for rejected settings,
   busy hardware or a stalled reader.
 - The synthetic test covers the local transport. A physical radio,

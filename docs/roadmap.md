@@ -5,7 +5,7 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.25.0 priorities
+## v0.25.1 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock. Every check on a real
@@ -29,7 +29,7 @@ radio that is still open is in [Field tests](field-tests.md).
 | P2 · Several boxes | Pair a [real Raspberry Pi](https://github.com/fantuznet/SDR-revival/issues/349) with the PC on the [Fleet page](fleet.md). Two PCs, one with Windows and one with Debian, have done it. |
 | P2 · New decoders | Receive a [weather balloon, distant FM stations and the GPS interference watch](https://github.com/fantuznet/SDR-revival/issues/294) on the box's own antennas. Compare [TETRA neighbour cells and DMR neighbour sites](https://github.com/fantuznet/SDR-revival/issues/296) with real networks. |
 | P2 · Satellite pictures | Decode a [pass on 137.1 MHz](https://github.com/fantuznet/SDR-revival/issues/389) (one on 137.9 MHz became pictures by itself on 2026-12-26). |
-| P2 · Amateur satellites | Record and decode [real passes](https://github.com/fantuznet/SDR-revival/issues/422), first the [pictures from the ISS](amateur-satellites.md#which-satellites) between 2026-12-31 and 2027-01-06. Check their [Doppler curves](amateur-satellites.md#the-doppler-shift) on [more passes and radios](https://github.com/fantuznet/SDR-revival/issues/454). |
+| P2 · Amateur satellites | Decode packets and pictures of [real passes](https://github.com/fantuznet/SDR-revival/issues/422), first the [pictures from the ISS](amateur-satellites.md#which-satellites) between 2026-12-31 and 2027-01-06 (a first night of passes ran by itself on 2026-12-27, with Morse of three satellites). Check their [Doppler curves](amateur-satellites.md#the-doppler-shift) on [more passes and radios](https://github.com/fantuznet/SDR-revival/issues/454). |
 | P2 · Point page | Take bearings, a pattern and a satellite pass with a [real Yagi and a phone's compass](https://github.com/fantuznet/SDR-revival/issues/414) on the [Point page](pointing.md). |
 | P2 · Night and phones | See whether the [night colours](dashboard.md#light-dark-and-night) keep eyes used to the dark, and use the pages with one hand on an [iPhone and an Android phone](https://github.com/fantuznet/SDR-revival/issues/450). |
 | P2 · Guide | Follow the paths of the [Guide page](guide.md) on [the real box and a phone](https://github.com/fantuznet/SDR-revival/issues/424). |
@@ -52,15 +52,21 @@ For the LBE-1418, start [#191](https://github.com/fantuznet/SDR-revival/issues/1
 with the device connected by USB only. Record the firmware and compare
 non-root status and settings with the vendor tool. No output or bias power
 changes are needed. Reserve independent measurements of both outputs and
-of bias-tee switching for a qualified bench. Keep the USB enumeration
-investigation separate from [#115](https://github.com/fantuznet/SDR-revival/issues/115).
+of bias-tee switching for a qualified bench.
 
 The [hardware milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
 tracks receiver and endurance records. Mobile geolocation, bearings from
 a real direction finder, conducted band-edge measurements and the voltage
 checks that remain need field evidence.
 
-## Baseline in v0.25.0
+## Baseline in v0.25.1
+
+[SDR box v0.25.1](releases/v0.25.1.md) keeps strong stations beside the band out of what a
+HackRF shows, checks its [receive amplifier](gain.md) and repairs its gain search. All three
+were checked on a real HackRF One on 27 December 2026. It adds a
+[search by place](traffic-map.md#a-busy-window) in the message log, a
+[watch over chosen stations](station-watch.md) and a [test for the decoders](decoder-test.md).
+Those have run on made-up data and recordings only.
 
 [SDR box v0.25.0](releases/v0.25.0.md) records and decodes [amateur
 satellites and the ISS](amateur-satellites.md), adds a [Point page](pointing.md)
@@ -207,15 +213,17 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 - Test all five together for ten minutes, then run the usual stations for
   24 hours. Record USB errors, overflows and temperatures
   ([#13](https://github.com/fantuznet/SDR-revival/issues/13)).
-- Compare Airspy streaming, profile changes and connector timeouts against
-  timestamped CPU and USB observations
-  ([#115](https://github.com/fantuznet/SDR-revival/issues/115)).
+- The gaps of an Airspy in OpenWebRX+ came from changes of the sample rate.
+  [`one_rate: true`](openwebrx-devices.md#an-airspy-that-stops-for-6-seconds-between-bands) ends them, as
+  measured on a real one ([#115](https://github.com/fantuznet/SDR-revival/issues/115)).
   Adding a device to OpenWebRX+ still restarts it, after listeners leave
   or `hold:` runs out; removals go live with a login
   ([fewer restarts](openwebrx-devices.md#fewer-restarts)).
 - Record bias-tee voltage and handover per device
-  ([#124](https://github.com/fantuznet/SDR-revival/issues/124)). Band-edge
-  qualification needs conducted measurements into a dummy load
+  ([#124](https://github.com/fantuznet/SDR-revival/issues/124)).
+- Compare the edges of a transmitted signal with a spectrum analyser. In the samples
+  that go to the radio, the [images of the resamplers](transmit.md#images-of-the-resamplers)
+  are more than 80 dB below the signal
   ([#159](https://github.com/fantuznet/SDR-revival/issues/159)).
 - Confirm phone location on a trusted HTTPS installation in Firefox.
   Test permission denial, timeout and manual placement as well as success
@@ -284,10 +292,9 @@ for any restore test.
 ### Parallel qualification and later work
 
 - **Receiver reliability first.** Use the hardware milestone above for
-  the six bring-up records and bias measurements. Compare Airspy timeouts
-  under native capture and OpenWebRX+ with timestamps. Keep the USB
-  enumeration failure with an external clock separate from streaming
-  timeouts after enumeration.
+  the six bring-up records and bias measurements. An Airspy that does not
+  appear on USB while its external clock is off is a matter of its own, not one of
+  gaps in the stream.
 - **Navigation.** Trusted HTTPS is available. The mobile location check
   still needs a real phone, and automatic bearings a real direction finder.
 - **OpenWebRX+.** Installer runs and unchanged device lists avoid

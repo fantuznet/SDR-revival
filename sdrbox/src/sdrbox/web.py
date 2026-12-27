@@ -17,12 +17,20 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import capabilities, health, origin, regions
+from . import capabilities, health, origin, regions, safejson
 from .commands import DECODERS
 from .config import RUN_TYPES
 from .editor import EditError, StationsFile
@@ -247,6 +255,32 @@ class SecurityHeaders:
         await self.app(scope, receive, add_headers)
 
 
+class Answer(JSONResponse):
+    """JSON that a browser can read, whatever came in: null for NaN and Infinity, and
+    U+FFFD for half a character, as a text cut in the middle of an emoji ends with."""
+
+    def render(self, content) -> bytes:
+        try:
+            return super().render(content)
+        except ValueError:
+            return super().render(safejson.loads(json.dumps(content)))
+
+
+async def refused(_request: Request, exc: AnyHTTPException) -> Response:
+    if exc.status_code in (204, 304):
+        return Response(status_code=exc.status_code, headers=exc.headers)
+    return Answer({"detail": exc.detail}, exc.status_code, exc.headers)
+
+
+async def not_valid(_request: Request, exc: RequestValidationError) -> Response:
+    """A sentence for the pages, not FastAPI's list with all that was sent in it."""
+    said = []
+    for e in exc.errors()[:5]:
+        where = ".".join(str(x)[:80] for x in e["loc"][1:])
+        said.append(f"{where}: {e['msg']}" if where else e["msg"])
+    return Answer({"detail": "; ".join(said) or "not a valid request"}, 422)
+
+
 class ClientBudget:
     """Small non-blocking budget for long-lived browser event streams."""
 
@@ -446,7 +480,9 @@ def create_app(
                 ext.stop()
         manager.shutdown()
 
-    app = FastAPI(title="sdrbox", lifespan=lifespan)
+    app = FastAPI(title="sdrbox", lifespan=lifespan, default_response_class=Answer)
+    app.add_exception_handler(AnyHTTPException, refused)
+    app.add_exception_handler(RequestValidationError, not_valid)
     event_budget = ClientBudget(max_event_clients)
     login_budget = ClientBudget(MAX_LOGIN_FAILURES)
     app.state.event_budget = event_budget

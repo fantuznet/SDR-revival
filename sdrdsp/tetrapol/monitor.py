@@ -12,6 +12,8 @@ scrambling code, times, times marked as encrypted, times marked as clear], `own`
 scrambling code, use]. A carrier without `direction` is that of a base station. One with
 `blocks` was looked at in turns with others: this look stands for so many blocks.
 
+`read_share` is the share of its frames that could be read, 1.0 without an error.
+
 One real channel repeats a frame at rest that fits no code, as other systems may. Such a carrier
 gets a row with `repeats` and nothing read. It counts only when a cell hands out its channel.
 """
@@ -55,6 +57,7 @@ def row(c: dict) -> dict:
         "own": [[o[k] for k in OWN] for o in c.get("own_channels", [])],
         "granted": [[g[k] for k in GRANTED] for g in granted],
         "traffic_share": c.get("signalling_share") if control else c.get("used_share"),
+        "read_share": round(c["frames_read"] / c["frames"], 3) if c.get("frames") else None,
         "blocks": c.get("blocks"),
     }
     return {k: v for k, v in out.items() if v is not None and v != []}

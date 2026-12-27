@@ -339,7 +339,7 @@ advises, and what the box does about it:
 | No full power on low frequencies, above all not on medium wave: the chip is made for 100 MHz and up | `sdrdsp tx-test` and the page refuse the amplifier below 100 MHz. Without it the band is open: the signal then goes around the chip |
 | Never transmit without an antenna or a dummy load, and use an antenna made for the frequency | You confirm it before each transmission. The box cannot measure it |
 | Do not change the antenna while the radio has power, and do not touch bare metal of the antenna (static) | Unplug the radio's USB cable first |
-| Do not receive next to a strong transmitter, even on another frequency. With the amplifier on, -5 dBm at the socket is the most | The TX guard pauses receivers near the frequency. A HackRF that receives with its amplifier on far from it keeps running: put its station under `tx_guard: pause` |
+| Do not receive next to a strong transmitter, even on another frequency. With the amplifier on, -5 dBm at the socket is the most | The TX guard pauses receivers near the frequency, and a HackRF that receives with its amplifier on whatever the frequency. It knows the gain that sdrbox sets, and the one you set in OpenWebRX+. Another program on a radio that is `free` it cannot see: close it yourself |
 
 The box cannot protect a HackRF that you use from the PortaPack's own screen.
 Leave **Amp** at 0 there. To avoid a transmission by mistake, hide the transmit
@@ -355,7 +355,8 @@ When a transmission starts, the [TX guard](rf-frontend.md#transmitting-in-the-sa
 pauses every running receive station within `tx_guard: guard` of what goes
 on air (the whole signal and the LO: a 10 MS/s playback counts from its
 edges, 5 MHz either side of the centre), the ones listed under
-`tx_guard: pause`, and the station that holds the transmitting radio. sdrbox then holds that radio's lease, so the
+`tx_guard: pause`, every HackRF that receives with its amplifier on, and the
+station that holds the transmitting radio. sdrbox then holds that radio's lease, so the
 scheduler cannot start a station on it meanwhile. When the transmission
 ends, the lease is released and the paused stations start again, including
 one started from a menu or the panel on the transmitting radio. If you start

@@ -31,7 +31,7 @@ from pathlib import Path
 from . import gpsfix, site
 from .boxpaths import native
 from .countries import MODES, Country, CountryError, Segment, Visitor, common, covering, known, load
-from .countries.where import Where, locate, part_name
+from .countries.where import NOWHERE, Where, locate, part_name
 from .units import fmt_hz, parse_hz
 
 
@@ -259,8 +259,9 @@ def limits(licence=DEFAULT_LICENCE, where=HERE) -> Limits:
     if where is not None:
         if not where.codes:
             raise TxNotAllowed(
-                "the saved position is at sea, and no country's rules are known there: "
-                "set the box's position"
+                f"the saved position is {NOWHERE} (the British bases and the north of "
+                "Cyprus are such land), and no country's rules are known there: "
+                "set the box's position if it is wrong"
             )
         for iso in where.codes:
             country = covering(iso)

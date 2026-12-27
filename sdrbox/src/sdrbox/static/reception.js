@@ -119,7 +119,7 @@
       <details style="margin-top:10px" id="r3-every"><summary class="small">Every direction <span class="muted">reach, terrain and level in a table</span></summary>
         <div style="overflow:auto;max-height:340px"><table class="small" id="r3-table"></table></div></details>
       <details style="margin-top:6px" id="r3-manage"><summary class="small">I moved or changed the antenna</summary>
-        <div class="small" style="margin-top:6px">From now on receptions count for a new setup, and the panel compares it with the one before.
+        <div class="small" style="margin-top:6px">From now on receptions count for a new setup, and the panel compares it with the one before. Another gain, cable or amplifier is a change too: without a new setup, both end up in the same numbers.
           <div class="row" style="flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0"><label>What changed <input id="r3-label" maxlength="80" placeholder="e.g. 2 m higher, clear of the chimney" style="width:280px"></label>
           <button class="primary small" id="r3-new">Start a new setup now</button></div>
           <div class="row" style="flex-wrap:wrap;align-items:center;gap:8px"><button class="small" id="r3-restart">Read the stored decodes again</button><span class="muted">forgets every setup and older receptions than the message store keeps</span></div></div></details>
@@ -1629,7 +1629,7 @@
   const landKey = () => (data && relief() && !survey ? [data.home.lat, data.home.lon, data.antenna_m, LAND.STATIONS[$("r3-station").value][3], site.ground_m, site.sight_km].join() : "");
   async function loadLand() {
     const key = landKey();
-    if (!key) { if (land) { land = null; unpack(); draw(true); } landAsked = ""; return; }
+    if (!key) { if (land) { land = null; stepAside(); unpack(); draw(true); } landAsked = ""; return; }
     if (key === landAsked) return;
     landAsked = key;
     // Another antenna height, here or there: the land itself stays as it is.
@@ -1645,6 +1645,7 @@
         land = Object.assign(LAND.unpack(got, old && old.heights), {id: key, place});
       } else { note = window.SDRBOX_REPLAY ? "" : await detail(r); land = null; }
     } catch { note = "The box did not answer."; landAsked = ""; }
+    stepAside();  // a colour chosen before the land was there counts from now on
     unpack(); show(); draw(true); groundBox(note); openBox();
   }
   // What terrain there is, and the one click that gets more.
@@ -1697,6 +1698,7 @@
   // ---- all of it ----
   function show() {
     const d = data, notes = [];
+    if (!d) return;  // a choice made before the first answer shows with it
     if (d.demo) notes.push("Demo mode: made-up receptions in a made-up landscape. The antenna stood behind a chimney, was moved 6 days ago, and a metal roof is still in the way.");
     if (d.survey) notes.push(`Survey <b>${esc(d.survey.name)}</b>: only what it heard. <button class="link" id="r3-leave">Back to the long history</button>`);
     for (const f of d.collecting.faults || []) notes.push(`Not collected: ${esc(f)}`);
@@ -1813,7 +1815,7 @@
   const washed = () => ["ways", "bands", "echo"].includes(mode());
   const landZoom = () => (land && land.km < 0.6 * R ? Math.min(8, 0.9 * R / land.km) : 1);
   let aside = null, wasWashed = false;
-  $("r3-land").addEventListener("change", () => {
+  function stepAside() {
     const now = washed();
     if (now && !wasWashed) {
       aside = ["r3-points", "r3-cone"].filter((id) => $(id).checked);
@@ -1821,8 +1823,8 @@
       if (!inside && cam.space.zoom < 1.5) cam.space.zoom = landZoom();
     } else if (!now && wasWashed) for (const id of aside) $(id).checked = true;
     wasWashed = now;
-    show(); draw(true);
-  });
+  }
+  $("r3-land").addEventListener("change", () => { stepAside(); show(); draw(true); });
   for (const id of ["r3-band", "r3-station", "r3-mode"]) $(id).addEventListener("change", () => {
     if (id === "r3-station") loadLand().catch(fail);
     show(); draw(true);

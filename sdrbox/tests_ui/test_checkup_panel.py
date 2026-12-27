@@ -7,20 +7,14 @@ import pytest
 playwright = pytest.importorskip("playwright.sync_api")
 pytest.importorskip("uvicorn")
 
-from test_dashboard import expect, go, log_in, page, server  # noqa: E402, F401
+from test_dashboard import expect, go, log_in, page, server, show  # noqa: E402, F401
 
 
 def test_a_check_from_the_choice_to_the_advice(page):  # noqa: F811
     log_in(page)
     go(page, "system")
     box = page.locator("#p-station-check-up")
-    # The last panel of the page: those above it fill in later and push it out of sight again,
-    # and a panel asks for its data only near the window.
-    for _ in range(30):
-        box.scroll_into_view_if_needed()
-        if box.locator("#cu-radio option").count():
-            break
-        page.wait_for_timeout(500)
+    show(page, "#p-station-check-up")
     expect(box.locator("#cu-radio option").first).to_be_attached()
     expect(box.locator("#cu-results")).to_contain_text("No check so far")
     expect(box.locator("#cu-coverage a")).to_have_attribute("href", "/spectrum#p-antenna-survey")
@@ -78,7 +72,7 @@ def test_what_the_box_answers_is_only_text(page):  # noqa: F811
     page.route("**/api/checkup", answer)
     go(page, "system")
     box = page.locator("#p-station-check-up")
-    box.scroll_into_view_if_needed()
+    show(page, "#p-station-check-up")
     expect(box.locator("#cu-results")).to_contain_text(bad, timeout=15000)
     expect(box.locator("#cu-coverage")).to_contain_text(bad)
     expect(box.locator("#cu-status")).to_contain_text(bad)
@@ -88,3 +82,17 @@ def test_what_the_box_answers_is_only_text(page):  # noqa: F811
     for width in (1280, 390):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_a_panel_pushed_away_while_it_is_scrolled_to(page):  # noqa: F811
+    """On a slow computer the panels above fill up before the page has noticed this one."""
+    log_in(page)
+    go(page, "system")
+    page.wait_for_selector("#p-station-check-up")
+    page.evaluate("""() => addEventListener("scroll", () => {
+      const more = document.createElement("div");
+      more.style.height = "2500px";
+      document.querySelector("#p-sys-host").append(more);
+    }, {once: true})""")
+    show(page, "#p-station-check-up")
+    expect(page.locator("#cu-results")).to_contain_text("No check so far")

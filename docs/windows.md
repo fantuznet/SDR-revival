@@ -32,8 +32,8 @@ both, each with a `.sha256` file:
    **Find radios**: it writes a first station for each radio and starts them.
 
 With the zip, double-click `radio-drivers.cmd`, then `sdrbox-dashboard.cmd`. The
-first start takes a minute, because it fixes the paths of the bundled Python
-for the folder it is in (`conda-unpack`). Moving the folder later is fine; delete
+first start takes half a minute to a minute, because it fixes the paths of the
+bundled Python for the folder it is in (`conda-unpack`). Moving the folder later is fine; delete
 `python\.unpacked` to have it fixed again.
 
 To try it without radios: `sdrbox-dashboard.cmd --simulate demo`.
@@ -128,6 +128,12 @@ next to the launchers with the zip.
 
 A Linux path in the stations file means the same: `cache_dir: /var/lib/sdrbox/tle`
 is `var\lib\sdrbox\tle` in that folder. A path with a drive letter is used as it is.
+The folder can move, for example on a USB stick that gets another letter: `sdrbox fleet join`
+also writes the key of a paired box the Linux way (up to 0.25.0 with its drive letter, so
+change that `key_file` or pair again after a move).
+
+For a backup stop the dashboard and copy that folder: stations, settings, keys, messages and
+recordings are all in it. `sdrbox backup` is for Linux.
 
 Up to 0.23.0 the message and reception databases were in `C:\var\lib\sdrbox`
 instead. The dashboard moves them here at its next start, unless this folder has
@@ -183,7 +189,7 @@ The ship and APRS stations ran only briefly. An Airspy, a HackRF and a bladeRF h
 | GNU Radio Companion (`gnuradio-companion`, `grcc`) | yes | with an accented letter in the folder's path, as in a user name, it needs the short names that Windows keeps on its own drive; on a drive without them choose a folder without such letters. The rest of SDR box works in any folder |
 | Firmware flashing (`sdrbox firmware`) | not yet | the vendor tools are in the bundle (`hackrf_spiflash`, `bladeRF-cli`) |
 | Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration; the dashboard's System page shows free space and says the rest is Linux only (backups too) |
-| `sdrbox doctor`, the report for an issue | yes, on the command line | without the parts about the kernel, packages and services. The button on the System page is Linux only |
+| `sdrbox doctor`, the report for an issue | yes, also with the button on the System page | without the parts about the kernel, packages and services. Its first lines say the commit that the download was built from (`build.txt`) |
 | Starting by itself | when you sign in | an option of the setup program; with the zip, a shortcut to `sdrbox-dashboard.cmd --no-open` in `shell:startup` |
 
 ## Samples for the decoders
@@ -217,11 +223,12 @@ receivers work as usual.
 - **A place from one message.** A position comes in two halves, and a weak aircraft often gets only
   one of them through. One is enough near the aircraft's own last place, or for an aircraft up to
   5000 ft, which cannot be far away. Of an aircraft whose speed is known, two different halves
-  may be up to a minute apart, when both agree within 3 km. On real signals the gain is small so
-  far: nine recordings of a minute gave 1,159 places instead of 1,141, of the same 56 aircraft, and
-  none off its track. It should help most where few messages come through: on made-up traffic of
-  which one message in a hundred arrived, aircraft had a place in 81 % of their minutes instead of
-  15 %, and none of 90,000 places was wrong. A longer count with weak aircraft is still to come
+  may be up to a minute apart, when both agree within 3 km. On real signals the gain is small:
+  two recordings of ten minutes near an airport gave 4,451 places instead of 4,393. None was off
+  its track, and 8 of 44 aircraft had their first place about 3 s earlier. It should help most
+  where few messages come through: on made-up traffic of which one message in a hundred arrived,
+  aircraft had a place in 81 % of their minutes instead of 15 %, and none of 90,000 places was
+  wrong. A count with weak aircraft and with aircraft on the ground is still to come
   ([#464](https://github.com/fantuznet/SDR-revival/issues/464)).
 - **Aircraft on the ground** get a place, speed and heading too, and the GPS height is reported
   beside the pressure altitude.

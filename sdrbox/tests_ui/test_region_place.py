@@ -24,7 +24,7 @@ def test_the_page_says_whose_frequencies_count(page):
     go(page, "ham")
     said = page.locator("#hw-country")
     expect(said).to_contain_text("Receiving on the frequencies of Switzerland (CH)", timeout=15000)
-    page.locator("#hw-card").scroll_into_view_if_needed()
+    show(page, "#hw-card")
     page.click("#hw-move summary")
     page.fill("#hw-lat", "35.68")
     page.fill("#hw-lon", "139.69")

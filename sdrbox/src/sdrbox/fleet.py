@@ -74,7 +74,7 @@ from .fleetnode import (
     clip,
 )
 from .health import Result
-from .paths import native
+from .paths import native, portable
 from .positions import valid
 from .remotes import Remote
 from .tlspin import OTHER_KEY, PIN_RE, PinnedContext, pin_of_file
@@ -1037,6 +1037,12 @@ def cmd_share(args, out) -> int:
         f"{pairing.code()}\n\n"
         "On the main box run `sudo sdrbox fleet join` and paste it there.\n"
     )
+    if now and args.new:
+        out.write(
+            "\nBoxes that were paired before are shut out now: run `sudo sdrbox fleet join` on\n"
+            "each of them with this code. To change only what they may do, leave --new out:\n"
+            "then the code stays, and nobody has to pair again.\n"
+        )
     if "record" in fleetnode.ROLES[role] and not _records(args.config):
         out.write(
             "Its stations file has no tdoa_node: section yet, so it cannot record "
@@ -1117,7 +1123,7 @@ def _joined(known: dict, name: str, pairing: Pairing, args) -> dict:
     if pairing.port != remotes.DASHBOARD_PORT:
         entry["dashboard"] = pairing.port
     entry["dashboard_pin"] = pairing.pin
-    entry["key_file"] = str(Path(args.store) / f"{name}.key")
+    entry["key_file"] = portable(Path(args.store) / f"{name}.key")
     if args.radios:
         entry.pop("radios", None)
     elif old is None:
@@ -1209,7 +1215,7 @@ def cmd_leave(args, out) -> int:
         if known is not None and not entry.get("key_file"):
             out.write(f"error: {args.name} is not paired; edit remotes: in {args.config}\n")
             return 2
-        key_file = Path(str(entry.pop("key_file", "")))
+        key_file = native(str(entry.pop("key_file", "")))
         entry.pop("messages", None)  # what is kept here goes when it is too old
         # A node that lends its radios stays in the file for that.
         keep = entry if known is not None and entry.get("radios", True) else None
@@ -1293,7 +1299,11 @@ def add_commands(sub) -> None:
         action="store_true",
         help="also hand out this box's message log (docs/fleet.md)",
     )
-    p.add_argument("--new", action="store_true", help="a new key: boxes paired before are shut out")
+    p.add_argument(
+        "--new",
+        action="store_true",
+        help="a new code: boxes paired before are shut out until they join with it",
+    )
     p.add_argument("--off", action="store_true", help="stop sharing this box")
     p.add_argument("--host", help="address the main box should try first, e.g. a WireGuard one")
     p.add_argument("--port", type=int, default=remotes.DASHBOARD_PORT, help="dashboard port")

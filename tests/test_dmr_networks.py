@@ -572,6 +572,7 @@ def test_experiment_on_live_blocks(tmp_path):
         "trunking": None,
         "makers": ["Hytera"],
         "encryption": "mixed",
+        "read_share": 1.0,
     }
     assert [(s["slot"], s["encryption"]) for s in slots] == [("1", "clear"), ("2", "encrypted")]
     assert all(s["voice_bursts"] > 10 and s["data_bursts"] == 0 for s in slots)

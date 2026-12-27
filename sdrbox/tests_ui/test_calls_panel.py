@@ -62,6 +62,20 @@ def test_record_and_look_at_the_calls(page, server, width):  # noqa: F811
     assert page.locator("#calls-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
 
 
+def test_a_recording_on_a_quiet_box_shows_its_channels(page, server):  # noqa: F811
+    """Issue 490: nothing else changes there, so the server pushes nothing after the start."""
+    log_in(page)
+    go(page, "decode")
+    show(page, "#calls-card")
+    expect(page.locator("#calls-start")).to_be_enabled()
+    page.evaluate("sdrbox.panels.length = 0")  # no push reaches a panel any more
+    page.fill("#calls-channels", "438.5125M")
+    page.click("#calls-start")
+    expect(page.locator("#calls-live")).to_contain_text("DMR 438.51250 MHz", timeout=20000)
+    page.click("#calls-stop")
+    expect(page.locator("#calls-live")).to_contain_text("stopped")
+
+
 def test_test_mode_and_deleting(page, server):  # noqa: F811
     log_in(page)
     go(page, "decode")
