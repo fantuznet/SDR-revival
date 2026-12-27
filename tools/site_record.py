@@ -180,6 +180,7 @@ class Box:
     def ask(self, url: str, body: dict | None = None, timeout: float = 60):
         """(status, answer) of a GET, or of a POST with `body`."""
         headers = {"X-Sdrbox": "1", "Origin": self.base, "Content-Type": "application/json"}
+        headers["X-Sdrbox-Radio"] = "take"  # also while a schedule records a pass just now
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + url, data=data, headers=headers)
         try:
