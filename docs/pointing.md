@@ -24,6 +24,9 @@ it? The [Guide page](guide.md) leads through a hunt step by step.
 > compass readings. It has not been tried with a real Yagi and a real phone yet:
 > [#414](https://github.com/fantuznet/SDR-revival/issues/414) lists what to check.
 
+For two nearby antennas, see [level sweeps with one or two receivers and
+offline phase checks](bearing.md).
+
 ## What you need
 
 - A radio that no station uses, with the directional antenna on it. The radio

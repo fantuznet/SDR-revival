@@ -13,6 +13,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- [Two-antenna bearing trials](docs/bearing.md) with `sdrdsp bearing`. Check
+  antenna spacing, measure a reference before and after a test tone on two
+  channels or compare readings taken with one receiver and an antenna switch.
 - **Every band in one list.** A new chapter of the 3D reception map puts together all that the
   antenna receives, each band and radio apart: aircraft, ships, APRS, ACARS, weather balloons,
   sensors, GPS and weather satellites, FM transmitters, DMR and TETRA repeaters, networks without a
@@ -30,6 +33,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Bound Git transfers during installation and checks, and report retries (#525).
+- Show failed units from the same snapshot that failed a Live boot (#482) and
+  report files left behind after an unsuccessful Windows uninstall (#400).
+- Exclude RTL-SDR clock harmonics when scoring carriers for automatic gain.
+  Check the last small gain steps against observed signal and noise growth (#522).
 - Fox hunts refuse a map fix from repeated bearings at the same site or from
   different tuned channels in one hunt.
 - **The GPS sky view no longer reports a wall in the north that is not there.** In Europe the

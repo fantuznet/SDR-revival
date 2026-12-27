@@ -360,9 +360,9 @@ longer the way was, and where the aircraft was.
 
 Nodes on one roof, a few metres apart, cannot locate anything this way:
 the time differences are a few nanoseconds (see
-[One PC or several sites?](#one-pc-or-several-sites)). That setup is for coherent
-direction finding (one clock shared by several RTL sticks, as KrakenSDR
-does), which is a different method and not built here.
+[One PC or several sites?](#one-pc-or-several-sites)). For a direction from
+nearby antennas, try the [two-antenna bearing procedure](bearing.md).
+A shared 10 MHz reference alone cannot establish phase alignment.
 
 ## Licensing and privacy
 

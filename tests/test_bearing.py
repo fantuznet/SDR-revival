@@ -1,0 +1,147 @@
+"""Synthetic ground truth for the offline two-antenna experiments."""
+
+import argparse
+import json
+import math
+
+import numpy as np
+import pytest
+
+from sdrdsp import bearing, sigmf_io
+from sdrdsp.geo import C
+
+FREQ = 145e6
+N = 8192
+
+
+def cli(*args):
+    p = argparse.ArgumentParser()
+    bearing.add_parser(p.add_subparsers())
+    ns = p.parse_args(["bearing", *args])
+    ns.fn(ns)
+
+
+def test_geometry(capsys):
+    cli("plan", "--freq", "145M", "--spacing", "3")
+    got = json.loads(capsys.readouterr().out)
+    assert got["max_delay_ns"] == pytest.approx(10.007, abs=0.001)
+    assert got["half_wave_m"] == pytest.approx(1.034, abs=0.001)
+    assert got["phase_wrap_possible"] and got["doppler_hz_per_m_s"] == pytest.approx(FREQ / C)
+    # Half a wavelength at the wrap gives two endfire directions.
+    assert bearing.candidates(FREQ, C / FREQ / 2, 0, 180) == [0, 180]
+    assert bearing.candidates(FREQ, C / FREQ, 0, 0) == [0, 90, 180, 270]
+    assert len(bearing.candidates(FREQ, 3, 90, 0)) == 6
+
+
+@pytest.mark.parametrize("freq, spacing", [(0, 1), (float("nan"), 1), (FREQ, 0), (FREQ, math.inf)])
+def test_invalid_geometry(freq, spacing):
+    with pytest.raises(ValueError):
+        bearing.plan(freq, spacing)
+
+
+def test_impossible_phase_and_budget():
+    with pytest.raises(ValueError, match="physical"):
+        bearing.candidates(FREQ, 0.1, 20, 90)
+    with pytest.raises(ValueError, match="wavelengths"):
+        bearing.candidates(FREQ, 150, 20, 0)
+
+
+def recording(tmp_path, fault=""):
+    # Axis east, known calibration due north. Test beacon at 30 degrees.
+    # The 179 degree receiver bias crosses the phase wrap on the final reference.
+    x = np.arange(3 * N)
+    a = 0.35 * np.exp(2j * np.pi * x / 8)
+    phase = np.repeat([179.0, 180 + 360 * FREQ * 0.8 * 0.5 / C, 181.0], N)
+    if fault == "drift":
+        phase[-N:] += 20
+    if fault == "jump":
+        phase[N : N + N // 2] -= 30
+    b = a * np.exp(1j * np.radians(phase))
+    if fault == "absent":
+        b[N : 2 * N] = 0
+    if fault == "clip":
+        b[2] = 1
+    m = sigmf_io.write_samples(tmp_path / "a", a, 80000, FREQ - 10000, "ci16_le")
+    n = sigmf_io.write_samples(tmp_path / "b", b, 90000 if fault == "rate" else 80000, FREQ - 10000)
+    if fault == "loss":
+        sigmf_io.add_fields(n, {"lost_s": 0.001})
+    return m, n
+
+
+def test_phase_pair_uses_both_reference_windows(tmp_path, capsys):
+    m, n = recording(tmp_path)
+    cli(
+        "phase",
+        str(m),
+        str(n),
+        "--freq",
+        "145M",
+        "--spacing",
+        "0.8",
+        "--axis",
+        "90",
+        "--reference",
+        "0",
+        "--starts",
+        "0",
+        str(N),
+        str(2 * N),
+    )
+    got = json.loads(capsys.readouterr().out)
+    assert got["candidate_bearings_deg"] == [30, 150]
+    assert got["reference_change_deg"] == pytest.approx(2, abs=0.001)
+    # Swapping cables also reverses the definition of the baseline.
+    other = bearing.phase_pair(n, m, FREQ, 0.8, 270, 0, [0, N, 2 * N], N)
+    assert other["candidate_bearings_deg"] == [30, 150]
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("drift", "reference phase"),
+        ("jump", "unstable"),
+        ("absent", "tone"),
+        ("clip", "clipped"),
+        ("rate", "matching"),
+        ("loss", "uninterrupted"),
+    ],
+)
+def test_bad_pair(tmp_path, fault, reason):
+    with pytest.raises(ValueError, match=reason):
+        bearing.phase_pair(*recording(tmp_path, fault), FREQ, 0.8, 90, 0, [0, N, 2 * N], N)
+
+
+def test_windows_and_missing_input(tmp_path):
+    a, b = recording(tmp_path)
+    for m, n, starts, count, reason in [
+        (a, b, [0, N - 1, 2 * N], N, "overlapping"),
+        (a, b, [0, N, 2 * N + 1], N, "incomplete"),
+        (a, a, [0, N, 2 * N], N, "distinct"),
+        (a, b, [0, N, 2 * N], 10**9, "multiple"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            bearing.phase_pair(m, n, FREQ, 0.8, 90, 0, starts, count)
+    with pytest.raises(ValueError, match="DC"):
+        bearing.phase_pair(a, b, FREQ - 10000, 0.8, 90, 0, [0, N, 2 * N], N)
+    b.write_text(" " * (256 * 1024 + 1))
+    with pytest.raises(ValueError, match="metadata"):
+        bearing.phase_pair(a, b, FREQ, 0.8, 90, 0, [0, N, 2 * N], N)
+
+
+def test_single_receiver_sweep(capsys):
+    # Station got stronger to the south. Normalising against A recovers the east peak.
+    rows = [[angle, -60, -66, -60] for angle in range(0, 360, 45)]
+    rows[2] = [90, -60, -50, -60]
+    rows[4] = [180, -40, -45, -40]
+    cli("switch", *(s for row in rows for s in ("--look", *map(str, row))))
+    assert json.loads(capsys.readouterr().out)["best_tested_heading_deg"] == 90
+    for bad in (
+        rows[:-1],
+        rows * 10,
+        [*rows, rows[0]],
+        [[0, -60, -55, -56], *rows[1:]],
+        [[0, -60, -49, -60], *rows[1:]],
+        [[1, -60, -66, -60], *rows[1:]],
+    ):
+        with pytest.raises(ValueError):
+            bearing.switched(bad)
