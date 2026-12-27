@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from ..units import parse_hz
@@ -54,6 +56,8 @@ def add_parser(sub) -> None:
     )
     rd = actions.add_parser("read", help="find the calls and texts in a recording")
     rd.add_argument("recording", help="SigMF .sigmf-meta")
+    rd.add_argument("--start", type=float, default=0, help="skip this many seconds of IQ")
+    rd.add_argument("--seconds", type=float, default=MAX_RECORDING_S, help="read up to 600 seconds")
     for q in (lv, rd):
         q.add_argument(
             "--freq",
@@ -89,10 +93,30 @@ def add_parser(sub) -> None:
     p.set_defaults(fn=run_cli)
 
 
+def _centre(spec, hw, channels, rate: float) -> float:
+    """Use the same checks for a dry run and the rate offered by the leased device."""
+    from .. import netwatch
+    from ..devices import check_tuning
+    from ..inventions import live as radios
+    from . import live
+
+    if rate > netwatch.MAX_RATE:
+        raise ValueError(f"live recording supports at most {netwatch.MAX_RATE / 1e6:g} MS/s")
+    live.Channelizer.check(rate, (), 0)
+    centre = live.middle([c.hz for c in channels], rate)
+    check_tuning(spec.kind, centre + hw["upconverter"], rate, hw["settings"])
+    if why := radios.radio_check(
+        channels[0].system, spec.kind, hw["upconverter"], hw["settings"], centre
+    ):
+        raise ValueError(why)
+    live.Channelizer.check(rate, channels, centre)
+    return centre
+
+
 def _prepare(args) -> tuple:
     """Radio, its settings, the channels and where to tune: whatever stands in the way is
     said before a radio is touched."""
-    from ..devices import parse_spec
+    from ..devices import DEVICES, parse_spec
     from ..inventions import live as radios
     from . import live, permit
 
@@ -103,14 +127,17 @@ def _prepare(args) -> tuple:
     if spec.kind == "file":
         raise ValueError("use `sdrdsp calls read` for a recording")
     hw = radios._hw(args)
-    hw["rate"] = parse_hz(args.rate) if args.rate else radios.pick_rate(spec.kind, 1e6)
-    centre = live.middle([c.hz for c in channels], hw["rate"])
-    if why := radios.radio_check(
-        channels[0].system, spec.kind, hw["upconverter"], hw["settings"], centre
-    ):
-        raise ValueError(why)
-    live.Channelizer(hw["rate"], channels, centre)
-    return spec, hw, channels, centre
+    if not all(math.isfinite(x) for x in (args.gain, args.ppm) if x is not None):
+        raise ValueError("gain and ppm must be finite numbers")
+    low, high = DEVICES[spec.kind].gain_range
+    if args.gain is not None and not low <= args.gain <= high:
+        raise ValueError(f"{spec.kind} gain must be between {low:g} and {high:g}")
+    rate = parse_hz(args.rate) if args.rate is not None else radios.pick_rate(spec.kind, 1e6)
+    live.sample_limit(args.seconds, rate)
+    centre = _centre(spec, hw, channels, rate)
+    if spec.kind != "airspy" or args.rate is not None:
+        hw["rate"] = rate
+    return spec, hw, channels, centre, rate
 
 
 def _live(args, folder: Path) -> int:
@@ -118,33 +145,94 @@ def _live(args, folder: Path) -> int:
     from ..netwatch import SoapyRadio
     from . import live, sound
 
-    spec, hw, channels, centre = _prepare(args)
+    spec, hw, channels, centre, _ = _prepare(args)
     url = args.sdrbox or os.environ.get("SDRBOX_URL") or radios.DEFAULT_SDRBOX
     if not radios._lease_ok(spec, args, url):
         return 3
-    radio = SoapyRadio(spec, centre, hw)
-    job = live.Recorder(folder, radio.rate, centre, channels, live.print_line, not args.no_sound)
-    print(f"{radio.description}: {len(channels)} channels", file=sys.stderr)
-    if silent := sound.missing({c.system for c in channels}):
-        print(silent, file=sys.stderr)
-    pieces = live.Pieces(radio, job.cutter.hop, args.seconds)
-    with radios.cleans_up():
-        job.run(iter(pieces), lambda: pieces.left_out)
+
+    def tune_at(rate):
+        return _centre(spec, hw, channels, rate)
+
+    radio = SoapyRadio(spec, centre if "rate" in hw else tune_at, hw)
+    try:
+        pieces = live.Pieces(radio, round(radio.rate * live.HOP_S), args.seconds)
+        with pieces.handle_stop():
+            print(f"{radio.description}: {len(channels)} channels", file=sys.stderr)
+            if not args.no_sound and (silent := sound.missing({c.system for c in channels})):
+                print(silent, file=sys.stderr)
+            job = live.Recorder(
+                folder, radio.rate, radio.centre_hz, channels, live.print_line, not args.no_sound
+            )
+            job.run(pieces)
+    finally:
+        radio.close()
     return 0
 
 
-def _read(args, folder: Path) -> dict:
-    from .. import sigmf_io
-    from . import live
+def _capture_start(capture: dict) -> float | None:
+    """An optional UTC reference. Never use a recording's date to grant or extend retention."""
+    if stamp := capture.get("core:datetime"):
+        try:
+            when = datetime.fromisoformat(stamp)
+            if when.tzinfo is not None:
+                return when.timestamp()
+        except (ValueError, OverflowError, TypeError, OSError):
+            pass
+    return None
 
-    meta = sigmf_io.read_meta(args.recording)
-    rate, centre = float(meta["sample_rate"]), float(meta["frequency"] or 0)
-    x = sigmf_io.read_samples(args.recording, 0, int(MAX_RECORDING_S * rate))
-    lines: list[dict] = []
-    channels = [live.Wanted.parse(f) for f in args.freq]
-    job = live.Recorder(folder, rate, centre, channels, lines.append, not args.no_sound)
-    job.run(live.pieces_of(x, job.cutter.hop, time.time() - len(x) / rate))
-    return {"calls": [c for c in lines if c["event"] == "call"], **lines[-1]}
+
+def _read(args, folder: Path) -> dict:
+    from .. import iqscan, sigmf_io
+    from . import live, permit
+
+    if not 0 <= args.start < math.inf or not 0 < args.seconds <= MAX_RECORDING_S:
+        raise ValueError("use a finite nonnegative --start and 0 < --seconds <= 600")
+    channels = live.channels_of(live.Wanted.parse(f) for f in args.freq)
+    for channel in channels:
+        permit.grant(channel.hz)
+    with iqscan.open_pair(args.recording) as (mf, iq, size):
+        dtype, rate, centre, capture = iqscan.read_capture(mf)
+        total = iqscan.sample_count(size, dtype)
+        live.Channelizer.check(rate, channels, centre)
+        # Rounding the offset to the nearest sample makes next_start_s round-trip.
+        first = round(args.start * rate) if args.start < total / rate else total
+        if first >= total:
+            raise ValueError("the requested start is at or beyond the end of the recording")
+        count = min(total - first, live.sample_limit(args.seconds, rate))
+        # Time of replay controls storage expiry. Retain the source clock separately.
+        began = time.time() - count / rate
+        original = _capture_start(capture)
+        offset = None if original is None else original + first / rate - began
+        lines: list[dict] = []
+        job = live.Recorder(
+            folder, rate, centre, channels, lines.append, not args.no_sound, capture_offset=offset
+        )
+        done = 0
+
+        def blocks():
+            nonlocal done
+            iq.seek(first * sigmf_io.DATATYPES[dtype][0])
+            while done < count:
+                n = min(count - done, job.cutter.hop)
+                x = iqscan.read_samples(iq, n, dtype)
+                if dtype != "cf32_le":
+                    x /= {"ci16_le": 32768, "ci8": 128, "cu8": 127.5}[dtype]
+                done += n
+                yield x, began + done / rate, False
+
+        job.run(blocks())
+    end = first + done
+    return {
+        "calls": [c for c in lines if c["event"] == "call"],
+        **lines[-1],
+        "start_s": first / rate,
+        "end_s": end / rate,
+        "total_s": total / rate,
+        "cutoff": end < total,
+        "next_start_s": end / rate if end < total else None,
+        "capture_start": original,
+        "processed_samples": done,
+    }
 
 
 def _open(args, person: bool) -> dict:
@@ -163,9 +251,16 @@ def _run(args, person: bool = False) -> dict:
     if args.calls_cmd == "allowed":
         return allowed
     if args.calls_cmd == "live":  # with --check
-        _, hw, channels, centre = _prepare(args)
+        _, hw, channels, centre, rate = _prepare(args)
         named = [f"{c.system}:{c.hz:.0f}" for c in channels]
-        return {"channels": named, "centre_hz": centre, "rate": hw["rate"]}
+        return {
+            "channels": named,
+            "centre_hz": centre,
+            "rate": rate,
+            "rate_provisional": "rate" not in hw,
+            "seconds": args.seconds,
+            "no_sound": args.no_sound,
+        }
     if args.calls_cmd == "demo":
         from .demo import demo
 

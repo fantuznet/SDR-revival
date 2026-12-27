@@ -137,7 +137,7 @@ def visits(
 class SoapyRadio:
     """A radio through SoapySDR, tuned again and again."""
 
-    def __init__(self, spec, first_hz: float, hw: dict, soapy=None):
+    def __init__(self, spec, first_hz: float | Callable[[float], float], hw: dict, soapy=None):
         if soapy is None:  # pragma: no cover - needs a radio
             import SoapySDR as soapy
 
@@ -161,6 +161,10 @@ class SoapyRadio:
         self.rate = rate = rate or pick_rate(spec.kind, WANTED_RATE)
         if rate > MAX_RATE:
             raise WatchError(f"at most {MAX_RATE / 1e6:g} MS/s")
+        # The calls recorder can plan its slice only after learning the native rate.
+        if callable(first_hz):
+            first_hz = first_hz(rate)
+        self.centre_hz = first_hz
         check_tuning(spec.kind, first_hz + self.up, rate, self.settings)
         for key, value in self.settings.items():
             dev.writeSetting(key, str(value))
@@ -187,7 +191,14 @@ class SoapyRadio:
             known=lambda: dev.listGains(rx, 0),
         )
         self.stream = dev.setupStream(rx, soapy.SOAPY_SDR_CF32)
-        dev.activateStream(self.stream)
+        try:
+            result = dev.activateStream(self.stream)
+            if result is not None and result < 0:
+                raise WatchError(f"cannot activate receive stream (SoapySDR {result})")
+        except BaseException:
+            dev.closeStream(self.stream)
+            raise
+        self.closed = False
         self.description = f"{DEVICES[spec.kind].label}, {rate / 1e6:g} MS/s, gain {gain:g}"
 
     def tune(self, hz: float) -> None:
@@ -229,8 +240,13 @@ class SoapyRadio:
         self.reader = hackrf.reader(self.dev, self.times)  # forgets what came before
 
     def close(self) -> None:
-        self.dev.deactivateStream(self.stream)
-        self.dev.closeStream(self.stream)
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.dev.deactivateStream(self.stream)
+        finally:
+            self.dev.closeStream(self.stream)
 
 
 class Captures:

@@ -92,6 +92,11 @@ def open_pair(path):
 
 def read_metadata(f):
     """Datatype, sample rate and centre frequency of a plain SigMF capture."""
+    return read_capture(f)[:3]
+
+
+def read_capture(f):
+    """As read_metadata, also returning the validated single capture for its timestamp."""
     raw = f.read(MAX_METADATA + 1)
     if len(raw) > MAX_METADATA:
         raise ValueError("SigMF metadata exceeds 256 KiB")
@@ -119,7 +124,7 @@ def read_metadata(f):
         raise ValueError("Expected one SigMF IQ capture starting at sample zero") from None
     if not MIN_RATE <= rate <= MAX_RATE or centre <= 0:
         raise ValueError("Need a positive centre frequency and 24 kS/s to 20 MS/s")
-    return datatype, rate, centre
+    return datatype, rate, centre, capture
 
 
 def read_lost(f) -> dict:

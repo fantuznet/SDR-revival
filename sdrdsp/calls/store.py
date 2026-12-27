@@ -92,6 +92,8 @@ def keep(
     frequency_hz: float,
     began: float,
     grant: Grant,
+    *,
+    captured: float | None = None,
 ) -> dict:
     """Write one call or text. `began` is the time of its first burst (Unix time)."""
     day, clock = time.strftime("%Y-%m-%d %H%M%S", time.localtime(began)).split()
@@ -110,6 +112,8 @@ def keep(
         "allowed": {"kind": grant.kind, "who": grant.who, "reason": grant.reason},
         "until": round(began + grant.keep_s),
     }
+    if captured is not None:
+        about["capture_start"] = round(captured, 2)
     if isinstance(call, Text):
         about |= {"form": call.form, "text": call.text}
     else:

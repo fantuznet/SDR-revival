@@ -19,6 +19,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import wave
 from collections.abc import Iterable
 from pathlib import Path
@@ -229,7 +231,7 @@ def _limits() -> None:  # pragma: no cover - in the child
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def make(folder: Path, call_id: str) -> dict:
+def make(folder: Path, call_id: str, *, cancel: threading.Event | None = None) -> dict:
     """The sound of a recorded call, made in a process of its own."""
     call = store.find(folder, call_id)
     _needed(_system(call))
@@ -239,11 +241,29 @@ def make(folder: Path, call_id: str) -> dict:
     root = Path(__file__).resolve().parents[2]
     env = {**os.environ, "OPENBLAS_NUM_THREADS": "1", "PYTHONPATH": str(root)}
     try:
-        got = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT_S, env=env,
-                             check=False, **more)  # fmt: skip
-        answer = json.loads(got.stdout or "{}")
+        with subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, **more
+        ) as child:
+            deadline = time.monotonic() + TIMEOUT_S
+            try:
+                while True:
+                    if cancel is not None and cancel.is_set():
+                        raise NoDecoder("sound deferred at shutdown")
+                    try:
+                        output, _ = child.communicate(
+                            timeout=0.2 if cancel is not None else TIMEOUT_S
+                        )
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= deadline:
+                            raise
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+        answer = json.loads(output or "{}")
     except (subprocess.TimeoutExpired, ValueError, OSError) as exc:
         raise NoDecoder(f"the voice decoder gave up: {type(exc).__name__}") from None
-    if got.returncode or "error" in answer:
+    if child.returncode or "error" in answer:
         raise NoDecoder(str(answer.get("error") or "the voice decoder gave up")[:300])
     return {"id": call_id, "sound": str(call.with_suffix(".wav")), **answer}
