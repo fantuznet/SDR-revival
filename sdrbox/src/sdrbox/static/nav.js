@@ -60,6 +60,7 @@
       reveal(links[next]);
     });
     new ResizeObserver(() => reveal(strip.querySelector("a[aria-current]"))).observe(strip);
+    edges(strip);
   }
   if (nav) {
     nav.setAttribute("aria-label", "Pages");
@@ -68,7 +69,7 @@
   }
 
   if (nav) shortcuts(nav);
-  // Fade the edge the tab strip can still scroll to (base.css, data-more).
+  // Fade the edge a strip can still scroll to (base.css, data-more).
   function edges(strip) {
     const more = () => {
       const left = strip.scrollLeft > 2, right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2;
@@ -77,9 +78,9 @@
     };
     strip.addEventListener("scroll", more, {passive: true});
     new ResizeObserver(more).observe(strip);
+    new MutationObserver(more).observe(strip, {childList: true});  // links of panels that load later
     more();
   }
-  if (nav) edges(nav);
 
   window.sdrboxNav = {
     current,

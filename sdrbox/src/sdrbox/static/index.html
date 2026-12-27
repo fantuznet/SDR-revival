@@ -5,12 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sdrbox</title>
 <link rel="icon" href="data:,">
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/base.css">
 <style>
   /* Dashboard layout; colours, type and controls come from base.css. */
   main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
   #overview > .card, #hw-card .cols > div { overflow-x: auto; }
+  /* Serial numbers and errors are long words: they break, beside the dot and not under it. */
+  #health td:last-child { overflow-wrap: anywhere; position: relative; padding-left: 14px; }
+  #health td:last-child > .dot:first-child { position: absolute; left: 0; top: 12px; }
   #gn-card input[type=range] { min-width: 0; }
   #devices .card { overflow-wrap: anywhere; }
   /* A page with nothing in the side column uses the whole width. */
@@ -50,7 +54,9 @@
   .err { min-height: 1.2em; margin-top: 8px; }
   /* Both rows stay reachable when the map or a long table fills the screen. */
   html { scroll-padding-top: calc(var(--nav-height, 72px) + 8px); }
-  #navigation { position: sticky; top: 0; z-index: 5; }
+  #navigation { position: sticky; top: 0; z-index: 5; background: var(--card); }
+  /* A phone held sideways has no height to spare for them. */
+  @media (max-height: 480px) { html { scroll-padding-top: 8px; } #navigation { position: static; } }
   #jump a { font-size: 12px; padding: 7px 10px; white-space: nowrap; }
   #jump a[aria-current] { background: var(--bg); color: var(--text); }
   #jump a:hover { text-decoration: underline; }
@@ -121,6 +127,12 @@
   #overview > h2 ~ h2 { margin-top: 22px; }
   h2 .h-action, .panel h2 .fold { margin-left: 8px; font-size: 11px; padding: 1px 7px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
   .panel.folded > :not(h2) { display: none !important; }
+  /* Phones: Hide at the right edge, in reach of the thumb and never on a line of its own. */
+  @media (max-width: 680px) {
+    #panels-main > * > h2, #panels-side > * > h2 { position: relative; padding-right: 74px; min-height: 34px; margin-bottom: 6px; }
+    .panel h2 .fold { position: absolute; right: 0; top: -7px; margin: 0; min-width: 62px; min-height: 34px; font-size: 12px; }
+    h2 .h-action { min-height: 34px; font-size: 12px; padding: 1px 12px; }
+  }
   .busy-note { color: var(--muted); font-size: 12px; }
   #notice:empty { display: none; }
   /* Fleet: one card per box; what an unreachable box said last is dimmed. */
@@ -185,21 +197,23 @@
      name and state on top, device and job under them, the buttons below. */
   @media (max-width: 600px) {
     .stations tr:has(th) { display: none; }
-    .stations tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "job job" "act act"; border-bottom: 1px solid var(--line); padding: 4px 0; }
+    .stations tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "job act"; align-items: center; border-bottom: 1px solid var(--line); padding: 6px 0; }
     .stations td { border: 0; padding: 2px 4px; }
     .stations .st-name { grid-area: name; }
     .stations .st-state { grid-area: state; text-align: right; }
     .stations .st-dev { display: none; }
     .stations .st-on { display: inline; }
     .stations .st-job { grid-area: job; }
-    .stations .st-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
+    .stations .st-act { grid-area: act; display: flex; gap: 6px; }
     .stations .st-act .slot { display: none; }
-    #fl-stations tr { grid-template-areas: "name state" "on hour" "job job" "act act"; }
+    #fl-stations tr { grid-template-areas: "name state" "on hour" "job act"; }
+    #fl-stations .st-act { justify-content: flex-end; }
     .fl-on { grid-area: on; color: var(--muted); }
     .fl-hour { grid-area: hour; text-align: right; }
     #clk-radios tr:has(th), #clk-proof tr:has(th), #sv-radios tr:has(th) { display: none; }
     #clk-radios tr, #clk-proof tr, #sv-radios tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
     #sv-radios td { display: block; border: 0; padding: 3px 4px; }
+    #sv-radios td:first-child > div.muted { display: inline; margin-right: 8px; }
     #sv-radios td[data-label] { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 6px; align-items: center; }
     #sv-radios td[data-label]::before { content: attr(data-label); color: var(--muted); }
     #sv-radios td[data-label] > * { grid-column: 2; }
@@ -271,7 +285,7 @@
       <option value="">As the radio says (off unless bias_tee: true on it)</option>
       <option value="on">On: power the LNA / active antenna while this runs</option>
       <option value="off">Off for this station</option></select>
-    <label for="f-autostart">Start at boot</label><input id="f-autostart" type="checkbox" style="width:auto;justify-self:start">
+    <label for="f-autostart">Start at boot</label><input id="f-autostart" type="checkbox" style="justify-self:start">
     <label for="f-more">More keys (YAML)</label><textarea id="f-more" placeholder="mode: nbfm&#10;squelch: -45"></textarea>
   </form>
   <div class="muted small" id="edit-note"></div>
@@ -312,7 +326,7 @@ $("overview").hidden = $("overview-side").hidden = !HOME;
 if (HOME) $("jump").innerHTML = '<a href="#top-receivers">Receivers</a><a href="#top-stations">Stations</a><a href="#top-health">Health</a><a href="#top-feed">Decoded</a>';
 $("jump").hidden = !HOME;
 sdrboxNav.shortcuts($("jump"));
-new ResizeObserver(() => {
+sdrboxResized(() => {
   document.documentElement.style.setProperty("--nav-height", $("navigation").offsetHeight + "px");
 }).observe($("navigation"));
 function layout() {
@@ -393,7 +407,7 @@ function showFragment() {
 // The panels above it fill in after that, and would push the target out of
 // sight. Keep it at the top until they have, or until the reader moves.
 let holdUntil = 0;
-new ResizeObserver(() => {
+sdrboxResized(() => {
   if (performance.now() < holdUntil) fragmentTarget()?.scrollIntoView({block: "start"});
 }).observe($("main-col"));
 for (const moved of ["wheel", "touchstart", "pointerdown", "keydown"]) {

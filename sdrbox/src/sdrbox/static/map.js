@@ -40,6 +40,11 @@
   };
   const SQUARES = ["wspr", "ft8"]; // locator squares from a log, not tracks
   // The same names and colours as the 3D reception map (reception.js).
+  // Colours for a light map: sdrboxTheme makes the dark ones among them lighter in the dark.
+  for (const layer of Object.values(LAYERS)) {
+    const light = layer.colour;
+    Object.defineProperty(layer, "colour", {get: () => sdrboxTheme.line(light)});
+  }
   const PATHS = {direct: ["direct line of sight", "#2a78d6"], unknown: ["height unknown", "#7d8594"], edge: ["over an edge (bent)", "#d98200"], beyond: ["beyond the terrain", "#c4287a"]};
   const OVERLAYS = {
     rings: "Range rings around the box",
@@ -134,7 +139,7 @@
     if (cv.height !== h) cv.height = h;
     queue();
   }
-  new ResizeObserver(resize).observe(cv);
+  sdrboxResized(resize).observe(cv);
   window.addEventListener("resize", resize);
   const expand = $("map-expand");
   expand.onclick = () => {
@@ -204,13 +209,13 @@
     // A completion requests a redraw. Skip work for offscreen tiles when
     // panning faster than the tile server or image decoder can keep up.
     if (loading >= TILE_REQUESTS) return null;
-    if (tiles.size >= TILE_CACHE) {
-      for (const [oldKey, old] of tiles) {
-        if (old.state === "loading") continue;
-        old.img?.close();
-        tiles.delete(oldKey);
-        break;
-      }
+    // In the dark a tile is kept twice (sdrboxTheme.tile), so half as many.
+    const most = sdrboxTheme.dark ? TILE_CACHE / 2 : TILE_CACHE;
+    for (const [oldKey, old] of tiles) {
+      if (tiles.size < most) break;
+      if (old.state === "loading") continue;
+      old.img?.close();
+      tiles.delete(oldKey);
     }
     loading++;
     t = {state: "loading"};
@@ -247,7 +252,7 @@
       const t = tile(zi, ((x % n) + n) % n, y);
       if (!t || t.state === "loading") { waiting++; continue; }
       if (t.state !== "ok") continue;
-      ctx.drawImage(t.img, W / 2 + (x * 256 - cx) * scale, H / 2 + (y * 256 - cy) * scale, size + 0.5, size + 0.5);
+      ctx.drawImage(sdrboxTheme.tile(t.img), W / 2 + (x * 256 - cx) * scale, H / 2 + (y * 256 - cy) * scale, size + 0.5, size + 0.5);
       got++;
     }
     ctx.restore();
@@ -380,12 +385,13 @@
 
   // ---- drawing ----
   let queued = false;
+  window.addEventListener("sdrbox-theme", () => { renderSide(); queue(); });
   function queue() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }
 
   const altColour = (m) => {
     if (m == null) return "#868e96";
     const t = Math.max(0, Math.min(1, m / 12000));
-    return `hsl(${Math.round(30 + t * 250)} 75% 45%)`;
+    return `hsl(${Math.round(30 + t * 250)} 75% ${sdrboxTheme.dark ? 65 : 45}%)`;
   };
   const snrColour = (snr) => `hsl(${Math.round(Math.max(0, Math.min(1, (snr + 30) / 30)) * 120)} 70% 45%)`;
 
@@ -429,7 +435,7 @@
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.font = "11px system-ui, sans-serif";
-    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.fillStyle = "#1d2330";
+    ctx.lineWidth = 3; ctx.strokeStyle = sdrboxTheme.halo; ctx.fillStyle = sdrboxTheme.ink;
     ctx.strokeText(text, x + 9, y + 4); ctx.fillText(text, x + 9, y + 4);
     ctx.restore();
   }
@@ -450,7 +456,7 @@
     }
     const pole = dec > 0 ? -85 : 85; // the dark pole
     ctx.save();
-    ctx.fillStyle = "rgba(10,20,50,.28)";
+    ctx.fillStyle = sdrboxTheme.dark ? "rgba(0,0,0,.45)" : "rgba(10,20,50,.28)";
     ctx.beginPath();
     for (const wrap of [-360, 0, 360]) {
       ctx.moveTo(sx(-180 + wrap), sy(pole));
@@ -471,7 +477,7 @@
     const tl = unproject(0, 0), br = unproject(W, H);
     ctx.save();
     ctx.strokeStyle = "rgba(200,40,40,.45)"; ctx.lineWidth = 1;
-    ctx.fillStyle = "rgba(160,20,20,.8)"; ctx.font = "11px ui-monospace, monospace";
+    ctx.fillStyle = sdrboxTheme.dark ? "rgba(255,150,150,.85)" : "rgba(160,20,20,.8)"; ctx.font = "11px ui-monospace, monospace";
     const lon0 = Math.floor((tl.lon + 180) / step[0]) * step[0] - 180, lat0 = Math.floor((br.lat + 90) / step[1]) * step[1] - 90;
     let n = 0;
     for (let lo = lon0; lo <= br.lon && n < 400; lo += step[0], n++) { ctx.beginPath(); ctx.moveTo(sx(lo), 0); ctx.lineTo(sx(lo), H); ctx.stroke(); }
@@ -493,8 +499,8 @@
     const nice = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
     const step = nice.find((s) => span / s <= 5) || 5000;
     ctx.save();
-    ctx.strokeStyle = "rgba(52,58,64,.55)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
-    ctx.fillStyle = "rgba(52,58,64,.9)"; ctx.font = "11px system-ui, sans-serif";
+    ctx.strokeStyle = sdrboxTheme.dark ? "rgba(230,233,239,.5)" : "rgba(52,58,64,.55)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+    ctx.fillStyle = sdrboxTheme.dark ? sdrboxTheme.ink : "rgba(52,58,64,.9)"; ctx.font = "11px system-ui, sans-serif";
     for (let k = 1; k <= 6; k++) {
       const km = k * step * unit;
       if (km > 15000) break;
@@ -538,7 +544,7 @@
       if (!r.sectors_km?.some((v) => v > 0)) return;
       const pts = [];
       r.sectors_km.forEach((km, s) => { pts.push(dest(home[0], home[1], km || 0, s * step)); pts.push(dest(home[0], home[1], km || 0, (s + 1) * step)); });
-      ctx.strokeStyle = palette[i % palette.length];
+      ctx.strokeStyle = sdrboxTheme.line(palette[i % palette.length]);
       pathLatLon(pts, true); ctx.stroke();
       const far = pts.reduce((a, p) => (distKm(home, p) > distKm(home, a) ? p : a), pts[0]);
       label(sx(far[1]), sy(far[0]), `${r.name} ${u.dist(r.max_km)}`);
@@ -589,7 +595,7 @@
       pathLatLon(heard.polygon, true); ctx.stroke();
     }
     // How far the terrain lets aircraft at a height be seen from the antenna.
-    ctx.globalAlpha = 0.85; ctx.strokeStyle = LIMIT_INK; ctx.setLineDash([]); ctx.lineWidth = 1.2;
+    ctx.globalAlpha = 0.85; ctx.strokeStyle = sdrboxTheme.line(LIMIT_INK); ctx.setLineDash([]); ctx.lineWidth = 1.2;
     heard.limits.forEach(({alt_m, polygon}, i) => {
       pathLatLon(polygon, true); ctx.stroke();
       // Its height where the line is in view, each to its own side.
@@ -855,7 +861,7 @@
   function heardKey() {
     const used = new Set((heard?.rows || []).map((p) => p.path));
     return `<div class="muted small" id="heard-key">${Object.entries(PATHS).filter(([k]) => used.has(k)).map(([, [name, c]]) => `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ") || (heard ? "nothing yet with the antenna as it is now" : "loading…")}
-      ${heard?.limits.length ? `<br><span style="display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:4px;background:${LIMIT_INK}"></span>an aircraft at that height is behind the ${heard.terrain ? "terrain" : "horizon"} beyond this line<br>` : "· "}<a href="/spectrum#p-3d-reception-map">open in 3D</a></div>`;
+      ${heard?.limits.length ? `<br><span style="display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:4px;background:${sdrboxTheme.line(LIMIT_INK)}"></span>an aircraft at that height is behind the ${heard.terrain ? "terrain" : "horizon"} beyond this line<br>` : "· "}<a href="/spectrum#p-3d-reception-map">open in 3D</a></div>`;
   }
   function renderSide() {
     const c = counts();

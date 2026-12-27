@@ -198,6 +198,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   an aircraft station reads weaker messages along the phase of their carrier. It serves no Beast
   data for tar1090 and feeders. Not yet measured on a Raspberry Pi
   ([docs/adsb.md](docs/adsb.md#with-the-boxs-own-decoder), [#448](https://github.com/fantuznet/SDR-revival/issues/448)).
+- **A choice of colours on every page: Auto, Light, Dark and Night**, at the right of the
+  header. Night is for eyes that are used to the dark, on a hunt or a satellite pass: the page
+  gives off red light only, maps, pictures and waterfalls included. Auto follows the device, as
+  before. Street maps are now dark when the page is dark
+  ([docs/dashboard.md](docs/dashboard.md#light-dark-and-night)). Tested in browsers on a
+  computer. The check with phones outside is
+  [#450](https://github.com/fantuznet/SDR-revival/issues/450).
 
 ### Changed
 
@@ -240,6 +247,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   from another box's Fleet page: a planned run, a booking, or what somebody at another computer
   started. Scripts get status 409 with the header `X-Sdrbox-Kept`, and take the radio with
   `X-Sdrbox-Radio: take` ([docs/radio-plan.md](docs/radio-plan.md#a-question-before-a-start)).
+- **The pages fit a phone.** Buttons and fields are large enough for a finger and an iPhone no
+  longer zooms into a field, wide tables turn into blocks instead of being cut off, and the
+  Point page keeps the meter, the compass rose and the large button on one screen, upright and
+  on its side ([docs/dashboard.md](docs/dashboard.md#on-a-phone)).
 
 ### Fixed
 

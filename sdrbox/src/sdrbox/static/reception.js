@@ -128,13 +128,12 @@
   let land = null, picked = null, inside = false;  // the wide terrain; a spot on it that was clicked; the view from the antenna
   const hidden = new Set();  // paths switched off in the legend
 
-  // ---- colours: from the page, so the view follows light and dark ----
-  const dark = matchMedia("(prefers-color-scheme: dark)");
+  // ---- colours: from the page, so the view follows light, dark and night ----
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   let T = {};
   function theme() {
-    const d = dark.matches;
+    const d = sdrboxTheme.dark;
     T = {
       dark: d, bg: css("--bg"), text: css("--text"), muted: css("--muted"), line: css("--line"), card: css("--card"),
       path: d ? {direct: "#5b9cf0", edge: "#cc870f", beyond: "#e05a9c", unknown: "#8b93a1"} : {direct: "#2a78d6", edge: "#d98200", beyond: "#c4287a", unknown: "#7d8594"},
@@ -314,8 +313,7 @@
           const n = 2 ** z, r = await api(`/api/basemap/${z}/${((t[0] % n) + n) % n}/${t[1]}`);
           if (r.status !== 200) continue;
           const img = await createImageBitmap(await r.blob());
-          if (T.dark) g.filter = "invert(1) hue-rotate(180deg) brightness(.9)";
-          g.drawImage(img, (t[0] - x0) * 256, (t[1] - y0) * 256, 256, 256);
+          g.drawImage(sdrboxTheme.tile(img), (t[0] - x0) * 256, (t[1] - y0) * 256, 256, 256);
           img.close(); m.got++; m.dirty = true;
         } catch { /* offline: the terrain alone */ }
         if (ticket && m.got % 4 === 0) draw();
@@ -430,7 +428,7 @@
     for (let k = 0; k <= 26; k++) far.push(edge * 1.0001 + (Math.max(R * 1.02, edge * 1.02) - edge) * (k / 26));
     const around = land ? (wide ? land.azimuths : land.azimuths / 2) : 360;
     const streets = {near: draped ? street("near", split * 1.02) : null, mid: draped && mid.length ? street("mid", edge * 1.01) : null, far: street("far", R * 1.04)};
-    const same = [data.home.lat, data.home.lon, eye(), floor, R, T.dark, what, land && land.id, !!relief(), $("r3-band").value, $("r3-station").value, $("r3-mode").value, plan && what === "seen" ? JSON.stringify([plan.lat, plan.lon, plan.then.height_m]) : ""].join();
+    const same = [data.home.lat, data.home.lon, eye(), floor, R, sdrboxTheme.now, what, land && land.id, !!relief(), $("r3-band").value, $("r3-station").value, $("r3-mode").value, plan && what === "seen" ? JSON.stringify([plan.lat, plan.lon, plan.then.height_m]) : ""].join();
     for (const [name, radii, n] of [["near", near, around], ["mid", mid, around], ["far", far, 180]]) {
       const from = `${same}|${streets[name] ? streets[name].key + streets[name].z : ""}`;
       if (painted[name] === from && meshes[name]) continue;
@@ -735,7 +733,7 @@
     for (const m of Object.values(maps)) m.tex = null;
     if (setup()) draw(true);
   });
-  dark.addEventListener("change", () => { theme(); for (const k of Object.keys(maps)) delete maps[k]; if (data) { show(); draw(true); } });
+  window.addEventListener("sdrbox-theme", () => { theme(); for (const k of Object.keys(maps)) delete maps[k]; if (data) { show(); draw(true); } });
   if (window.ResizeObserver) new ResizeObserver(() => draw()).observe($("r3-stage"));
 
   // ---- turning it ----
@@ -1054,7 +1052,7 @@
         ${dots.filter((p) => !p.now).slice(-700).map((p) => `<circle data-p="${pts.indexOf(p)}" cx="${X(p.km).toFixed(1)}" cy="${Y(flat(p.alt, p.km)).toFixed(1)}" r="${p.path === "direct" ? 2.5 : 3.5}" fill="${hex(colour(p))}" opacity="${p.path === "direct" ? 0.6 : 0.95}" style="cursor:pointer"/>`).join("")}
         ${dots.filter((p) => p.now).map((p) => `<circle cx="${X(p.km)}" cy="${Y(flat(p.alt, p.km))}" r="5" fill="${hex(colour(p))}" stroke="${T.card}" stroke-width="2"/><text x="${X(p.km) + 8}" y="${Y(flat(p.alt, p.km)) - 6}" fill="${T.text}">${esc(p.name)}</text>`).join("")}
         <circle cx="${X(0)}" cy="${Y(0)}" r="4" fill="${T.text}"/></svg>
-      <div class="muted small">Blue line: the lowest direct line of sight over the skyline. Below it (shaded) nothing arrives directly. ${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
+      <div class="muted small">Straight line: the lowest direct line of sight over the skyline. Below it (shaded) nothing arrives directly. ${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
   }
   $("r3-point").addEventListener("click", (e) => {
     if (e.target.id === "r3-cut-near") { cutNear = !cutNear; cutCard(); }
