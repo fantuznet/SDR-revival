@@ -145,9 +145,12 @@ def test_antenna_survey_form_fits_a_phone(page):
     page.set_viewport_size({"width": 390, "height": 840})
     log_in(page)
     go(page, "spectrum")
-    show(page, "#sv-radios")
+    show(page, "#sv-wizard")
     row = page.locator("#sv-radios tr[data-dev]").first
-    expect(row).to_be_visible(timeout=15000)
+    expect(row).to_be_attached(timeout=15000)
+    expect(row).to_be_hidden()  # the way to the results is short until the questions are asked for
+    page.click("#sv-wizard > summary")
+    expect(row).to_be_visible()
     table = page.locator("#sv-radios")
     assert table.evaluate("t => t.scrollWidth <= t.parentElement.clientWidth + 1")
     assert row.bounding_box()["height"] < 330

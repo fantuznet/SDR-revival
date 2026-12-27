@@ -21,6 +21,8 @@ def test_mobile_navigation_and_panel_history(page):
     page.keyboard.press("Escape")
     page.locator('#jump a[href="#top-stations"]').click()
     expect(page.locator("#top-stations")).to_be_focused()
+    # Whole pixels: Chromium 160 rounds where the row of tabs sticks, and cut a sliver off it.
+    assert page.locator("header").bounding_box()["height"] % 1 == 0
     tabs = page.locator("#pages a:not([hidden])")
     tabs.first.press("End")
     expect(tabs.last).to_be_focused()
@@ -106,6 +108,7 @@ def test_terrain_link_opens_folded_map_and_focuses_tools(page, server):
     # The survey shortcut may point to the current fragment after folding.
     expect(page.locator("#rm-terrain-area")).to_be_enabled()
     page.locator("#p-rf-map button.fold").click()
+    page.locator("#sv-wizard > summary").click()  # on a phone the questions wait to be opened
     page.locator("#sv-tiles").click()
     expect(summary).to_be_focused()
     expect(page.locator("#rm-terrain-area")).to_have_value("50k")

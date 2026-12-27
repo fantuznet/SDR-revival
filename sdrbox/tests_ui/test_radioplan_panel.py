@@ -176,10 +176,24 @@ def test_the_panel_fits_a_phone(page):
     assert page.evaluate(
         "() => { const c = document.getElementById('rp-card'); return c.scrollWidth <= c.clientWidth; }"
     )
-    # The hours under the lanes do not run into each other.
-    boxes = page.locator(".rp-ticks span").evaluate_all(
-        "(all) => all.map((e) => e.getBoundingClientRect()).filter((r) => r.width)"
-        ".map((r) => [r.left, r.right])"
-    )
-    assert len(boxes) >= 3
-    assert all(a[1] < b[0] for a, b in itertools.pairwise(boxes))
+    # The hours under the lanes do not run into each other or over the edge, at any time of day.
+    minutes = 0
+
+    def later(route):
+        plan = route.fetch().json()
+        plan["now"] = (dt.datetime.now(dt.UTC) + dt.timedelta(minutes=minutes)).isoformat()
+        route.fulfill(json=plan)
+
+    page.route("**/api/radioplan?*", later)
+    edge = page.locator("#rp-lanes").evaluate("(e) => e.getBoundingClientRect().right")
+    for minutes, hours in itertools.product(range(0, 240, 24), ("72", "24")):
+        with page.expect_response("**/api/radioplan?*"):
+            page.select_option("#rp-hours", hours)
+        page.wait_for_timeout(60)
+        boxes = page.locator(".rp-ticks span").evaluate_all(
+            "(all) => all.map((e) => e.getBoundingClientRect()).filter((r) => r.width)"
+            ".map((r) => [r.left, r.right])"
+        )
+        assert len(boxes) >= 3
+        assert all(a[1] < b[0] for a, b in itertools.pairwise(boxes)), (minutes, hours)
+        assert boxes[-1][1] <= edge, (minutes, hours)

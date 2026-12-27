@@ -19,7 +19,7 @@ height as well as direction.
   the skyline and closes at the height of the traffic, with lines of equal height
   on it. Its outer shell ends at the furthest reception in each direction and
   height. Inside it lie the space where [half of the
-  aircraft](#how-often-what-is-missed-and-why) are heard, and in the darkest blue the
+  aircraft](#how-often-what-is-missed-and-why) are heard, and innermost the
   one where 9 of 10 are. The outer shell's colour says what limits it: blue as far as an
   even antenna, red blocked near the antenna, grey limited by the terrain. The dashed
   line is how far an antenna that hears evenly all round would reach here.

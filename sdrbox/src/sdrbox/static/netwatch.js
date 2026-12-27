@@ -546,7 +546,7 @@
   $("hours").onchange = load;
   $("days").onchange = loadPast;
   $("follow").onchange = () => { touched = true; };
-  new ResizeObserver(() => { if ($("past").clientWidth !== pastWidth) drawPast(); }).observe($("past"));
+  sdrboxResized(() => { if ($("past").clientWidth !== pastWidth) drawPast(); }).observe($("past"));
   sdrbox.panels.push({render() {
     const asks = [];
     if (Date.now() - last > 15000) asks.push(load());

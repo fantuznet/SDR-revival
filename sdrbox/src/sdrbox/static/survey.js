@@ -68,6 +68,8 @@
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
+  // A question for each radio fills several screens of a phone: there the form waits to be opened.
+  if (matchMedia("(max-width: 600px)").matches) $("sv-wizard").open = false;
   let ov = null, shown = null, shownId = null, radiosKey = "", last = 0, before = null, compareChosen = "auto";
   const mappedRadios = () => shown.receivers.filter((r) => !$("sv-receiver").value || r.device === $("sv-receiver").value);
 
@@ -281,7 +283,7 @@
       if (t.state === "loading") { waiting++; continue; }
       if (t.state !== "ok") continue;
       const x0 = p.x(tileLon(x, tz)), x1 = p.x(tileLon(x + 1, tz)), y0 = p.y(tileLat(y, tz)), y1 = p.y(tileLat(y + 1, tz));
-      ctx.drawImage(t.img, x0, y0, x1 - x0, y1 - y0);
+      ctx.drawImage(sdrboxTheme.tile(t.img), x0, y0, x1 - x0, y1 - y0);
       drawn++;
     }
     ctx.restore();
@@ -363,7 +365,7 @@
       }
     }
     // the box
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
+    ctx.strokeStyle = sdrboxTheme.ink; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(c - 7, c); ctx.lineTo(c + 7, c); ctx.moveTo(c, c - 7); ctx.lineTo(c, c + 7); ctx.stroke();
     $("sv-legend").innerHTML = radios.map((r) =>
       `<span style="display:inline-block;max-width:100%;padding-right:12px"><span style="display:inline-block;width:12px;height:4px;background:${r.colour};vertical-align:middle"></span> ${esc(r.device)} <span class="muted">${esc(r.antenna.label)}</span></span>`).join("") +
@@ -372,6 +374,7 @@
   }
 
   new ResizeObserver(scheduleDraw).observe($("sv-canvas"));
+  window.addEventListener("sdrbox-theme", scheduleDraw);
   $("sv-canvas").addEventListener("pointermove", showBearing);
   $("sv-canvas").addEventListener("pointerdown", showBearing);
   function showBearing(ev) {

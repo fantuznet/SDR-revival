@@ -63,9 +63,55 @@ A panel names its page in its extension (`page = "track"`, one of
 `PAGES` in `sdrbox/extensions.py`); the tabs are in `static/nav.js`, and a
 test checks the two agree.
 
-On a phone the tab row scrolls sideways; a fade at its edge shows that more
-tabs follow. The Stations table turns into one block per station, with its
-buttons under it.
+### On a phone
+
+Every page is made to fit a phone held in one hand:
+
+- The tab row and the jump bar scroll sideways. A fade at the edge shows that more follows.
+- What you press is at least 40 pixels high (34 for minor buttons), and fields have
+  letters of 16 pixels, because an iPhone zooms into the page at anything smaller.
+- A table that is wider than the screen turns each row into a small block, with the
+  name of the column before each value. Turn the phone on its side, and it is a table
+  again when there is room.
+- The [Point page](pointing.md) keeps the meter, the compass rose and the large button
+  on one screen, also on a small phone and with the phone on its side.
+
+These rules also hold for a tablet and any other touch screen, except that tables turn
+into blocks only on screens up to 600 pixels wide.
+
+### Light, dark and night
+
+The choice at the right of every page's header sets its colours:
+
+| Choice | Colours |
+| --- | --- |
+| **Auto** | Light or dark, as your device says. This is the default |
+| **Light**, **Dark** | Always that one, whatever the device says |
+| **Night** | Red on black, for eyes that are used to the dark: a hunt with the [Point page](pointing.md), a satellite pass, field day |
+
+The choice belongs to the browser: it holds for every page and after a restart, other
+open tabs follow at once, and other people see their own.
+
+At **Night** the page gives off red light only, as in the astronomy program Stellarium.
+After a bright light, eyes need up to 40 minutes to get used to the dark again, and dim
+red light [hardly disturbs them](https://stellarium.com/blog/nightmode). Maps, pictures
+and waterfalls are red too, so there:
+
+- the RF map goes from dark (quiet) to bright (noisy) instead of from green to red
+- the dots of the stations tell their state by shape as well: full is good, a ring is a
+  warning, a diamond is a fault
+
+Turn the brightness of the phone down as well: a bright red screen dazzles too. The page
+cannot colour what the phone itself draws, such as the keyboard, the list that opens
+from a choice, and the browser's own bars. An iPhone can turn all of that red by itself:
+**Settings**, **Accessibility**, **Display & Text Size**, **Colour Filters**, **Colour
+Tint**, with both sliders to the right
+([British Astronomical Association](https://britastro.org/?p=372959)). No phone outdoors
+has tried the page yet
+([#450](https://github.com/fantuznet/SDR-revival/issues/450)).
+
+Street maps are made for daylight. In dark and at night the box turns their light and
+dark around and keeps the colours, so water stays blue.
 
 ### Kilometres or miles
 
@@ -206,9 +252,10 @@ numbers in the job summary of "Dashboard in a browser".
 ## One look on every page
 
 The dashboard's pages, the map (`/map`) and the transmit page (`/tx`) share
-the row of tabs (`static/nav.js`) and one stylesheet, `static/base.css`: colours (light and dark follow the
-computer's setting), type, cards, tables, buttons and fields. Every panel
-uses the same parts, so a new panel needs no styles of its own:
+the row of tabs (`static/nav.js`), the [choice of colours](#light-dark-and-night)
+(`static/theme.js`) and one stylesheet, `static/base.css`: colours, type, cards,
+tables, buttons and fields. Every panel uses the same parts, so a new panel needs
+no styles of its own:
 
 | Part | How a panel writes it |
 | --- | --- |
@@ -217,11 +264,18 @@ uses the same parts, so a new panel needs no styles of its own:
 | A part inside a card | `<h3>` |
 | Nothing to show yet | `<tr><td class="empty">…</td></tr>` or `<div class="empty">…</div>` |
 | Error, note, notice | `class="err"`, `class="muted small"`, `<div class="note warn">` |
-| Buttons and fields | plain `<button>`, `<select>`, `<input>` (13 px everywhere); `class="primary"` for the main action, `class="small"` for minor ones |
-| Colours | only the variables in `base.css` (`--accent`, `--ok`, `--warn`, `--fail`, `--muted`, `--line`…), also in drawings (`style="stroke:var(--line)"`), so dark mode works |
+| Buttons and fields | plain `<button>`, `<select>`, `<input>`, without a height or font size of their own (13 px letters, larger on a touch screen); `class="primary"` for the main action, `class="small"` for minor ones |
+| A table | a plain `<table>` with the names of the columns in its first row, as `<th>`. On a phone it turns into blocks by itself (`static/dom.js`); `class="wide"` keeps a chart in the form of a table as it is |
+| Colours | only the variables in `base.css` (`--accent`, `--ok`, `--warn`, `--fail`, `--muted`, `--line`…), also in drawings (`style="stroke:var(--line)"`). Letters on a filled button: `--on-fill` on `--fill`. Then dark and night work too |
+| A drawing on a canvas or a map | `sdrboxTheme.ink` and `.halo` for lines and words, `sdrboxTheme.tile(image)` for a street map's tile, and draw again at the window's `sdrbox-theme` event |
+| A key to a drawing | tell the marks apart by shape as well (thick and thin, filled, outlined, striped), because all colours are red at night |
+| A drawing that follows the size of its place | `sdrboxResized(work).observe(element)` (`dom.js`): the work waits for the next frame, so the browser reports no "ResizeObserver loop" |
 
-The "Dashboard in a browser" CI job checks this in light and dark
-(`test_panels_share_one_look`). The touch kiosk (`/kiosk`) keeps its own
+State is never told by colour alone, because at night all colours are red.
+
+The "Dashboard in a browser" CI job checks this in light, dark and night
+(`test_panels_share_one_look`), and that no page gives off green or blue light at
+night and nothing is cut off on a phone (`test_theme_phone.py`). The touch kiosk (`/kiosk`) keeps its own
 larger, dark style on purpose.
 
 ## Every radio's menu

@@ -86,8 +86,8 @@
       const a = new Date(p.start).getTime(), on = taken(p);
       const track = p.track.length ? p.track : [[0, 0, 0], [mins(p) * 30, 0, p.max_elevation], [mins(p) * 60, 0, 0]];
       const points = track.map(([s, , up]) => `${x(a + s * 1000).toFixed(1)},${y(Math.max(0, up)).toFixed(1)}`).join(" ");
-      const mark = svg("polyline", {points, fill: "none", "stroke-width": 2, "stroke-linejoin": "round",
-        style: `stroke:var(${on ? "--accent" : "--line"})`, "data-on": on ? 1 : 0});
+      const mark = svg("polyline", {points, fill: "none", "stroke-width": on ? 3 : 1, "stroke-linejoin": "round",
+        style: `stroke:var(${on ? "--accent" : "--muted"})`, "data-on": on ? 1 : 0});
       const middle = x(a + mins(p) * 30000), hit = svg("rect", {x: middle - 7, y: 0, width: 14, height: HEIGHT - BOTTOM, fill: "transparent"});
       hit.append(svg("title", {}, `${p.satellite}, ${hour(p.start)}, ${Math.round(p.max_elevation)}° high: ${plan(p)}`));
       root.append(mark, hit);
@@ -306,7 +306,7 @@
     $("credit").replaceChildren(...credit);
     if (!res.passes.length) return;
     const n = res.passes.filter(taken).length;
-    $("key").textContent = `Height above the horizon. Blue: ${res.schedules.length ? "recorded" : "the best ones"} (${n}). Grey: the others.`;
+    $("key").textContent = `Height above the horizon. Thick: ${res.schedules.length ? "recorded" : "the best ones"} (${n}). Thin: the others.`;
     $("count").textContent = `Show all ${res.passes.length} passes`;
     draw();
     table();
@@ -325,7 +325,7 @@
   $("freq").addEventListener("change", charts);
   $("close").addEventListener("click", close);
   let width = 0;
-  new ResizeObserver(() => {
+  sdrboxResized(() => {
     const now = $("sky").clientWidth;
     if (state && state.passes.length && now && now !== width) { width = now; draw(); charts(); }
   }).observe($("sky"));

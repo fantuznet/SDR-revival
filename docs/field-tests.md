@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-26: 37 of 276 points proven.
+Compared with the issues on 2026-12-26: 37 of 283 points proven.
 
 ### The computer and its radios
 
@@ -631,6 +631,20 @@ It takes a phone.
 - [ ] The goal with the networks, with one radio and with two.
 - [ ] The strip on a real phone: at the bottom edge, with the keyboard open, with larger text.
 - [ ] Every step says what the screen shows.
+
+#### Night colours and the pages on a phone
+
+[Issue 450](https://github.com/fantuznet/sdr-revival/issues/450) · 0 of 7 proven · [how it works](dashboard.md#light-dark-and-night)
+
+It takes an iPhone or an Android phone, and a dark place outside.
+
+- [ ] Outside in the dark with “Night” and the brightness turned down: the Point page is readable, and your eyes stay used to the dark.
+- [ ] What the phone itself still draws in white or blue at night is written down (keyboard, lists, bars).
+- [ ] At night with a waterfall running, the phone gets neither warm nor slow.
+- [ ] In the sun “Light” is readable at full brightness.
+- [ ] One hand, also with gloves: the buttons are large enough, and the meter, the rose and the large button are on one screen, upright and on its side.
+- [ ] An iPhone does not zoom into the page when you touch a field.
+- [ ] The tables that turn into blocks on a phone are easy to read.
 
 #### A Raspberry Pi on the Fleet page
 

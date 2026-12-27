@@ -66,6 +66,11 @@ window.sdrboxShape = (() => {
   const tidy = (span, most) => { const e = 10 ** Math.floor(Math.log10(span / most)); return [1, 2, 5, 10].map((m) => m * e).find((v) => span / v <= most * 1.0001); };
 
   // How much is heard at every distance, and why the rest is not.
+  // Each reason has a pattern besides its colour: at night all colours are red.
+  const HATCH = {weak: "M-1 7L7 -1M-1 1L1 -1M5 7L7 5", far: "M0 3H6", overhead: "M3 0V6", chance: "M2 3h2"};
+  const hatches = (T) => `<defs>${Object.entries(HATCH).map(([k, d]) => `<pattern id="r3-h-${k}" width="6" height="6" patternUnits="userSpaceOnUse"><path d="${d}" stroke="${T.card}" stroke-width="${k === "chance" ? 2 : 1.2}" opacity=".6"/></pattern>`).join("")}</defs>`;
+  const swatch = (k, T) => `<svg width="12" height="12" aria-hidden="true" style="margin-right:5px;vertical-align:-1px"><rect width="12" height="12" rx="2" fill="${T.why[k]}"/>${HATCH[k] ? `<rect width="12" height="12" fill="url(#r3-h-${k})"/>` : ""}</svg>`;
+
   function shares(m, T, u, room = 560) {
     const rows = m.rings.map((r, i) => ({...r, i, all: Object.values(r).reduce((a, b) => a + b, 0)})), W = Math.max(290, Math.min(560, room)), H = 230, L = 48, B = 38, top = 12, keys = ["heard", ...Object.keys(REASONS)];
     const wide = (W - L - 8) / rows.length, Y = (v) => top + (H - B - top) * (1 - v), X = (i) => L + i * wide, colour = {heard: T.path.direct, ...T.why};
@@ -77,10 +82,10 @@ window.sdrboxShape = (() => {
         const part = r[k] / r.all, y = Y(from + part), h = Y(from) - y;
         from += part;
         const words = `${k === "heard" ? "heard" : REASONS[k][0]}: ${u.num(r[k])} of ${u.num(r.all)} minutes`;
-        return `<rect x="${(X(r.i) + 1.5).toFixed(1)}" y="${y.toFixed(1)}" width="${(wide - 3).toFixed(1)}" height="${Math.max(0, h - 1).toFixed(1)}" fill="${colour[k]}"><title>${u.whole(r.i * m.ring_km)} to ${u.away((r.i + 1) * m.ring_km)}, ${words}</title></rect>${k === "heard" && wide > 30 ? `<text x="${(X(r.i) + wide / 2).toFixed(1)}" y="${(h > 16 ? y + 13 : y - 4).toFixed(1)}" text-anchor="middle" style="font-weight:600" fill="${h > 16 ? T.onbar : T.text}">${Math.round(100 * part)} %</text>` : ""}`;
+        return `<rect x="${(X(r.i) + 1.5).toFixed(1)}" y="${y.toFixed(1)}" width="${(wide - 3).toFixed(1)}" height="${Math.max(0, h - 1).toFixed(1)}" fill="${colour[k]}"><title>${u.whole(r.i * m.ring_km)} to ${u.away((r.i + 1) * m.ring_km)}, ${words}</title></rect>${HATCH[k] ? `<rect x="${(X(r.i) + 1.5).toFixed(1)}" y="${y.toFixed(1)}" width="${(wide - 3).toFixed(1)}" height="${Math.max(0, h - 1).toFixed(1)}" fill="url(#r3-h-${k})" pointer-events="none"/>` : ""}${k === "heard" && wide > 30 ? `<text x="${(X(r.i) + wide / 2).toFixed(1)}" y="${(h > 16 ? y + 13 : y - 4).toFixed(1)}" text-anchor="middle" style="font-weight:600" fill="${h > 16 ? T.onbar : T.text}">${Math.round(100 * part)} %</text>` : ""}`;
       }).join("");
     }).join("");
-    return `<svg viewBox="0 0 ${W} ${H}" id="r3-shares" role="img" aria-label="Share of the aircraft heard at every distance, and why the others were not; the table below holds the sums" style="width:100%;max-width:${W}px;height:auto;font-size:11px;fill:${T.muted}">
+    return `<svg viewBox="0 0 ${W} ${H}" id="r3-shares" role="img" aria-label="Share of the aircraft heard at every distance, and why the others were not; the table below holds the sums" style="width:100%;max-width:${W}px;height:auto;font-size:11px;fill:${T.muted}">${hatches(T)}
       ${[0, 0.25, 0.5, 0.75, 1].map((v) => `<line x1="${L}" x2="${W - 8}" y1="${Y(v)}" y2="${Y(v)}" stroke="${T.line}"/><text x="${L - 5}" y="${Y(v) + 4}" text-anchor="end">${100 * v} %</text>`).join("")}${bars}
       ${rows.concat({i: rows.length}).filter((r) => r.i % each === 0).map((r) => `<text x="${X(r.i)}" y="${H - B + 14}" text-anchor="${r.i === rows.length ? "end" : "middle"}">${u.away(r.i * m.ring_km)}</text>`).join("")}
       <text x="${(L + W - 8) / 2}" y="${H - 6}" text-anchor="middle">distance from the antenna</text></svg>`;
@@ -110,5 +115,5 @@ window.sdrboxShape = (() => {
       <text x="${W - 2}" y="${R + 14}" text-anchor="end" style="font-weight:600" fill="${T.text}">${compass(way)}</text><text x="2" y="${R + 14}" style="font-weight:600" fill="${T.text}">${compass(way + 180)}</text></svg>`;
     return {above, beside};
   }
-  return {REASONS, SHAPES, smooth, body, tidy, shares, patterns};
+  return {REASONS, SHAPES, smooth, body, tidy, shares, swatch, patterns};
 })();

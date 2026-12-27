@@ -140,13 +140,12 @@
   let land = null, picked = null, inside = false;  // the wide terrain; a spot on it that was clicked; the view from the antenna
   const hidden = new Set();  // paths switched off in the legend
 
-  // ---- colours: from the page, so the view follows light and dark ----
-  const dark = matchMedia("(prefers-color-scheme: dark)");
+  // ---- colours: from the page, so the view follows light, dark and night ----
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   let T = {};
   function theme() {
-    const d = dark.matches;
+    const d = sdrboxTheme.dark;
     T = {
       dark: d, bg: css("--bg"), text: css("--text"), muted: css("--muted"), line: css("--line"), card: css("--card"),
       path: d ? {direct: "#5b9cf0", edge: "#cc870f", beyond: "#e05a9c", unknown: "#8b93a1"} : {direct: "#2a78d6", edge: "#d98200", beyond: "#c4287a", unknown: "#7d8594"},
@@ -329,8 +328,7 @@
           const n = 2 ** z, r = await api(`/api/basemap/${z}/${((t[0] % n) + n) % n}/${t[1]}`);
           if (r.status !== 200) continue;
           const img = await createImageBitmap(await r.blob());
-          if (T.dark) g.filter = "invert(1) hue-rotate(180deg) brightness(.9)";
-          g.drawImage(img, (t[0] - x0) * 256, (t[1] - y0) * 256, 256, 256);
+          g.drawImage(sdrboxTheme.tile(img), (t[0] - x0) * 256, (t[1] - y0) * 256, 256, 256);
           img.close(); m.got++; m.dirty = true;
         } catch { /* offline: the terrain alone */ }
         if (ticket && m.got % 4 === 0) draw();
@@ -459,7 +457,7 @@
     for (let k = 0; k <= 26; k++) far.push(edge * 1.0001 + (Math.max(R * 1.02, edge * 1.02) - edge) * (k / 26));
     const around = land ? (wide ? land.azimuths : land.azimuths / 2) : 360;
     const streets = {near: draped ? street("near", split * 1.02) : null, mid: draped && mid.length ? street("mid", edge * 1.01) : null, far: street("far", R * 1.04)};
-    const same = [data.home.lat, data.home.lon, eye(), floor, R, T.dark, what, land && land.id, !!relief(), $("r3-band").value, $("r3-station").value, $("r3-mode").value, plan && what === "seen" ? JSON.stringify([plan.lat, plan.lon, plan.then.height_m]) : ""].join();
+    const same = [data.home.lat, data.home.lon, eye(), floor, R, sdrboxTheme.now, what, land && land.id, !!relief(), $("r3-band").value, $("r3-station").value, $("r3-mode").value, plan && what === "seen" ? JSON.stringify([plan.lat, plan.lon, plan.then.height_m]) : ""].join();
     for (const [name, radii, n] of [["near", near, around], ["mid", mid, around], ["far", far, 180]]) {
       const from = `${same}|${what === "low" && shape ? shape.id : ""}|${streets[name] ? streets[name].key + streets[name].z : ""}`;
       if (painted[name] === from && meshes[name]) continue;
@@ -693,7 +691,9 @@
     const ways = [];  // satellites of recorded passes, along their way over the sky
     for (const p of shape ? shape.sats : []) p.dots.forEach(([az, e, heard], i) => {
       const last = p.dots[i - 1], c = rgb(heard ? T.strong : T.weak);
-      if (last) { vert(ways, ball(last[0], last[1], 1.4), c, heard ? 1 : 0.5); vert(ways, ball(az, e, 1.4), c, heard ? 1 : 0.5); }
+      if (!last) return;
+      const from = ball(last[0], last[1], 1.4), to = ball(az, e, 1.4);  // half of the way: a dash
+      vert(ways, from, c, heard ? 1 : 0.7); vert(ways, heard ? to : from.map((v, k) => (v + to[k]) / 2), c, heard ? 1 : 0.7);
     });
     upload("d-sats", "line", ways);
     upload("d-tri", "solid", tri); upload("d-wire", "line", wire); upload("d-land", "blend", land); upload("d-dots", "point", dots);
@@ -827,7 +827,7 @@
     for (const m of Object.values(maps)) m.tex = null;
     if (setup()) draw(true);
   });
-  dark.addEventListener("change", () => { theme(); for (const k of Object.keys(maps)) delete maps[k]; if (data) { show(); draw(true); } });
+  window.addEventListener("sdrbox-theme", () => { theme(); for (const k of Object.keys(maps)) delete maps[k]; if (data) { show(); draw(true); } });
   if (window.ResizeObserver) new ResizeObserver(() => draw()).observe($("r3-stage"));
 
   // ---- turning it ----
@@ -1175,7 +1175,7 @@
         ${dots.filter((p) => !p.now).slice(-700).map((p) => `<circle data-p="${pts.indexOf(p)}" cx="${X(p.km).toFixed(1)}" cy="${Y(flat(p.alt, p.km)).toFixed(1)}" r="${p.path === "direct" ? 2.5 : 3.5}" fill="${hex(colour(p))}" opacity="${p.path === "direct" ? 0.6 : 0.95}" style="cursor:pointer"/>`).join("")}
         ${dots.filter((p) => p.now).map((p) => `<circle cx="${X(p.km)}" cy="${Y(flat(p.alt, p.km))}" r="5" fill="${hex(colour(p))}" stroke="${T.card}" stroke-width="2"/><text x="${X(p.km) + 8}" y="${Y(flat(p.alt, p.km)) - 6}" fill="${T.text}">${esc(p.name)}</text>`).join("")}
         <text x="${X(0) + 8}" y="${Math.min(H - B - 4, Y(0) + 14)}" fill="${T.text}" ${halo()}>antenna ${tall(eye())}</text><circle cx="${X(0)}" cy="${Y(0)}" r="4" fill="${T.text}"/></svg>
-      <div class="muted small">Thin blue line: the lowest direct line of sight, ${data.skyline[Math.round(mid) % 360][0].toFixed(1)}° over a skyline ${away(data.skyline[Math.round(mid) % 360][1], 1)} away. Below it (shaded) nothing arrives directly. ${sure ? "Thick lines: 9 of 10 aircraft are heard up to the inner one, half of them up to the outer one. " : ""}${quiet.length ? "Rings: aircraft not heard. " : ""}${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
+      <div class="muted small">Straight line: the lowest direct line of sight, ${data.skyline[Math.round(mid) % 360][0].toFixed(1)}° over a skyline ${away(data.skyline[Math.round(mid) % 360][1], 1)} away. Below it (shaded) nothing arrives directly. ${sure ? "Thick lines: 9 of 10 aircraft are heard up to the inner one, half of them up to the outer one. " : ""}${quiet.length ? "Rings: aircraft not heard. " : ""}${sea}; the curved lines follow the Earth.${above ? ` ${num(above)} points are higher than the picture.` : ""}${relief() ? ` Terrain is known for ${away(relief().radius_km)}.` : ""}</div>`;
   }
   $("r3-point").addEventListener("click", (e) => {
     if (e.target.id === "r3-cut-near") { cutNear = !cutNear; cutCard(); }
@@ -1215,7 +1215,7 @@
       <div class="small" id="r3-ctip" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:240px;box-shadow:0 2px 6px rgb(0 0 0 / .15);left:8px;top:8px"></div>`;
     const used = new Set(data.sectors.map((s) => s.limit));
     if (h !== null) {
-      patch($("r3-compass-key"), `<span>pale: ever heard${shape.missed ? " · darker: half of the time · darkest: 9 times of 10" : ""}</span><span>dashed: the terrain lets them be seen</span><span>click a direction for a cut</span>`);
+      patch($("r3-compass-key"), `<span>outer part: ever heard${shape.missed ? " · middle: half of the time · inner: 9 times of 10" : ""}</span><span>dashed: the terrain lets them be seen</span><span>click a direction for a cut</span>`);
       return;
     }
     patch($("r3-compass-key"), Object.keys(LIMIT).filter((l) => used.has(l)).map((l) => `<span><span class="dot" style="background:${T.limit[l]}"></span>${LIMIT[l]}</span>`).join("") +
@@ -1390,7 +1390,7 @@
     const more = m.more.map((q) => `<tr><td style="white-space:nowrap">${q.db} dB more</td><td>${away(q.half.km)}</td><td>${num(areas(q.half.km2), 0)}</td><td>${pct(m.heard + q.minutes, all)}</td></tr>`).join("");
     el.innerHTML = `${head}<p class="small" style="margin:4px 0" id="r3-missed-words"><b>${pct(m.heard, all)}</b> of ${num(all)} aircraft minutes were heard, from ${m.aircraft >= 250 ? "250 and more" : num(m.aircraft)} aircraft since ${new Date(m.from * 1000).toLocaleDateString()}. In half of the directions, half of the airliners are heard up to ${away(m.half.km)} or further.</p>
       ${SHAPE.shares(m, T, words, el.clientWidth || 560)}
-      <div class="small" style="overflow:auto;max-width:620px"><table id="r3-reasons"><tr><th>${num(gone)} minutes missed</th><th style="text-align:right;white-space:nowrap">Share</th><th>What it means</th></tr>${rows.map((k) => `<tr><td style="white-space:nowrap">${swatch(T.why[k])}${SHAPE.REASONS[k][0]}</td><td style="text-align:right;white-space:nowrap">${pct(m.reasons[k], gone)}</td><td>${SHAPE.REASONS[k][1]}${k === "weak" ? toward : ""}</td></tr>`).join("")}</table></div>
+      <div class="small" style="overflow:auto;max-width:620px"><table id="r3-reasons"><tr><th>${num(gone)} minutes missed</th><th style="text-align:right;white-space:nowrap">Share</th><th>What it means</th></tr>${rows.map((k) => `<tr><td style="white-space:nowrap">${SHAPE.swatch(k, T)}${SHAPE.REASONS[k][0]}</td><td style="text-align:right;white-space:nowrap">${pct(m.reasons[k], gone)}</td><td>${SHAPE.REASONS[k][1]}${k === "weak" ? toward : ""}</td></tr>`).join("")}</table></div>
       <h3>What more signal would bring <span class="sub">at the height of the airliners</span></h3>
       <div class="small" style="overflow:auto;max-width:620px"><table id="r3-more"><tr><th></th><th>Half are heard to</th><th>Area<br><span class="muted">${areaUnit}</span></th><th>Aircraft minutes heard</th></tr><tr><td>as now</td><td>${away(m.half.km)}</td><td>${num(areas(m.half.km2), 0)}</td><td>${pct(m.heard, all)}</td></tr>${more}</table>
       <p class="muted" style="margin:6px 0">Counted by this box alone, without any online service: an aircraft at cruise height that was heard a minute ago is still there. Aircraft that are never heard are not in it, so the true share is a little lower. 10 m of thin RG-58 cable lose 5 to 8 dB at 1090 MHz, 10 m of LMR-400 some 1.4 dB; an amplifier only makes up for what comes after it, so it belongs at the antenna.${m.more[1].stopped ? ` With 6 dB more, the terrain would end the reach in ${m.more[1].stopped} of the ${m.directions.length} directions.` : ""}</p></div>`;
@@ -1514,7 +1514,7 @@
     if (view === "dome") {
       const bar = [-12, -6, 0, 6, 12].map((d) => `<span style="display:inline-block;width:18px;height:10px;background:rgb(${tint(d).map((v) => Math.round(v * 255)).join(",")})"></span>`).join("");
       return `<span>weaker than usual ${bar} stronger (±12 dB)</span><span>wire sphere: an even antenna · holes: too little heard to say</span>${data.terrain ? `<span><span class="dot" style="background:${T.high}"></span>terrain</span>` : ""}` +
-        (shape && shape.sats.length ? `<span>arcs: satellites of recorded passes (${[...new Set(shape.sats.map((p) => num(p.freq / 1e6)))].slice(0, 3).join(", ")} MHz), blue while heard, red while not</span>` : "") + (data.sky ? `<span><span class="dot" style="background:${T.strong}"></span>GPS satellite heard</span><span><span class="dot" style="background:${T.weak}"></span>GPS satellite missed</span>` : `<span class="muted">GPS satellites appear here after a sky check in the GPS panel</span>`);
+        (shape && shape.sats.length ? `<span>arcs: satellites of recorded passes (${[...new Set(shape.sats.map((p) => num(p.freq / 1e6)))].slice(0, 3).join(", ")} MHz), solid while heard, dashed while not</span>` : "") + (data.sky ? `<span><span class="dot" style="background:${T.strong}"></span>GPS satellite heard</span><span><span class="dot" style="background:${T.weak}"></span>GPS satellite missed</span>` : `<span class="muted">GPS satellites appear here after a sky check in the GPS panel</span>`);
     }
     const n = {};
     for (const p of pts) n[p.path] = (n[p.path] || 0) + 1;
@@ -1537,7 +1537,7 @@
 
   function bodyWords() {
     const sure = shape && shape.missed && !survey ? $("r3-shape").value : "far", ever = "as far as aircraft were ever heard, by what limits it";
-    return {far: "shaded: space really covered, by what limits it", half: "blue: half of the aircraft are heard here", most: "blue: 9 of 10 aircraft are heard here", nest: `outer shell: ${ever} · blue: half are heard · darkest: 9 of 10`}[sure];
+    return {far: "shaded: space really covered, by what limits it", half: "shaded: half of the aircraft are heard here", most: "shaded: 9 of 10 aircraft are heard here", nest: `outer shell: ${ever} · middle one: half are heard · inner one: 9 of 10`}[sure];
   }
 
   // ---- how much of the land is open, in numbers ----
