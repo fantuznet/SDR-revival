@@ -1,6 +1,7 @@
 """The panel "Station check-up" on the System page, with the demo's made-up radios."""
 
 import json
+import re
 
 import pytest
 
@@ -95,4 +96,6 @@ def test_a_panel_pushed_away_while_it_is_scrolled_to(page):  # noqa: F811
       document.querySelector("#p-sys-host").append(more);
     }, {once: true})""")
     show(page, "#p-station-check-up")
-    expect(page.locator("#cu-results")).to_contain_text("No check so far")
+    # Drawn, whatever it says: the tests above may have made a check in the same dashboard.
+    drawn = re.compile("No check so far|around 145 MHz")
+    expect(page.locator("#cu-results")).to_contain_text(drawn)
