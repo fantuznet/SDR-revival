@@ -19,6 +19,7 @@ Pure Python without numpy, and no I/O.
 from __future__ import annotations
 
 import bisect
+import itertools
 import math
 import re
 from collections import OrderedDict
@@ -28,8 +29,26 @@ from typing import Any
 
 from . import coverage
 from .reach3d import (
-    ALT, AZ_STEP, DEG, KM, LABELS, LAT, LEVELS, LON, LOSS, RANGE_MIN_KM, RANGE_RATIO,
-    TS, WHO, N, Place, Sight, elevation, reach_of, slant_km, who_count,
+    ALT,
+    AZ_STEP,
+    DEG,
+    KM,
+    LABELS,
+    LAT,
+    LEVELS,
+    LON,
+    LOSS,
+    RANGE_MIN_KM,
+    RANGE_RATIO,
+    TS,
+    WHO,
+    N,
+    Place,
+    Sight,
+    elevation,
+    reach_of,
+    slant_km,
+    who_count,
 )  # fmt: skip
 
 MINUTE_S = 60.0
@@ -45,7 +64,9 @@ AZ_DEG = 360 // AZ_N
 BANDS = (-90.0, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 60.0, 90.0)  # elevation, degrees
 SPREAD_DB = 2.5  # aircraft send with 125 to 500 W and turn their antenna away
 FIRST_DB = 35.0  # half heard at 56 km, before anything is known
-KEEP = 0.3  # how much a direction leans on its neighbours
+# How much a direction leans on its neighbours and on all of them. With these the limits of
+# made-up antennas came out best, and aircraft that were left out were told best.
+KEEP, REST = 0.02, 0.002
 OVERHEAD_DEG = 45.0
 HILL_DB = 3.0  # more loss than this over an edge: the terrain is to blame
 ENOUGH_MIN = 120  # minutes heard and missed, below which nothing is said
@@ -54,7 +75,14 @@ HEIGHTS_M = (300, 600, 1000, 1500, 2000, 3000, 4000, 5000, 6500, 8000, 9500, 11_
 SHARES = {"most": 0.9, "half": 0.5}
 STEPS_DB = (3, 6, 10)
 MAX_ROWS = 4000
-REASONS = ("terrain", "far", "weak", "overhead", "chance")
+WORDS = {
+    "terrain": "behind the terrain",
+    "far": "too far away",
+    "weak": "weak side of the antenna",
+    "overhead": "overhead",
+    "chance": "usually heard there",
+}
+REASONS = tuple(WORDS)
 FAR_KM = 500.0
 
 
@@ -127,9 +155,7 @@ class Watch:
         at = int(ts // MINUTE_S)
         return any(heard.get(m, ()) and heard[m] - {ident} for m in (at - 1, at, at + 1))
 
-    def add(
-        self, ts: float, device: str, ident: str, fix: Fix | None
-    ) -> list[tuple[Fix, bool]]:
+    def add(self, ts: float, device: str, ident: str, fix: Fix | None) -> list[tuple[Fix, bool]]:
         """One stored row, with its position when it has one. Rows come in about
         the order of their time. Returns the minutes it was there: heard or not."""
         self.newest = max(self.newest, ts)
@@ -216,7 +242,9 @@ class Limits:
         k = max(0, min(len(mids) - 2, bisect.bisect_right(mids, deg) - 1))
         u = max(0.0, min(1.0, (deg - mids[k]) / (mids[k + 1] - mids[k])))
         one, two = self.db[i % AZ_N], self.db[(i + 1) % AZ_N]
-        return (one[k] * (1 - t) + two[k] * t) * (1 - u) + (one[k + 1] * (1 - t) + two[k + 1] * t) * u
+        return (one[k] * (1 - t) + two[k] * t) * (1 - u) + (
+            one[k + 1] * (1 - t) + two[k + 1] * t
+        ) * u
 
     def usual(self) -> float:
         """What the better directions of this antenna reach."""
@@ -263,8 +291,8 @@ def _fit(rows: dict[tuple[int, int], list[tuple[int, int, float]]]) -> list[list
                     near.append(db[a][e + 1])
                 g = db[a][e]
                 up, bend = push(g, rows.get((a, e), ()))
-                up += KEEP * sum(v - g for v in near) + 0.02 * (start - g)
-                step = max(-5.0, min(5.0, up / (bend + KEEP * len(near) + 0.02)))
+                up += KEEP * sum(v - g for v in near) + REST * (start - g)
+                step = max(-5.0, min(5.0, up / (bend + KEEP * len(near) + REST)))
                 db[a][e] = g + step
                 most = max(most, abs(step))
         if most < 0.05:
@@ -290,26 +318,20 @@ def body(limits: Limits, part: float, sight: Sight, base_m: float, heights: list
     far = [1.0 * 1.04**k for k in range(int(math.log(FAR_KM) / math.log(1.04)) + 1)]
     outer: list[list[float]] = [[] for _ in heights]
     inner: list[list[float]] = [[] for _ in heights]
+
+    def heard(az: float, km: float, hill: float, rise: float) -> bool:
+        deg = elevation(km, rise)
+        return deg >= hill and limits.at(az, deg) - 20 * math.log10(slant_km(km, rise)) >= need
+
     for a in range(AZ_N):
         az = (a + 0.5) * AZ_DEG
         hills = [sight.limit(az, km)[0] for km in far]
         for k, h in enumerate(heights):
-            rise = h - base_m
-
-            def heard(i: int, rise: float = rise) -> bool:
-                deg = elevation(far[i], rise)
-                if deg < hills[i]:
-                    return False
-                return limits.at(az, deg) - 20 * math.log10(slant_km(far[i], rise)) >= need
-
-            i = next((i for i in range(len(far) - 1, -1, -1) if heard(i)), None)
-            if i is None:
-                outer[k].append(0.0)
-                inner[k].append(0.0)
-                continue
-            j = next(j for j in range(i + 1) if heard(j))
-            outer[k].append(round(far[i], 1))
-            inner[k].append(0.0 if j == 0 else round(far[j], 1))
+            each = list(zip(far, hills, strict=True))
+            last = next((km for km, hill in reversed(each) if heard(az, km, hill, h - base_m)), 0.0)
+            first = next((km for km, hill in each if heard(az, km, hill, h - base_m)), 0.0)
+            outer[k].append(round(last, 1))
+            inner[k].append(0.0 if first == far[0] else round(first, 1))
     return {"outer": outer, "inner": inner}
 
 
@@ -318,7 +340,7 @@ def furthest(cells: dict[tuple, list], sight: Sight, base_m: float, heights: lis
     with the heights nobody flew at filled in from those above and below. What
     came around the terrain (reflected, scattered) is no part of the space covered."""
     slices: list[list[list[list]]] = [[[] for _ in range(AZ_N)] for _ in heights]
-    edges = [(a + b) / 2 for a, b in zip(heights, heights[1:], strict=False)]
+    edges = [(a + b) / 2 for a, b in itertools.pairwise(heights)]
     for (_, _, az, _, _, path), v in cells.items():
         if path == "beyond":
             continue
@@ -418,12 +440,14 @@ def judge(cells: dict[tuple, list], place: Place, device: str, ceiling_m: float)
     heights = heights_for(place.ground_m, ceiling_m)
     shapes = {name: body(limits, part, sight, base, heights) for name, part in SHARES.items()}
     half = shapes["half"]["outer"][-1]  # at the height of the airliners
+    sights = [sight.reach((a + 0.5) * AZ_DEG, heights[-1] - base) for a in range(AZ_N)]
     more = []
     for step in STEPS_DB:
         then = body(limits, 0.5, sight, base, [heights[-1]], step)["outer"][0]
-        short = sum(new < 0.9 * km * 10 ** (step / 20) for km, new in zip(half, then, strict=True))
+        # Directions in which the terrain ends the reach, and no longer the signal.
+        ends_there = sum(km >= 0.93 * most for km, most in zip(then, sights, strict=True))
         more.append({"db": step, "minutes": round(_gain(rows, step)), "half": _outline(then),
-                     "stopped": short})  # fmt: skip
+                     "stopped": ends_there})  # fmt: skip
     for s in shapes.values():
         s["outer"] = [[min(k, e) for k, e in zip(row, ends, strict=True)] for row in s["outer"]]
     return {
@@ -505,7 +529,9 @@ def passes_seen(notes: Iterable[dict], doppler: Callable[[str], dict], since: fl
             doc = doppler(str(note.get("id")))
         except ValueError:
             continue
-        own = next((t for t in doc.get("tracks") or [] if t.get("expected") and t.get("sure")), None)
+        own = next(
+            (t for t in doc.get("tracks") or [] if t.get("expected") and t.get("sure")), None
+        )
         if own is None or not doc.get("sky"):
             continue
         looks = sorted(p[0] for p in own.get("looks") or [])

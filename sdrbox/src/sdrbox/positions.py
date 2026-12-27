@@ -248,7 +248,9 @@ def heard_direct(kind: str, data: dict) -> bool:
     return True
 
 
-_ALIAS = re.compile(r"(WIDE|TRACE|RELAY|GATE|ECHO|TEMP|RFONLY|NOGATE|TCPIP|TCPXX|q[A-Z]{2})\d*(-\d+)?$")
+_ALIAS = re.compile(
+    r"(WIDE|TRACE|RELAY|GATE|ECHO|TEMP|RFONLY|NOGATE|TCPIP|TCPXX|q[A-Z]{2})\d*(-\d+)?$"
+)
 
 
 def heard_station(data: dict) -> str | None:

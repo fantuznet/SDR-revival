@@ -172,7 +172,10 @@ class History:
         if read_only:
             uri = Path(self.path).resolve().as_uri() + "?mode=ro"
             self._db = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            kept = self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            self._kept = {name for (name,) in kept}
             return
+        self._kept = set(self.TABLES)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
@@ -302,6 +305,8 @@ class History:
     def cells(self, setup: int, since_day: int | None = None, kind: str | None = None,
               device: str | None = None, table: str = "cells") -> dict[tuple, list]:  # fmt: skip
         """{(kind, device, az, el, range, path): values} over the time blocks."""
+        if table not in self._kept:  # read only, and written by an older version
+            return {}
         where, params = ["setup = ?"], [setup]
         for name, value, op in (("day", since_day, ">="), ("kind", kind, "="),
                                 ("device", device, "=")):  # fmt: skip
@@ -1583,7 +1588,9 @@ class Reception:
         if not got["points"]["rows"]:
             raise ReceptionError("There are no receptions in this period.")
         moved = (got["home"]["lat"], got["home"]["lon"]) != self._place.home
-        return reachkml.document(got, [] if moved else self._limits(got))
+        space = self.space(days, kind, device, setup)
+        shapes = (space["missed"] or {}).get("shapes")
+        return reachkml.document(got, [] if moved else self._limits(got), shapes, space["heights"])
 
     def layer(self, days: int = 30) -> dict | None:
         """Received points and the reach ring for the traffic map."""
@@ -1799,6 +1806,23 @@ def make_extension(args, config, manager):
 # ---------------------------------------------------------------- CLI
 
 
+def _print_missed(missed: dict, out) -> None:
+    all_, gone = missed["there"], missed["there"] - missed["heard"]
+    out.write(
+        f"Aircraft that were there: {100 * missed['heard'] / all_:.0f} % of {all_:,} minutes heard, "
+        f"half of the airliners up to {missed['half']['km']:.0f} km (median direction)\n"
+    )
+    why = sorted(missed["reasons"].items(), key=lambda kv: -kv[1])
+    if gone:
+        parts = (f"{reachmiss.WORDS[k]} {100 * n / gone:.0f} %" for k, n in why if n)
+        out.write(f"Missed: {', '.join(parts)}\n")
+    for step in missed["more"]:
+        out.write(
+            f"{step['db']} dB more signal: half up to {step['half']['km']:.0f} km, "
+            f"{100 * (missed['heard'] + step['minutes']) / all_:.0f} % heard\n"
+        )
+
+
 def _print(res: dict, out) -> None:
     for s in res["sources"]:
         p = s["paths"]
@@ -1911,6 +1935,7 @@ def cmd_reception(args, out) -> int:
             out.write(f"Wrote {args.kml}. It holds the exact position of the antenna.\n")
             return 0
         res = eng.answer(args.days)
+        missed = eng.space(args.days)["missed"]
     except sqlite3.OperationalError as exc:
         out.write(f"error: cannot read {path}: {exc} (try sudo)\n")
         return 1
@@ -1920,11 +1945,14 @@ def cmd_reception(args, out) -> int:
     finally:
         eng.close()
     if args.json:
-        out.write(json.dumps(res) + "\n")
+        kept = {k: v for k, v in (missed or {}).items() if k not in ("points", "shapes")}
+        out.write(json.dumps(res | {"missed": kept or None}) + "\n")
     elif not res["sources"]:
         out.write(f"No receptions with a position in the last {args.days} days.\n")
     else:
         _print(res, out)
+        if missed:
+            _print_missed(missed, out)
     return 0 if res["sources"] else 1
 
 
