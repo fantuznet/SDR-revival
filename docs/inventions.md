@@ -999,6 +999,8 @@ The demo simulates all seven kinds at 20 dB SNR and names each correctly. The te
 go down to -5 dB in 25 kHz: a channel is named right or called `unclear`, and so is noise.
 A continuous DMR repeater and P25 look alike here: `dmr` tells them apart. Mobitex sends
 at the same rate as TETRAPOL and would get its name.
+On 2026-12-27 it named 38 of 45 real TETRAPOL carriers right with an RTL-SDR and called the 7
+others, all weak, `unclear`. The other systems have only been tried on made-up signals.
 
 **Use cases.** Map who uses what around the house ("that 460 MHz channel
 is a DMR repeater, that one a TETRA base"), find the right decoder before
