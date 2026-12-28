@@ -54,8 +54,15 @@ An individual report also cannot establish a fault in a particular model.
    Check its input selection and per-input limits with the installed driver.
    The generic SDRplay profile is insufficient evidence of model qualification.
 
-The first software priority is a single observation history that shows
-receiver ownership, capture length, dropped samples, signal evidence,
-decoder result and a specific recovery action. Next, store the antenna,
-filter and converter settings with each comparison. Use the
-[field checklist](field-checklist.md) for hardware claims.
+## From an observation to a diagnosis
+
+1. Check [receiver diagnostics](monitoring.md#receiver-diagnostics) for
+   availability, cached clock readings and station-level counters.
+2. Read [scheduled pass diagnostics](satellite-pictures.md#scheduled-pass-diagnostics)
+   for the individual capture and decoder outcome. Use the [traffic map](traffic-map.md)
+   to distinguish a recheck from missing local coverage.
+3. [Record the receive path](antenna-survey.md#record-the-receive-path)
+   before changing filters, gain or converter. Check the full translated
+   passband in the [converter planner](rf-frontend.md#satellite-dish-converters).
+4. [Compare setups](bearing.md#compare-setups-before-recording) for a known
+   test beacon. Hardware results belong in the [field checklist](field-checklist.md).

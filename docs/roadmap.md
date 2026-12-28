@@ -5,11 +5,20 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.27.0 priorities
+## v0.28.0 priorities
 
 The [operator review](operator-needs.md) compares 26 public discussions and
-existing receiver projects. The next priorities are a pass history that
-explains missing data and reproducible antenna and converter comparisons.
+existing receiver projects. The focus for this cycle is evidence for a
+missed observation and repeatable comparisons across receiving setups.
+
+| Area | Software check | Field follow-up |
+| --- | --- | --- |
+| [Receiver diagnostics](monitoring.md#receiver-diagnostics) | Compare cached clocks, USB errors, station counters and progress with probes disabled. | Compare the snapshot against receiver logs during a known pass. |
+| [Observation history](satellite-pictures.md#scheduled-pass-diagnostics) | Distinguish contention, recovery, queue pressure and decoder outcomes. Exclude stale aircraft feeds from scoring. | Compare the recording length and signal evidence with the planned pass. |
+| [Receive path](antenna-survey.md#record-the-receive-path) | Recheck converter limits and exclude incompatible noise measurements. | Verify the physical input, filters, bandwidth and oscillator error. |
+| [Direction finding](bearing.md#compare-setups-before-recording) | Compare candidate frequencies and test synthetic pairs, triangles, a five-element array and switched levels. | Repeat known headings after retuning. Record ambiguities and error by band. |
+
+## Continuing hardware priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock. Every check on a real

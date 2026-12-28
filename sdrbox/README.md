@@ -14,6 +14,11 @@ TX safety steps. Design: [docs/architecture.md](../docs/architecture.md).
 
 ![dashboard](../docs/img/sdrbox-dashboard.png)
 
+Use [Receiver diagnostics](../docs/monitoring.md#receiver-diagnostics) on
+Overview for a read-only snapshot, [Direction finding](../docs/bearing.md)
+on Spectrum & RF to plan an antenna trial, and [Scheduled pass diagnostics](../docs/satellite-pictures.md#scheduled-pass-diagnostics)
+on Decoders to investigate missing results.
+
 ## Try it without hardware
 
 ```bash

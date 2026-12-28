@@ -16,7 +16,10 @@ only read files or measurements. They never switch antenna power or transmit.
 ## Compare setups before recording
 
 Open **Spectrum & RF → Direction finding** on the dashboard or use the CLI.
-Compare up to 16 beacon frequencies per call. Enter the RF at the antenna in
+Compare up to 16 beacon frequencies per call. In the dashboard, separate
+values in MHz with commas, for example `28, 145, 433.92`. In the CLI use
+`--freq` once per value with a suffix such as `M` for MHz. Bare CLI numbers
+are in Hz. Enter the RF at the antenna in
 the range 1 kHz to 7 GHz. Use the longest distance between phase centres,
 from 0.001 to 1000 m. With three qualified receivers, try the following.
 
@@ -65,6 +68,20 @@ manual override cannot clear. Each plan suggests an alternative, such as a
 shorter baseline or rotating a directional antenna. The planner highlights a
 single preferred choice if one stands out among the frequencies supplied.
 No selection probes or configures a receiver.
+
+### Dashboard API
+
+The dashboard submits one JSON request to `POST /api/bearing/plan` when
+**Compare setups** is pressed. A typical body is shown below.
+
+```json
+{"frequencies":"145, 433.92","spacing":3,"equipment":"mixed","channels":2,"clock":"reference","mode":"fm","method":"auto","antenna":"yagi"}
+```
+
+The response uses the CLI's `plans` and `qualification` fields. The dashboard
+accepts at most 2 KiB per request and runs one comparison at a time with a
+ten-second timeout. Install matching versions of sdrbox and sdrdsp. Changing
+any setting clears the previous recommendations.
 
 ### Five-channel KrakenSDR check
 
