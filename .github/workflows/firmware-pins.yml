@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - sdrbox/src/sdrbox/firmware.py
+      - sdrbox/src/sdrbox/firmware_airspy.py
       - sdrbox/src/sdrbox/firmware_bladerf.py
       - scripts/ci/firmware_pins.py
       - .github/workflows/firmware-pins.yml

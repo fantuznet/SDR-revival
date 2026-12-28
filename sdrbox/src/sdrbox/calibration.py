@@ -24,11 +24,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
 import math
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -61,6 +63,7 @@ DAB_CHANNELS = [
 ]
 OWNER = "clock calibration"
 MAX_LOG_BYTES = 8 * 1024 * 1024
+MAX_LOG_ROW_BYTES = 64 * 1024  # firmware --from-log reads one JSON record at a time
 VIEW_BYTES = 1024 * 1024
 VIEW_LINES = 2048
 MAX_PENDING = 16
@@ -488,6 +491,60 @@ def judge_ppm(name: str, spec: cfg.DeviceSpec | None, ppm: float | None) -> tupl
     return "PASS", f"stations file has {configured:g}"
 
 
+def airspy_id(serial: str) -> str | None:
+    """Match full numeric serials even when SoapyAirspy omits leading zeros."""
+    if not re.fullmatch(r"(?:0[xX])?[0-9a-fA-F]{1,16}", serial) or not int(serial, 16):
+        return None
+    return hashlib.sha256(f"airspy:{int(serial, 16):016x}".encode()).hexdigest()
+
+
+def _airspy_log_fields(r: cfg.Resolved, data: dict, started: float, manager=None) -> dict:
+    """Private context for firmware --from-log. Never probe while capturing.
+
+    The helper echoes the requested selector. An independent idle observation
+    is needed to say which clock the R2 used before the measurement.
+    """
+    from . import clockref
+
+    dev = r.device
+    fields = {"expected_clock": r.spec.clock, "simulated": False}
+    if (
+        dev.remote
+        or dev.get("node")
+        or not dev.selectable_by_serial
+        or data.get("device") != f"airspy:serial={dev.serial}"
+        or data.get("driver", "airspy") != "airspy"
+        or data.get("simulated", False) is not False
+    ):
+        return fields
+    identity = airspy_id(dev.serial)
+    if not identity:
+        return fields
+    fields["airspy_id"] = identity
+    if manager is None:
+        key = "airspy:" + clockref.norm_serial(dev.serial)
+        row = clockref.Cache().load().get(key)
+        if not row or airspy_id(row["serial"]) != identity:
+            return fields
+        checked, state, board = row["checked"], row["state"], row["board"]
+    else:
+        evidence = getattr(manager, "clock_evidence", None)
+        probe = evidence()[0].get(r.spec.name) if evidence else None
+        if not probe or probe[0] != dev:
+            return fields
+        _, checked, info = probe
+        state, board = info.get("source"), info.get("board")
+    if (
+        board == "Airspy R0/R2"
+        and state in ("crystal", "present", "lost", "external")
+        and type(checked) in (float, int)
+        and 0 < checked <= started
+        and time.time() - checked <= clockref.AUTO_MAX_AGE
+    ):
+        fields.update(clock_state=state, clock_checked=checked)
+    return fields
+
+
 def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
     from .cli import make_backend
     from .inventory import calibration_radios
@@ -520,6 +577,7 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
             if _bias_state(resolved[plan.device], args.bias_tee):
                 _power_notice(out, plan.device)
     out.write(f"Measuring {len(plans)} radio(s) against {method}, {args.seconds:g} s each...\n")
+    started = time.time()
     outcomes = bench.execute(
         plans, runner=runner or bench.run, timeout_extra=120.0 if args.dab else 60.0
     )
@@ -549,6 +607,8 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
                 simulated=args.simulate is not None,
             )
             reading["bias_tee"] = _bias_state(resolved[o.device], args.bias_tee)
+            if o.driver == "airspy" and args.simulate is None:
+                reading.update(_airspy_log_fields(resolved[o.device], data, started))
         except ValueError as exc:
             detail = str(exc)
             channel = data.get("channel") if data else None
@@ -1714,9 +1774,16 @@ def make_extension(args, config, manager):
                         )
                         if not plans:
                             raise ValueError(skipped[0])
+                        started = time.time()
                         data = await capture(request, r, OWNER, plans[0].argv)
                     reading = _measurement(r, data, dab=dab, carrier=carrier, simulated=simulated)
                     reading["bias_tee"] = power
+                    logged = reading
+                    if not simulated and r.device.driver == "airspy":
+                        private = await to_thread.run_sync(
+                            _airspy_log_fields, r, data, started, manager
+                        )
+                        logged = {**reading, **private}
                     why = None
                     lock_warning = (
                         r.spec.clock == "external" and abs(reading["ppm"]) > bench.LOCKED_PPM_FAIL
@@ -1724,12 +1791,12 @@ def make_extension(args, config, manager):
                     if simulated:
                         why = "Simulation only. No reading logged or applied."
                     elif lock_warning:
-                        append_miss(log, reading, limit=MAX_LOG_BYTES)
+                        append_miss(log, logged, limit=MAX_LOG_BYTES)
                         why = (
                             "External clock. Kept as a missed reference, never as a correction. "
                             + judge_ppm(name, r.spec, reading["ppm"])[1]
                         )
-                    elif not append(log, reading, limit=MAX_LOG_BYTES):
+                    elif not append(log, logged, limit=MAX_LOG_BYTES):
                         raise HTTPException(
                             507,
                             "Could not log calibration. Check permissions and archive logs over 8 MiB.",

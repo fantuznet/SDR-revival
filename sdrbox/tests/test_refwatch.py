@@ -770,17 +770,28 @@ def test_the_clock_panel_and_the_fleet_show_it(tmp_path, box):
     assert not hackrf["silent"] and "sdrpp (pid 4242) has the radio open" in hackrf["trouble"]
 
 
-def test_sdrbox_clock_notes_a_radio_that_does_not_answer(tmp_path, box):
+@pytest.mark.parametrize("kind", ["airspy", "hackrf"])
+def test_sdrbox_clock_notes_a_radio_that_does_not_answer(tmp_path, box, kind):
     from sdrbox.clockref import Cache, cmd_clock
 
-    box.bus.radios["airspy"]["alive"] = False
+    box.bus.radios[kind]["alive"] = False
     out = io.StringIO()
     cmd_clock(
-        SimpleNamespace(cached=True, json=False, no_gpsd=True, config=str(tmp_path / "none")), out,
-        sysfs=box.bus.sys, pps_root=tmp_path, cache=Cache([tmp_path / "c.json"]), now=box.clock,
-        bodnar_reader=list, ask=box.bus.ask,
-    )  # fmt: skip
-    assert "note: airspy 2F531693 is on USB but does not answer" in out.getvalue()
+        SimpleNamespace(cached=True, json=False, no_gpsd=True, config=str(tmp_path / "none")),
+        out,
+        sysfs=box.bus.sys,
+        pps_root=tmp_path,
+        cache=Cache([tmp_path / "c.json"]),
+        now=box.clock,
+        bodnar_reader=list,
+        ask=box.bus.ask,
+    )
+    text = out.getvalue()
+    assert f"note: {kind}" in text and "is on USB but does not answer" in text
+    assert "unplug" not in text
+    assert ("loaded 10 MHz level" in text) == (kind == "airspy")
+    if kind == "airspy":
+        assert "note: airspy 2F531693" in text
 
 
 # -- by hand, and the questions to Linux ------------------------------------------------

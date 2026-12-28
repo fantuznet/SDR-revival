@@ -109,9 +109,12 @@ What setup changes in a radio you have, always shown in the diff:
   option. The default answer is what the file says. An `xb200: auto` that nobody
   confirmed is asked about, and stops `--yes`
   ([why](../docs/bladerf.md#select-the-expansion-in-setup)).
-- `match:` gets a serial number when an entry fits two radios, for example after
-  you bought a second RTL stick. Setup asks which one it is. The same helps
-  after `sdrbox rtl-serial set`, and to put a new stick in the place of a broken one.
+- When one entry fits two radios, setup asks which radio to use and adds its
+  serial to `match:`. This also helps after `sdrbox rtl-serial set` or when
+  replacing a broken stick. For receivers without a serial, setup can use
+  `device_id` or `label` to tell them apart. If an older file used one of those
+  values as a serial, [verify the match](../docs/dashboard.md#which-receivers-are-shown)
+  before starting the station.
 
 Before it asks **Write?**, setup prints the diff and one line each for what is
 new, what changed and what goes. Running it a second time changes nothing.

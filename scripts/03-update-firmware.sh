@@ -10,7 +10,7 @@
 # checksums, model checks and flash backups.
 #
 # Usage:
-#   ./03-update-firmware.sh airspy  <airspy-firmware.bin>
+#   ./03-update-firmware.sh airspy  [<airspy-firmware.bin> <verified-sha256>]
 #   ./03-update-firmware.sh bladerf-fx3   [bladeRF_fw.img]   (default: packaged image)
 #   ./03-update-firmware.sh bladerf-fpga-flash [hostedx115.rbf] (optional: store FPGA in flash)
 #   ./03-update-firmware.sh hackrf      (prints the PortaPack Mayhem procedure; writes nothing)
@@ -23,12 +23,13 @@ what="${1:-}"; file="${2:-}"
 
 case "$what" in
   airspy)
-    [[ -f "$file" ]] || die "Give the firmware .bin from https://github.com/airspy/airspyone_firmware/releases (current: v1.0.0-rc10-6), or run: sdrbox firmware flash airspy"
-    usb_present "$USB_AIRSPY" || die "Airspy not found on USB"
-    airspy_info | grep -E 'Firmware|Serial' || true
-    confirm "Write $(basename "$file") to the Airspy SPI flash?" || exit 1
-    airspy_spiflash -w "$file"
-    ok "Done. Unplug and replug the Airspy, then run ./02-check-devices.sh airspy"
+    command -v sdrbox >/dev/null || die "Install sdrbox to back up and verify the Airspy firmware."
+    if [[ -z "$file" ]]; then
+      exec sdrbox firmware flash airspy
+    fi
+    [[ -f "$file" && "${3:-}" =~ ^[A-Fa-f0-9]{64}$ ]] ||
+      die "Give a firmware file and its independently verified SHA-256, or omit both for the official release."
+    exec sdrbox firmware flash airspy --file "$file" --sha256 "$3"
     ;;
 
   bladerf-fx3)

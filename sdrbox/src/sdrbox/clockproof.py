@@ -1,9 +1,9 @@
 """What a measured clock error says about the reference a radio runs from.
 
 `sdrbox clock` reads which clock input a radio selected. That does not show
-whether the 10 MHz on it is right. A measurement against a transmitter that is
-itself on GPS time does: a radio on the GPS reference reads 0.00 ppm, and one
-on its own crystal is off by a part of its tolerance.
+whether the 10 MHz on it is right. An independent transmitter with known
+frequency accuracy can reveal a discrepancy. Agreement alone cannot
+identify a GPSDO or verify its lock state.
 
 The limits of that reasoning decide the verdicts here:
 
@@ -53,12 +53,15 @@ def _reference(entry: dict) -> str:
     return f"DAB+ {text}" if entry["method"] == "dab" else text
 
 
-def _points(entries: Sequence[dict], device: str, now: float) -> list[tuple[float, float, dict]]:
+def _points(
+    entries: Sequence[dict], device: str, now: float, receiver_id: str | None
+) -> list[tuple[float, float, dict]]:
     out = []
     for e in entries:
         if (
             e.get("kind") not in ("ppm", MISS)
             or e.get("device") != device
+            or ("airspy_id" in e and (not receiver_id or e["airspy_id"] != receiver_id))
             or e.get("method") not in METHODS
             or e.get("simulated")
         ):
@@ -88,13 +91,15 @@ def _judge(
     if method != "carrier" and (err is None or err > limit):
         return "unsure", "Too uncertain to judge. Try another channel, more gain or a longer time."
     if clock != "external" and state != "external":
-        return "crystal", "On its own crystal, for comparison. On the reference it would read 0.00."
+        return "crystal", "On its own crystal, for comparison."
     if abs(ppm) > limit:
         return "mismatch", (
             f"Outside ±{limit:g} ppm: this radio did not follow the reference. "
             "Check the 10 MHz cable, its level and the radio's clock input."
         )
-    if state in ("crystal", "lost"):
+    if state == "crystal":
+        return "weak", "Close to zero, but the radio uses its own crystal. This can be chance."
+    if state == "lost":
         return "weak", "Close to zero, but the radio reports no reference. This can be chance."
     if state not in ("external", "present"):
         return "weak", "Close to zero. Probe the radio to see if it uses its clock input."
@@ -115,12 +120,14 @@ def evidence(
     state: str,
     plugged: float | None,
     now: float,
+    *,
+    receiver_id: str | None = None,
 ) -> dict | None:
     """The newest measurement of `device` and what it shows, or None without one.
 
     `clock` is the stations file's setting, `state` the clock input's reading
     (clockref.STATES) and `plugged` when the radio was last plugged in."""
-    points = _points(entries, device, now)
+    points = _points(entries, device, now, receiver_id)
     if not points:
         return None
     when, ppm, last = points[-1]
@@ -135,6 +142,17 @@ def evidence(
         text = f"The radio was plugged in again at {_clock(plugged, now)}. Measure again."
     elif when < since:
         verdict, text = "old", "More than a day old. Measure again."
+    elif (
+        receiver_id
+        and state == "external"
+        and last.get("clock_state")
+        in (
+            "crystal",
+            "present",
+            "lost",
+        )
+    ):
+        verdict, text = "old", "The Airspy had a different clock state. Measure again."
     else:
         verdict, text = _judge(ppm, err, last["method"], clock, state)
     return {

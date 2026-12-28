@@ -259,6 +259,26 @@ def test_a_signal_waits_for_a_write_and_stops_a_read(tmp_path, name, option):
     assert "not stopping" in text and "has ended (exit 0)" in text
 
 
+@pytest.mark.parametrize("tool", ["airspy_spiflash", "airspy_spiflash.exe"])
+@pytest.mark.parametrize("code", [0, 1])
+def test_interrupted_airspy_write_awaits_verification(tool, code, monkeypatch):
+    def interrupted(*args, **kwargs):
+        # Run the installed handler directly so this also works on Windows.
+        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        return SimpleNamespace(returncode=code, stdout="", stderr="")
+
+    monkeypatch.setattr(firmware_steps.shutil, "which", lambda exe: exe)
+    monkeypatch.setattr(firmware_steps, "run_control", interrupted)
+    held = []
+    monkeypatch.setattr(signal, "raise_signal", held.append)
+    out = io.StringIO()
+    firmware_steps.run_live([tool, "-s", "1234", "-w", "x.bin"], 20, out)
+    assert held == [signal.SIGINT]
+    assert "Readback unverified" in out.getvalue()
+    assert "Keep the receiver connected" in out.getvalue()
+    assert "Replug" not in out.getvalue()
+
+
 def test_ctrl_c_during_an_fpga_write_lets_the_tool_finish(cli, monkeypatch):
     monkeypatch.setenv("FAKE_BLADERF", "ctrl-c")
     out = io.StringIO()

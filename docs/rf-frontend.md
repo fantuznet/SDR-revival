@@ -67,7 +67,7 @@ opens no radio and changes no power, tone, clock or station settings.
 
 ```sh
 sdrdsp converter --rf 10489.75M --preset ku-9750 --lo-ppm 1 --radio-ppm 20 --receiver 24M 1766M --json
-sdrdsp converter --rf 7.1M --preset spyverter
+sdrdsp converter --rf 7.1M --preset spyverter --input airspy-r2
 sdrdsp converter --rf 145M --lo 155M
 ```
 
@@ -94,14 +94,17 @@ Doppler and transmitter drift. The JSON output includes both dial limits in Hz.
 `--input` checks whether the full channel and clock allowance fit in one
 continuous receiver tuning interval. Without an LO or preset, the RF signal
 goes directly into the selected input. An additional `--receiver` range can
-narrow the allowed interval. This offline calculation does not select a
-physical input or establish driver support, usable sample rate or sensitivity.
+narrow the allowed interval. The planner never opens a radio or writes
+firmware. A successful plan checks frequency limits only. Confirm SoapySDR
+support, sample rates and reception on the actual hardware separately.
 
 | Input | Published frequency limits |
 | --- | --- |
 | [RTL-SDR Blog V4](https://www.rtl-sdr.com/wp-content/uploads/2024/12/RTLSDR_V4_Datasheet_V_1_0.pdf) `rtl-blog-v4` | 500 kHz–1.766 GHz with a V4-compatible driver |
 | [Airspy HF+ Dual Port](https://airspy.com/airspy-hf-plus/) `airspy-hf-dual-port` | 9 kHz–31 MHz or 64–260 MHz. Use the corresponding antenna port. |
 | [Airspy HF+ Discovery](https://airspy.com/airspy-hf-discovery/) `airspy-hf-discovery` | 500 Hz–31 MHz or 64–260 MHz. Airspy reports reduced performance toward the upper end. |
+| [Airspy R2](https://airspy.com/airspy-r2/) `airspy-r2` and [Mini](https://airspy.com/airspy-mini/) `airspy-mini` | 24 MHz–1.7 GHz native. For 7.1 MHz with a [SpyVerter R2](https://airspy.com/spyverter-r2/), use `--preset spyverter` to check the 127.1 MHz IF. |
+| [Airspy Ranger](https://airspy.com/airspy-ranger/) `airspy-ranger` | Design targets of 500 Hz–31 MHz on HF and 31 MHz–2.6 GHz on VHF/UHF. |
 | [SDRplay RSPdx-R2](https://www.sdrplay.com/rspdxr2/) `rspdx-r2-a`, `rspdx-r2-b` | SMA A or B, 1 kHz–2 GHz |
 | `rspdx-r2-c` | BNC C, 1 kHz–200 MHz |
 
@@ -109,6 +112,11 @@ The three RSPdx-R2 connectors share **one tuner**. Changing inputs gives
 successive readings. It cannot provide simultaneous phase measurements.
 The Discovery profile is model-specific. The generic OpenWebRX+ `airspyhf`
 profile keeps the shared 9 kHz lower limit.
+
+Airspy describes the Ranger as under development. Its planning profile
+allows 50 MHz, which falls in the HF+ tuning gap. It rejects channels that
+cross 31 MHz because Airspy lists separate HF and VHF/UHF connectors.
+This profile adds no live Ranger receiver or firmware updater.
 
 ```sh
 sdrdsp converter --rf 7.1M --input airspy-hf-discovery --bandwidth 3k

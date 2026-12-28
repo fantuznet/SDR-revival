@@ -70,9 +70,15 @@ def cmd_devices(args, out) -> int:
         else:
             out.write("No SDRs found. Check `lsusb` and ./scripts/02-check-devices.sh\n")
         return 1
-    rows = [["DRIVER", "SERIAL", "NODE", "LABEL"]] + [
-        [d.driver, d.serial, d.get("node") or "local", d.label] for d in found
-    ]
+    identifiers = any(d.get("device_id") and not d.get("serial") for d in found)
+    rows = [["DRIVER", "SERIAL", "NODE", "LABEL"]]
+    if identifiers:
+        rows[0].append("DEVICE_ID")
+    for d in found:
+        row = [d.driver, d.get("serial") or "-", d.get("node") or "local", d.label]
+        if identifiers:
+            row.append(d.get("device_id") or "-")
+        rows.append(row)
     _table(rows, out)
     return 0
 

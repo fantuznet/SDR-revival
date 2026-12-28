@@ -71,7 +71,8 @@ def test_cached_evidence_and_job_are_allowlisted(manager, tmp_path, monkeypatch)
     def tools(argv, timeout):
         if argv[0] == "airspy_info":
             return 0, (
-                f"Found AirSpy board 1\nFirmware Version: AirSpy R2 v1.2.3\nSerial Number: 0x{SERIAL}\n"
+                "Found AirSpy board 1\nBoard ID Number: 0 (AIRSPY)\n"
+                f"Firmware Version: AirSpy R2 v1.2.3\nSerial Number: 0x{SERIAL}\n"
             )
         assert argv[0] == "airspy_si5351c"
         register = int(argv[argv.index("-n") + 1])

@@ -121,7 +121,7 @@ class StepLog:
 
 def writes_flash(argv: Sequence[str]) -> bool:
     """Would stopping this step halfway leave a half-written radio?"""
-    options = WRITE_OPTIONS.get(os.path.basename(argv[0]), ())
+    options = WRITE_OPTIONS.get(os.path.basename(argv[0]).removesuffix(".exe"), ())
     for before, arg in pairwise(argv):
         if arg in options or (before == "-e" and arg.startswith(WRITE_COMMANDS)):
             return True
@@ -199,10 +199,14 @@ def run_live(argv: Sequence[str], timeout: float, out: Any) -> tuple[int, str]:
         if took >= LONG_STEP:
             out.write(f"  took {_took(took)}\n")
         if held:
-            out.write(
-                f"{os.path.basename(argv[0])} has ended (exit {code}). Stopping now. "
-                "Replug the radio, then run: sdrbox firmware status\n"
+            tool = os.path.basename(argv[0])
+            advice = (
+                "Readback unverified. Keep the receiver connected and contact Airspy "
+                "before disconnecting or retrying."
+                if tool.removesuffix(".exe") == "airspy_spiflash"
+                else "Replug the radio, then run: sdrbox firmware status"
             )
+            out.write(f"{tool} has ended (exit {code}). Stopping now. {advice}\n")
             out.flush()
     if held:
         signal.raise_signal(held[0])

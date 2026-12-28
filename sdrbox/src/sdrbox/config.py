@@ -59,6 +59,14 @@ class DeviceSpec:
     def matches(self, device: Device) -> bool:
         return all(device.get(k) == v for k, v in self.match.items())
 
+    def matches_fallback(self, device: Device) -> bool:
+        """Would an older controller have taken an inventory ID for this serial?"""
+        return (
+            device.get("serial") is None
+            and self.match.get("serial") == device.serial
+            and all(device.get(k) == v for k, v in self.match.items() if k != "serial")
+        )
+
 
 # Other names people type for decoders; the station gets the real one.
 DECODER_ALIASES = {
@@ -297,6 +305,11 @@ def _clock(name: str, raw: dict[str, Any], ppm: float) -> str:
         raise ConfigError(f"device {name!r}: clock must be internal or external, got {clock!r}")
     if clock == "external":
         driver = str(raw["match"].get("driver", ""))
+        if driver == "airspyhf":
+            raise ConfigError(
+                f"device {name!r}: airspyhf has no supported external clock probe. "
+                "Measure drift against a known RF carrier instead"
+            )
         if driver and driver not in EXTERNAL_CLOCK_DRIVERS:
             raise ConfigError(
                 f"device {name!r}: {driver} has no 10 MHz reference input "
@@ -423,6 +436,7 @@ class Resolved:
     spec: DeviceSpec
     device: Device | None
     problem: str | None = None
+    serial_unverified: bool = False
 
 
 def resolve(config: Config, found: list[Device]) -> dict[str, Resolved]:
@@ -431,7 +445,15 @@ def resolve(config: Config, found: list[Device]) -> dict[str, Resolved]:
     claimed: dict[str, str] = {}
     for name, spec in config.devices.items():
         hits = [d for d in found if spec.matches(d)]
-        if not hits:
+        if not hits and "serial" in spec.match and any(spec.matches_fallback(d) for d in found):
+            out[name] = Resolved(
+                spec,
+                None,
+                "The driver did not report the required serial number. Check sdrbox devices "
+                "and the serial, device_id or label in match.",
+                serial_unverified=True,
+            )
+        elif not hits:
             out[name] = Resolved(spec, None, "not plugged in")
         elif len(hits) > 1:
             serials = ", ".join(d.serial for d in hits)

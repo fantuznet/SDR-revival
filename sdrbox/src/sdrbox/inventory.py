@@ -116,7 +116,9 @@ class Device:
         if name == "driver":
             return self.driver
         if name == "serial":
-            return self.serial
+            # The inventory key can use a label or device ID. An explicit
+            # serial match must see only the serial the driver reported.
+            return None if self.serial_fallback or not self.serial else self.serial
         if name == "label":
             return self.label
         return dict(self.extra).get(name)

@@ -302,6 +302,58 @@ def sim(*radios):
     return [Device.from_kwargs(r) for r in radios]
 
 
+@pytest.mark.parametrize("field", ["label", "device_id"])
+def test_setup_keeps_the_actual_identifier_when_a_second_radio_arrives(tmp_path, field):
+    first = {"driver": "rtlsdr", field: "001"}
+    second = {"driver": "rtlsdr", field: "002"}
+    path = tmp_path / "stations.yaml"
+    setup(path, [first])
+    setup(path, [first, second])
+    conf = cfg.load(path)
+    assert [s.match for s in conf.devices.values()] == [first, second]
+    assert all(r.device for r in cfg.resolve(conf, sim(first, second)).values())
+    assert "nothing to write" in setup(path, [second, first])
+
+
+@pytest.mark.parametrize("field", ["label", "device_id"])
+@pytest.mark.parametrize("windows", [False, True])
+def test_setup_preserves_an_old_serial_entry_without_adding_a_duplicate(
+    tmp_path, monkeypatch, field, windows
+):
+    monkeypatch.setattr(wizard, "WINDOWS", windows)
+    text = ONE_STICK.replace("{driver: rtlsdr}", '{driver: rtlsdr, serial: "001"}')
+    path = write(tmp_path / "stations.yaml", text)
+    stick = {"driver": "rtlsdr", field: "001"}
+    said = setup(path, [stick], new_stations=True)
+    assert "required serial" in said
+    assert path.read_text() == text
+    setup(path, [stick, HACKRF])
+    conf = cfg.load(path)
+    assert list(conf.devices) == ["nesdr", "hackrf"]
+    assert conf.devices["nesdr"].match == {"driver": "rtlsdr", "serial": "001"}
+    assert conf.stations["adsb"].device == "nesdr"
+
+
+def test_unverified_inventory_row_still_counts_for_web_station_uniqueness(tmp_path):
+    path = write(
+        tmp_path / "stations.yaml",
+        'devices: {saved: {match: {driver: airspyhf, serial: "abc"}}}\n',
+    )
+    radios = [{"driver": "airspyhf", "label": "abc"}, {"driver": "airspyhf", "serial": "ABC"}]
+    setup(path, radios)
+    conf = cfg.load(path)
+    assert list(conf.devices) == ["saved", "airspyhf"]
+    assert conf.devices["airspyhf"].match == {"driver": "airspyhf", "serial": "ABC"}
+    assert [s.run for s in conf.stations.values()] == ["free"]
+
+
+def test_ambiguous_radios_without_identifiers_do_not_overwrite_setup(tmp_path):
+    path = write(tmp_path / "stations.yaml", ONE_STICK)
+    radios = [{"driver": "rtlsdr"}, {"driver": "rtlsdr", "serial": "002"}]
+    assert "cannot distinguish" in setup(path, radios, code=2)
+    assert path.read_text() == ONE_STICK
+
+
 def test_a_stick_can_take_the_place_of_a_broken_one(tmp_path):
     text = ONE_STICK.replace("{driver: rtlsdr}", '{driver: rtlsdr, serial: "00000002"}')
     path = write(tmp_path / "stations.yaml", text)

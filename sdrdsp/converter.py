@@ -19,6 +19,11 @@ INPUTS = {
     "rtl-blog-v4": ((500_000, 1_766_000_000),),
     "airspy-hf-dual-port": ((9_000, 31_000_000), (64_000_000, 260_000_000)),
     "airspy-hf-discovery": ((500, 31_000_000), (64_000_000, 260_000_000)),
+    "airspy-r2": ((24_000_000, 1_700_000_000),),
+    "airspy-mini": ((24_000_000, 1_700_000_000),),
+    # Ranger's proposed HF and VHF/UHF inputs meet at 31 MHz. Require a
+    # single connector to cover the entire channel, including clock drift.
+    "airspy-ranger": ((500, 31_000_000), (31_000_000, 2_600_000_000)),
     "rspdx-r2-a": ((1_000, 2_000_000_000),),
     "rspdx-r2-b": ((1_000, 2_000_000_000),),
     "rspdx-r2-c": ((1_000, 200_000_000),),
@@ -80,7 +85,11 @@ def plan(
 def add_parser(sub):
     p = sub.add_parser("converter", help=__doc__, description=__doc__)
     p.add_argument("--rf", required=True, type=parse_hz, help="received frequency, e.g. 10489.75M")
-    p.add_argument("--input", choices=INPUTS, help="check receiver input (direct if no mixer)")
+    p.add_argument(
+        "--input",
+        choices=INPUTS,
+        help="check published RF limits (direct if no mixer). Ranger uses design targets only.",
+    )
     p.add_argument("--bandwidth", type=parse_hz, default=0, help="full channel width, e.g. 3k")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--preset", choices=PRESETS, help="fixed LO and mixer product")

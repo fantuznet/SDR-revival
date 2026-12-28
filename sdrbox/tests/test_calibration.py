@@ -8,8 +8,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sdrbox import calibration as cal
-from sdrbox import cli, clockproof
+from sdrbox import cli, clockproof, clockref
 from sdrbox import config as cfg
+from sdrbox import firmware as fw
 
 STATIONS = """
 devices:
@@ -911,6 +912,7 @@ def test_measurement_respects_device_and_mode(dashboard, conf):
     # The miss is kept for the clock panel, outside the clock history.
     (miss,) = [e for e in cal.read(ctx.log) if e["device"] == "airspy"]
     assert miss["kind"] == clockproof.MISS and miss["ppm"] == locked["ppm"]
+    assert miss["expected_clock"] == "external" and not miss["simulated"]
     assert "airspy" not in cal.drift(cal.read(ctx.log))
     assert "airspy" not in c.get("/api/calibration").json()["clocks"]
     assert c.post(APPLY, json=locked).status_code == 409
@@ -918,6 +920,101 @@ def test_measurement_respects_device_and_mode(dashboard, conf):
     assert "144900000" in ctx.calls[-1] and data["reference"] == 145e6
     assert c.post(APPLY, json=data).status_code == 200
     assert cfg.load(conf).devices["rtl"].ppm == -0.254
+
+
+def test_airspy_log_metadata_is_private_and_specific_to_the_idle_probe(dashboard, conf):
+    conf.write_text(STATIONS.replace("clock: external", "clock: internal"))
+    ctx = dashboard()
+    dev = ctx.manager.resolved["airspy"].device
+    checked = time.time() - 10
+    probe = (dev, checked, {"source": "crystal", "board": "Airspy R0/R2"})
+    ctx.manager.clock_evidence = lambda: ({"airspy": probe}, None)
+    ctx.result.update(device=f"airspy:serial={dev.serial}", capture_rate=2.5e6)
+    reply = ctx.client.post(MEASURE, json={**DAB, "device": "airspy"})
+    assert reply.status_code == 200, reply.text
+    (row,) = cal.read(ctx.log)
+    assert row["expected_clock"] == "internal" and row["simulated"] is False
+    assert row["clock_checked"] == checked and row["clock_state"] == "crystal"
+    assert row["airspy_id"] == cal.airspy_id("0x" + dev.serial.upper())
+    assert dev.serial not in ctx.log.read_text()
+    for response in [
+        reply,
+        ctx.client.get("/api/calibration"),
+        ctx.client.get("/api/calibration/history.json"),
+        ctx.client.get(REPORT),
+    ]:
+        assert response.is_success
+        assert dev.serial not in response.text and row["airspy_id"] not in response.text
+        assert "airspy_id" not in response.text
+    radio = fw.Radio(kind="airspy", serial="0x" + dev.serial, board="Airspy R0/R2")
+    assert fw._latest_measurement(ctx.log, "airspy", radio) == row
+
+
+@pytest.mark.parametrize("bad", ["other_probe", "stale", "missing_selector", "other_selector"])
+def test_airspy_missing_or_unverified_input_keeps_measurement_for_history_only(
+    dashboard, conf, bad
+):
+    conf.write_text(STATIONS.replace("clock: external", "clock: internal"))
+    ctx = dashboard()
+    dev = ctx.manager.resolved["airspy"].device
+    checked = time.time() - (700 if bad == "stale" else 10)
+    observed = ctx.manager.resolved["rtl"].device if bad == "other_probe" else dev
+    probe = (observed, checked, {"source": "crystal", "board": "Airspy R0/R2"})
+    ctx.manager.clock_evidence = lambda: ({"airspy": probe}, None)
+    ctx.result["capture_rate"] = 2.5e6
+    if bad != "missing_selector":
+        serial = dev.serial[-8:] if bad == "other_selector" else dev.serial
+        ctx.result["device"] = f"airspy:serial={serial}"
+    assert ctx.client.post(MEASURE, json={**DAB, "device": "airspy"}).is_success
+    (row,) = cal.read(ctx.log)
+    assert row["ppm"] == DAB_RESULT["ppm"] and "clock_checked" not in row
+    radio = fw.Radio(kind="airspy", serial="0x" + dev.serial, board="Airspy R0/R2")
+    with pytest.raises(fw.FirmwareError):
+        fw._latest_measurement(ctx.log, "airspy", radio)
+
+
+def test_airspy_cli_uses_the_full_serial_for_a_cached_input(conf, tmp_path, monkeypatch):
+    conf.write_text(STATIONS.replace("clock: external", "clock: internal"))
+    monkeypatch.setattr(cli, "make_backend", lambda _: cli.SimulatedBackend(cli.DEMO_DEVICES))
+    log = tmp_path / "measure.jsonl"
+    cache = clockref.Cache([tmp_path / "clock.json"])
+    monkeypatch.setattr(clockref, "Cache", lambda: cache)
+    serial = "a74068c82f531693"
+    checked = time.time() - 5
+    cache.save(
+        [
+            clockref.Reading(
+                kind="airspy",
+                serial="0x" + serial.upper(),
+                board="Airspy R0/R2",
+                state="present",
+                checked=checked,
+                live=True,
+            )
+        ]
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "--config",
+            str(conf),
+            "calibrate",
+            "--log",
+            str(log),
+            "ppm",
+            "airspy",
+            "--carrier",
+            "145M",
+        ]
+    )
+    answer = {**CARRIER_RESULT, "event": "bench", "device": "airspy:serial=" + serial}
+    out = io.StringIO()
+    assert cal.cmd_ppm(args, out, runner=fake_runner([answer])) == 0, out.getvalue()
+    (entry,) = cal.read(log)
+    assert entry["expected_clock"] == "internal" and entry["clock_state"] == "present"
+    assert entry["clock_checked"] == checked and entry["airspy_id"] == cal.airspy_id(serial)
+    assert serial not in log.read_text() + out.getvalue()
+    assert cal.airspy_id("0x000000000000abcd") == cal.airspy_id("ABCD")
+    assert cal.airspy_id("0x0") is None and cal.airspy_id("airspy") is None
 
 
 @pytest.mark.parametrize(
@@ -1359,7 +1456,10 @@ def test_airspy_power_on_is_scoped_to_one_confirmed_receiver(dashboard, conf):
     assert "biastee=false" in ctx.calls[-1]
     assert [e["bias_tee"] for e in cal.read(ctx.log)] == [True, False]
     exported = ctx.client.get("/api/calibration/history.json").json()["measurements"]
-    assert exported == cal.read(ctx.log) and "receiver_id" not in exported[0]
+    assert exported == [
+        {k: v for k, v in row.items() if k != "expected_clock"} for row in cal.read(ctx.log)
+    ]
+    assert "receiver_id" not in exported[0]
     assert cfg.load(conf).devices["airspy"].bias_tee is None
     readonly = dashboard(edit=False)
     assert readonly.client.post(MEASURE, json=body).status_code == 403

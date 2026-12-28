@@ -102,6 +102,8 @@ def test_clock_external_only_for_radios_with_a_reference_input():
     assert cfg.parse({"devices": {"r": {"match": {"driver": "rtlsdr"}}}}).devices["r"].clock == (
         "internal"
     )
+    with pytest.raises(cfg.ConfigError, match="no supported external clock probe"):
+        cfg.parse({"devices": {"hf": {"match": {"driver": "airspyhf"}, "clock": "external"}}})
     with pytest.raises(cfg.ConfigError, match="no 10 MHz reference input"):
         cfg.parse({"devices": {"r": {"match": {"driver": "rtlsdr"}, "clock": "external"}}})
     with pytest.raises(cfg.ConfigError, match="needs no ppm"):

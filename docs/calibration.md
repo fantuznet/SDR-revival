@@ -123,9 +123,14 @@ indicative targets. Accuracy depends on the signal and the hardware.
 | DAB+ broadcast | A Band III antenna and a receiver supporting 2.048 MS/s or an Airspy R2 or Mini | Check the reported timing uncertainty and carrier agreement | `sdrbox calibrate ppm --dab scan` |
 | A carrier you trust | A generator, or the HackRF on the GPSDO sending CW into a dummy load | Depends on the carrier; the GPSDO-locked HackRF is as good as the GPSDO | `sdrbox calibrate ppm --carrier 145.000M` |
 
-An Airspy can also keep its correction in its own flash, so every program
-gets it without a `ppm:` line: `sdrbox firmware calibrate airspy --from-log
-<name>` after a measurement ([firmware.md](firmware.md#sdrbox-firmware-calibrate-airspy)).
+An Airspy One can keep a crystal correction in flash for all programs.
+Before a measurement intended for `sdrbox firmware calibrate airspy --from-log
+<name>`, verify the receiver is using its internal clock. For the R2, run
+`sdrbox clock` or use **Clock reference → Probe** immediately before
+measuring. The [correction checks](firmware.md#sdrbox-firmware-calibrate-airspy)
+require a recent DAB+ or carrier measurement tied to the same receiver.
+Older logs remain available for inspection. Measure again to create the
+identity and source records required for a write.
 [Clock reference](clock-reference.md) checks the Airspy R2 PLL status and
 HackRF CLKIN presence. A PortaPack can supply its own signal on CLKIN.
 The probe cannot identify the GPSDO or measure its frequency.

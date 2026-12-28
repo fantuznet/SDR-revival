@@ -17,6 +17,12 @@ HF = Device("airspyhf", "a74068c82f531693")
 RSP = Device("sdrplay", "ABC123")
 
 
+def duo(mode, serial="DUO1", **extra):
+    return Device.from_kwargs(
+        {"driver": "sdrplay", "serial": serial, "mode": mode, "label": f"RSPduo {mode}", **extra}
+    )
+
+
 def setup(devices, *, windows=False, edge=False, previous=None):
     prompt = wizard.Prompter(io.StringIO(), assume_yes=True)
     proposal = wizard.Proposal()
@@ -129,6 +135,85 @@ def test_existing_receiver_keeps_its_stations():
         "stations": {"leave-alone": {"device": "mine", "run": "free"}},
     }
     assert setup([HF], previous=previous) == config.parse(previous)
+
+
+def test_rspduo_modes_give_one_manual_station_with_an_explicit_single_tuner():
+    # SoapySDRPlay3 lists several modes for one physical RSPduo.
+    devices = [duo(mode) for mode in ("DT", "MA8", "ST", "MA")]
+    conf = setup(devices)
+    assert list(conf.devices) == ["sdrplay"]
+    assert list(conf.stations) == ["sdrplay-web"]
+    spec, station = conf.devices["sdrplay"], conf.stations["sdrplay-web"]
+    assert spec.match == {"driver": "sdrplay", "serial": "DUO1", "mode": "ST"}
+    assert spec.options == {"mode": "ST"}
+    assert station.run == "openwebrx" and not station.autostart
+    selected = config.resolve(conf, devices)["sdrplay"].device
+    assert selected == duo("ST")
+    for dev in (selected, None):
+        entry, warnings = openwebrx.render_device(station, spec, dev, openwebrx.section_for(conf))
+        assert not warnings
+        assert entry["device"] == "serial=DUO1,mode=ST"
+        assert "bias_tee" not in entry
+        assert {p["samp_rate"] for p in entry["profiles"].values()} == {2_000_000}
+
+
+@pytest.mark.parametrize(
+    "devices",
+    [
+        [duo("ST"), duo("ST")],
+        [duo("ST"), duo("DT"), duo("DT")],
+        [duo("ST"), duo("unknown")],
+        [duo("ST"), duo("SL")],
+        [duo("SL")],
+        [duo("DT")],
+        [duo("ST"), Device("sdrplay", "DUO1")],
+        [duo("ST"), duo("MA", "duo1")],
+        [duo("ST"), duo("DT", path="other")],
+        [duo("ST"), replace(duo("DT"), serial_fallback=True)],
+        [duo("ST", "bad,serial")],
+    ],
+)
+def test_rspduo_ambiguous_or_unavailable_modes_stay_free(devices):
+    conf = setup(devices)
+    assert len(conf.devices) == len(devices)
+    assert {station.run for station in conf.stations.values()} == {"free"}
+
+
+def test_rspduo_uses_only_its_own_modes_and_preserves_existing_choices():
+    previous = {
+        "devices": {
+            "mine": {
+                "match": {"driver": "sdrplay", "serial": "DUO1", "mode": "DT"},
+                "options": {"mode": "DT"},
+            }
+        },
+        "stations": {"keep": {"device": "mine", "run": "free"}},
+    }
+    devices = [duo("ST"), duo("DT"), duo("ST", "DUO2"), RSP]
+    conf = setup(devices, previous=previous)
+    old = config.parse(previous)
+    assert conf.devices["mine"] == old.devices["mine"]
+    assert conf.stations["keep"] == old.stations["keep"]
+    resolved = config.resolve(conf, devices)
+    assert [r.device for r in resolved.values()] == [duo("DT"), duo("ST", "DUO2"), RSP]
+    assert conf.devices["sdrplay"].options == {"mode": "ST"}
+    assert not conf.devices["sdrplay-2"].options
+
+
+@pytest.mark.parametrize("modes", [("ST", "MA", "MA8", "DT"), ("SL",)])
+def test_rspduo_rescan_keeps_one_device_even_if_the_selected_mode_is_busy(modes):
+    previous = {
+        "devices": {
+            "duo": {
+                "match": {"driver": "sdrplay", "serial": "DUO1", "mode": "ST"},
+                "options": {"mode": "ST", "antenna": "Tuner 1 50 ohm"},
+            }
+        },
+        "stations": {
+            "duo-web": {"device": "duo", "run": "openwebrx", "profiles": ["2m"], "autostart": False}
+        },
+    }
+    assert setup([duo(m) for m in modes], previous=previous) == config.parse(previous)
 
 
 def test_web_receiver_menu_respects_the_tuner_gap_and_missing_native_backends():

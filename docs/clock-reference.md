@@ -106,18 +106,15 @@ question that every USB device must answer (Linux only). After two looks without
 - if a pass is planned on it, a second alert comes an hour before
 - its stations wait, and their tries are not used up ([maintenance](maintenance.md#recovery-stations-come-back-by-themselves))
 
-What you do:
+For interruptions **during normal reception**, first verify the reference
+and USB power. Follow the [clock recovery steps](troubleshooting.md#an-airspy-went-silent-and-stays-so).
+An enabled station can resume within half a minute if the receiver becomes
+available and no other program owns it.
 
-1. Bring the 10 MHz back. The box tells you what the GPS clock says of it. A clock that runs
-   from another supply, such as a power bank, is not on the box's USB, so look at the clock itself.
-2. Unplug the Airspy's USB cable and plug it in again. Without the 10 MHz it then starts on its
-   own crystal, and works.
-3. Nothing else. The stations of a radio that was plugged in again start within half a minute,
-   unless you stopped them, or another program has the radio.
-
-A hub that can switch its ports does step 2 without hands:
-`power:` and `--auto-power-cycle` ([monitoring](monitoring.md)). That is the only way that is sure
-to work, because it takes the power away.
+A switchable hub can cycle power with `power:` and `--auto-power-cycle`
+([monitoring](monitoring.md)). Suspend power cycling and resets before
+firmware maintenance. **If a write failed, keep the receiver connected
+and contact Airspy before any retry or reset.**
 
 **USB reset.** A radio that only hangs can come back after a reset of its USB. An Airspy whose
 10 MHz is back may do so as well, but nobody has tried it yet
@@ -140,9 +137,11 @@ such a station ([station-health.md](station-health.md)), and then the box can as
 ## Is the 10 MHz right? Measure it against DAB+
 
 The states above show which input a radio uses. They do not show whether the
-10 MHz on it is correct. DAB+ transmitters run on GPS time, so a radio that
-follows a GPS clock reads 0.00 ppm against them. One measurement checks the
-whole chain: GPS clock, cable, level and radio.
+10 MHz on it is correct. A stable, synchronised DAB+ ensemble can provide
+an independent frequency reference. Compare the measured offset and its
+uncertainty. A small offset alone cannot establish which oscillator was
+selected, whether a cable carries a safe signal level or whether a GPSDO
+stayed locked. Check these separately.
 
 In **Clock reference → Measured against DAB+**, choose a channel, or **Search
 all**, and press **Measure** beside a free radio. A known channel takes about
@@ -161,7 +160,7 @@ makes the same measurement but only prints it. The panel shows what
 
 | Result | Meaning |
 | --- | --- |
-| follows the reference | Error and uncertainty together stay within ±0.05 ppm, and the radio reported a signal on its clock input. |
+| follows the reference | Error and uncertainty together stay within ±0.05 ppm, and the radio reported a signal on its clock input. The R2 must also report the external source selected. |
 | fits, but no proof | Within ±0.2 ppm, but a good crystal can do that too, or the clock input was not read, or it reported no reference. |
 | does not follow the reference | More than 0.2 ppm off although the radio should use the reference. The health check warns as well. |
 | own crystal | The radio is set to `clock: internal`. Its error is shown for comparison. |
@@ -428,6 +427,12 @@ error on a trusted carrier is a useful independent check, even when several
 sources could explain the reading.
 
 ## Checking a receiver on Debian
+
+The [Airspy family guide](airspy-families.md) distinguishes the R2 input
+from the Mini and HF+ internal clocks. A cable carrying 10 MHz, the radio's
+source selection and the GPSDO's lock are three different observations.
+A near-zero carrier error cannot establish any of them. For a controlled
+R2 comparison, save [separate receiver and GPSDO readings](receiver-performance.md#check-the-r2-reference).
 
 1. Start with antenna power off and disconnect unverified accessories.
    Record the receiver model, firmware, port and GPSDO output configuration.

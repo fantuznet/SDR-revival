@@ -115,6 +115,9 @@ If step 6 shows USB errors: a different cable or powered hub first, then
 
 ## Reading a bench report
 
+[Compare two saved reports](receiver-performance.md#how-to-measure-a-gain)
+offline before drawing conclusions about firmware, host or driver changes.
+
 ```text
 | Radio | Check | Result | Detail |
 | rtl-v3 (rtlsdr) | dropped samples | PASS | 0 overflows in 60 s |

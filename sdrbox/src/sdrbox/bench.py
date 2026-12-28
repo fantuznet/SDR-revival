@@ -10,8 +10,8 @@ pass/fail limits of docs/bringup.md:
     clock error (with --carrier)  reported in ppm; WARN when it differs from
                                   the stations file's ppm by more than 1;
                                   FAIL for a radio set to `clock: external`
-                                  that is more than 0.2 ppm off (it is not
-                                  locked to the 10 MHz reference)
+                                  that is more than 0.2 ppm off. Carrier
+                                  error alone cannot verify reference lock.
 
 The best carrier is one derived from the 10 MHz GPS reference: the HackRF
 locked to it (CLKIN) sending a CW tone into a dummy load, or a signal
@@ -238,22 +238,25 @@ def judge(outcome: Outcome, spec: cfg.DeviceSpec | None, carrier: float | None) 
                     + (f" (SNR {snr:g} dB)" if snr is not None else ""),
                 )
             )
+        elif spec is not None and spec.clock == "external":
+            # sdrdsp reports three decimal places. Rounding to two before the
+            # comparison would pass a carrier error of e.g. 0.204 ppm.
+            error = f"{ppm:+z.3f} ppm against carrier"
+            if abs(ppm) <= LOCKED_PPM_FAIL:
+                checks.append(("clock", "PASS", f"{error}, reference lock unverified"))
+            else:
+                checks.append(
+                    (
+                        "clock",
+                        "FAIL",
+                        f"{error}, outside ±{LOCKED_PPM_FAIL:g} ppm "
+                        "(check the cable, the level and docs/bringup.md)",
+                    )
+                )
         else:
             ppm = round(ppm, 2) + 0.0  # no "-0.00"
             configured = spec.ppm if spec else 0.0
-            if spec is not None and spec.clock == "external":
-                if abs(ppm) > LOCKED_PPM_FAIL:
-                    checks.append(
-                        (
-                            "clock",
-                            "FAIL",
-                            f"{ppm:+.2f} ppm: not locked to the 10 MHz reference "
-                            "(check the cable, the level and docs/bringup.md)",
-                        )
-                    )
-                else:
-                    checks.append(("clock", "PASS", f"{ppm:+.2f} ppm, locked to the reference"))
-            elif abs(ppm - configured) > PPM_DRIFT_WARN:
+            if abs(ppm - configured) > PPM_DRIFT_WARN:
                 checks.append(
                     (
                         "clock",
