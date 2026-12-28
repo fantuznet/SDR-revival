@@ -144,3 +144,18 @@ def test_receiver_limits_apply_together():
             plan(1e6, 2e6, bandwidth=width)
     with pytest.raises(ValueError, match="without LO options"):
         plan(1e6, None, input_id="rspdx-r2-b", lo_ppm=1)
+
+
+@pytest.mark.parametrize(
+    "port,low,high",
+    [
+        ("rtl-blog-v4", 500_000, 1_766_000_000),
+        ("airspy-hf-dual-port", 9_000, 31_000_000),
+        ("airspy-hf-dual-port", 64_000_000, 260_000_000),
+    ],
+)
+def test_direct_receive_limits_cover_the_whole_channel(port, low, high):
+    for edge in (low, high):
+        assert plan(edge, None, input_id=port)["if_hz"] == edge
+        with pytest.raises(ValueError, match="cannot cover"):
+            plan(edge, None, input_id=port, bandwidth=2)

@@ -5,7 +5,8 @@ at: two RTL sticks share ADS-B and ISM/airband, the Airspy gets every band
 it reaches in OpenWebRX+ (24 MHz-1.8 GHz, plus HF only when a SpyVerter is
 declared), the bladeRF reaches 6 m
 and 2 m only with an XB-200, and the HackRF stays free because it is the TX
-device. Anything else it finds is listed and left free.
+device. An RTL-SDR Blog V4, Airspy HF+ or SDRplay gets a manual OpenWebRX+
+station on the full Linux profile. Other receivers stay free.
 
 On a Raspberry Pi (board.py) it proposes the edge-node profile instead: RTL
 sticks run local decoders (ADS-B, rtl_433, APRS on a Pi 4), nothing needs
@@ -54,9 +55,12 @@ from . import config as cfg
 from .inventory import (
     LOCAL_DRIVERS,
     MAX_EXTRA_DRIVERS,
+    RTL_V4_USB,
+    WEB_RECEIVERS,
     Backend,
     Device,
     SoapyBackend,
+    blog_v4,
     local_drivers,
 )
 from .oscompat import WINDOWS
@@ -178,14 +182,16 @@ class Proposal:
 
 def model(device: Device) -> str:
     """Which known radio this is, from the driver and the label."""
-    label = device.label.lower()
     if device.driver == "rtlsdr":
+        if blog_v4(device):
+            return "rtl-v4"
+        if device.get("manufacturer") == "RTLSDRBlog" and device.get("product") == "Blog V3":
+            return "rtl-v3"
+        label = device.label.partition(" :: ")[0].lower()
         if "nesdr" in label or "nooelec" in label:
             return "nesdr"
-        if "blog" in label or "generic rtl2832u" in label:
-            return "rtl-v3"
         return "rtlsdr"
-    if device.driver in ("airspy", "bladerf", "hackrf"):
+    if device.driver in ("airspy", "bladerf", "hackrf") or device.driver in WEB_RECEIVERS:
         return device.driver
     return "unknown"
 
@@ -229,7 +235,46 @@ def _add_station(p: Proposal, name: str, **fields: Any) -> None:
 
 def _rtl_name(device: Device) -> str:
     kind = model(device)
-    return kind if kind in ("rtl-v3", "nesdr") else "rtl"
+    return kind if kind in ("rtl-v3", "rtl-v4", "nesdr") else "rtl"
+
+
+def _web_receiver(p: Proposal, name: str, dev: Device, found: list[Device]) -> None:
+    """Offer a serial-selected receive station only on a full Linux box."""
+    kind = model(dev)
+    unique = (
+        dev.selectable_by_serial
+        and sum(
+            d.driver == dev.driver and d.serial.casefold() == dev.serial.casefold() for d in found
+        )
+        == 1
+    )
+    if not unique:
+        if kind in WEB_RECEIVERS:
+            _add_station(p, f"{name}-free", device=name, run="free")
+        p.notes.append(f"{name} needs a unique device serial for its OpenWebRX+ station.")
+        return
+    entry = p.devices[name]
+    _pin(entry, dev.serial)
+    entry["match"].setdefault("driver", dev.driver)
+    if kind == "rtl-v4":
+        # An ordinary RTL stick may have the same factory serial.
+        entry["match"].update(RTL_V4_USB)
+        rate, hint = "2.4M", "use a V4-compatible librtlsdr with direct sampling off"
+    elif kind == "airspyhf":
+        rate, hint = "768k", "check the Airspy HF+ driver and the HF or VHF input"
+    else:
+        rate, hint = "2M", "check the SDRplay API, Soapy driver and selected input"
+    _add_station(
+        p,
+        f"{name}-web",
+        device=name,
+        run="openwebrx",
+        profiles=["40m", "20m", "2m"],
+        rate=rate,
+        one_rate=True,
+        autostart=False,
+    )
+    p.notes.append(f"{name} has a manual OpenWebRX+ station. Before starting it, {hint}.")
 
 
 def _rtl(
@@ -262,8 +307,15 @@ def _rtl(
     if not new:
         return
     busy = len(theirs)
-    # ADS-B gets the V3 (TCXO, bias tee) and ISM/airband the NESDR when both are here.
-    rank = {"rtl-v3": 0, "nesdr": 1}
+
+    def add_rtl(dev: Device) -> str:
+        name = _add_device(p, _rtl_name(dev), dev, found)
+        if not board.edge and blog_v4(dev):
+            _web_receiver(p, name, dev, found)
+        return name
+
+    # Prefer a Blog stick for ADS-B and the NESDR for ISM/airband.
+    rank = {"rtl-v3": 0, "rtl-v4": 0, "nesdr": 1}
     new.sort(key=lambda d: (rank.get(model(d), 2), d.serial))
     if not runs & {"readsb", "dump1090"}:
         idx = 0
@@ -273,7 +325,7 @@ def _rtl(
                 [f"{d.label or d.driver} [{d.serial}]" for d in new],
             )
         adsb = new.pop(idx)
-        name = _add_device(p, _rtl_name(adsb), adsb, found)
+        name = add_rtl(adsb)
         _add_station(
             p, "adsb", device=name, run="decoder", decoder="readsb", freq="1090M", rate="2.4M"
         )
@@ -293,7 +345,7 @@ def _rtl(
                 "free (move them to a Pi 4 or the main box)"
             )
     for dev in new:
-        name = _add_device(p, _rtl_name(dev), dev, found)
+        name = add_rtl(dev)
         job = jobs.pop(0) if jobs else None
         if job == "rtl_433":
             _add_station(p, "ism", device=name, run="decoder", decoder=job, freq="433.92M")
@@ -483,7 +535,10 @@ def _left_free(p: Proposal, dev: Device, found: list[Device]) -> None:
     if p.needs(dev):
         name = _add_device(p, dev.driver, dev, found)
         _add_station(p, f"{name}-free", device=name, run="free")
-        p.notes.append(f"{dev.key}: not a radio sdrbox knows; left free")
+        if dev.driver in WEB_RECEIVERS:
+            p.notes.append(f"{name} left free. OpenWebRX+ needs the full Linux profile.")
+        else:
+            p.notes.append(f"{dev.key}: not a radio sdrbox knows; left free")
 
 
 def _check_xb200(conf: cfg.Config, names: list[str], out) -> None:
@@ -566,7 +621,12 @@ def propose(
     _rtl(p, [d for d in found if d.driver == "rtlsdr"], found, prompter, board)
     for dev in found:
         kind = model(dev)
-        if board.edge and kind in ("airspy", "bladerf", "hackrf"):
+        if kind in WEB_RECEIVERS and p.needs(dev):
+            if board.edge:
+                _left_free(p, dev, found)
+            else:
+                _web_receiver(p, _add_device(p, kind, dev, found), dev, found)
+        elif board.edge and kind in ("airspy", "bladerf", "hackrf"):
             _edge_shared(p, dev, found, board, xb200)
         elif kind == "airspy":
             _airspy(p, dev, found, prompter, spyverter)

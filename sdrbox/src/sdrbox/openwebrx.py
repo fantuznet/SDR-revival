@@ -67,7 +67,7 @@ from typing import Any
 from . import biastee, gainmodel, owrxgain
 from .config import ConfigError, DeviceSpec, Station, xb200_filter
 from .extensions import Extension
-from .inventory import Device
+from .inventory import AIRSPYHF_RANGES, RTL_V4_RANGE, SDRPLAY_RANGE, Device, blog_v4
 from .processio import bounded_run
 from .units import format_hz, parse_hz
 
@@ -318,7 +318,12 @@ DEVICE_TYPES: dict[str, DeviceType] = {
         "rtl_sdr", (1_024_000, 2_048_000, 2_400_000), 24_000_000, 1_766_000_000, False
     ),
     "airspy": DeviceType("airspy", (2_500_000, 10_000_000), 24_000_000, 1_800_000_000),
-    "airspyhf": DeviceType("airspyhf", (192_000, 384_000, 768_000, 912_000), 9_000, 260_000_000),
+    "airspyhf": DeviceType(
+        "airspyhf",
+        (192_000, 384_000, 768_000, 912_000),
+        AIRSPYHF_RANGES[0][0],
+        AIRSPYHF_RANGES[1][1],
+    ),
     "hackrf": DeviceType(
         "hackrf",
         (2_000_000, 4_000_000, 8_000_000, 10_000_000),
@@ -334,12 +339,12 @@ DEVICE_TYPES: dict[str, DeviceType] = {
         dc_offset=True,
     ),
     "sdrplay": DeviceType(
-        "sdrplay", (2_000_000, 4_000_000, 6_000_000, 8_000_000, 10_000_000), 1_000, 2_000_000_000
+        "sdrplay", (2_000_000, 4_000_000, 6_000_000, 8_000_000, 10_000_000), *SDRPLAY_RANGE
     ),
 }
 AIRSPY_MINI_RATES = (3_000_000, 6_000_000)  # it ignores an R2's rates without a word
 # Both the HF+ Dual Port and Discovery have separate HF and VHF tuners.
-AIRSPYHF_HF_MAX, AIRSPYHF_VHF_MIN = 31_000_000, 64_000_000
+AIRSPYHF_HF_MAX, AIRSPYHF_VHF_MIN = AIRSPYHF_RANGES[0][1], AIRSPYHF_RANGES[1][0]
 RTL_DIRECT = (500_000, 28_800_000)  # RTL-SDR Blog V3 direct sampling (Q branch)
 BLADERF_GAIN = 30  # dB, the same start as sdrdsp
 # Where the connector's AGC does not do the job. A bladeRF 1 with an FPGA older
@@ -363,6 +368,13 @@ OWRX_BIAS_TEE = ("rtlsdr", "airspy", "hackrf", "sdrplay")
 
 def _truthy(v: Any) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _check_v4(options: dict[str, Any], where: str) -> None:
+    if any(str(options.get(k, "0")) != "0" for k in ("direct_sampling", "direct_samp")):
+        raise RenderError(
+            f"{where}: Blog V4 uses its built-in HF converter. Remove direct sampling."
+        )
 
 
 def _rates(st: Station, driver: str, dtype: DeviceType, warnings: list[str]) -> DeviceType:
@@ -849,6 +861,10 @@ def render_device(
         ppm -= entry["ppm"]
 
     low, high = dtype.low, dtype.high
+    v4 = blog_v4(dev or spec.match)
+    if v4:
+        low, high = RTL_V4_RANGE
+        _check_v4(opts, st.name)
     direct = int(opts.get("direct_sampling", 0) or 0) if driver == "rtlsdr" else 0
     if driver == "bladerf" and opts.get("xb200", "disabled") != "disabled":
         low = XB200_LOW
@@ -900,7 +916,7 @@ def render_device(
             # On every band: a field one band lacks reaches the connector as "None".
             out["lfo_offset"] = offset - round(tuned * ppm / 1e6)
         in_gap = False
-        if driver == "airspyhf":
+        if driver == "airspyhf" or v4:
             # Check the actual tuner centre after conversion, ppm correction
             # and any explicit OpenWebRX+ profile override.
             shift = prof.extra.get("lfo_offset", out.get("lfo_offset", offset))
@@ -908,7 +924,7 @@ def render_device(
                 tuned = center + int(shift)
             except (TypeError, ValueError, OverflowError):
                 raise RenderError(f"{st.name}/{pid}: lfo_offset must be in Hz") from None
-            in_gap = AIRSPYHF_HF_MAX < tuned < AIRSPYHF_VHF_MIN
+            in_gap = driver == "airspyhf" and AIRSPYHF_HF_MAX < tuned < AIRSPYHF_VHF_MIN
         sampled = RTL_DIRECT[0] <= center <= RTL_DIRECT[1] and not converted and not down
         if direct and sampled and not remote:
             out["direct_sampling"] = direct
@@ -926,7 +942,7 @@ def render_device(
                 )
             elif driver == "rtlsdr" and direct and remote:
                 hint = " (OpenWebRX+ cannot switch direct sampling over the network)"
-            elif driver == "rtlsdr":
+            elif driver == "rtlsdr" and not v4:
                 hint = " (RTL-SDR Blog V3 HF: device option direct_sampling: 2)"
             elif driver == "bladerf":
                 hint = " (below 300 MHz needs the XB-200: device option xb200: auto)"
@@ -947,6 +963,8 @@ def render_device(
             best = gains.setting(dev.key, driver, where, path, rate, START_GAIN.get(driver))
             if best is not None:
                 out["rf_gain"] = _written(driver, best)
+        if v4:
+            _check_v4(prof.extra, f"{st.name}/{pid}")
         out.update(prof.extra)
         profiles[pid] = out
     if not profiles:

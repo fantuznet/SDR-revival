@@ -17,7 +17,7 @@ DEVICE_KEYS = {"name", "type", "enabled", "profiles"}
 def render():
     """Every radio kind, plain and with each option that changes what is written."""
     from sdrbox.config import Config, parse
-    from sdrbox.inventory import Device
+    from sdrbox.inventory import RTL_V4_USB, Device
 
     from sdrbox import openwebrx as ow
     from sdrbox import regions
@@ -30,6 +30,7 @@ def render():
     kinds = {
         **{driver: ({}, {}) for driver in ow.DEVICE_TYPES},
         "rtlsdr-hf": ({"options": {"direct_sampling": "2"}, "ppm": 1.4, "bias_tee": True}, {}),
+        "rtlsdr-v4": ({}, {"rate": "2.4M", "one_rate": True}),
         "airspy-spyverter": ({"upconverter": "spyverter", "ppm": 0.7}, {}),
         "airspy-mini": ({}, {"rate": "6M"}),
         "hackrf-stages": ({"ppm": 4}, {"gain_stages": {"LNA": 32, "VGA": 20, "AMP": 14}}),
@@ -49,6 +50,8 @@ def render():
     for name, station in config.stations.items():
         driver = config.devices[name].match["driver"]
         extra = (("remote", "tcp://192.0.2.7:55132"),) if name.startswith("remote-") else ()
+        if name == "rtlsdr-v4":
+            extra = tuple(RTL_V4_USB.items())
         assigned.append((station, config.devices[name], Device(driver, "1234", extra=extra)))
     sdrs = {}
     for itu, codes in plans.items():
