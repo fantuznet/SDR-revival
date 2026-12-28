@@ -13,6 +13,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Back up and verify the entire Airspy One firmware sector. Require the
+  same board and serial for restore. Refuse incomplete calibration reads
+  and ambiguous USB identities. Explain the shared LPC recovery ID.
 - Read current and legacy Airspy HF+ reports. Identify Dual Port, Discovery
   and Ranger by part ID and show firmware guidance without writing a device.
 - Require a reported serial for serial-pinned receivers. Keep older entries
@@ -21,6 +24,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Save the Airspy One sector and clock correction to disk with
+  `sdrbox firmware backup airspy` without writing the receiver.
+- [Compare saved receiver reports](docs/receiver-performance.md) offline
+  with an optional stricter Airspy R2 check.
 - Plan converter paths for Airspy R2 and Mini, plus the published Ranger
   design targets, with separate checks for each antenna input.
 
