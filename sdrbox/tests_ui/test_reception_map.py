@@ -456,6 +456,32 @@ def test_live_traffic_flies_through_the_picture(page):
     expect(page.locator("#r3-now")).to_be_empty()
 
 
+def test_live_response_finishing_after_switch_off_stays_off(page):
+    opened(page)
+    page.evaluate("""() => {
+      const read = Response.prototype.json;
+      Response.prototype.json = async function() {
+        const body = await read.call(this);
+        if (this.url.includes("/api/reception/live?")) {
+          Response.prototype.json = read;
+          await new Promise(resolve => {
+            window.finishTrail = resolve;
+            document.body.dataset.trailReady = "1";
+          });
+        }
+        return body;
+      };
+    }""")
+    page.check("#r3-live")
+    expect(page.locator("body")).to_have_attribute("data-trail-ready", "1")
+    page.uncheck("#r3-live")
+    # Finish the previous response before a new poll can run.
+    page.evaluate("() => { window.finishTrail(); return new Promise(r => setTimeout(r, 0)); }")
+    expect(page.locator("#r3-now")).to_be_empty()
+    page.check("#r3-live")
+    expect(page.locator("#r3-now")).to_contain_text("Now ")
+
+
 def test_live_without_traffic_leaves_the_picture_as_it_was(page):
     """Nothing heard, as while another job has the radio: the receptions stay, with the
     reason. They step back only behind traffic, which stays a while after it was heard."""
@@ -729,12 +755,32 @@ def test_a_click_on_the_land_lists_its_bands(page):
     expect(page.locator("#r3-land-words")).to_contain_text(re.compile("direct sight"))
     expect(page.locator("#r3-land-bands")).to_contain_text("FT8")
     expect(page.locator("#r3-profile")).to_be_visible()
+
+    # Exercise an endpoint where (D * 40) / 40 exceeds D by one rounding step.
+    def rounded_endpoint(route):
+        response = route.fetch()
+        path = response.json()
+        end = 51.207
+        path["profile"]["km"] = [k / path["km"] * end for k in path["profile"]["km"]]
+        path["km"] = end
+        route.fulfill(response=response, json=path)
+
+    page.route("**/api/reception/path?*", rounded_endpoint, times=1)
     # Less power on the same way: the same table with other margins.
     before = rows.nth(1).inner_text()
     page.select_option("#r3-station", "hand")
     expect(page.locator("#r3-land-words")).to_contain_text("hand-held", timeout=30000)
     expect(rows).to_have_count(4, timeout=30000)
     assert rows.nth(1).inner_text() != before
+    # Both sides of the Fresnel zone must meet exactly at the far antenna.
+    assert page.locator("#r3-profile polygon").first.evaluate("""el => {
+        const points = el.points;
+        const target = el.ownerSVGElement.querySelector("circle:last-of-type");
+        return points.length === 82 && [points[40], points[41]].every(
+            p => Math.abs(p.x - target.cx.baseVal.value) < 0.1 &&
+                 Math.abs(p.y - target.cy.baseVal.value) < 0.1
+        );
+    }""")
     page.click("#r3-centre")
     page.click("#r3-try-it")
     expect(page.locator("#r3-verdict2")).to_be_visible(timeout=30000)

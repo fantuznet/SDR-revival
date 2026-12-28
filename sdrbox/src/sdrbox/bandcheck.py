@@ -5,14 +5,30 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import fileio, survey
+from . import coverage, fileio, survey
 
 MAX_EXPORT = 8 << 20  # at most two exports per invocation, read one at a time
 MAX_ROWS = 65  # 64 bands in noisemap, plus one list of skipped bands
 MATCH = ("driver", "rate", "gain", "gain_stages", "bias_tee", "bins")
 
 
-def _read(folder: survey.Folder, source: str, radio: str | None) -> tuple[bool, dict, int]:
+def _path(run: dict, radio: str) -> dict:
+    """Validate only the selected path. Never print free text from an imported file."""
+    setup = run.get("setup", {})
+    if not isinstance(setup, dict) or not isinstance(setup.get("receivers", []), list):
+        raise ValueError("invalid survey receiver list")
+    selected = None
+    for rx in setup.get("receivers", []):
+        if not isinstance(rx, dict):
+            raise ValueError("invalid survey receiver")
+        if rx.get("device") == radio:
+            if selected is not None or not isinstance(rx.get("antenna", {}), dict):
+                raise ValueError("invalid receive path in survey")
+            selected = coverage.receive_path(rx.get("antenna", {}).get("receive_path"))
+    return selected or {}
+
+
+def _read(folder: survey.Folder, source: str, radio: str | None) -> tuple[bool, dict, int, dict]:
     path = folder._file(source) if survey.ID_RE.fullmatch(source) else Path(source)
     try:
         run, _ = fileio.read_json_object(path, MAX_EXPORT)
@@ -50,7 +66,7 @@ def _read(folder: survey.Folder, source: str, radio: str | None) -> tuple[bool, 
         by_band[band] = row
     if not by_band:
         raise ValueError("no measured bands for the selected receiver")
-    return run["demo"], by_band, len(rows) - len(by_band)
+    return run["demo"], by_band, len(rows) - len(by_band), _path(run, radio)
 
 
 def _reason(a: dict | None, b: dict | None) -> str:
@@ -75,19 +91,24 @@ def _reason(a: dict | None, b: dict | None) -> str:
 def compare(args, folder: survey.Folder) -> dict:
     if not args.id or (args.other_radio is not None and not args.against):
         raise ValueError("use survey bands ID_OR_FILE [--against ID_OR_FILE --other-radio NAME]")
-    demo, left, omitted = _read(folder, args.id, args.radio)
+    demo, left, omitted, path = _read(folder, args.id, args.radio)
     result = {"demo": demo, "omitted_rows": [omitted], "bands": []}
     right = {}
+    changed = []
     if args.against:
-        simulated, right, omitted = _read(folder, args.against, args.other_radio)
+        simulated, right, omitted, other = _read(folder, args.against, args.other_radio)
         if simulated != demo:
             raise ValueError("keep simulated and real surveys separate")
         result["omitted_rows"].append(omitted)
+        changed = coverage.path_changes(path, other)
+        result["path_changed"] = changed
     for lo, hi in sorted(left.keys() | right.keys()):
         a, b = left.get((lo, hi)), right.get((lo, hi))
         row = {"band_hz": [lo, hi], "a": a}
         if right:
             reason = _reason(a, b)
+            if changed and not reason:
+                reason = "receive path: " + ", ".join(changed)
             row.update(
                 b=b,
                 withheld=reason or None,

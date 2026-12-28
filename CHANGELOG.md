@@ -11,7 +11,32 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- **Spectrum & RF → Direction finding** and `sdrdsp bearing configure`
+  compare up to 16 frequencies for switched, paired and array trials.
+  Operators can override the suggested method, signal and antenna.
+- **Overview → Receiver diagnostics** shows a snapshot of the station,
+  receiver, USB monitor, cached clock readings and stream counters.
+- **Decoders → Satellite pictures** explains skipped or interrupted
+  observations and separates capture, signal and decoder outcomes.
+- Antenna surveys retain optional receive path details. Converter planning
+  checks bandwidth and oscillator error against the Airspy HF+ Discovery
+  and individual SDRplay RSPdx-R2 inputs.
+
+### Fixed
+
+- Turning live traffic off cancels pending map requests. The Fresnel zone
+  outline meets the far antenna even at distances affected by rounding.
+- A full decoder queue preserves enqueued retries. An unavailable local
+  aircraft feed no longer counts as missed aircraft in online comparisons.
+- Band noise advice excludes clipped readings and compares matching gain
+  stages, FFT sizes and receive paths.
+
+### Changed
+
+- The digital traffic map distinguishes repeat checks by the same receiver
+  from other scans of a previously heard channel.
 
 ## [0.27.0] - 2026-12-28
 

@@ -121,6 +121,10 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             expect(page.locator("#live")).to_have_text("live", timeout=15000)
             expect(page.locator("#devices .card").first).to_be_visible()
 
+            # The snapshot and the planner must work without live receiver access.
+            page.click("#rh-refresh")
+            expect(page.locator("#rh-results")).to_contain_text("rtl-v3")
+
             # Follow the survey shortcut on a phone. Only check the simulated
             # box's local tile inventory, even if a control changes in future.
             page.route(
@@ -143,6 +147,13 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             before = stations.read_bytes()
             _check_phone_position(page, dashboard_server["url"])
             assert stations.read_bytes() == before
+
+            page.click('#jump a[href="#p-direction-finding"]')
+            page.select_option("#df-form [name=clock]", "reference")
+            page.click("#df-form [type=submit]")
+            expect(page.locator("#df-result")).to_contain_text("Switched levels")
+            page.select_option("#df-form [name=method]", "pair")
+            expect(page.locator("#df-result")).to_be_empty()
 
             # Carry the session across another page using the narrow tab strip.
             page.click("#map-link")

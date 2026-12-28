@@ -383,11 +383,15 @@ def test_the_scheduler_hands_over_a_finished_pass(box, tmp_path):
     assert len(ext.worker.queue) == 1
     with TestClient(app) as web:
         assert web.get("/api/satpictures").json()["passes"] == []
+        [decision] = web.get("/api/satpictures").json()["observations"]
+        assert decision["capture"] == "record_only" and decision["signal"] == "unknown"
         ext.worker.do(*ext.worker.queue.popleft())
         got = web.get("/api/satpictures").json()
         assert got["satdump"] and got["active"] is None and got["schedules"] == []
         (one,) = got["passes"]
         assert one["state"] == "done" and one["schedule"] == "passes" and one["northbound"]
+        [reading] = [r for r in got["observations"] if r["capture"] == "recorded"]
+        assert reading["signal"] == "evidence" and reading["pass_id"] == one["id"]
         res = web.get(f"/api/satpictures/{one['id']}/0")
         assert res.headers["content-type"] == "image/png" and res.content[:4] == b"\x89PNG"
         for bad in ("99", "-1"):
@@ -505,6 +509,9 @@ def test_recording_is_recovered_after_set_but_a_manual_one_stays_alone(box, monk
     assert note["state"] == "done" and note["schedule"] == "passes"
     assert box.decoder.recording(note) == meta
     assert note["northbound"] and note["max_elevation"] == 29
+    [row] = _restart(box)[0].worker.history.recent(box.decoder.passes())
+    assert row["capture"] == "recovered" and row["receiver"] == "airspy"
+    assert row["seconds"] == 0.1 and row["planned_s"] == 780
     assert manual.exists() and manual.with_suffix(".sigmf-data").is_file()
     assert not _restart(box)[0].worker.pending.previous
 
@@ -525,6 +532,50 @@ def test_saved_pass_survives_a_second_restart_without_redecode(box, monkeypatch)
     new.worker._recover()
     assert len(box.calls()) == 1
     assert not _restart(box)[0].worker.pending.previous
+
+
+def test_short_recovery_fragment_is_not_reported_as_silence(box):
+    _, hooks = _restart(box)
+    run = _begun()
+    hooks["run_recording"](run=run)
+    meta = _fragment(box, run)
+    restarted, _ = _restart(box)
+    restarted.worker._recover()
+    [row] = restarted.worker.history.recent([])
+    assert row["capture"] == "not_recovered" and row["signal"] == "unknown"
+    assert meta.exists() and not box.decoder.passes()
+
+
+def test_recovered_duration_is_available_even_without_a_decoder(box, monkeypatch):
+    monkeypatch.setattr(satpictures, "PART_S", 0.05)
+    box.decoder.program = lambda: None
+    _, hooks = _restart(box)
+    run = _begun()
+    hooks["run_recording"](run=run)
+    _fragment(box, run, seconds=0.2)
+    restarted, _ = _restart(box)
+    restarted.worker._recover()
+    [row] = restarted.worker.history.recent(box.decoder.passes())
+    assert row["seconds"] == 0.2 and row["capture"] == "recovered"
+    assert row["signal"] == "unknown" and row["decoder"] == "failed"
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_unconfirmed_or_manual_origin_is_not_an_automatic_observation(box, legacy):
+    _, hooks = _restart(box)
+    run = _begun()
+    run.manual = not legacy
+    hooks["run_recording"](run=run)
+    token = run.label.partition("_")[0]
+    if legacy:
+        path = box.decoder.root / ".pending" / token
+        ticket = json.loads(path.read_text())
+        del ticket["manual"], ticket["device"]
+        path.write_text(json.dumps(ticket))
+    restarted, _ = _restart(box)
+    assert restarted.worker.pending.resume(token)  # still eligible for decoding
+    restarted.worker._recover()
+    assert not restarted.worker.history.recent([])
 
 
 def test_interrupted_first_note_does_not_block_a_later_restart(box, monkeypatch):
@@ -588,3 +639,34 @@ def test_failed_ticket_write_does_not_leave_a_partial_request(box, monkeypatch):
     with pytest.raises(PermissionError):
         hooks["run_recording"](run=_begun())
     assert not list((old.decoder.root / ".pending").iterdir())
+
+
+def test_decode_retry_reserves_before_writing_and_releases_on_failure(box, monkeypatch):
+    monkeypatch.setattr(satpictures, "MAX_WAITING", 1)
+    ext, _ = _restart(box)
+    app = FastAPI()
+    ext.routes(app)
+    worker = ext.worker
+    note = box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4")
+    note["state"] = "empty"
+    satpictures._write(box.decoder.folder(note["id"]), note)
+    url = f"/api/satpictures/{note['id']}/decode"
+    worker.put("decode", "occupied")
+    with TestClient(app) as client:
+        assert client.post(url).status_code == 409
+        assert box.decoder.note(note["id"])["state"] == "empty"
+        assert worker.queue.popleft() == ("decode", "occupied")
+
+        def interrupt(folder, data):
+            assert not worker.retry(note)
+            worker.put("pass", (_begun(), METEOR))
+            assert not worker.queue
+            raise OSError("write failed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(satpictures, "_write", interrupt)
+            with pytest.raises(OSError, match="write failed"):
+                worker.retry(note)
+        assert client.post(url).status_code == 200
+        assert box.decoder.note(note["id"])["state"] == "waiting"
+        assert list(worker.queue) == [("decode", note["id"])]

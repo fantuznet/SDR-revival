@@ -200,9 +200,50 @@ def test_a_radio_that_is_off_misses_nothing():
     # One of two is heard. An aircraft without a position of its own is in neither count.
     assert per["rtl"] == (20, 10, 10)
     there, heard, never = per["airspy"]
-    # A minute after it fell silent still counts, as in reachmiss.Watch.
-    assert (there, heard, never) == (12, 5, 6)
+    # No file after the fifth minute. A healthy peer cannot extend this run.
+    assert (there, heard, never) == (10, 5, 5)
     assert run[3:6] == (10, 2, 1)
+
+
+@pytest.mark.parametrize(
+    "second, expected",
+    [
+        (None, {"rtl"}),
+        ({"now": 29, "aircraft": []}, {"rtl"}),  # stale
+        ({"now": 60, "aircraft": [None]}, {"rtl"}),
+        ({"now": 60, "aircraft": []}, {"rtl", "airspy"}),  # valid silence
+    ],
+)
+def test_each_radio_needs_its_own_current_feed(second, expected):
+    tally, comparison = reachnever.Tally(), Comparison(HOME)
+    radios = {"a": "rtl", "b": "airspy"}
+    for now in (30, 45, 60):
+        fresh = {"now": now, "aircraft": [{"hex": "4b0001", "seen": 0, "seen_pos": 0}]}
+        comparison.own({"a": fresh, "b": fresh if now < 60 else second}, now)
+        comparison.online([Plane("4b0001", now, *coverage.destination(*HOME, 90, 30), 9000)], now)
+        tally.add(comparison, now, 1, radios)
+    tally.flush()
+    _, cells = tally.rows()
+    assert {c[2] for c in cells} == expected
+    assert {c[2]: c[-4:-1] for c in cells}["rtl"] == (1, 1, 0)
+    if "airspy" in expected:
+        assert {c[2]: c[-4:-1] for c in cells}["airspy"] == (1, 0, 1)
+
+
+def test_first_minute_requires_actual_sightings():
+    tally, comparison = reachnever.Tally(), Comparison(HOME)
+    for now in (0, 15, 30):
+        # A position before time zero must stay outside the first minute.
+        doc = {"now": now, "aircraft": [{"hex": "4b0001", "seen": 0, "seen_pos": now + 1}]}
+        comparison.own({"a": doc, "quiet": {"now": now, "aircraft": []}}, now)
+        planes = [
+            Plane(h, now, *coverage.destination(*HOME, 90, 30), 9000) for h in ("4b0001", "4b0002")
+        ]
+        comparison.online(planes, now)
+        tally.add(comparison, now, 1, {"a": "rtl", "quiet": "airspy", "missing": "roof"})
+    tally.flush()
+    _, cells = tally.rows()
+    assert {c[2]: c[-4:-1] for c in cells} == {"rtl": (2, 0, 2)}
 
 
 def test_shares_worked_out_by_hand():
@@ -320,10 +361,10 @@ def pressed(tmp_path, monkeypatch):
     monkeypatch.setattr(adsbonline, "THERE_S", 0.0)
     monkeypatch.setattr(reachnever, "THERE_S", 0.0)
     ext = adsbonline.make_extension(None, manager.config, manager)
-    # Heard just now, whenever the test asks: with a time of its own the file was of the
-    # minute before whenever a full minute passed in between, and nothing in it counted.
+    # An untimed feed uses the read time, including across a minute boundary.
+    # A snapshot timestamped an hour ahead would fail the receiver clock check.
     rows = [{"hex": f"4b{k:04x}", "seen": 0, "seen_pos": 0} for k in range(6)]
-    file.write_text(json.dumps({"now": time.time() + 3600, "aircraft": rows}))
+    file.write_text(json.dumps({"aircraft": rows}))
     planes = [{"hex": f"4b{k:04x}", "lat": HOME[0] + 0.2 + k / 50, "lon": HOME[1],
                "alt_geom": 30_000, "type": "adsb_icao"} for k in range(9)]  # fmt: skip
     world.engine.ensure_setup(HOME)

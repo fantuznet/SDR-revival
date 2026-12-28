@@ -3,6 +3,33 @@
 `sdrbox serve` watches more than whether a job runs. This page lists what it
 measures, where it shows up and how to act on it.
 
+## Receiver diagnostics
+
+In **Overview → Receiver diagnostics**, select **Read snapshot**. The
+dashboard combines the current inventory and lease state with cached
+clock observations, calibration and station counters. It never opens a
+receiver or queries the clock. Request another snapshot to compare results.
+
+| Observation | What to check next |
+| --- | --- |
+| Unavailable, unresponsive or busy | Check the inventory and existing station or reservation before trying to use the radio. USB error lines apply to the whole computer. An unavailable kernel monitor leaves the count unknown. |
+| Reference lost, local crystal or input signal only | Check the age of the last idle probe and the expected source. Compare the receiver with the GPS and PLL flags on the reference. A locked reference alone cannot establish channel alignment. |
+| Overflow reports rising between snapshots | Check the configured sample rate, USB bus load and other jobs. A report can cover multiple lost samples. |
+| No messages | Check the progress watch, restarts and stall count. A quiet band can produce no messages even while samples arrive. |
+| Missing program, progress timeout or resource limit | Inspect the failed station's log. For a scheduled recording, follow [the pass history](satellite-pictures.md#scheduled-pass-diagnostics). |
+
+Overflow reports and messages are station totals across launches since
+service start. Restarts and stalls belong to the current job. A blank
+probe or calibration can mean the receiver changed, no result is cached,
+or a probe is in progress. Simulated inventory is labelled.
+
+`GET /api/system/receivers` is a local dashboard view containing names.
+Use the separate System hardware download when preparing a report to
+share. It omits receiver and station names. Both views use the same two
+response slots and 64 KiB limit. The snapshot includes up to 32 receivers,
+and checks the first 256 configured stations for previous failures.
+A partial inventory is labelled.
+
 ## What is watched
 
 | Signal | Source | Health check | Metric |

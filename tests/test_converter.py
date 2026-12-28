@@ -86,3 +86,61 @@ def test_invalid_inputs(options):
 def test_preset_fixes_both_lo_and_mix():
     with pytest.raises(SystemExit, match="custom --lo"):
         main(["converter", "--preset", "ku-9750", "--mix", "sum", "--rf", "10G"])
+
+
+def test_qo100_input_and_channel_edges(capsys):
+    main(
+        [
+            "converter",
+            "--rf",
+            "10489.75M",
+            "--preset",
+            "ku-9750",
+            "--bandwidth",
+            "3k",
+            "--input",
+            "rspdx-r2-a",
+            "--lo-ppm",
+            "1",
+            "--radio-ppm",
+            "20",
+            "--json",
+        ]
+    )
+    data = json.loads(capsys.readouterr().out)
+    assert data["input"] == "rspdx-r2-a" and data["bandwidth_hz"] == 3000
+    assert data["tune_low_hz"] == pytest.approx(739_738_750 / 1.00002, abs=1e-6)
+    assert data["tune_high_hz"] == pytest.approx(739_761_250 / 0.99998, abs=1e-6)
+    assert data["budget_hz"] == 24546
+    for port in ("rspdx-r2-c", "airspy-hf-discovery"):
+        with pytest.raises(ValueError, match="cannot cover"):
+            plan(10_489_750_000, 9_750_000_000, input_id=port)
+
+
+def test_discovery_direct_and_gap(capsys):
+    port = "airspy-hf-discovery"
+    main(["converter", "--rf", "7.1M", "--input", port, "--bandwidth", "3k"])
+    assert "7098500.000 to 7101500.000 Hz" in capsys.readouterr().out
+    for rf in (500, 31e6, 64e6, 260e6):
+        assert plan(rf, None, input_id=port)["mix"] == "direct"
+    for centre in (31e6, 64e6):
+        with pytest.raises(ValueError, match="cannot cover"):
+            plan(centre, None, input_id=port, bandwidth=2)
+        with pytest.raises(ValueError, match="cannot cover"):
+            plan(centre, None, input_id=port, radio_ppm=1)
+    with pytest.raises(ValueError, match="cannot cover"):
+        plan(50e6, None, input_id=port, bandwidth=40e6)
+
+
+def test_receiver_limits_apply_together():
+    assert plan(2e9, None, input_id="rspdx-r2-b")["if_hz"] == 2e9
+    assert plan(200e6, None, input_id="rspdx-r2-c")["if_hz"] == 200e6
+    with pytest.raises(ValueError, match="exceeds receiver"):
+        plan(200e6, None, input_id="rspdx-r2-b", receiver=(1e6, 190e6))
+    with pytest.raises(ValueError, match="reach zero"):
+        plan(145e6, 146e6, bandwidth=2e6)
+    for width in (-1, float("nan"), float("inf"), 4e6):
+        with pytest.raises(ValueError, match="bandwidth"):
+            plan(1e6, 2e6, bandwidth=width)
+    with pytest.raises(ValueError, match="without LO options"):
+        plan(1e6, None, input_id="rspdx-r2-b", lo_ppm=1)

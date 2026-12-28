@@ -91,6 +91,23 @@ def test_missing_context_does_not_count_as_matching_for_eight_bit_radios(tmp_pat
     assert "incomplete settings" in run("bands", name, "--against", name)
 
 
+def test_manual_receive_paths_gate_deltas_and_keep_labels_private(tmp_path):
+    def save(name, path):
+        rx = {"device": "rx", "antenna": {"receive_path": path}}
+        return write(tmp_path / name, [BAND], setup={"receivers": [rx]})
+
+    first = save("a", {"filter": "private", "gain_db": 0})
+    second = save("b", {"filter": "other", "gain_db": "0"})
+    text = run("bands", first, "--against", second, "--json")
+    assert "private" not in text and json.loads(text)["path_changed"] == ["filter"]
+    assert json.loads(text)["bands"][0]["signals_change"] is None
+    assert "receive path: filter" in run("bands", first, "--against", second)
+    assert "+0 / +0.00" in run("bands", first, "--against", first)
+    old = write(tmp_path / "old", [BAND])
+    assert "receive path" in run("bands", first, "--against", old)
+    assert "receive path" in run("bands", save("bad", {"input": "bad\x1b"}), status=2)
+
+
 def test_survey_reader_keeps_resolution_and_old_results_stay_visible(tmp_path):
     row = survey.noise_row(json.dumps(BAND | {"event": "noisemap"}))
     assert row["bins"] == 1024

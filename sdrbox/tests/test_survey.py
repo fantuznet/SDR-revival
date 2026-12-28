@@ -288,21 +288,20 @@ def test_compare_with_an_earlier_survey():
     assert row["antenna_changed"] == ["height_m"]
 
 
-def test_noise_advice_overload_and_same_radio_two_antennas():
-    band = [144e6, 146e6]
+def test_noise_advice_warns_about_clipping_but_compares_only_clean_radios():
+    sample = {"band": [144e6, 146e6], "gain": 30, "driver": "rtlsdr", "clip_pct": 0}
     tips = coverage.noise_advice(
         {
-            "rtl-v3": [
-                {"band": band, "gain": 30, "floor_db": -60, "clip_pct": 0.5, "driver": "rtlsdr"}
-            ],
-            "rtl-3": [
-                {"band": band, "gain": 30, "floor_db": -72, "clip_pct": 0, "driver": "rtlsdr"}
-            ],
+            "overloaded": [{**sample, "floor_db": -40, "clip_pct": 0.01}],
+            "rtl-v3": [{**sample, "floor_db": -60, "clip_pct": 0.009}],
+            "rtl-3": [{**sample, "floor_db": -72}],
             "airspy": [{"error": "radio busy"}],
         }
     )
-    assert any("clip" in t and "rtl-v3" in t for t in tips)
-    assert any("12 dB more noise than rtl-3" in t for t in tips)
+    assert any("clip" in t and "overloaded" in t for t in tips)
+    comparisons = [t for t in tips if "more noise" in t]
+    assert len(comparisons) == 1
+    assert "rtl-v3" in comparisons[0] and "12 dB more noise than rtl-3" in comparisons[0]
 
 
 def test_demo_traffic_shows_the_made_up_faults():
@@ -431,6 +430,71 @@ def test_second_survey_compares_with_the_first(box):
     _wait(eng)
     comp = eng.run["result"]["compare"]
     assert comp["with"] == first and comp["receivers"][0]["antenna_changed"] == ["height_m"]
+
+
+def test_manual_path_follows_the_survey_without_becoming_a_setting(box):
+    _m, eng = box()
+    first = {
+        "input": "SMA A",
+        "feed": "roof",
+        "filter": "wide",
+        "gain_db": "0",
+        "calibration": "ref-3",
+    }
+    for filt in ("wide", "1090 MHz"):
+        path = first | {"filter": filt}
+        rx = {"device": "airspy", "job": "adsb", "antenna": {"receive_path": path}}
+        eng.start({"receivers": [rx]})
+        eng.finish()
+        _wait(eng)
+        saved = eng.folder.load(eng.run["id"])
+        expected = path | {"gain_db": 0.0}
+        assert eng.folder.last_setup()["receivers"][0]["antenna"]["receive_path"] == expected
+        assert saved["result"]["receive_paths"] == {"airspy": expected}
+        assert saved["result"]["receivers"][0]["antenna"]["receive_path"] == expected
+        assert "ref-3" not in json.dumps(coverage.layer(saved["result"]))
+    assert len(eng.fake_runner.calls) == 2 and eng.fake_runner.calls[0] == eng.fake_runner.calls[1]
+    assert "ref-3" not in eng.fake_runner.calls[0]
+    [diff] = saved["result"]["compare"]["receivers"]
+    assert diff["path_changed"] == ["filter"] and diff["antenna_changed"] == []
+    out = io.StringIO()
+    survey._print(saved["result"], out)
+    assert "filter=1090 MHz" in out.getvalue() and "receive path changed: filter" in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [],
+        {"input": "a" * 65},
+        {"feed": "bad\nname"},
+        {"filter": {}},
+        {"bias_tee": True},
+        {"gain_db": True},
+        {"gain_db": "0" * 65},
+        {"gain_db": "inf"},
+        {"gain_db": -121},
+        {"gain_db": 121},
+    ],
+)
+def test_bad_receive_path_never_starts_a_job(box, bad):
+    _m, eng = box()
+    rx = {"device": "airspy", "job": "adsb", "antenna": {"receive_path": bad}}
+    with pytest.raises(survey.SurveyError, match="receive"):
+        eng.start({"receivers": [rx]})
+    assert not eng.fake_runner.calls and not eng.folder.all()
+
+
+def test_receive_path_limits_and_missing_fields():
+    names = [f"d{i}" for i in range(coverage.MAX_PATHS + 1)]
+    rows = [{"device": d, "antenna": {"receive_path": {"feed": "a" * 64}}} for d in names]
+    assert survey.parse_setup({"receivers": rows[:-1]}, names)["receivers"]
+    with pytest.raises(survey.SurveyError, match="receive paths"):
+        survey.parse_setup({"receivers": rows}, names)
+    assert coverage.antenna({"receive_path": {"input": "  "}}) == coverage.antenna({})
+    noise = {"a": [{"band": [1, 2], "floor_db": -60}], "b": [{"band": [1, 2], "floor_db": -82}]}
+    assert coverage.noise_advice(noise)
+    assert not coverage.noise_advice(noise, {"a": {"gain_db": 0}})
 
 
 def test_survey_keeps_initial_location_and_elapsed_time(box):
@@ -1062,18 +1126,28 @@ def test_survey_noise_keeps_only_checked_readings(box):
     assert not manager.leases.all()
 
 
-def test_survey_does_not_compare_powered_and_unpowered_noise_floors():
+def test_survey_compares_noise_only_with_matching_receiver_settings():
     sample = {
         "band": [144e6, 146e6],
         "driver": "airspy",
         "gain": 15,
+        "gain_stages": "LNA=9,MIX=6,VGA=11",
         "bias_tee": False,
         "rate": 2.5e6,
+        "bins": 1024,
         "floor_db": -80,
     }
     other = {**sample, "floor_db": -65}
     assert coverage.noise_advice({"one": [sample], "two": [other]})
-    for change in ({"bias_tee": True}, {"rate": 3e6}, {"gain": 10}):
+    for change in (
+        {"bias_tee": True},
+        {"rate": 3e6},
+        {"gain": 10},
+        {"gain_stages": "LNA=8,MIX=7,VGA=11"},
+        {"gain_stages": None},
+        {"bins": 4096},
+        {"bins": None},
+    ):
         assert not coverage.noise_advice({"one": [sample], "two": [{**other, **change}]})
 
 

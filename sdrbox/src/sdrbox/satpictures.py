@@ -53,7 +53,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from . import fileio, oscompat
+from . import fileio, oscompat, satobservations
 from .fileio import read_regular_bytes
 from .processio import bounded_run
 from .recordings import MIN_AGE_S, Recordings, RecordingsError, item_id
@@ -174,7 +174,9 @@ def _brief(note: dict) -> dict:
     if links := note.get("downlinks"):
         out["downlinks"] = [{k: v for k, v in d.items() if k != "levels"} for d in links]
     if curves := note.get("doppler"):
-        out["doppler"] = [{k: t.get(k) for k in ("satellite", "expected", "freq")} for t in curves]
+        out["doppler"] = [
+            {k: t.get(k) for k in ("satellite", "expected", "freq", "every_s")} for t in curves
+        ]
     return out
 
 
@@ -667,7 +669,9 @@ class Worker:
     def __init__(self, decoder: Decoder):
         self.decoder = decoder
         self.pending = None
+        self.history = satobservations.History()
         self.queue: deque[tuple[str, Any]] = deque()
+        self._reserved: set[str] = set()
         self.changed = 0  # the panel reads the list again when this moves
         self.active: str | None = None
         self._wake = threading.Condition()
@@ -676,10 +680,46 @@ class Worker:
 
     def put(self, kind: str, what: Any) -> None:
         with self._wake:
-            if len(self.queue) >= MAX_WAITING:
-                self.queue.popleft()
+            if len(self.queue) + len(self._reserved) >= MAX_WAITING:
+                # A queued decode already has a waiting note on disk. Drop
+                # only a pass whose recording has yet to be indexed.
+                for i, (queued, job) in enumerate(self.queue):
+                    if queued == "pass":
+                        del self.queue[i]
+                        self.history.record(job[0], "queue_full")
+                        break
+                else:
+                    if kind == "pass":
+                        self.history.record(what[0], "queue_full")
+                    return
             self.queue.append((kind, what))
             self._wake.notify()
+
+    def retry(self, note: dict) -> bool:
+        """Reserve space before writing WAITING, without blocking the scheduler on disk."""
+        rid = note["id"]
+        with self._wake:
+            if (
+                self._stop
+                or rid == self.active
+                or rid in self._reserved
+                or ("decode", rid) in self.queue
+                or len(self.queue) + len(self._reserved) >= MAX_WAITING
+            ):
+                return False
+            self._reserved.add(rid)
+        saved = False
+        try:
+            _write(self.decoder.folder(rid), {**note, "state": WAITING})
+            saved = True
+        finally:
+            with self._wake:
+                self._reserved.remove(rid)
+                if saved:
+                    self.queue.append(("decode", rid))
+                    self.changed += 1
+                    self._wake.notify()
+        return True
 
     def start(self) -> None:
         # What a restart interrupted.
@@ -744,9 +784,12 @@ class Worker:
                 # A crash can occur between writing pass.json and retiring the
                 # ticket. Never replace an existing pass, including a manual one.
                 notes = []
+                eligible = False
                 for m in found:
-                    if not satrecovery.eligible(self.decoder.data, m, run):
+                    seconds = satrecovery.eligible_seconds(self.decoder.data, m, run)
+                    if seconds is None:
                         continue
+                    eligible = True
                     _, _, at = describe(m)
                     satellite = run.satellite if isinstance(how, Decode) else how.satellite.name
                     folder = self.decoder.folder(f"{at:%Y%m%dT%H%M%SZ}_{slug(satellite)}")
@@ -756,11 +799,16 @@ class Worker:
                         log.warning("cannot recover %s over an unrecognized folder", folder)
                         blocked = True
                     elif not folder.exists():
-                        notes.append(self._noted(m, run, how, new_only=True))
+                        notes.append(self._noted(m, run, how, recovered_s=seconds))
+                if blocked:
+                    self.history.record(run, "blocked")
+                elif not eligible:
+                    self.history.record(run, "not_recovered")
             elif found:
                 notes = [self._noted(m, run, how) for m in (found[0], *self._parts(found[1:]))]
             else:
                 log.warning("%s: no recording of %s found", run.schedule, run.satellite)
+                self.history.record(run, "no_recording")
                 notes = []
             # All waiting notes survive another restart before decoding.
             if self.pending is not None and not blocked:
@@ -777,8 +825,14 @@ class Worker:
                 self.active = None
                 self.changed += 1
 
-    def _noted(self, meta: Path, run: Any, how: Any, *, new_only: bool = False) -> dict:
-        more = {"schedule": run.schedule, "max_elevation": run.max_elevation, "new_only": new_only}
+    def _noted(self, meta: Path, run: Any, how: Any, *, recovered_s: float | None = None) -> dict:
+        more = {
+            "schedule": run.schedule,
+            "max_elevation": run.max_elevation,
+            "new_only": recovered_s is not None,
+        }
+        if capture := satobservations.capture(run, recovered_s=recovered_s):
+            more["capture"] = capture
         if isinstance(how, Decode):
             north = run.northbound
             return self.decoder.add(meta, how, run.satellite, northbound=north, **more)
@@ -828,6 +882,7 @@ def make_extension(args, config, manager):
 
                 self.worker.pending = Pending(self.decoder.data, m)
                 m.subscribe("run_recording", self.worker.pending.started)
+                m.subscribe("run_unstarted", self.worker.history.unstarted)
             m.subscribe("run_finished", self.finished)
             m.subscribe("reloaded", self._follow)
 
@@ -860,6 +915,10 @@ def make_extension(args, config, manager):
                 how = parse(s.decode, run.satellite)
             if how:
                 self.worker.put("pass", (run, how))
+            elif not self.demo:
+                self.worker.history.record(
+                    run, "record_only" if s.decode is False else "no_decoder"
+                )
 
         def start(self):
             if not self.demo:
@@ -869,7 +928,10 @@ def make_extension(args, config, manager):
             self.worker.stop()
 
         def status(self):
-            return {"active": self.worker.active, "changed": self.worker.changed}
+            return {
+                "active": self.worker.active,
+                "changed": self.worker.changed + self.worker.history.changed,
+            }
 
         def _schedules(self) -> list[str]:
             sch = getattr(manager, "scheduler", None)
@@ -895,6 +957,7 @@ def make_extension(args, config, manager):
                     "schedules": self._schedules(),
                     "active": self.worker.active,
                     "passes": [_brief(n) for n in notes],
+                    "observations": self.worker.history.recent(notes),
                     "radios": [satdoppler.radio_words(r) for r in satdoppler.across(notes)],
                 }
 
@@ -934,11 +997,8 @@ def make_extension(args, config, manager):
                     raise HTTPException(409, "the recording is gone")
                 if note.get("kind") != "signals" and self.decoder.program() is None:
                     raise HTTPException(409, INSTALL)
-                note["state"] = WAITING
-                # The note's own name: that of the folder it was read from.
-                _write(self.decoder.folder(note["id"]), note)
-                self.worker.put("decode", note["id"])
-                self.worker.changed += 1
+                if not self.worker.retry(note):
+                    raise HTTPException(409, "decoder busy or queue full; try again later")
                 return {"ok": True}
 
     return SatellitePictures()

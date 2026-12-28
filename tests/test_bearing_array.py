@@ -15,13 +15,15 @@ FREQ = 145e6
 WAVELENGTH = C / FREQ
 
 
-def recordings(tmp_path, headings=(30, 30, 30, 30), spacing=0.8, *, monitor_offset_hz=0):
+def recordings(
+    tmp_path, headings=(30, 30, 30, 30), spacing=0.8, *, monitor_offset_hz=0, sites=None
+):
     # Reference due north at 0 and 100 ms. Only the middle four windows
     # contain the target. The B-A receiver bias drifts through the phase wrap.
     degrees = np.zeros(116)
     degrees[20:84] = np.repeat(headings, 16)
     channels = []
-    for name, rate, east, north, bias, drift in (
+    for name, rate, east, north, bias, drift in sites or (
         ("A", 80000, 0, 0, 11, 0),
         ("B", 128000, spacing, 0, 189, 6),
         ("C", 192000, 0, spacing, -71, -2),
@@ -180,3 +182,17 @@ def test_unreadable_last_channel_does_not_publish_a_partial_bearing(tmp_path, mo
     assert len(opened) == 2 and all(f.closed for f in opened)
     cli(channels)
     assert json.loads(capsys.readouterr().out)["status"] == "consistent"
+
+
+def test_five_channel_ring_on_all_ten_baselines(tmp_path, capsys):
+    # Simulated circular array with different cable offsets and one sample clock.
+    sites = [
+        (name, 80000, 0.4 * np.sin(theta), 0.4 * np.cos(theta), 80 * i, i)
+        for i, (name, theta) in enumerate(zip("ABCDE", np.arange(5) * 2 * np.pi / 5, strict=True))
+    ]
+    channels = recordings(tmp_path, sites=sites)
+    assert len(bearing._baselines(channels, FREQ)) == 10
+    cli(channels)
+    result = json.loads(capsys.readouterr().out)
+    assert result["phase_channels"] == 5 and result["status"] == "consistent"
+    assert result["candidate_bearings_deg"] == pytest.approx([30], abs=0.1)

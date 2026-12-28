@@ -85,8 +85,43 @@ and filter passband on your hardware. Presets describe only the mixer.
 Both ppm arguments are unsigned error bounds and default to zero. The planner
 checks both extremes of LO drift against opposite receiver clock errors. It
 rejects a range that reaches zero IF or exceeds the single continuous tuning
-range supplied with `--receiver`. Allow separately for signal width, Doppler
-and transmitter drift. The JSON output includes both dial limits in Hz.
+range supplied with `--receiver`. Use `--bandwidth` for the full occupied
+width in Hz (default zero for a single carrier). Allow separately for
+Doppler and transmitter drift. The JSON output includes both dial limits in Hz.
+
+### Check the receiver input
+
+`--input` checks whether the full channel and clock allowance fit in one
+continuous receiver tuning interval. Without an LO or preset, the RF signal
+goes directly into the selected input. An additional `--receiver` range can
+narrow the allowed interval. This offline calculation does not select a
+physical input or establish driver support, usable sample rate or sensitivity.
+
+| Input | Published frequency limits |
+| --- | --- |
+| [Airspy HF+ Discovery](https://airspy.com/airspy-hf-discovery/) `airspy-hf-discovery` | 500 Hz–31 MHz or 64–260 MHz. Airspy reports reduced performance toward the upper end. |
+| [SDRplay RSPdx-R2](https://www.sdrplay.com/rspdxr2/) `rspdx-r2-a`, `rspdx-r2-b` | SMA A or B, 1 kHz–2 GHz |
+| `rspdx-r2-c` | BNC C, 1 kHz–200 MHz |
+
+The three RSPdx-R2 connectors share **one tuner**. Changing inputs gives
+successive readings. It cannot provide simultaneous phase measurements.
+The Discovery profile is model-specific. The generic OpenWebRX+ `airspyhf`
+profile keeps the shared 9 kHz lower limit.
+
+```sh
+sdrdsp converter --rf 7.1M --input airspy-hf-discovery --bandwidth 3k
+sdrdsp converter --rf 10489.75M --preset ku-9750 --input rspdx-r2-a --bandwidth 3k --lo-ppm 1 --radio-ppm 20 --json
+```
+
+The second command plans a **QO-100 receive** channel. Check that the LNB
+actually receives 10,489.75 MHz and uses a 9,750 MHz LO. The nominal IF is
+739.75 MHz. An assumed 1 ppm residual LNB drift contributes 9,750 Hz and
+20 ppm at the receiver contributes about 14,795 Hz. Including the 3 kHz
+channel, the indicated tuning interval extends from about 739.723956 to
+739.776046 MHz. This fits either SMA input but exceeds the BNC and
+Discovery limits. Substitute measured worst-case tolerances after warm-up
+and over temperature. A free-running LNB can drift far more. Keep the
+[LNB supply isolated](#satellite-dish-converters) from every receiver.
 
 ## Using the oscilloscope and the logic analyzer
 

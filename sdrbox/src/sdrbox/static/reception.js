@@ -1138,7 +1138,9 @@
     const lo = Math.min(...g.map((q) => q[1])), hi = Math.max(r.target_m, r.antenna_m, ...g.map((q) => q[1]));
     const pad = Math.max(20, (hi - lo) * 0.08), Y = (m) => top + (H - B - top) * (1 - (m - lo + pad * 0.3) / (hi - lo + pad * 1.3));
     const f1 = (km) => 0.6 * Math.sqrt(299.792458 / (r.freq / 1e6) * km * 1000 * (D - km) / D);
-    const steps = [...Array(41).keys()].map((k) => D * k / 40);
+    // Scale the fraction last so the endpoint is exactly D. (D * 40) / 40
+    // can round past the antenna and give the Fresnel radius a negative square.
+    const steps = [...Array(41).keys()].map((k) => D * (k / 40));
     const zone = steps.map((k) => `${X(k).toFixed(1)},${Y(line(k) + f1(k)).toFixed(1)}`).concat(steps.reverse().map((k) => `${X(k).toFixed(1)},${Y(line(k) - f1(k)).toFixed(1)}`)).join(" ");
     const edges = [];  // ridges close together: one mark, their losses added
     for (const e of r.edges.slice().sort((a, b) => a.km - b.km)) {
@@ -1500,16 +1502,20 @@
   // Whole minutes since a live sender was heard; 0 within the first one.
   const minutes = (p) => Math.floor(Math.max(0, live.time - p.ts) / 60);
   const nameNow = (p) => (minutes(p) ? `${p.name}, ${minutes(p)} min ago` : p.name);
-  let polling = false, heardAt = 0;
+  let polling = null, heardAt = 0;
   async function loadLive() {
     if (!data || polling || !$("r3-live").checked || (live && !inView() && !document.fullscreenElement)) return;
-    polling = true;
+    const request = new AbortController();
+    polling = request;
     try {
       // The ways too at first, and after a time in which nobody looked or nothing was heard.
       const whole = !live || !live.list.length || Date.now() - heardAt > 60000;
-      const r = await api(`/api/reception/live?trail=${whole ? 900 : 0}`);
-      if (!r.ok || !$("r3-live").checked) return;
-      const got = await r.json(), old = new Map(live && got.time >= live.time ? live.list.map((p) => [p.id, p]) : []);
+      const r = await api(`/api/reception/live?trail=${whole ? 900 : 0}`, {signal: request.signal});
+      if (!r.ok || request.signal.aborted) return;
+      const got = await r.json();
+      // The switch can change while a large trail is still being read.
+      if (request.signal.aborted || !$("r3-live").checked) return;
+      const old = new Map(live && got.time >= live.time ? live.list.map((p) => [p.id, p]) : []);
       heardAt = Date.now();
       const spot = ([az, km, alt, path]) => ({path, pos: at(az, km, (alt - eye()) / 1000 - drop(km))});
       const who = (p) => `${p.device}:${p.id.split(":").pop()}`, here = new Set(got.senders.map(who));  // on the ground or flying: one aircraft
@@ -1526,7 +1532,11 @@
       if (chosen && chosen.now) chosen = live.list.find((p) => p.id === chosen.id) || chosen;
       liveWords(); if (gl) points(); draw();
       if (cut !== null && !chosen) cutCard();
-    } catch (e) { fail(e); } finally { polling = false; }
+    } catch (e) {
+      if (!request.signal.aborted) fail(e);
+    } finally {
+      if (polling === request) polling = null;
+    }
   }
   function liveWords() {
     const n = {}, late = live ? live.list.filter(minutes).length : 0;
@@ -1542,6 +1552,8 @@
       (live.last ? ` Last aircraft: ${sdrbox.when(live.last)}.` : "");
   }
   $("r3-live").addEventListener("change", () => {
+    polling?.abort();
+    polling = null;
     live = null; liveWords();
     if ($("r3-live").checked) { if (view !== "space") look("space"); loadLive(); } else { if (chosen && chosen.now) choosing(null); if (gl) points(); draw(); }
   });

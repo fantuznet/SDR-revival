@@ -1552,6 +1552,10 @@ def test_antenna_survey_with_every_source_in_turn(page):
     for source in ("sonde", "acars", "ships", "gps"):
         turns.locator(f'[value="{source}"]').uncheck()
     expect(turns.locator("summary")).to_have_text("5 of 10 sources")
+    hack.locator(".sv-path summary").click()
+    hack.locator(".sv-path-input").fill("Roof A")
+    hack.locator(".sv-path-filter").fill("<b>1090 MHz</b>")
+    hack.locator(".sv-path-gain_db").fill("0")
     if hack.locator(".sv-take").count():
         hack.locator(".sv-take").check()
     page.fill("#sv-name", "Round")
@@ -1560,6 +1564,7 @@ def test_antenna_survey_with_every_source_in_turn(page):
     page.click("#sv-start")
     progress = page.locator("#sv-progress")
     expect(progress).to_contain_text("hackrf: now aircraft", timeout=15000)
+    expect(progress).to_be_in_viewport()
     expect(progress).to_contain_text("Listened so far: aircraft")
     page.click("#sv-finish")
     each = page.locator("#sv-each")
@@ -1569,6 +1574,9 @@ def test_antenna_survey_with_every_source_in_turn(page):
     expect(aircraft.locator('svg[role="img"]')).to_have_count(1, timeout=60000)
     expect(each).to_contain_text("Band by band")
     expect(aircraft).to_contain_text("hackrf")
+    expect(page.locator("#sv-result")).to_contain_text("Input / port: Roof A")
+    expect(page.locator("#sv-result")).to_contain_text("Filter: <b>1090 MHz</b>")
+    expect(page.locator("#sv-result")).to_contain_text("External gain (dB): 0")
     # It was finished before the other sources had their turn.
     expect(each.locator("[data-band]")).to_have_count(1)
     expect(each).to_contain_text("Made up")

@@ -176,6 +176,9 @@ def test_antenna_survey_form_fits_a_phone(page):
     assert row.bounding_box()["height"] < 330
     for name in (".sv-job", ".sv-type", ".sv-place"):
         assert row.locator(name).bounding_box()["width"] > 200
+    row.locator(".sv-path summary").click()
+    expect(row.locator(".sv-path-calibration")).to_be_visible()
+    assert table.evaluate("t => t.scrollWidth <= t.parentElement.clientWidth + 1")
     # The direction appears for a directional antenna only.
     expect(row.locator(".sv-heading")).to_be_hidden()
     row.locator(".sv-type").select_option("yagi")

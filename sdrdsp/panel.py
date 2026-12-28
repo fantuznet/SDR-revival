@@ -844,8 +844,11 @@ def _metres(v: str) -> float:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .bearing_config import add_configure
+
     p = argparse.ArgumentParser(prog="python3 -m sdrdsp.panel", description=__doc__)
     sub = p.add_subparsers(dest="what", required=True)
+    add_configure(sub)
     q = sub.add_parser("catalogue")
     q.add_argument("--country", help="ISO code, or ITU1 to ITU3, whose frequencies count")
     sub.add_parser("rfmap-hearham")
@@ -1018,6 +1021,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _answer(a) -> dict:
+    if a.what == "configure":
+        from .bearing_config import configure
+
+        return configure(a)
     if a.what == "catalogue":
         from .localbands import check
 

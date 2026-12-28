@@ -146,6 +146,17 @@ class Window(Reception):
             hist.set_facts(bands_logs=dict.fromkeys(reachbands.LOGS, self.run["started"]))
             part.read_logs(self.until)
         out = part.answer(0, number)
+        if self.earlier:
+            # A different filter, feed or amplifier can move every level.
+            # Keep observations for all receivers, but compare only like paths.
+            previous = self._survey_antenna(self.earlier)
+            for row in out["rows"]:
+                device = row["device"]
+                if row["change"] and self.answers(device).get("receive_path") != previous(
+                    device
+                ).get("receive_path"):
+                    row["change"] = None
+            out["findings"] = reachbands.findings(out["rows"])
         return {k: v for k, v in out.items() if k not in ("setup", "days")}
 
     def _logs(self) -> Any:

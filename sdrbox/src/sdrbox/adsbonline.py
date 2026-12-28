@@ -79,9 +79,11 @@ class Case:
 
 
 def _number(value) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         x = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return x if math.isfinite(x) else None
 
@@ -187,20 +189,36 @@ class Comparison:
         self.placed: dict[str, float] = {}
         self.now: list[tuple[Plane, Case]] = []
         self.answers = 0
+        self._local_at = -math.inf
+        self._untimed = False
+        self.skipped_local = 0
+        self.untimed_local = 0
         # Per receiver, when they have names: the last position of each aircraft, and
         # when it heard anything. `heed` is told after every answer (reachnever.py).
         self.by: dict[str, dict[str, float]] = {}
         self.on: dict[str, float] = {}
+        # Only usable feeds from the latest read. Historical sightings above
+        # remain valid even when a receiver disappears from the next snapshot.
+        self.feeds: dict[str, float] = {}
         self.heed: Callable[[Comparison, float], None] | None = None
 
     def own(self, docs: Iterable[dict | None] | Mapping[str, dict | None], now: float) -> None:
         """What the box's receivers hear, from the aircraft.json of each."""
         named = docs.items() if isinstance(docs, Mapping) else ((None, doc) for doc in docs)
+        latest, untimed = -math.inf, False
+        feeds = {}
         for name, doc in named:
-            by = self.by.setdefault(name, {}) if name is not None else {}
             rows = doc.get("aircraft") if isinstance(doc, dict) else None
-            base = _number(doc.get("now")) if rows else None
-            for row in rows if isinstance(rows, list) else ():
+            if not isinstance(rows, list):
+                continue
+            # An empty, current list reports silence. A missing or frozen
+            # file says nothing. Older feeds omit "now" and use read time.
+            base = _number(doc.get("now", now))
+            if base is None or abs(now - base) > HEARD_S:
+                continue
+            by = self.by.setdefault(name, {}) if name is not None else {}
+            usable = not rows
+            for row in rows:
                 if not isinstance(row, dict) or not isinstance(row.get("hex"), str):
                     continue
                 address = row["hex"].lower().lstrip("~")
@@ -210,15 +228,28 @@ class Comparison:
                     (by, "seen_pos"),
                 ):
                     age = _number(row.get(seen))
-                    if age is not None:
-                        at = min(now, base or now) - age
-                        key[address] = max(key.get(address, 0.0), at)
+                    if age is not None and age >= 0:
+                        usable = True
+                        at = min(now, base) - age
+                        key[address] = max(key.get(address, -math.inf), at)
                         if name is not None and seen == "seen":
-                            self.on[name] = max(self.on.get(name, 0.0), at)
+                            self.on[name] = max(self.on.get(name, -math.inf), at)
+            if usable:
+                if name is not None:
+                    feeds[name] = min(now, base)
+                latest = max(latest, min(now, base))
+                untimed |= "now" not in doc
+        self._local_at, self._untimed = latest, untimed
+        self.feeds = feeds
 
     def online(self, planes: Iterable[Plane], now: float) -> None:
         self.answers += 1
         self.now = []
+        if now - self._local_at > HEARD_S:
+            self.skipped_local += 1
+            self.since.clear()  # qualify again after a receiver outage
+            return
+        self.untimed_local += self._untimed
         for plane in planes:
             if now - plane.at > FRESH_S:
                 continue
@@ -232,11 +263,11 @@ class Comparison:
             self.since[plane.address] = first, now
             if now - first < THERE_S:  # heard or not, or the first ones would all be heard
                 continue
-            heard = now - self.heard.get(plane.address, 0.0) <= HEARD_S
+            heard = now - self.heard.get(plane.address, -math.inf) <= HEARD_S
             key = plane.address, int(now // MINUTE_S)
             case = self.cases.setdefault(key, Case(plane.address, bearing, km, plane.alt_m, up))
             case.heard |= heard
-            case.placed |= now - self.placed.get(plane.address, 0.0) <= HEARD_S
+            case.placed |= now - self.placed.get(plane.address, -math.inf) <= HEARD_S
             self.now.append((plane, case))
         if self.heed:
             self.heed(self, now)
@@ -266,9 +297,20 @@ class Comparison:
             if case.heard:
                 furthest = max(furthest, case.km)
         heard = {c.address for c in self.cases.values() if c.heard}
+        notes = []
+        if self.skipped_local:
+            notes.append(
+                f"Skipped {self.skipped_local} of {self.answers} online answers without a "
+                "current local aircraft.json. Check the decoder and receiver clock."
+            )
+        if self.untimed_local:
+            notes.append("A local feed has no timestamp. Its freshness cannot be verified.")
         report = {
             "service": {"name": SERVICE, "url": SERVICE_URL},
             "answers": self.answers,
+            "skipped_local": self.skipped_local,
+            "untimed_local": self.untimed_local,
+            "local_notes": notes,
             "aircraft": {"heard": len(heard), "all": len(total.aircraft)},
             "total": total.row(),
             "furthest_km": round(furthest, 1) if furthest else None,
@@ -330,6 +372,8 @@ def advice(report: dict) -> list[str]:
     """What the shares say about the antenna, in sentences. Only where enough flew."""
     out = []
     total = report["total"]
+    if report.get("skipped_local") and report["skipped_local"] == report["answers"]:
+        return ["There is no local evidence to judge antenna coverage."]
     if total["share"] is None:
         return ["Too few aircraft so far to say anything. Let it run on."]
     known = [s for s in report["sectors"] if s["share"] is not None]
@@ -382,7 +426,12 @@ def table(report: dict) -> str:
             if row["all"]:
                 name = f"{row['from']}-{row['to']} {unit}"
                 lines.append(f"  {name:<16}{row['heard']:>7}{row['all']:>7}{share(row):>10}")
-    lines += ["", *report["advice"], f"Online data: {SERVICE}, {SERVICE_URL}"]
+    lines += [
+        "",
+        *report.get("local_notes", []),
+        *report["advice"],
+        f"Online data: {SERVICE}, {SERVICE_URL}",
+    ]
     return "\n".join(lines) + "\n"
 
 

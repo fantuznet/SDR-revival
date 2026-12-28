@@ -109,6 +109,75 @@ def test_the_advice_fits_the_shares():
     assert few["total"]["share"] is None and "Too few" in few["advice"][0]
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {},
+        {"aircraft": "wrong"},
+        {"aircraft": [None]},
+        {"now": "NaN", "aircraft": []},
+        {"now": 969, "aircraft": []},
+        {"now": 1100, "aircraft": []},
+    ],
+)
+def test_no_local_evidence_does_not_create_missed_aircraft(bad):
+    comparison = Comparison(HOME)
+    for now in (1000, 1015, 1030):
+        comparison.own({"roof": bad}, now)
+        comparison.online(ring(now), now)
+    report = comparison.report()
+    assert report["answers"] == report["skipped_local"] == 3
+    assert not report["now"] and not report["cells"] and not report["total"]["all"]
+    assert not comparison.since and not comparison.cases
+    assert "no local evidence" in report["advice"][0]
+    assert "Skipped 3 of 3" in adsbonline.table(report)
+
+
+def test_current_silence_is_evidence_and_an_outage_restarts_the_wait():
+    comparison = Comparison(HOME)
+    for now in (0, 15, 30, 45, 60, 75, 90):
+        comparison.own([None, own([], now) if now != 45 else None], now)
+        comparison.online([plane(1, 90, 40, 9000, now)], now)
+        report = comparison.report()
+        assert bool(report["now"]) == (now in (30, 90))
+        assert report["total"]["all"] == int(now >= 30) + int(now >= 90)
+        assert report["aircraft"]["heard"] == 0
+    assert report["skipped_local"] == 1 and not report["untimed_local"]
+    assert "skipped_local" not in adsbonline.summary(report)
+
+
+@pytest.mark.parametrize("peer", [False, True])
+def test_receiver_outage_only_skips_an_answer_when_no_peer_remains(peer):
+    comparison = Comparison(HOME)
+    for now in (1000, 1015, 1030):
+        docs = {"roof": own(["400001"], now) if now < 1030 else None}
+        if peer:
+            docs["other"] = own([], now)
+        comparison.own(docs, now)
+        comparison.online([plane(1, 90, 40, 9000, now)], now)
+    report = comparison.report()
+    assert comparison.feeds == ({"other": 1030} if peer else {})
+    assert report["skipped_local"] == (0 if peer else 1)
+    # A genuine recent reception remains evidence in the combined comparison.
+    assert report["aircraft"] == {"heard": int(peer), "all": int(peer)}
+
+
+def test_legacy_receiver_uses_read_time_but_reports_uncertainty():
+    comparison = Comparison(HOME)
+    for now in (1000, 1030):
+        docs = {
+            "roof": {"aircraft": [{"hex": "400001", "seen": 1}]},
+            "stale": own(["400002"], now - 31),
+        }
+        comparison.own(docs, now)
+        comparison.online([plane(k, 90, 40, 9000, now) for k in (1, 2)], now)
+    report = comparison.report()
+    assert report["untimed_local"] == 2 and report["skipped_local"] == 0
+    assert report["aircraft"] == {"heard": 1, "all": 2}
+    assert "freshness cannot be verified" in adsbonline.table(report)
+
+
 ANSWER = {
     "now": 1766780000000,
     "ac": [

@@ -873,3 +873,90 @@ def test_starting_a_pass_gives_only_scheduled_files_a_recovery_key(manager, monk
     ext.finished(run)
     ext.worker.do(*ext.worker.queue.popleft())
     assert not ticket.exists()
+
+
+@needs_sgp4
+def test_a_predicted_conflict_is_reported_only_when_actually_skipped(manager):
+    ended = []
+    manager.subscribe("run_unstarted", lambda run: ended.append((run.id, run.status, run.rule)))
+    sch = runner(
+        manager,
+        {
+            "passes": {"station": "meteor", "satellites": ["METEOR-M2-3"], "min_elevation": 20},
+            "net": {"station": "hf", "at": "10:30", "duration": "30m", "priority": 10},
+        },
+        Clock(T0),
+    )
+    run = next(r for r in sch.plan() if r.satellite)
+    assert run.status == "skipped" and ended == []
+    sch.tick(run.start)
+    sch.tick(run.start + timedelta(seconds=1))
+    assert ended == [(run.id, "skipped", "priority")]
+
+
+def test_satellite_start_failure_is_reported_only_after_retry_window(manager, monkeypatch):
+    ended = []
+    manager.subscribe("run_unstarted", lambda run: ended.append(run.status))
+    sch = runner(manager, {"passes": {"station": "meteor", "satellite": "METEOR-M2-3"}}, Clock(T0))
+    run = Run("passes", "meteor", "airspy", T0, T0 + timedelta(minutes=3), satellite="METEOR-M2-3")
+
+    def busy(*args, **kwargs):
+        raise RuntimeError("busy")
+
+    monkeypatch.setattr(manager, "start_station", busy)
+    monkeypatch.setattr(sch, "orbits", lambda: {})
+    monkeypatch.setattr(sch, "plan", lambda now: [])
+    sch._begin(run, T0)
+    assert run.status == "retrying" and ended == []
+    sch.tick(run.end)
+    assert ended == ["failed"]
+
+
+def test_satellite_overflows_are_a_delta_for_the_whole_run(manager, monkeypatch):
+    from types import SimpleNamespace
+
+    from sdrbox import satobservations
+
+    sch = runner(manager, {"passes": {"station": "meteor", "satellite": "METEOR-M2-3"}}, Clock(T0))
+    run = Run("passes", "meteor", "airspy", T0, T0 + timedelta(minutes=3), satellite="METEOR-M2-3")
+    manager.metrics = SimpleNamespace(overflows={"meteor": 70})
+    counters = manager.metrics.overflows
+
+    def start(name, **kw):
+        counters[name] += 2  # includes the first message before start returns
+        counters["elsewhere"] = 1000
+
+    def finish(name, *_):
+        counters[name] += 1
+        return "done"
+
+    monkeypatch.setattr(manager, "start_station", start)
+    monkeypatch.setattr(manager, "finish_timed", finish)
+    sch._begin(run, T0)
+    sch._begin(run, T0 + timedelta(seconds=10))  # recorder restarts within this run
+    sch._finish(run, run.end)
+    counters["meteor"] += 200  # another pass before the worker gets to the files
+    assert run._overflow_base is None
+    assert satobservations.capture(run)["run_overflows"] == 5
+    assert satobservations.capture(run, recovered_s=90)["run_overflows"] is None
+
+
+@pytest.mark.parametrize(
+    "before, after, expected",
+    [(None, 3, 3), (None, None, None), (9, 9, 0), (9, 3, None), (9, "replaced", None)],
+)
+def test_satellite_overflow_counter_availability(manager, monkeypatch, before, after, expected):
+    from types import SimpleNamespace
+
+    sch = runner(manager, {"passes": {"station": "meteor", "satellite": "METEOR-M2-3"}}, Clock(T0))
+    run = Run("passes", "meteor", "airspy", T0, T0 + timedelta(minutes=3), satellite="METEOR-M2-3")
+    manager.metrics = SimpleNamespace(overflows={} if before is None else {"meteor": before})
+    monkeypatch.setattr(manager, "start_station", lambda *args, **kw: None)
+    monkeypatch.setattr(manager, "finish_timed", lambda *args: "done")
+    sch._begin(run, T0)
+    if after == "replaced":
+        manager.metrics.overflows = {"meteor": 500}
+    elif after is not None:
+        manager.metrics.overflows["meteor"] = after
+    sch._finish(run, run.end)
+    assert run.run_overflows == expected
