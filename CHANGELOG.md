@@ -11,7 +11,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- Read current and legacy Airspy HF+ reports. Identify Dual Port, Discovery
+  and Ranger by part ID and show firmware guidance without writing a device.
+- Require a reported serial for serial-pinned receivers. Keep older entries
+  for review if only a label or device ID matches. Recognise the single-tuner
+  mode of an idle RSPduo when its driver lists multiple modes.
+
+### Added
+
+- Plan converter paths for Airspy R2 and Mini, plus the published Ranger
+  design targets, with separate checks for each antenna input.
 
 ## [0.28.0] - 2026-12-28
 

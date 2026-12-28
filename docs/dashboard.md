@@ -295,12 +295,24 @@ the inventory key, including the node name for a remote receiver. A busy
 radio stays visible when the controller can still identify it on USB.
 
 Use **Show unavailable** next to **Receivers** to see missing, ambiguous
-or unresponsive radios and the reason for each. A label or device ID that
-happens to equal a required serial also goes here if the driver supplied
-no serial (`serial_unverified` in `/api/status`). Unavailable cards disable
-**Start** and keep **Free** available for an active job. Check the reported values
-with `sdrbox devices`. After reconnecting a radio, press **Rescan USB** or
-wait for the next health check. The cards update automatically.
+or unresponsive radios and the reason for each. Unavailable cards disable
+**Start** and keep **Free** available for an active job. After reconnecting
+a radio, press **Rescan USB** or wait for the next health check.
+
+An explicit `serial` requires a reported serial number. If only a label
+or device ID matches that value, the radio stays unavailable in diagnostics
+and its stations cannot start. The status API reports `present: false`
+and `serial_unverified: true`. Setup keeps the original entry and stations
+so you can review them.
+
+Check `sdrbox devices` for the exact values. A dash in the **SERIAL** column
+means the driver reported no serial. If an older stations file used a device
+ID or label as the serial, verify the radio and replace just that field in
+`match`, for example `match: {driver: lime, device_id: "001"}` or
+`match: {driver: lime, label: "Workshop"}`. Keep any `node` field for a remote
+radio. The combination must identify one receiver. Labels and IDs can change
+when a radio reconnects. Operations that require a hardware serial still
+need one.
 
 This filter only changes the cards on the current page. The stations file,
 station controls and health checks stay intact. **Health** also lists

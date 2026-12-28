@@ -216,6 +216,115 @@ def test_parse_airspy_hf_and_dfu():
     assert fw.parse_lsusb("Bus 001 Device 002: ID 1d50:6089 HackRF One") == []
 
 
+HF_CURRENT = """AirSpy HF library version: 1.6.8
+
+S/N: 0x016ABC1234567812
+Part ID: 0x00000002
+Firmware Version: R5.0.1-CD
+Available sample rates: 912 kS/s 768 kS/s 192 kS/s
+
+S/N: 0x016ABC1234567813
+Part ID: 0x00000001
+Firmware Version: R6.0.1
+Available sample rate: 384 kS/s
+
+S/N: 0x016ABC1234567814
+Part ID: 0x00000003
+Firmware Version: R2.0.0
+"""
+
+
+def test_airspyhf_real_status_is_model_specific_and_report_only():
+    run = runner_for(airspyhf_info=HF_CURRENT)
+    out = io.StringIO()
+    assert fw.cmd_status(args(json=True), out, run, lambda _: pytest.fail("unexpected fetch")) == 0
+    rows = json.loads(out.getvalue())["radios"]
+    assert [r["board"] for r in rows] == [
+        "Airspy HF+ Discovery",
+        "Airspy HF+ Dual Port",
+        "Airspy Ranger",
+    ]
+    assert all(r["action"] == "report only" and not r["latest"] for r in rows)
+    assert all(r["tools"] == "1.6.8" for r in rows)
+    discovery, dual, ranger = [r["notes"] for r in rows]
+    assert "update is documented" in discovery[0] and "/airspy-hf-discovery/" in discovery[0]
+    assert discovery[1].endswith("912, 768, 192")
+    assert "Avoid downgrading" in dual[0] and "/airspy-hf-plus/" in dual[0]
+    assert dual[1].endswith("384")
+    assert "/airspy-ranger/" in ranger[0] and "R6" not in ranger[0]
+    assert not any("flash" in c[0] for c in run.calls)
+    radios = fw.parse_airspyhf_info(HF_CURRENT)
+    assert all(r.target is None for r in radios)
+    with pytest.raises(fw.FirmwareError):
+        fw.pick_radio(radios, fw.TARGETS["airspy"], None, [])
+
+
+def test_airspyhf_old_multiboard_never_shifts_firmware_by_one_receiver():
+    block = """Found AirSpy board 1
+Firmware Version: R1.00.00
+Part ID Number: 0x00000001
+Serial Number: 0x3230342034313037
+Supported sample rates:
+    0.768000 MSPS
+Close board 1
+"""
+    other = block.replace("3037", "3038").replace("R1.00.00", "R7.0.0")
+    a, b = fw.parse_airspyhf_info("airspyhf_lib_version: 1.4.1\n" + block + other)
+    assert a.board_id == 1 and a.tools == "1.4.1"
+    assert a.serial.endswith("3037") and "special recovery" in a.notes[0] and "768" in a.notes[1]
+    assert b.serial.endswith("3038") and "Avoid downgrading" in b.notes[0]
+
+
+def test_airspyhf_missing_and_conflicting_data_does_not_suggest_updates():
+    reports = """S/N: 0x1234
+Part ID: 0x00000002
+Firmware Version:
+airspyhf_board_partid_serialno_read() failed
+Firmware Version: R5.1.1
+S/N: 0x1235
+Part ID: 0x1
+Part ID: 0x2
+Firmware Version: R1.2.3
+S/N: 0x1236
+Part ID: 0xF
+Firmware Version: R1.2.3
+"""
+    a, b, c = fw.parse_airspyhf_info(reports)
+    assert a.firmware == "" and "Check the installed version" in a.notes[0]
+    assert all("Unknown model" in r.notes[0] for r in (b, c))
+    assert not fw.parse_airspyhf_info("S/N: \nPart ID: 0x2\n")
+    assert not fw.parse_airspyhf_info("S/N: 0x123456789abcdef01\n")
+    assert len(fw.parse_airspyhf_info(HF_CURRENT * 100)) <= 32
+    assert not fw.parse_airspyhf_info(HF_CURRENT + "X" * 131072)
+
+
+@pytest.mark.parametrize(
+    "ports", [[], ["116ABC1234567812"], ["016abc1234567812"] * 2, ["016abc1234567812"]]
+)
+def test_airspyhf_usb_match_requires_one_full_serial(monkeypatch, tmp_path, ports):
+    monkeypatch.setattr(fw, "usb_devices", REAL_USB_DEVICES)
+    usb = {
+        f"1-{i}": {
+            "idVendor": "03eb",
+            "idProduct": "800c",
+            "serial": "AIRSPYHF SN:" + sn,
+            "speed": "480",
+        }
+        for i, sn in enumerate(ports)
+    }
+    sysfs = fake_sysfs(tmp_path, usb)
+    radios, notes = fw.detect(runner_for(airspyhf_info=HF_CURRENT), sysfs, tmp_path)
+    if ports == ["016abc1234567812"]:
+        assert radios[0].usb["speed"] == "480" and radios[0].usb["port"] == "1-0"
+        assert not any("no unique" in n for n in notes)
+    else:
+        assert not radios[0].usb
+        assert sum("no unique" in n for n in notes) == len(ports)
+    assert not radios[1].usb and not radios[2].usb
+    _, missing = fw.detect(runner_for(), sysfs, tmp_path)
+    assert sum("no unique" in n for n in missing) == len(ports)
+
+
 def test_version_key_orders_releases():
     k = fw.version_key
     assert k("2018.01.1") < k("v2026.01.3") < k("2026.01.10")

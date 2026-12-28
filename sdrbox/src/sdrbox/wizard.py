@@ -154,6 +154,9 @@ class Proposal:
     old: Old = field(default_factory=Old)
     # Radios of the file that are plugged in: Device.key -> name.
     known: dict[str, str] = field(default_factory=dict)
+    # Keep an existing serial requirement intact when its old inventory
+    # match turns out to be just a label or device ID.
+    unverified: set[Device] = field(default_factory=set)
     # Names of those that have stations already. They get no others.
     settled: set[str] = field(default_factory=set)
     # Names of bladeRFs whose XB-200 this run confirms.
@@ -170,6 +173,10 @@ class Proposal:
     def needs(self, dev: Device) -> bool:
         """Whether a radio is new here, or has no stations yet."""
         return self.known.get(dev.key) not in self.settled
+
+    def candidates(self, found: list[Device]) -> list[Device]:
+        """Skip new assignments for unresolved radios, but count them in uniqueness checks."""
+        return [d for d in found if d not in self.unverified or d.key in self.known]
 
     def tuning(self, feature: str, freq: str) -> dict[str, Any]:
         """The frequency of a decoder, and its channels, where the box stands."""
@@ -203,14 +210,22 @@ def _unique(name: str, used: dict[str, Any]) -> str:
     return out
 
 
+def _identity(device: Device) -> tuple[str, str]:
+    for key in ("serial", "device_id", "label"):
+        if value := device.get(key):
+            return key, value
+    raise cfg.ConfigError(f"cannot distinguish {device.driver} radios without an identifier")
+
+
 def _match(p: Proposal, device: Device, found: list[Device]) -> dict[str, str]:
-    """Match by driver when it is the only one of its kind, else by serial too.
+    """Match by driver when it is the only one of its kind, else by identifier too.
     One in the file counts as well, also when it is not plugged in now."""
     same = [d for d in found if d.driver == device.driver]
     filed = [e for e in p.devices.values() if str(e["match"].get("driver")) == device.driver]
     if len(same) == 1 and not filed:
         return {"driver": device.driver}
-    return {"driver": device.driver, "serial": device.serial}
+    key, value = _identity(device)
+    return {"driver": device.driver, key: value}
 
 
 def _pin(entry: dict[str, Any], serial: str) -> None:
@@ -238,22 +253,76 @@ def _rtl_name(device: Device) -> str:
     return kind if kind in ("rtl-v3", "rtl-v4", "nesdr") else "rtl"
 
 
-def _web_receiver(p: Proposal, name: str, dev: Device, found: list[Device]) -> None:
+def _rspduo_single_tuner(dev: Device, found: list[Device]) -> bool:
+    """SoapySDRPlay3 lists one row per available mode of an RSPduo."""
+    if dev.remote or dev.get("node") or not dev.selectable_by_serial:
+        return False
+    identity = dict(dev.extra)
+    identity.pop("mode")
+    modes = set()
+    for other in found:
+        if other.driver != dev.driver or other.serial.casefold() != dev.serial.casefold():
+            continue
+        # Only the mode and its display label may differ. SL means another
+        # application is already running the master tuner.
+        attributes = dict(other.extra)
+        mode = attributes.pop("mode", None)
+        if (
+            mode not in ("ST", "DT", "MA", "MA8")
+            or mode in modes
+            or other.serial != dev.serial
+            or other.serial_fallback
+            or attributes != identity
+        ):
+            return False
+        modes.add(mode)
+    return "ST" in modes
+
+
+def _web_receiver(p: Proposal, dev: Device, found: list[Device], name: str | None = None) -> None:
     """Offer a serial-selected receive station only on a full Linux box."""
     kind = model(dev)
-    unique = (
-        dev.selectable_by_serial
-        and sum(
-            d.driver == dev.driver and d.serial.casefold() == dev.serial.casefold() for d in found
+    duo = kind == "sdrplay" and dev.get("mode") is not None
+    if duo:
+        # A busy RSPduo can advertise only SL. Its saved ST match then
+        # looks absent to keep(), but the serial still belongs to that radio.
+        if dev.key not in p.known and any(
+            saved in p.devices
+            and not _elsewhere(spec)
+            and spec.match.get("driver") == dev.driver
+            and spec.match.get("serial") == dev.serial
+            and "mode" in spec.match
+            for saved, spec in p.old.conf.devices.items()
+        ):
+            return
+        unique = _rspduo_single_tuner(dev, found)
+        if unique and dev.get("mode") != "ST":
+            return
+    else:
+        unique = (
+            dev.selectable_by_serial
+            and sum(
+                d.driver == dev.driver and d.serial.casefold() == dev.serial.casefold()
+                for d in found
+            )
+            == 1
         )
-        == 1
-    )
+    if name is None:
+        name = _add_device(p, kind, dev, found)
+    entry = p.devices[name]
+    if duo:
+        options = entry.get("options") or {}
+        if not unique or options.get("mode", "ST") != "ST":
+            _add_station(p, f"{name}-free", device=name, run="free", autostart=False)
+            p.notes.append(f"{name} needs one unambiguous RSPduo single-tuner (ST) entry.")
+            return
+        entry["match"]["mode"] = "ST"
+        entry["options"] = {**options, "mode": "ST"}
     if not unique:
         if kind in WEB_RECEIVERS:
             _add_station(p, f"{name}-free", device=name, run="free")
         p.notes.append(f"{name} needs a unique device serial for its OpenWebRX+ station.")
         return
-    entry = p.devices[name]
     _pin(entry, dev.serial)
     entry["match"].setdefault("driver", dev.driver)
     if kind == "rtl-v4":
@@ -311,7 +380,7 @@ def _rtl(
     def add_rtl(dev: Device) -> str:
         name = _add_device(p, _rtl_name(dev), dev, found)
         if not board.edge and blog_v4(dev):
-            _web_receiver(p, name, dev, found)
+            _web_receiver(p, dev, found, name)
         return name
 
     # Prefer a Blog stick for ADS-B and the NESDR for ISM/airband.
@@ -514,7 +583,7 @@ def _propose_windows(
     previous: cfg.Config | None,
 ) -> None:
     # An RTL-SDR costs the PC least, so the station that always runs goes there.
-    for dev in sorted(found, key=lambda d: d.driver != "rtlsdr"):
+    for dev in sorted(p.candidates(found), key=lambda d: d.driver != "rtlsdr"):
         kind = model(dev)
         first = not any(s.get("autostart", True) for s in p.stations.values())
         if dev.driver == "rtlsdr":
@@ -618,14 +687,15 @@ def propose(
     if WINDOWS if windows is None else windows:
         _propose_windows(p, found, prompter, choice_for, previous)
         return p
-    _rtl(p, [d for d in found if d.driver == "rtlsdr"], found, prompter, board)
-    for dev in found:
+    candidates = p.candidates(found)
+    _rtl(p, [d for d in candidates if d.driver == "rtlsdr"], found, prompter, board)
+    for dev in candidates:
         kind = model(dev)
         if kind in WEB_RECEIVERS and p.needs(dev):
             if board.edge:
                 _left_free(p, dev, found)
             else:
-                _web_receiver(p, _add_device(p, kind, dev, found), dev, found)
+                _web_receiver(p, dev, found)
         elif board.edge and kind in ("airspy", "bladerf", "hackrf"):
             _edge_shared(p, dev, found, board, xb200)
         elif kind == "airspy":
@@ -763,8 +833,8 @@ def _bind(p: Proposal, found: list[Device], prompter: Prompter) -> list[str]:
     """Which radio of the file each radio found is; the names of those that are not here.
 
     An entry that fits several radios, or two that say the same (sticks as
-    they are sold share a serial, `sdrbox rtl-serial` changes it), gets the serial
-    of the radio it means."""
+    they are sold share a serial, `sdrbox rtl-serial` changes it), gets the
+    identifier of the radio it means."""
     specs = {n: s for n, s in p.old.conf.devices.items() if not _elsewhere(s)}
     keys = [d.key for d in found]
     free = [d for d in found if keys.count(d.key) == 1]
@@ -780,7 +850,12 @@ def _bind(p: Proposal, found: list[Device], prompter: Prompter) -> list[str]:
         the same any of its kind."""
         spec = specs[name]
         if name in twins:
-            return [d for d in free if d.driver == spec.match.get("driver")]
+            return [
+                d
+                for d in free
+                if d.driver == spec.match.get("driver")
+                and ("serial" not in spec.match or d.get("serial"))
+            ]
         return [d for d in free if spec.matches(d)]
 
     def named_after(name: str, dev: Device) -> bool:
@@ -797,6 +872,11 @@ def _bind(p: Proposal, found: list[Device], prompter: Prompter) -> list[str]:
     others = [d for d in free if d.serial not in claimed]
     for name in sorted(specs, key=order):
         fits = [d for d in found if specs[name].matches(d)]
+        if not fits and "serial" in specs[name].match:
+            unresolved = [d for d in found if specs[name].matches_fallback(d)]
+            if unresolved:
+                p.unverified.update(unresolved)
+                continue  # keep the original entry and its stations, even with --new-stations
         same = {d.key for d in fits if keys.count(d.key) > 1}
         if same:  # one serial on several sticks: nothing tells them apart
             p.known.update(dict.fromkeys(same, name))
@@ -817,10 +897,14 @@ def _bind(p: Proposal, found: list[Device], prompter: Prompter) -> list[str]:
                 )
             ]
         take(name, dev)
-        if (name in twins or len(fits) > 1) and specs[name].match.get("serial") != dev.serial:
-            _pin(p.devices[name], dev.serial)
-            p.notes.append(f"{name}: now matched by serial {dev.serial}")
+        if name in twins or len(fits) > 1:
+            key, value = _identity(dev)
+            if specs[name].match.get(key) != value:
+                p.devices[name]["match"] = {**p.devices[name]["match"], key: value}
+                p.notes.append(f"{name}: now matched by {key} {value}")
     for dev in list(free):
+        if not dev.get("serial"):
+            continue  # replacing a saved radio below requires a reported serial
         gone = [n for n in absent if specs[n].match.get("driver") == dev.driver]
         if gone:
             pick = prompter.choose(

@@ -3,7 +3,8 @@
 | Device | Current | How | Never |
 | --- | --- | --- | --- |
 | Airspy R2 / Mini | v1.0.0-rc10-6 ([releases](https://github.com/airspy/airspyone_firmware/releases)) | `sdrbox firmware flash airspy` (or `scripts/03-update-firmware.sh airspy <file.bin>`) | Unplug while writing |
-| Airspy HF+ family | Airspy's changelog ([hfplus_changelog.txt](https://airspy.com/downloads/hfplus_changelog.txt)) | Report only (`sdrbox firmware status`); Airspy's Windows flasher, through Airspy support | Flash from this box |
+| Airspy HF+ Dual Port / Discovery | [R6.0.1](https://airspy.com/downloads/hfplus_changelog.txt) (offline reference, 2 December 2026) | [Identify the model](#airspy-hf-and-ranger), then follow Airspy's Windows instructions | Use the R2 or Mini image |
+| Airspy Ranger | [Vendor information](https://airspy.com/airspy-ranger/) | Report only when identified by the host library | Assume an HF+ or Airspy One image fits |
 | bladeRF FX3 (x40, x115, 2.0 micro) | v2.4.0 with libbladeRF 2.5 (Debian 13, Ubuntu 26.04), v2.6.0 with libbladeRF 2.6 ([FX3 images](https://www.nuand.com/fx3_images/)) | `sdrbox firmware flash bladerf-fx3` | Flash FX3 with an FPGA image stored in flash (`sdrbox firmware erase-autoload` first; `flash` refuses otherwise) |
 | bladeRF FPGA, hosted | `hosted<size>.rbf` v0.16.0 with libbladeRF 2.6. With 2.5: v0.11.1 on a bladeRF 1, v0.15.3 on a 2.0 micro ([FPGA images](https://www.nuand.com/fpga_images/)) | libbladeRF loads it from the PC at every open (Debian 13 ships v0.14.0 in `/usr/share/Nuand/bladeRF/`, which [stops receiving on a bladeRF 1](#which-fpga-image-the-pc-loads)); `sudo sdrbox firmware install bladerf-hosted` puts a verified one where libbladeRF looks first ([below](#which-fpga-image-the-pc-loads)); `sdrbox firmware load bladerf-hosted` loads another version now (RAM) | Use an image of another size (`sdrbox firmware` refuses) |
 | bladeRF FPGA, ADS-B | Nuand's `adsb<size>.rbf` (2021) | Loaded at runtime by the ADS-B station ([adsb.md](adsb.md#with-a-bladerf)), or `sdrbox firmware load bladerf-adsb` | Store it in flash (refused: every program would find a non-standard FPGA) |
@@ -130,12 +131,38 @@ run `sdrbox firmware status` again.
 - **Airspy R2 and Mini** use the same image (`airspy_rom_to_ram.bin` from the
   release zip, the one `airspy_spiflash.bat` writes on Windows). The Mini
   runs it, but gains less from rc10-6's clock changes (no Si5351).
-- **Airspy HF+ / Discovery / Dual**: shown by `status`, never flashed. Airspy
-  ships the flasher for Windows and asks owners to update through support.
 - **Airspy clock correction**: the Airspy keeps its own clock correction in
   flash, outside the firmware (below). `flash` reads it before and after the
   write and prints the command that puts it back if it ever changed; it is
   also kept in the backup's `.json` note (`calibration_ppb`).
+
+## Airspy HF+ and Ranger
+
+Run `sdrbox firmware status --offline` with the receiver idle. Use `--json`
+for the same report in scripts. Both old and new `airspyhf_info` formats
+are supported. The tool reports its library version, the receiver's firmware
+and the sample rates it advertises. On Linux a complete serial match links
+the row to its USB port. If only USB is visible, check access permissions,
+another application using the radio and the installed `airspyhf` tools.
+A working vendor tool and an installed SoapyAirspyHF module are separate
+requirements for diagnosis and streaming respectively.
+
+The [vendor's part IDs](https://github.com/airspy/airspyhf/blob/2e2bf92e989fea791f5065caaa1d0a5b9e2c2919/libairspyhf/src/airspyhf.h#L81-L87)
+distinguish Dual Port (1), Discovery (2) and Ranger (3). The USB product ID
+alone cannot choose an updater. Confirm the label on the enclosure, record
+the serial and current version, then check the instructions on the
+[Dual Port](https://airspy.com/airspy-hf-plus/#firmware-updates) or
+[Discovery](https://airspy.com/airspy-hf-discovery/#firmware-updates) page.
+Airspy documents a separate recovery procedure for R1.00.00. Read the
+instructions in the Windows package before starting. Afterward, recheck
+the serial, version and rates. Treat the offline comparison as a dated
+reference. Never downgrade on its account.
+
+Ranger and unknown boards have no update recommendation. None of these
+models can select an Airspy One image through `sdrbox firmware`. For a
+[reported Discovery streaming problem](https://github.com/airspy/airspyhf/issues/68)
+near a tuning limit, stop the stream before changing rate and test zero IF
+where supported. Choose a rate actually listed by the receiver.
 
 ## Clock: reference lock and the Airspy's stored correction
 

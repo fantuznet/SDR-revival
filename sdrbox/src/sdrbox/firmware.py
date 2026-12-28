@@ -21,8 +21,8 @@ Nuand's own pages and are handled in firmware_bladerf.py, with the same
 guards; FPGA images are loaded into RAM (`load`) or installed on the PC
 (`install`) rather than written.
 
-The Airspy HF+ family is only reported: Airspy ships its flasher for Windows,
-from airspy.com, and asks owners to update through support.
+The Airspy HF+ family and Ranger are report only. The Windows updater for
+HF+ Dual Port and Discovery is a separate product from airspy_spiflash.
 
 Nothing is written unless the person asks for it on the command line and then
 confirms, at the prompt, by typing the serial number of the radio (or passes it
@@ -185,12 +185,9 @@ PINS: dict[tuple[str, str, str], tuple[int, str]] = {
     ),
 }
 
-AIRSPY_HF_NOTE = (
-    "Airspy HF+ / Discovery / Dual: report only. Airspy publishes its flasher for "
-    "Windows at https://airspy.com/downloads/ (changelog: "
-    "https://airspy.com/downloads/hfplus_changelog.txt) and recommends updating "
-    "through support; sdrbox does not flash it."
-)
+# airspyhf_board_id in libairspyhf. The USB product ID alone is shared.
+HF_MODELS = {1: "Airspy HF+ Dual Port", 2: "Airspy HF+ Discovery", 3: "Airspy Ranger"}
+HF_REFERENCE = (6, 0, 1)  # https://airspy.com/downloads/hfplus_changelog.txt
 
 HACKRF_DFU = ("1fc9", "000c")
 
@@ -270,7 +267,7 @@ class Radio:
     revision: str = ""
     mayhem: bool | None = None  # HackRF only: None = cannot tell
     notes: list[str] = field(default_factory=list)
-    board_id: int | None = None  # hackrf_info / airspy_info "Board ID Number"
+    board_id: int | None = None  # Board ID Number or airspyhf_info Part ID
     tools: str = ""  # version of the vendor's host tools that saw it
     usb: dict | None = None  # from sysfs: speed, hub depth, bus/dev numbers
     users: list[str] = field(default_factory=list)  # processes holding it open
@@ -369,19 +366,88 @@ def parse_airspy_info(text: str) -> list[Radio]:
     return radios
 
 
+def _hf_guidance(part: int | None, firmware: str) -> str:
+    """Compare only documented HF+ models to a dated, offline reference."""
+    if part == 3:
+        return "Ranger is report only. Check https://airspy.com/airspy-ranger/ for this model."
+    if part not in (1, 2):
+        return "Unknown model, report only. Confirm the part ID with Airspy before using a Windows updater."
+    page = "airspy-hf-discovery" if part == 2 else "airspy-hf-plus"
+    source = f"https://airspy.com/{page}/#firmware-updates"
+    version = re.fullmatch(r"R(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:-CD)?", firmware)
+    if firmware == "R1.00.00":
+        advice = "Use Airspy's special recovery instructions for R1.00.00."
+    elif not version:
+        advice = "Check the installed version with Airspy first."
+    elif tuple(map(int, version.groups())) < HF_REFERENCE:
+        advice = "An update is documented. Check the release notes before updating."
+    else:
+        advice = "At or above this reference. Avoid downgrading."
+    reference = ".".join(map(str, HF_REFERENCE))
+    return f"Windows updater (report only). Offline reference R{reference} (2026-12-02). {advice} {source}"
+
+
+def _hf_serial(value: str) -> str:
+    """Canonical 64-bit identity from airspyhf_info or the USB string descriptor."""
+    m = re.fullmatch(r"(?:AIRSPYHF SN:[ \t]*)?(?:0x)?([0-9a-f]{1,16})", value, re.I)
+    return m[1].lower().zfill(16) if m and int(m[1], 16) else ""
+
+
 def parse_airspyhf_info(text: str) -> list[Radio]:
+    """The old tool prints the firmware before the serial. New tools lead with S/N."""
+    if len(text) > 128 * 1024:
+        return []
+    library = re.search(
+        r"(?im)^(?:AirSpy HF library version|airspyhf_lib_version):[ \t]*([0-9.]{1,32})[ \t]*\r?$",
+        text,
+    )
+    tools = library[1] if library else ""
+    start = r"(?im)^[ \t]*Found AirSpy board\b"
+    if not re.search(start, text):
+        start = r"(?im)^[ \t]*(?=(?:S/N|Serial Number)[ \t]*:|airspyhf_board_partid_serialno_read\(\) failed)"
     radios = []
-    for b in re.split(r"(?m)^(?=\s*Serial Number)", text):
-        serial = _field(b, "Serial Number")
-        if not serial:
+    for block in re.split(start, text, maxsplit=33)[1:33]:
+        fields = {}
+        rates = []
+        for line in block.splitlines():
+            key, _, value = line.strip().partition(":")
+            key = key.lower().strip()
+            if key in ("serial number", "s/n"):
+                key = "serial"
+            elif key in ("part id", "part id number"):
+                key = "part"
+            elif key.startswith(("available sample rate", "supported sample rate")):
+                rates.extend(
+                    int(n) for n in re.findall(r"\b(\d{1,5})\s*k(?:s/s|sps)\b", value, re.I)
+                )
+                continue
+            elif key != "firmware version":
+                legacy = re.fullmatch(r"(\d{1,2}\.\d{1,6})\s+MSPS", key, re.I)
+                if legacy:
+                    rates.append(round(float(legacy[1]) * 1000))
+                continue
+            # Never identify a model from conflicting fields.
+            fields[key] = value.strip() if key not in fields else ""
+        serial = fields.get("serial", "")
+        if not _hf_serial(serial):
             continue
+        part = fields.get("part", "")
+        board_id = int(part, 16) if re.fullmatch(r"(?:0[xX])?[a-fA-F0-9]{1,8}", part) else None
+        firmware = fields.get("firmware version", "")
+        if len(firmware) > 255 or not firmware.isprintable():
+            firmware = ""
+        notes = [_hf_guidance(board_id, firmware)]
+        if rates:
+            notes.append("Reported sample rates (kS/s): " + ", ".join(map(str, rates[:32])))
         radios.append(
             Radio(
                 kind="airspyhf",
-                serial=serial.split()[0],
-                firmware=_field(b, "Firmware Version"),
-                board="Airspy HF+ family",
-                notes=[AIRSPY_HF_NOTE],
+                serial=serial,
+                firmware=firmware,
+                board=HF_MODELS.get(board_id, "Airspy HF+ family"),
+                board_id=board_id,
+                tools=tools,
+                notes=notes,
             )
         )
     return radios
@@ -405,6 +471,7 @@ def parse_lsusb(text: str) -> list[Radio]:
 USB_IDS = {
     ("1d50", "6089"): "hackrf",
     ("1d50", "60a1"): "airspy",
+    ("03eb", "800c"): "airspyhf",
     ("2cf0", "5246"): "bladerf",  # bladeRF 1
     ("2cf0", "5250"): "bladerf",  # bladeRF 2.0 micro
     ("1d50", "6066"): "bladerf",  # bladeRF 1, FX3 firmware older than v2.0.0
@@ -469,6 +536,10 @@ def holders(busnum: str, devnum: str, proc: Path = PROC) -> list[str]:
 
 def _match_usb(radio: Radio, devices: list[dict]) -> dict | None:
     mine = [d for d in devices if d["kind"] == radio.kind]
+    if radio.kind == "airspyhf":
+        serial = _hf_serial(radio.serial)
+        matches = [d for d in mine if serial and _hf_serial(d["serial"]) == serial]
+        return matches[0] if len(matches) == 1 else None
     if radio.serial:
         tail = radio.serial.lower().removeprefix("0x").lstrip("0")
         by_serial = [d for d in mine if tail and d["serial"].lower().endswith(tail)]
@@ -507,10 +578,16 @@ def detect(
     notes.extend(blade_notes)
     devices = usb_devices(sysfs)
     for r in radios:
-        if r.kind in ("hackrf", "airspy", "bladerf"):
+        if r.kind in ("hackrf", "airspy", "airspyhf", "bladerf"):
             r.usb = _match_usb(r, devices)
             if r.usb:
                 r.users = holders(r.usb["busnum"], r.usb["devnum"], proc)
+    for dev in devices:
+        if dev["kind"] == "airspyhf" and not any(r.usb is dev for r in radios):
+            notes.append(
+                f"Airspy HF+ family on USB port {dev['port']} has no unique airspyhf_info match. "
+                "Check the airspyhf tools, permissions and other programs using the receiver."
+            )
     return radios, notes
 
 

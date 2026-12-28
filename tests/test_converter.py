@@ -132,6 +132,24 @@ def test_discovery_direct_and_gap(capsys):
         plan(50e6, None, input_id=port, bandwidth=40e6)
 
 
+@pytest.mark.parametrize("port", ["airspy-r2", "airspy-mini"])
+def test_airspy_hf_with_spyverter(port, capsys):
+    with pytest.raises(ValueError, match="cannot cover"):
+        plan(7.1e6, None, input_id=port)
+    main(["converter", "--rf", "7.1M", "--preset", "spyverter", "--input", port, "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["input"] == port and data["if_hz"] == 127_100_000
+
+
+def test_ranger_covers_six_metres_but_keeps_inputs_separate(capsys):
+    port = "airspy-ranger"
+    main(["converter", "--rf", "50M", "--input", port, "--bandwidth", "3k", "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["input"] == port and data["if_hz"] == 50_000_000
+    with pytest.raises(ValueError, match="cannot cover"):
+        plan(31e6, None, input_id=port, radio_ppm=1)
+
+
 def test_receiver_limits_apply_together():
     assert plan(2e9, None, input_id="rspdx-r2-b")["if_hz"] == 2e9
     assert plan(200e6, None, input_id="rspdx-r2-c")["if_hz"] == 200e6
@@ -152,6 +170,10 @@ def test_receiver_limits_apply_together():
         ("rtl-blog-v4", 500_000, 1_766_000_000),
         ("airspy-hf-dual-port", 9_000, 31_000_000),
         ("airspy-hf-dual-port", 64_000_000, 260_000_000),
+        ("airspy-r2", 24_000_000, 1_700_000_000),
+        ("airspy-mini", 24_000_000, 1_700_000_000),
+        ("airspy-ranger", 500, 31_000_000),
+        ("airspy-ranger", 31_000_000, 2_600_000_000),
     ],
 )
 def test_direct_receive_limits_cover_the_whole_channel(port, low, high):

@@ -541,6 +541,28 @@ sdrbox openwebrx render --station airspyhf-web
 | `airspyhf-web` | 768 kS/s | Check the SoapyAirspyHF driver and connect the antenna to the appropriate input on the Dual Port. |
 | `sdrplay-web` | 2 MS/s | Check the SDRplay API, SoapySDRPlay driver and selected input. The wizard leaves antenna selection to the operator. |
 
+SoapySDRPlay3 can [list several operating modes for one RSPduo](https://github.com/pothosware/SoapySDRPlay3/issues/95).
+On a full Linux box, setup offers one manual station when the same serial
+has exactly one single-tuner entry (`ST`). The other entries may each
+advertise `DT`, `MA` or `MA8` once. Repeated modes, conflicting device
+details and a slave entry (`SL`) leave the radio free. If another program
+[holds the receiver](https://github.com/pothosware/SoapySDRPlay3/issues/42),
+release it before scanning again.
+
+Setup keeps existing stations. If an earlier setup created several entries
+for one RSPduo, review their stations before consolidating them. Put
+`mode: ST` in both `match` (to select the scan entry) and `options` (to
+open it in single-tuner mode). Replace the example serial with your own.
+
+```yaml
+devices:
+  duo:
+    match: {driver: sdrplay, serial: "DUO1", mode: ST}
+    options: {mode: ST}
+stations:
+  duo-web: {device: duo, run: openwebrx, profiles: [40m, 20m, 2m], rate: 2M, one_rate: true, autostart: false}
+```
+
 The host and the OpenWebRX+ installation both need the corresponding
 drivers. A generic RTL label or an R828D tuner alone cannot identify a V4.
 The wizard includes both USB strings in the V4 match so that an offline
