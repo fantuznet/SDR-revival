@@ -1564,6 +1564,7 @@ def test_antenna_survey_with_every_source_in_turn(page):
     page.click("#sv-start")
     progress = page.locator("#sv-progress")
     expect(progress).to_contain_text("hackrf: now aircraft", timeout=15000)
+    expect(progress).to_be_in_viewport()
     expect(progress).to_contain_text("Listened so far: aircraft")
     page.click("#sv-finish")
     each = page.locator("#sv-each")

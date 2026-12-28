@@ -130,9 +130,9 @@
     return `<tr data-dev="${esc(r.device)}">
       <td><label><input type="checkbox" class="sv-use" ${!prev.off && (prev.device || !ov.last_setup) ? "checked" : ""} ${r.problem ? "disabled" : ""}> <b>${esc(r.device)}</b></label>
         <div class="muted">${esc(r.driver)}${r.problem ? " · " + esc(r.problem) : ""}</div><div class="muted">now: ${busyText}</div>
+        ${busy.length ? `<label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label>` : ""}
         ${r.bias_tee ? '<div class="note warn">Noise check uses antenna DC. Check the load before starting.</div>' : ""}</td>
       <td data-label="Listens to"><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
-        ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}
         <details class="sv-turns" hidden style="max-width:260px"><summary></summary>${sources}</details></td>
       <td data-label="Antenna"><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:270px">${types}</select>
         <div><input class="sv-label" placeholder="antenna name (optional)" aria-label="Name of the antenna on ${esc(r.device)} (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px"></div>
@@ -719,11 +719,17 @@
       const r = await api("/api/survey/start", {method: "POST", json: body});
       if (!r.ok) { $("sv-err").textContent = await detail(r); return; }
       const run = await r.json();
+      const start = $("sv-start").getBoundingClientRect();
       selection++;
       shown = null;
       $("sv-view").hidden = true;
       shownId = run.id;
       $("sv-wizard").open = false;
+      // Collapsing a tall form can move the entire panel above the viewport
+      // and suspend its updates. Follow Start only if it was still on screen.
+      if (start.bottom > 0 && start.top < innerHeight && $("sv-progress").getBoundingClientRect().top < 0) {
+        $("sv-progress").scrollIntoView({block: "center"});
+      }
     } finally { done(); }
     load();
   });
