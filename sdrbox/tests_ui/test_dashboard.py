@@ -1563,9 +1563,12 @@ def test_antenna_survey_with_every_source_in_turn(page):
     expect(progress).to_contain_text("Listened so far: aircraft")
     page.click("#sv-finish")
     each = page.locator("#sv-each")
-    expect(each).to_contain_text("Band by band", timeout=60000)
-    expect(each.locator('[data-band="1090"] svg[role="img"]')).to_have_count(1)
-    expect(each.locator('[data-band="1090"]')).to_contain_text("hackrf")
+    # The heading also appears while the band analysis is still running.
+    # Give the expected aircraft chart the full analysis window.
+    aircraft = each.locator('[data-band="1090"]')
+    expect(aircraft.locator('svg[role="img"]')).to_have_count(1, timeout=60000)
+    expect(each).to_contain_text("Band by band")
+    expect(aircraft).to_contain_text("hackrf")
     # It was finished before the other sources had their turn.
     expect(each.locator("[data-band]")).to_have_count(1)
     expect(each).to_contain_text("Made up")
