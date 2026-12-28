@@ -6,6 +6,7 @@
 import itertools
 import re
 
+import pytest
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
 
 # Without a graphics card every 3D picture is drawn by the processor, and the page
@@ -25,38 +26,55 @@ def opened(page):
     expect(page.locator("#r3-compass svg")).to_be_visible(timeout=30000)
 
 
-def drawn(page):
-    """Count colours in a completed 3D frame, without the overlaid labels."""
-    colours, lost = page.evaluate(
-        """() => new Promise((done) => {
+def sample_frame(page, *, full_size=False):
+    """Count colours and strongly coloured pixels before WebGL compositing."""
+    colours, strong, lost = page.evaluate(
+        """(fullSize) => new Promise((done) => {
           const gl = document.querySelector("#r3-gl"), c = document.createElement("canvas");
-          c.width = 80; c.height = 50;
           const ctx = c.getContext("2d", {willReadFrequently: true});
-          let frames = 0, colours = 0;
+          let frames = 0, colours = 0, strong = 0;
           function finish() {
             clearTimeout(timer);
             delete window.sampleReceptionFrame;
-            done([colours, !!gl.getContext("webgl")?.isContextLost()]);
+            done([colours, strong, !!gl.getContext("webgl")?.isContextLost()]);
           }
           // A restored context draws again by itself. Bound the wait even
           // when the browser stops delivering animation frames altogether.
           const timer = setTimeout(finish, 10000);
           window.sampleReceptionFrame = (r3) => {
             if (r3.gl.isContextLost()) return;
-            ctx.clearRect(0, 0, 80, 50);
-            ctx.drawImage(gl, 0, 0, 80, 50);
-            const d = ctx.getImageData(0, 0, 80, 50).data, seen = new Set();
-            for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+            c.width = fullSize ? gl.width : 80;
+            c.height = fullSize ? gl.height : 50;
+            ctx.drawImage(gl, 0, 0, c.width, c.height);
+            const d = ctx.getImageData(0, 0, c.width, c.height).data, seen = new Set();
+            strong = 0;
+            for (let i = 0; i < d.length; i += 4) {
+              const r = d[i], g = d[i + 1], b = d[i + 2];
+              seen.add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+              if (Math.max(r, g, b) - Math.min(r, g, b) > 90) strong++;
+            }
             colours = seen.size;
             if (colours > 1 || ++frames >= 3) finish();
             else r3.draw();
           };
           document.querySelector('[data-look="tilt"]').click();
-        })"""
+        })""",
+        full_size,
     )
     assert not lost, "the browser took the graphics away and did not give them back"
     assert colours, "the 3D view did not draw a frame within 10 seconds"
-    return colours
+    return colours, strong
+
+
+def drawn(page):
+    return sample_frame(page)[0]
+
+
+def strong_pixels(page):
+    colours, strong = sample_frame(page, full_size=True)
+    # A cleared buffer must never pass the assertion for a dimmer picture.
+    assert colours > 1, "the 3D view is blank"
+    return strong
 
 
 def test_space_dome_and_the_way_of_one_signal(page):
@@ -438,23 +456,6 @@ def test_live_traffic_flies_through_the_picture(page):
     expect(page.locator("#r3-now")).to_be_empty()
 
 
-# How much of the 3D picture is strongly coloured, read as in drawn().
-STRONG = """() => new Promise((done) => requestAnimationFrame(() => {
-  document.querySelector('[data-look="tilt"]').click();
-  requestAnimationFrame(() => {
-    const gl = document.querySelector("#r3-gl"), c = document.createElement("canvas");
-    c.width = gl.width; c.height = gl.height;
-    const ctx = c.getContext("2d");
-    ctx.drawImage(gl, 0, 0);
-    const d = ctx.getImageData(0, 0, c.width, c.height).data;
-    let n = 0;
-    for (let i = 0; i < d.length; i += 4)
-      if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 90) n++;
-    done(n);
-  });
-}))"""
-
-
 def test_live_without_traffic_leaves_the_picture_as_it_was(page):
     """Nothing heard, as while another job has the radio: the receptions stay, with the
     reason. They step back only behind traffic, which stays a while after it was heard."""
@@ -475,24 +476,24 @@ def test_live_without_traffic_leaves_the_picture_as_it_was(page):
     opened(page)
     page.uncheck("#r3-cone")  # the points alone
     page.route("**/api/reception/live?*", answer)
-    before = page.evaluate(STRONG)
+    before = strong_pixels(page)
     assert before > 1000
     page.check("#r3-live")
     now = page.locator("#r3-now")
     expect(now).to_contain_text("the picture stays as it was")
     expect(now).to_contain_text("No aircraft receiver is running")
     expect(now).to_contain_text("Last aircraft:")
-    assert page.evaluate(STRONG) > 0.95 * before
+    assert strong_pixels(page) > 0.95 * before
 
     seen["senders"] = "one"
     expect(now).to_contain_text("Now 1:", timeout=15000)
     assert seen["asked"][-1] == "900"  # with its way, though this is not the first answer
-    assert page.evaluate(STRONG) < 0.8 * before
+    assert strong_pixels(page) < 0.8 * before
     seen["senders"] = "gone"
     expect(now).to_contain_text("Now 0 · 1 heard shortly before", timeout=15000)
     page.uncheck("#r3-live")
     expect(now).to_be_empty()
-    assert page.evaluate(STRONG) > 0.95 * before
+    assert strong_pixels(page) > 0.95 * before
 
 
 def test_the_hours_of_the_day_and_which_are_worse(page):
@@ -542,6 +543,8 @@ def test_a_blank_3d_frame_is_still_detected(page):
       gl.drawArrays = gl.drawElements = () => {};
     }""")
     assert drawn(page) == 1
+    with pytest.raises(AssertionError, match="the 3D view is blank"):
+        strong_pixels(page)
 
 
 def test_a_day_is_played(page):
