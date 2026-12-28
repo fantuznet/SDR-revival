@@ -11,6 +11,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.27.0] - 2026-12-28
+
+[SDR box v0.27.0](docs/releases/v0.27.0.md) brings together antenna surveys,
+offline direction finding and more reliable monitoring across the fleet.
+
 ### Added
 
 - Show aircraft positions reported over ADS-C in Map and place searches.
