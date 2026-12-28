@@ -247,7 +247,9 @@
 <main>
   <section id="main-col">
     <div id="overview" hidden>
-    <h2 id="top-receivers">Receivers</h2>
+    <h2 id="top-receivers">Receivers <button id="show-unavailable" class="h-action" type="button"
+      aria-controls="devices" aria-expanded="false" hidden>Show unavailable</button></h2>
+    <div id="receivers-empty" class="empty" role="status" hidden></div>
     <div class="devices" id="devices"></div>
     <h2 id="top-stations">Stations <button id="add-station" class="h-action" type="button" onclick="editStation(null)" hidden>Add station</button></h2>
     <div class="card"><table id="stations" class="stations"></table></div>
@@ -570,7 +572,7 @@ async function rescan(btn) {
     if (!$("error").textContent) {
       const r = await api("/api/status");
       const s = r.ok ? await r.json() : null;
-      if (s) notice(`Rescanned: ${s.devices.filter((d) => d.present).length} of ${s.devices.length} receivers present.`);
+      if (s) notice(`Rescanned: ${s.devices.filter(receiverPresent).length} of ${s.devices.length} receivers present.`);
     }
   } catch (e) { /* login form shown */ } finally { done(); }
 }
@@ -631,18 +633,45 @@ function stationPolicy(st) {
   return parts.length ? `<br><span class="small muted">${esc(parts.join(" · "))}</span>` : "";
 }
 
+// Use the controller's unique match, including busy USB radios and remote nodes.
+// A fallback label that happens to equal a required serial is not confirmation.
+function receiverPresent(d) { return d.present && !d.serial_unverified; }
+
+const showUnavailable = $("show-unavailable");
+showUnavailable.addEventListener("click", () => {
+  const expanded = showUnavailable.getAttribute("aria-expanded") === "true";
+  showUnavailable.setAttribute("aria-expanded", String(!expanded));
+  if (lastStatus) render(lastStatus);
+});
+
 function render(s) {
   const stations = Object.fromEntries(s.stations.map((x) => [x.name, x]));
-  const present = s.devices.filter((d) => d.present).length;
+  const present = s.devices.filter(receiverPresent).length;
   const running = s.stations.filter((x) => ["running", "held"].includes(x.state)).length;
   $("summary").textContent = `${present}/${s.devices.length} receivers present · ${running} stations active`;
   if (s.openwebrx_url) { $("owrx").href = sameHost(s.openwebrx_url); $("owrx").hidden = false; }
   sdrboxNav.transmit(s.tx_guard && s.tx_guard.console);
   if (!HOME) return;  // the radios, stations and health are on the Overview
 
+  const unavailable = s.devices.length - present;
+  const expanded = showUnavailable.getAttribute("aria-expanded") === "true";
+  showUnavailable.hidden = !unavailable;
+  showUnavailable.textContent = `${expanded ? "Hide" : "Show"} unavailable (${unavailable})`;
+  const empty = $("receivers-empty");
+  empty.hidden = present > 0 || (expanded && unavailable > 0);
+  const hint = unavailable
+    ? "No configured receivers available. Check connections and serial numbers, then press Rescan USB."
+    : "No receivers configured.";
+  if (!empty.hidden && empty.textContent !== hint) empty.textContent = hint;
+
   sdrboxPatch($("devices"), s.devices.map((d) => {
+    // Keep each slot in place. The live DOM patcher preserves a focused menu
+    // by position, so removing a slot could attach it to the next radio.
+    const detected = receiverPresent(d);
+    if (!expanded && !detected) return "<div hidden></div>";
     const st = d.active ? stations[d.active] : null;
-    const dot = !d.present ? "fail" : st ? dotFor(st.state) : "";
+    const idle = !detected ? "Unavailable" : d.in_use ? "On USB, possibly in use" : "Idle";
+    const dot = !d.present ? "fail" : d.serial_unverified ? "warn" : st ? dotFor(st.state) : "";
     const pick = chosen[d.name] ?? (sdrbox.featurePick ? sdrbox.featurePick(d) : d.active);
     const own = d.stations.map((n) => { const text = `${n}: ${describe(stations[n])}`; return `<option value="${esc(n)}" title="${esc(text)}" ${n === pick ? "selected" : ""}>${esc(text)}</option>`; }).join("");
     // Under the radio's own stations: everything it can do (static/features.js).
@@ -651,11 +680,13 @@ function render(s) {
     return `<div class="card">
       <div class="dev-head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
       <div class="small ${d.silent ? "warn-text" : "muted"}">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
+      ${d.present && d.serial_unverified ? '<div class="small warn-text">The driver did not report the required serial number.</div>' : ""}
+      ${detected && d.label && d.key && d.key !== d.label ? `<div class="small muted">${esc(d.key)}</div>` : ""}
       ${d.present && d.trouble ? `<div class="small warn-text">${esc(d.trouble)}</div>` : ""}
-      <div class="job">${st ? `<span class="state muted" title="${sdrboxStateHint(st.state)}">${esc(sdrboxState(st.state))}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
+      <div class="job">${st ? `<span class="state muted" title="${sdrboxStateHint(st.state)}">${esc(sdrboxState(st.state))}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">${idle}</span>`}</div>
       <div class="row">
-        <select class="device-choice" data-device="${esc(d.name)}" aria-label="What ${esc(d.name)} runs" ${d.present && opts ? "" : "disabled"}>${opts}</select>
-        <button class="primary" ${d.present && opts ? "" : "disabled"} data-action="start" data-device="${esc(d.name)}">Start</button>
+        <select class="device-choice" data-device="${esc(d.name)}" aria-label="What ${esc(d.name)} runs" ${detected && opts ? "" : "disabled"}>${opts}</select>
+        <button class="primary" ${detected && opts ? "" : "disabled"} data-action="start" data-device="${esc(d.name)}">Start</button>
         <button ${d.active ? "" : "disabled"} data-action="free" data-device="${esc(d.name)}">Free</button>
       </div>
     </div>`;
