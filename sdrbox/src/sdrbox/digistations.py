@@ -45,10 +45,21 @@ def _reception(ch: dict, looks: Any, now: float) -> dict:
     radio has listened there since and did not hear it."""
     levels = [r["level_db"] for r in ch.get("radios", []) if r.get("level_db") is not None]
     last = ch.get("last") or 0.0
-    looked = max((s["last"] for s in looks.at(ch["system"], ch["frequency_hz"])), default=0.0)
+    # A scan covers a channel. It cannot identify which co-channel station was active.
+    heard_on = {r["device"] for r in ch.get("radios", []) if r.get("device")}
+    checked = same = None
+    if 0 < last < now - HEARD_NOW_S:
+        for row in looks.at(ch["system"], ch["frequency_hz"]):
+            at = row["last"]
+            if last + HEARD_NOW_S < at <= now:
+                checked = max(checked or 0, at)
+                if row.get("device") in heard_on:
+                    same = max(same or 0, at)
     return {
         "state": "heard" if now - last <= HEARD_NOW_S else "heard earlier",
-        "missed": now - last > HEARD_NOW_S and looked - last > HEARD_NOW_S,
+        "missed": checked is not None,
+        "rechecked_at": checked,
+        "same_receiver_at": same,
         "level_db": round(max(levels), 1) if levels else None,
         "read_share": ch.get("read_share"),
         "load": ch.get("load"),

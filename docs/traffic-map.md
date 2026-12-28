@@ -26,7 +26,10 @@ The digital-stations layer draws only stations a register gives a place to. A
 channel that was heard and that no register names is **not** guessed onto the map;
 it is listed under the layer as "place unknown", with its system and frequency, and
 with how long ago if it is not heard now. For a station heard earlier the box beside
-it says whether a radio has listened there since. When no network watch is running,
+it reports a later channel check when more than ten minutes separate the
+last reception and a scan. It distinguishes a check by a receiver that
+previously heard that channel from other scans. A scan cannot confirm
+transmitter activity or identify a particular co-channel station. When no network watch is running,
 the layer says so: all of it is then from before. It shows the end of the chosen
 time, also while you replay. A DMR
 repeater whose register entry has another colour code than the one heard does not

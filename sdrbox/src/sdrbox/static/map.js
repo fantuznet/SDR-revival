@@ -1230,7 +1230,9 @@
         ? `${r.state === "heard" ? "heard now" : `heard ${ago(at)}`}${r.one_of > 1 ? ` (this one or another of ${r.one_of} on the frequency)` : ""}${r.level_db != null ? `, ${r.level_db} dB` : ""}${r.read_share != null ? `, ${Math.round(r.read_share * 100)} % read` : ""}${r.load != null ? `, ${Math.round(r.load * 100)} % busy` : ""}`
         : `${r.state === "not heard" ? "a radio listened, heard nothing" : "no radio listened there"} (${span})`;
       const then = r.state === "heard" ? `last heard ${ago(at)}` : r.state !== "heard earlier" ? ""
-        : r.missed ? "A radio has listened there since and heard nothing." : "No radio has listened there since.";
+        : r.same_receiver_at ? `A receiver that heard this channel checked it again ${ago(Date.now() / 1000 - r.same_receiver_at)}. No newer reception recorded.`
+        : r.rechecked_at ? "Channel checked again. No repeat check by a known previous receiver."
+        : r.missed ? "A radio has listened there since and heard nothing." : "No later check recorded more than 10 minutes after reception.";
       return `<b>${esc(s.name || "DMR/TETRA station")}</b> <span class="muted">${esc(s.system.toUpperCase())} ${mhz} MHz${s.code != null ? ` · CC ${esc(String(s.code))}` : ""}</span><br>${how}${then ? `<br><span class="muted">${then}</span>` : ""}${s.credit ? `<br><span class="muted">${esc(s.credit)}</span>` : ""}`;
     }
     return "";

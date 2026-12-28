@@ -216,3 +216,28 @@ def test_the_layer_is_empty_without_a_location_or_a_netwatch():
     out = ext.layer(24.0)
     assert out["counts"] == {"placed": 0, "unplaced": 0}
     assert out["netwatch"] is False and out["running"] is False and out["home"] is None
+
+
+def test_channel_rechecks_distinguish_radios_and_exclude_bad_times():
+    then = NOW - 3600
+    ch = _ch("dmr", DMR_HZ, last=then)
+    looks = networks.Looks({}, str)
+    rows = looks.by_system["dmr"] = []
+
+    def check():
+        return _join(_view(ch), looks, [_station("dmr", DMR_HZ)])["placed"][0]["reception"]
+
+    def add(device, at):
+        rows.append(dict(device=device, last=at, low_hz=DMR_HZ - 1, high_hz=DMR_HZ + 1))
+
+    for at in (then + 600, NOW + 1, float("nan")):
+        add("r", at)
+    assert not check()["missed"]
+    add("other", NOW - 1)
+    assert check()["rechecked_at"] == NOW - 1
+    assert check()["same_receiver_at"] is None
+    add("r", NOW - 15)
+    assert check()["same_receiver_at"] == NOW - 15
+    assert check()["rechecked_at"] == NOW - 1
+    ch["last"] = None
+    assert not check()["missed"]

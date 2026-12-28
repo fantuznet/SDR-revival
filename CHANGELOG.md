@@ -11,7 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- The digital traffic map distinguishes repeat checks by the same receiver
+  from other scans of a previously heard channel.
 
 ## [0.27.0] - 2026-12-28
 
