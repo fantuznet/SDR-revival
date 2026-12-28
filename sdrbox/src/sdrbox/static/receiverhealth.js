@@ -41,13 +41,13 @@
       (p ? (source[p.source] || "unknown") + " (" + age(p.age_s) + ")" : "unavailable"), "small");
     if (p?.usb_mbps) add(card, "div", "At probe · USB " + p.usb_mbps + " Mb/s" + (p.usb_hubs == null ? "" : " · Hubs " + p.usb_hubs), "small");
     if (cal?.ppm != null) add(card, "div", `Last calibration ${cal.ppm} ppm (${age(cal.age_s)})`, "small");
-    if (r.failure) add(card, "p", `${r.failed_station} · ${r.failure}. Review its station log before restarting.`, "warn");
+    if (r.failure) add(card, "p", `${r.failed_station} · ${r.failure}. Review its station log before restarting.`, "warn-text");
     if (r.availability === "unavailable" || r.availability === "unresponsive") {
-      add(card, "p", "Check connections and inventory before retrying.", "warn");
+      add(card, "p", "Check connections and inventory before retrying.", "warn-text");
     } else if (p?.source === "lost" || (r.expected_clock === "external" && p?.source === "crystal")) {
-      add(card, "p", "Check the reference path and repeat the clock check when idle.", "warn");
+      add(card, "p", "Check the reference path and repeat the clock check when idle.", "warn-text");
     } else if (job?.stalls || job?.station_overflow_lines) {
-      add(card, "p", "Compare two snapshots. If losses increase, try a lower rate and check USB load.", "warn");
+      add(card, "p", "Compare two snapshots. If losses increase, try a lower rate and check USB load.", "warn-text");
     }
   }
   function show(data) {
@@ -60,7 +60,7 @@
     const grid = add(view, "div", "");
     grid.style.cssText = "display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr))";
     for (const r of data.radios) receiver(grid, r);
-    if (data.truncated) add(view, "p", "Only part of this inventory could be shown.", "warn");
+    if (data.truncated) add(view, "p", "Only part of this inventory could be shown.", "warn-text");
     add(view, "p", "Messages and overflow reports are station totals since service start. A quiet decoder can be healthy. Cached clock readings cannot verify current phase alignment.", "muted small");
     results.replaceChildren(view);
     time.textContent = (data.simulated ? "Simulation · " : "") + data.generated_utc;

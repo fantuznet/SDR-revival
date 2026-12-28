@@ -177,3 +177,18 @@ def test_alternative_uses_only_qualified_inputs(capsys):
     aligned = run(capsys, *setup, "--clock", "verified")
     assert any("145.000 MHz first" in msg for msg in aligned["qualification"])
     assert "0.2769 m" in aligned["plans"][1]["alternative"]
+
+
+def test_long_wavelength_does_not_suggest_an_unusable_baseline(capsys):
+    args = ("--freq", "1k", "--freq", "2k", "--clock", "verified", "--channels", "3")
+    trial = run(capsys, *args)
+    assert all(p["suggested_spacing_m"] is None for p in trial["plans"])
+    assert all("1000 m limit" in " ".join(p["reasons"]) for p in trial["plans"])
+    assert not any("one phase layout" in s for s in trial["qualification"])
+    mixed = run(capsys, *args, "--freq", "145M")
+    assert any("0.827 m" in s for s in mixed["qualification"])
+
+
+def test_partial_kraken_qualification_excludes_full_array_instructions(capsys):
+    result = run(capsys, "--equipment", "kraken", "--freq", "145M", "--channels", "3")
+    assert not any("ten baselines" in s for s in result["qualification"])

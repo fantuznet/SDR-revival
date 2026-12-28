@@ -32,10 +32,16 @@ This triangle fits below half a wavelength at 145 MHz. At 433 MHz the same
 spacing exceeds a wavelength and several headings may fit. The planner suggests
 0.4 wavelengths as a starting point for **phase** trials, about 0.83 and 0.28 m
 respectively. Check every baseline and antenna pattern. Very close elements can
-couple. For a shared layout, start with the highest frequency's spacing
+couple. If 0.4 wavelengths exceeds 1000 m, the planner leaves the
+spacing recommendation empty. For a shared layout, start with the highest frequency's spacing
 and check for poor sensitivity on the lowest band. The spacing suggestion and alias flag do not apply to level sweeps.
 
-For two radios sharing a frequency reference, try a manual level sweep instead.
+![The dashboard favors 145 MHz for this simulated 0.8 m triangle and explains the other two bands](img/direction-finding.png)
+
+The example above assumes a verified phase relationship. With a 3 m baseline,
+half a wavelength fits across the baseline at about 50 MHz. At 145 and
+433 MHz the same phase difference can fit several directions. For two
+radios sharing a frequency reference, try a manual level sweep instead.
 
 ```sh
 python3 -m sdrdsp bearing configure --freq 145M --freq 433M --spacing 3 \

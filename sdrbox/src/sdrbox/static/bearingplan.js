@@ -18,7 +18,7 @@
               <option value="kraken">KrakenSDR</option>
             </select></label>
           <label>Channels in the trial
-            <select name="channels"><option value="">Auto (2, 1 or 5)</option>
+            <select name="channels"><option value="">Auto · 2 channels</option>
               <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
             </select></label>
           <label>Timing
@@ -62,6 +62,11 @@
   const form = box.querySelector("form"), result = box.querySelector("#df-result"), status = box.querySelector("#df-status");
   for (const field of form.querySelectorAll("input, select")) field.style.cssText = "display:block;width:100%;margin-top:4px";
   const label = (name, value) => [...form.elements[name].options].find(o => o.value === value)?.text || value;
+  function autoChannels() {
+    const count = {mixed: 2, single: 1, kraken: 5}[form.elements.equipment.value];
+    form.elements.channels.options[0].text = count === 1 ? "Auto · 1 channel" : `Auto · ${count} channels`;
+  }
+  form.elements.equipment.addEventListener("change", autoChannels);
   function line(parent, tag, text, style = "") {
     const el = document.createElement(tag);
     el.textContent = text;
@@ -77,14 +82,19 @@
     for (const p of plans) {
       const card = line(cards, "div", "", "card");
       line(card, "strong", (p.frequency_hz / 1e6) + " MHz · " + p.suitability,
-        p.ready ? (p.suitability === "preferred" ? "ok" : "warn") : "err");
+        p.ready ? (p.suitability === "preferred" ? "ok-text" : "warn-text") : "err");
       line(card, "p", ["method", "mode", "antenna"].map(k => label(k, p[k])).join(" · "));
       const phase = p.method !== "switched";
-      line(card, "div", "Half wavelength " + metres(p.half_wave_m) +
-        (phase ? " · Try " + metres(p.suggested_spacing_m) + " spacing" : " · Phase spacing does not apply"), "small muted");
+      const spacing = !phase ? "Phase spacing does not apply" : p.suggested_spacing_m == null ?
+        "No recommended spacing in range" : "Try " + metres(p.suggested_spacing_m) + " spacing";
+      line(card, "div", "Half wavelength " + metres(p.half_wave_m) + " · " + spacing, "small muted");
       const reasons = line(card, "ul", "", "small");
       for (const note of p.reasons) line(reasons, "li", note);
-      if (p.alternative) line(card, "p", p.alternative, "small");
+      if (p.alternative) {
+        const advice = line(card, "p", "", "small");
+        line(advice, "strong", "Alternative · ");
+        advice.append(p.alternative);
+      }
       if (p.ready) {
         const detail = line(card, "details", "", "small");
         line(detail, "summary", "How to test");
@@ -104,7 +114,10 @@
     status.textContent = "";
   }
   form.addEventListener("input", clear);
-  form.addEventListener("reset", clear);
+  form.addEventListener("reset", () => {
+    clear();
+    requestAnimationFrame(autoChannels);
+  });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     clear();

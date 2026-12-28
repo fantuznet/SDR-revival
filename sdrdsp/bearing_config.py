@@ -212,6 +212,11 @@ def _recommend(args, channels, freq):
         blocked.append("Outside the nominal 24–1766 MHz KrakenSDR direct tuning range.")
     if args.equipment == "single" and channels != 1:
         blocked.append("A single receiver has one channel for this test.")
+    if method != "switched" and 0.4 * wave > 1000:
+        cautions.append(
+            "The 0.4-wavelength layout exceeds the 1000 m limit. "
+            "Try a higher frequency or a switched level trial."
+        )
     if freq < 30e6:
         cautions.append(
             "At HF and below, skywave can disguise the direct path. Use a local beacon."
@@ -225,7 +230,7 @@ def _recommend(args, channels, freq):
         "frequency_hz": freq,
         "wavelength_m": wave,
         "half_wave_m": geometry["half_wave_m"],
-        "suggested_spacing_m": 0.4 * wave,
+        "suggested_spacing_m": 0.4 * wave if 0.4 * wave <= 1000 else None,
         "alias_risk": geometry["phase_wrap_possible"],
         "method": method,
         "mode": mode,
@@ -250,7 +255,7 @@ def configure(args):
         checks.append("Use free-running receivers as activity monitors or for level sweeps.")
     else:
         checks.append("Verified is your assessment. Repeat the alignment check at each frequency.")
-    if args.equipment == "kraken":
+    if args.equipment == "kraken" and channels == 5:
         checks.extend(
             [
                 "For a five-channel trial, confirm KrakenSDR synchronization and calibration after tuning.",
@@ -268,7 +273,7 @@ def configure(args):
         checks.append(f"With these settings, try {fmt_hz(preferred[0]['frequency_hz'])} first.")
     phase = [p for p in plans if p["method"] != "switched" and p["ready"]]
     if len({p["frequency_hz"] for p in phase}) > 1:
-        shared = min(p["suggested_spacing_m"] for p in phase)
+        shared = 0.4 * min(p["wavelength_m"] for p in phase)
         if shared <= 1000:
             checks.append(
                 f"For one phase layout, try a longest baseline near {shared:.4g} m "
