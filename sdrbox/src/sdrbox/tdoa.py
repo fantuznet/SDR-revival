@@ -75,7 +75,7 @@ from typing import Any
 
 import yaml
 
-from . import bench, boxconf, sdrdsp_jobs
+from . import bench, boxconf, fileio, sdrdsp_jobs
 from . import config as cfg
 from .leases import DeviceBusy, Lease
 from .paths import native
@@ -410,7 +410,8 @@ def _rotate_fixes_unlocked(path: Path) -> None:
                 fh.write(line)
             fh.flush()
             os.fsync(fh.fileno())
-        tmp.replace(path)
+        # Another process can still be reading the map history on Windows.
+        fileio.replace(tmp, path)
         tmp = None
     finally:
         if tmp is not None:

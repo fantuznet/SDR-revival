@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from sdrbox.inventory import DEMO_DEVICES, Device
 from sdrbox.leases import LeaseManager
 
-from sdrbox import cli, tdoa
+from sdrbox import cli, fileio, tdoa
 from sdrbox import config as cfg
 
 NODES = """
@@ -128,6 +128,30 @@ def test_read_nodes_and_fixes(nodes, tmp_path):
     assert tdoa.read_fixes(tmp_path / "none.jsonl") == []
     (tmp_path / "file").write_text("")
     assert not tdoa.append_fix(tmp_path / "file" / "x.jsonl", {})
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_fix_log_rotation_retries_only_the_windows_replace(tmp_path, monkeypatch, windows):
+    path = tmp_path / "fixes.jsonl"
+    path.write_bytes(b"x" * 1024 + b"\n")
+    monkeypatch.setattr(tdoa, "FIXES_MAX_BYTES", 1024)
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", windows)
+    attempts = []
+    replace = fileio.os.replace
+
+    def reading(src, dst):
+        attempts.append(src)
+        assert dst == path
+        if len(attempts) == 1:
+            raise PermissionError("file open by another reader")
+        replace(src, dst)
+
+    monkeypatch.setattr(fileio.os, "replace", reading)
+    fix = {"lat": 47, "lon": 8}
+    assert tdoa.append_fix(path, fix) is windows
+    assert len(attempts) == (2 if windows else 1)
+    assert list(tmp_path.iterdir()) == [path]
+    assert tdoa.read_fixes(path) == [fix]
 
 
 def test_fix_log_rotation_and_tail_reads_are_bounded(tmp_path, monkeypatch):
