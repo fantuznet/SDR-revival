@@ -2,11 +2,14 @@
 
 import json
 import runpy
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from sdrbox.bench import Outcome, judge
+from sdrbox.config import DeviceSpec
 
+from sdrbox import bodnar, clockref
 from sdrdsp import bench
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "compare-receiver-bench.py"
@@ -165,7 +168,7 @@ def r2(when, rate=2.5e6, ppm=None):
 
 @pytest.mark.parametrize("rate", [2.5e6, 10e6])
 def test_r2_check_uses_bench_rounding_and_omitted_loss(tmp_path, capsys, rate):
-    stock, candidate = r2(1, rate), r2(2, rate)
+    stock, candidate = r2(1000, rate), r2(2000, rate)
     new = candidate["results"][0]["measurements"]
     new.update(samples=new["samples"] + round(rate * 0.0004), lost_s=0)
     assert run(tmp_path, stock, candidate, *R2) == 0
@@ -173,6 +176,12 @@ def test_r2_check_uses_bench_rounding_and_omitted_loss(tmp_path, capsys, rate):
     assert "R2 report checks passed" in out and "ab12" not in out
     assert run(tmp_path, stock, candidate, "--check-r2", "other") == 1
     assert run(tmp_path, stock, stock, *R2) == 1
+
+
+def test_r2_trials_must_run_at_different_times(tmp_path):
+    assert run(tmp_path, r2(1000), r2(1059), *R2) == 1
+    assert run(tmp_path, r2(1059), r2(1000), *R2) == 1
+    assert run(tmp_path, r2(1060), r2(1000), *R2) == 0
 
 
 @pytest.mark.parametrize(
@@ -210,7 +219,7 @@ def test_r2_check_uses_bench_rounding_and_omitted_loss(tmp_path, capsys, rate):
     ],
 )
 def test_r2_check_refuses_even_matching_bad_observations(tmp_path, key, value):
-    stock, candidate = r2(1), r2(2)
+    stock, candidate = r2(1000), r2(2000)
     for data in (stock, candidate):
         data["results"][0]["measurements"][key] = value
     assert run(tmp_path, stock, candidate, *R2) == 1
@@ -218,24 +227,24 @@ def test_r2_check_refuses_even_matching_bad_observations(tmp_path, key, value):
 
 @pytest.mark.parametrize("field", ["errors", "overflows", "timeouts"])
 def test_r2_check_requires_explicit_counts_even_on_stock(tmp_path, field):
-    stock = r2(1)
+    stock = r2(1000)
     del stock["results"][0]["measurements"][field]
-    assert run(tmp_path, stock, r2(2), *R2) == 1
+    assert run(tmp_path, stock, r2(2000), *R2) == 1
 
 
 def test_r2_check_requires_all_pass_and_matching_identity(tmp_path):
-    candidate = r2(2)
+    candidate = r2(2000)
     candidate["results"][0]["status"] = "WARN"
-    assert run(tmp_path, r2(1), candidate) == 0
-    assert run(tmp_path, r2(1), candidate, *R2) == 1
-    candidate = r2(2)
+    assert run(tmp_path, r2(1000), candidate) == 0
+    assert run(tmp_path, r2(1000), candidate, *R2) == 1
+    candidate = r2(2000)
     candidate["results"][0]["checks"].append(("clock", "WARN", "bad"))
-    assert run(tmp_path, r2(1), candidate, *R2) == 1
-    assert run(tmp_path, r2(1), {**r2(2), "host": None}, *R2) == 1
-    assert run(tmp_path, r2(1), {**r2(2), "seconds": 10}, *R2) == 1
-    stock, candidate = r2(1), r2(2)
+    assert run(tmp_path, r2(1000), candidate, *R2) == 1
+    assert run(tmp_path, r2(1000), {**r2(2000), "host": None}, *R2) == 1
+    assert run(tmp_path, r2(1000), {**r2(2000), "seconds": 10}, *R2) == 1
+    stock, candidate = r2(1000), r2(2000)
     for data in (stock, candidate):
-        other = r2(3)["results"][0]
+        other = r2(3000)["results"][0]
         other["device"] = "alias"
         other["measurements"]["device"] = "airspy:serial=00AB12"
         data["results"].append(other)
@@ -244,7 +253,7 @@ def test_r2_check_requires_all_pass_and_matching_identity(tmp_path):
 
 @pytest.mark.parametrize("ppm,seconds", [(None, 59), (0.15, 29)])
 def test_r2_check_requires_the_bringup_duration(tmp_path, ppm, seconds):
-    runs = [r2(when, ppm=ppm) for when in (1, 2)]
+    runs = [r2(when, ppm=ppm) for when in (1000, 2000)]
     for run_data in runs:
         run_data["seconds"] = seconds
         run_data["results"][0]["measurements"].update(elapsed=seconds, samples=int(seconds * 2.5e6))
@@ -252,21 +261,214 @@ def test_r2_check_requires_the_bringup_duration(tmp_path, ppm, seconds):
 
 
 def test_r2_clock_requires_a_carrier_and_no_increase_in_absolute_error(tmp_path):
-    stock = r2(1, ppm=0.18)
-    assert run(tmp_path, stock, r2(2, ppm=-0.15), *R2) == 0
-    assert run(tmp_path, stock, r2(2, ppm=-0.19), *R2) == 1
-    assert run(tmp_path, r2(3, ppm=0.204), stock, *R2) == 1
+    stock = r2(1000, ppm=0.18)
+    assert run(tmp_path, stock, r2(2000, ppm=-0.15), *R2) == 0
+    assert run(tmp_path, stock, r2(2000, ppm=-0.19), *R2) == 1
+    assert run(tmp_path, r2(3000, ppm=0.204), stock, *R2) == 1
     for field, value in [("carrier_snr_db", 9.9), ("ppm", None), ("carrier_offset_hz", 100000)]:
-        candidate = r2(2, ppm=0.15)
+        candidate = r2(2000, ppm=0.15)
         candidate["results"][0]["measurements"][field] = value
         assert run(tmp_path, stock, candidate, *R2) == 1
 
 
 @pytest.mark.parametrize("missing", ["sample rate", "dropped samples", "clock"])
 def test_strict_comparison_requires_named_pass_checks(tmp_path, missing):
-    stock, candidate = r2(1, ppm=0.1), r2(2, ppm=0.1)
+    stock, candidate = r2(1000, ppm=0.1), r2(2000, ppm=0.1)
     row = candidate["results"][0]
     row["checks"] = [c for c in row["checks"] if c[0] != missing]
     assert run(tmp_path, stock, candidate, *R2) == 1
     row["checks"] = [["level", "INFO", "readout"]]
     assert run(tmp_path, stock, candidate, *R2) == 1
+
+
+GPS_SERIAL = "0C7B12345678"
+PLAN = bodnar.plan(10_000_000, 25_000_000)
+
+
+def snapshot(when, losses, flags=0, pid=bodnar.CLASSIC, serial="0x000000000000AB12", live=True):
+    """Use the real clock report and Bodnar decoder with a read-only fake HID device."""
+
+    class FakeClock:
+        def read_input(self, size, timeout):
+            return bytes([losses, flags])
+
+        def get_feature(self, report_id, size):
+            return bytes([3, PLAN.level]) + PLAN.pll_command()[2:]
+
+        def close(self):
+            pass
+
+    gpsdo = bodnar.DeviceInfo("/fake", pid, "GPS Reference Clock", GPS_SERIAL, "1.17")
+    clocks = bodnar.snapshot([gpsdo], opener=lambda _: FakeClock())
+    radio = clockref.Reading(
+        "airspy", serial, "Airspy R0/R2", "external", checked=when - 1, live=live
+    )
+    spec = DeviceSpec("receiver", {"driver": "airspy", "serial": "ab12"}, clock="external")
+    devices = clockref.match_devices(
+        [radio], {"receiver": spec}, cached_at=when if not live else None
+    )
+    return clockref.report([radio], devices, {"bodnar": clocks}, when) | {
+        "gpsdo_feeds": {"1": ["receiver"]},
+        "gpsdo_serial": GPS_SERIAL.lower(),
+    }
+
+
+def snapshots(**options):
+    # Changes between the two trials are allowed, changes during a trial are not.
+    return [snapshot(t, n, **options) for t, n in [(930, 3), (1010, 3), (1930, 8), (2010, 8)]]
+
+
+def gpsdo_args(tmp_path, clocks):
+    paths = []
+    for index, clock in enumerate(clocks):
+        path = tmp_path / f"clock-{index}.json"
+        path.write_text(clock if isinstance(clock, str) else json.dumps(clock))
+        paths.append(str(path))
+    return "--gpsdo", *paths
+
+
+@pytest.mark.parametrize("pid", [bodnar.CLASSIC, bodnar.MINI])
+def test_gpsdo_brackets_single_radio_trials(tmp_path, capsys, pid):
+    clocks = snapshots(pid=pid)
+    clocks[0]["gpsdo_serial"] = ""  # only one identified clock
+    stock, candidate = r2(1000), r2(2000)
+    candidate["results"][0]["measurements"]["device"] = "airspy:serial=0x00AB12"
+    assert run(tmp_path, stock, candidate, *R2, *gpsdo_args(tmp_path, clocks)) == 0
+    out = capsys.readouterr().out
+    assert "GPSDO snapshots agree" in out and "continuous lock separately" in out
+    assert GPS_SERIAL.lower() not in out.lower() and "ab12" not in out.lower()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"live": False},
+        {"serial": "0x000000000012AB12"},  # same suffix
+        {"serial": "0x0000000000000000"},
+        {"flags": 1},  # no GPS lock
+        {"flags": 2},  # no PLL lock
+        {"losses": 9},
+    ],
+)
+def test_gpsdo_rejects_faulty_probes(tmp_path, options):
+    clocks = snapshots()
+    clocks[3] = snapshot(2010, **({"losses": 8} | options))
+    assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 1
+
+
+@pytest.mark.parametrize(
+    "target,changes",
+    [
+        ("radio", {"state": "present"}),
+        ("radio", {"board": ""}),
+        ("radio", {"board": "Airspy One (unverified model)"}),
+        ("radio", {"board": "Airspy Mini"}),
+        ("radio", {"in_use_by": ["decoder"]}),
+        ("device", {"agrees": False}),
+        ("device", {"clock": "internal"}),
+        ("device", {"state": "present"}),
+        ("snapshot", {"gpsdo_feeds": {}}),
+        ("snapshot", {"gpsdo_feeds": {"1": ["receiver"], "2": ["receiver"]}}),
+        ("snapshot", {"gpsdo_feeds": {"2": ["receiver"]}}),  # 25 MHz
+        ("snapshot", {"gpsdo_serial": GPS_SERIAL[-4:]}),
+        ("clock", {"identity_ok": False}),
+        ("clock", {"command_identity_ok": False}),
+        ("clock", {"product_id": "2444"}),
+        ("clock", {"firmware": "1.18"}),
+        ("clock", {"error": "timeout"}),
+        ("clock", {"settings": None}),
+        ("clock", {"settings": bodnar.settings_view(replace(PLAN, out1=False))}),
+        ("clock", {"settings": bodnar.settings_view(replace(PLAN, out2=False))}),
+        ("clock", {"settings": bodnar.settings_view(replace(PLAN, level=1))}),
+        ("settings", {"raw": PLAN.to_json() | {"nc1_ls": 0}}),
+        ("output", {"hz": 9_999_999}),
+        ("output", {"enabled": 1}),
+        ("output", {"n": 2}),
+        ("status", {"locked": False}),
+        ("status", {"sat_lock": False}),
+        ("status", {"pll_lock": False}),
+        ("status", {"loss_count": 256}),
+        ("status", {"loss_count": None}),
+    ],
+)
+def test_gpsdo_rejects_inconsistent_evidence(tmp_path, capsys, target, changes):
+    clocks = snapshots()
+    final = clocks[3]
+    clock = final["bodnar"][0]
+    rows = {
+        "snapshot": final,
+        "radio": final["radios"][0],
+        "device": final["devices"][0],
+        "clock": clock,
+        "status": clock["status"],
+        "settings": clock["settings"],
+        "output": clock["settings"]["outputs"][0],
+    }
+    rows[target].update(changes)
+    assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 1
+    out = capsys.readouterr().out
+    assert "candidate after" in out and "Cannot compare" in out and "rate_measured" not in out
+    assert GPS_SERIAL.lower() not in out.lower()
+
+
+@pytest.mark.parametrize("rows", ["radios", "devices", "bodnar"])
+def test_gpsdo_rejects_ambiguous_identity(tmp_path, rows):
+    clocks = snapshots()
+    clocks[0][rows].append(clocks[0][rows][0].copy())
+    if rows == "devices":
+        clocks[0][rows][1]["name"] = "alias"
+    assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 1
+
+
+def test_gpsdo_must_select_same_identified_unit_and_feed(tmp_path):
+    clocks = snapshots()
+    final = clocks[3]
+    final["bodnar"].append(final["bodnar"][0] | {"serial": "other"})
+    assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 0
+    for serial in ("", "other"):
+        final["gpsdo_serial"] = serial
+        assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 1
+    for s in clocks:
+        s["gpsdo_serial"] = s["bodnar"][0]["serial"] = "0000"
+    assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 1
+    clocks = snapshots()
+    for s in clocks:
+        s["bodnar"][0]["settings"] = bodnar.settings_view(bodnar.plan(10_000_000, 10_000_000))
+        s["gpsdo_feeds"] = {"2": ["receiver"]}
+    assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 0
+    clocks[1]["gpsdo_feeds"] = {"1": ["receiver"]}
+    assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 1
+
+
+def test_gpsdo_requires_separate_single_receiver_runs_in_either_order(tmp_path):
+    stock, candidate = r2(1000), r2(2000)
+    clocks = snapshots()
+    reverse = clocks[2:] + clocks[:2]
+    assert run(tmp_path, candidate, stock, *R2, *gpsdo_args(tmp_path, reverse)) == 0
+    # The two streams are separate, but the same snapshot cannot cover both.
+    reused = [*clocks[:2], clocks[1], snapshot(1090, 3)]
+    assert run(tmp_path, stock, r2(1080), *R2, *gpsdo_args(tmp_path, reused)) == 1
+    for trial in [stock, candidate]:
+        other = r2(3000)["results"][0]
+        other["device"] = "second"
+        other["measurements"]["device"] = "airspy:serial=ffee"
+        trial["results"].append(other)
+    assert run(tmp_path, stock, candidate, *R2) == 0
+    assert run(tmp_path, stock, candidate, *R2, *gpsdo_args(tmp_path, clocks)) == 1
+
+
+@pytest.mark.parametrize("index,when", [(0, 820), (0, 941), (1, 1000), (2, 1941), (3, 2121)])
+def test_gpsdo_requires_both_timestamps_within_window(tmp_path, index, when):
+    clocks = snapshots()
+    clocks[index] = snapshot(when, 3 if index < 2 else 8)
+    assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 1
+
+
+def test_gpsdo_requires_r2_and_bounded_unique_files(tmp_path):
+    clocks = snapshots()
+    with pytest.raises(SystemExit, match="2"):
+        run(tmp_path, r2(1000), r2(2000), *gpsdo_args(tmp_path, clocks))
+    raw = json.dumps(clocks[0])
+    for bad in ['{"now":930,' + raw[1:], " " * (1 << 20) + raw, "{}"]:
+        clocks[0] = bad
+        assert run(tmp_path, r2(1000), r2(2000), *R2, *gpsdo_args(tmp_path, clocks)) == 2

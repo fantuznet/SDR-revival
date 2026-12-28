@@ -13,8 +13,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Require a recent internal-clock measurement from the same receiver for
+  `sdrbox firmware calibrate airspy --from-log`. Older logs remain readable.
+- Distinguish an external signal from the selected clock source. Compare
+  carrier error against the 0.2 ppm limit before rounding for display.
+  Give recovery guidance if Airspy programming is interrupted.
 - Back up and verify the entire Airspy One firmware sector. Require the
-  same board and serial for restore. Refuse incomplete calibration reads
+  same board and serial for restore. Check that R0/R2 programming uses
+  the internal crystal without a CLKIN signal. Refuse incomplete calibration reads
   and ambiguous USB identities. Explain the shared LPC recovery ID.
 - Read current and legacy Airspy HF+ reports. Identify Dual Port, Discovery
   and Ranger by part ID and show firmware guidance without writing a device.
@@ -27,7 +33,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Save the Airspy One sector and clock correction to disk with
   `sdrbox firmware backup airspy` without writing the receiver.
 - [Compare saved receiver reports](docs/receiver-performance.md) offline
-  with an optional stricter Airspy R2 check.
+  with optional R2 and Leo Bodnar GPSDO checks. Document [Airspy clock
+  inputs and a simulated HF+ pilot](docs/airspy-families.md).
 - Plan converter paths for Airspy R2 and Mini, plus the published Ranger
   design targets, with separate checks for each antenna input.
 

@@ -38,6 +38,19 @@ formats, gain, pin assignments, boot behaviour and calibration. Before a
 device trial, test partial completions, cancellation, queue wrap, repeated
 failures, stop/start, the next valid transfer and counter rollover.
 
+The [stock endpoint](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/airspy_m0/usb_endpoint.c#L46-L54)
+uses one bulk IN descriptor. The [producer](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/usb_queue.c#L194-L207)
+can wait for that slot. The [test model](../tests/test_airspy_usb_model.py)
+bounds both waits. It drops a failed block instead of replaying a prefix
+that might already have reached the host. It allows one restart before a
+clean completion and requires a confirmed flush to reuse a stopped endpoint.
+The deadlines use synthetic ticks. The test exercises the proposed policy,
+without running the microcontroller code or modelling DMA timing.
+
+A separate diagnostic could retain the [startup clock decision](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L471-L516)
+and expose it through a read-only query. Leave source selection unchanged.
+A query over USB can only help once the receiver enumerates.
+
 ### Why the existing community branch needs more work
 
 An independent source review covered [firmware PR 27](https://github.com/airspy/airspyone_firmware/pull/27)
@@ -130,6 +143,48 @@ or rollback. Average rate can hide short gaps. The receiver bench uses
 only an initial sample window for RF measurements. Record a continuous
 independent timing or sequence reference and repeat RF measurements
 throughout the run.
+
+### Check the R2 reference
+
+For a previously qualified external reference, check the physical R2
+revision and the [level under load](clock-reference.md#checking-a-receiver-on-debian).
+A receiver that fails to enumerate needs separate diagnosis. Do not
+reconnect a suspect clock for this test.
+
+Use a single receiver with `clock: external` and a matching `gpsdo.feeds`
+entry such as `1: [airspy]`. Check the cable and the GPSDO serial against
+the configuration. Save a fresh clock snapshot immediately before and
+after the stock run. Use the same procedure for any separately approved
+candidate trial, with different output files. Keep the raw reports private.
+
+```sh
+sdrbox clock --json > stock-before.json
+sdrbox bench airspy --freq 100M --rate 10M --seconds 60 --report-dir ./stock
+sdrbox clock --json > stock-after.json
+```
+
+To compare two existing trials offline, substitute the two actual bench
+report paths in the final line.
+
+```sh
+python3 scripts/compare-receiver-bench.py --check-r2 airspy \
+  --gpsdo stock-before.json stock-after.json candidate-before.json candidate-after.json \
+  stock.json candidate.json
+```
+
+Each snapshot must be within 120 seconds of its side of the run. The
+start time is estimated from completion time and elapsed stream duration.
+The check requires the same receiver and Leo Bodnar clock, a live external
+selection, unchanged GPSDO settings and firmware, the configured output
+enabled at exactly 10 MHz, GPS and PLL
+lock, and an unchanged loss counter within each pair. The LBE-1418 and
+Mini supply that counter. An LBE-142x report without it is insufficient.
+Cached readings, an input signal with the crystal still selected, and
+ambiguous identities fail the check.
+
+A loss counter can wrap or reset. Four observations cannot prove
+continuous lock, phase coherence, correct physical wiring or a safe
+signal level. Monitor the clock separately during a hardware trial.
 
 ### Proposed acceptance criteria
 

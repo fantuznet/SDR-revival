@@ -11,8 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdrbox" / "src"))
 
 from sdrbox.fileio import read_regular_bytes
 
-MAX_BYTES = 1 << 20  # two reports, at most 2 MiB total
+from sdrbox import bodnar
+
+MAX_BYTES = 1 << 20  # per file, two reports and up to four clock snapshots
 MAX_RADIOS = 64
+CLOCK_WINDOW = 120  # seconds on either side of a run
 METRICS = (
     "elapsed",
     "samples",
@@ -60,14 +63,21 @@ def identifier(value):
     return value
 
 
-def load(path):
+def read_json(path, *, bench=False):
     raw = read_regular_bytes(path, MAX_BYTES).data.decode("utf-8").strip()
     # --json on stdout adds a progress line and a save notification.
-    if raw.startswith("Streaming "):
+    if bench and raw.startswith("Streaming "):
         raw, _, footer = raw.partition("\n")[2].rpartition("\n")
         if not footer.startswith(("Saved ", "(could not write to ")):
             raise ValueError("incomplete output")
     report = json.loads(raw, object_pairs_hook=unique_fields)
+    if not isinstance(report, dict):
+        raise ValueError("invalid report")
+    return report
+
+
+def load(path):
+    report = read_json(path, bench=True)
     results, skipped = report["results"], report["skipped"]
     if (
         not isinstance(results, list)
@@ -117,6 +127,13 @@ def load(path):
     return report, radios
 
 
+def airspy_serial(text, *, selector=False):
+    """Compare the entire hexadecimal serial, never just a matching suffix."""
+    prefix = "airspy:serial=" if selector else ""
+    match = re.fullmatch(prefix + r"(?:0[xX])?([a-fA-F0-9]{1,16})", text or "")
+    return int(match[1], 16) if match else 0
+
+
 def r2_problem(report, radios, name):
     """Check one observation after the two runs have passed the common checks."""
     if name not in radios or radios[name]["driver"] != "airspy":
@@ -145,8 +162,7 @@ def r2_problem(report, radios, name):
         if not required.issubset({label for label, status, _ in checks if status == "PASS"}):
             return "missing required bench verdict"
         if row["driver"] == "airspy":
-            match = re.fullmatch(r"airspy:serial=([a-fA-F0-9]{1,16})", measured.get("device") or "")
-            serial = int(match[1], 16) if match else 0
+            serial = airspy_serial(measured.get("device"), selector=True)
             if not serial or serial in serials:
                 return "missing or ambiguous Airspy serial"
             serials.add(serial)
@@ -217,7 +233,167 @@ def r2_problem(report, radios, name):
     return None
 
 
-def compare(stock, candidate, check_r2=None):
+class ClockProblem(Exception):
+    """A saved snapshot cannot support this comparison."""
+
+
+def clock_rows(snapshot, field, limit=MAX_RADIOS):
+    rows = snapshot[field]
+    if (
+        not isinstance(rows, list)
+        or len(rows) > limit
+        or not all(isinstance(r, dict) for r in rows)
+    ):
+        raise ValueError("invalid clock rows")
+    return rows
+
+
+def check_reference(snapshot, name, serial, earliest, latest):
+    """Join the named configuration to a unique, fresh reading by full serial."""
+    key = f"airspy:{serial:x}"
+    devices = [d for d in clock_rows(snapshot, "devices") if d["name"] == name or d["radio"] == key]
+    radios = [
+        r
+        for r in clock_rows(snapshot, "radios")
+        if r["key"] == key or (r["kind"] == "airspy" and airspy_serial(r["serial"]) == serial)
+    ]
+    if len(devices) != 1 or len(radios) != 1:
+        raise ClockProblem("missing or ambiguous Airspy identity")
+    device, radio = devices[0], radios[0]
+    if (
+        device["name"] != name
+        or device["driver"] != "airspy"
+        or device["radio"] != key
+        or device["reading"] != radio
+        or radio["kind"] != "airspy"
+        or radio["key"] != key
+        or airspy_serial(radio["serial"]) != serial
+        or radio["board"] != "Airspy R0/R2"
+    ):
+        raise ClockProblem("Airspy identity differs from trial")
+    if (
+        device["clock"] != "external"
+        or device["state"] != "external"
+        or device["agrees"] is not True
+        or radio["state"] != "external"
+        or radio["live"] is not True
+        or radio["why_old"] != ""
+        or radio["in_use_by"] != []
+    ):
+        raise ClockProblem("need a live Airspy reading with external clock selected")
+    checked, now = number(radio["checked"], positive=True), number(snapshot["now"], positive=True)
+    if not earliest <= checked <= now <= latest or number(radio["age_s"]) != round(
+        now - checked, 1
+    ):
+        raise ClockProblem(f"clock timestamps outside the expected {CLOCK_WINDOW} s window")
+    return checked, now
+
+
+def reference_output(snapshot, name):
+    """Read the configured cable and validate the saved Bodnar divider settings offline."""
+    feeds = snapshot["gpsdo_feeds"]
+    if (
+        not isinstance(snapshot["gpsdo_serial"], str)
+        or not isinstance(feeds, dict)
+        or any(not isinstance(v, list) or len(v) > MAX_RADIOS for v in feeds.values())
+    ):
+        raise ValueError("invalid GPSDO configuration")
+    try:
+        conf = bodnar.parse_conf({"serial": snapshot["gpsdo_serial"], "feeds": feeds})
+    except ValueError:
+        raise ClockProblem("invalid GPSDO serial or feeds") from None
+    feed = next((n for n, names in conf.feeds.items() if name in names), None)
+    if feed is None:
+        raise ClockProblem("missing configured GPSDO feed")
+    clocks = clock_rows(snapshot, "bodnar", bodnar.MAX_DEVICES)
+    if not all(isinstance(c["serial"], str) for c in clocks):
+        raise ValueError("invalid clock serial")
+    if conf.serial:
+        clocks = [c for c in clocks if c["serial"].lower() == conf.serial.lower()]
+    if len(clocks) != 1:
+        raise ClockProblem("missing or ambiguous GPSDO")
+    clock = clocks[0]
+    pid, serial = clock["product_id"], clock["serial"]
+    if (
+        clock["identity_ok"] is not True
+        or clock["command_identity_ok"] is not True
+        or clock["only_clock"] is not False
+        or not bodnar.usable_serial(serial)
+        or pid not in bodnar.MODELS
+        or clock["supported"] is not True
+        or clock["error"] != ""
+    ):
+        raise ClockProblem("need a uniquely identified Leo Bodnar LBE-1418 or Mini")
+    status = clock["status"]
+    if (
+        not status
+        or status["error"] != ""
+        or any(status[k] is not True for k in ("locked", "sat_lock", "pll_lock"))
+        or type(status["loss_count"]) is not int
+        or not 0 <= status["loss_count"] <= 255
+    ):
+        raise ClockProblem("missing GPS lock, PLL lock or loss counter")
+    count = bodnar.MODELS[pid][1]
+    settings = clock["settings"]
+    if not settings or feed > count or clock["outputs"] != count:
+        raise ClockProblem("missing GPSDO settings or output")
+    try:
+        plan = bodnar.Settings.from_json(settings["raw"])
+    except bodnar.BodnarError:
+        raise ClockProblem("invalid GPSDO divider settings") from None
+    if settings != bodnar.settings_view(plan, count):
+        raise ClockProblem("GPSDO outputs disagree with divider settings")
+    output = settings["outputs"][feed - 1]
+    if (
+        type(output["n"]) is not int
+        or output["enabled"] is not True
+        or output["exact"] is not True
+        or output["hz"] != bodnar.REFERENCE_HZ
+    ):
+        raise ClockProblem("configured GPSDO output must be enabled at exactly 10 MHz")
+    return (serial.lower(), pid, identifier(clock["firmware"]), feed, plan), status["loss_count"]
+
+
+def gpsdo_problem(stock, candidate, name, paths):
+    # The report timestamps the end of the entire batch, not individual streams.
+    if len(stock[1]) != 1:
+        return "GPSDO checks need a single-radio trial"
+    reference = None
+    previous_end = 0
+    trials = (
+        ("stock", stock, paths[:2]),
+        ("candidate", candidate, paths[2:]),
+    )
+    # Either trial may come first. The same snapshots cannot bracket both.
+    for label, (report, radios), pair in sorted(trials, key=lambda trial: trial[1][0]["time"]):
+        m = radios[name]["measurements"]
+        serial = airspy_serial(m["device"], selector=True)
+        end = report["time"]
+        start = end - m["elapsed"]
+        losses = []
+        for side, path, earliest, latest in (
+            ("before", pair[0], start - CLOCK_WINDOW, start),
+            ("after", pair[1], end, end + CLOCK_WINDOW),
+        ):
+            snapshot = read_json(path)
+            try:
+                checked, now = check_reference(snapshot, name, serial, earliest, latest)
+                if checked <= previous_end:
+                    raise ClockProblem("overlapping GPSDO trials")
+                output, count = reference_output(snapshot, name)
+                if reference is not None and reference != output:
+                    raise ClockProblem("GPSDO identity, feed or settings changed")
+            except ClockProblem as exc:
+                return f"{label} {side} snapshot: {exc}"
+            reference = output
+            previous_end = now
+            losses.append(count)
+        if losses[0] != losses[1]:
+            return f"{label} GPSDO loss counter changed"
+    return None
+
+
+def compare(stock, candidate, check_r2=None, gpsdo=None):
     a, left = stock
     b, right = candidate
     problems = []
@@ -251,6 +427,13 @@ def compare(stock, candidate, check_r2=None):
         for key in ("driver", "freq", "rate", "carrier", "gain", "gain_stages", "device"):
             if key == "device" and (not x.get(key) or not y.get(key)):
                 continue
+            if (
+                key == "device"
+                and check_r2 is not None
+                and one["driver"] == "airspy"
+                and airspy_serial(x[key], selector=True) == airspy_serial(y[key], selector=True)
+            ):
+                continue
             if x.get(key) != y.get(key):
                 problems.append(f"{name} {key} differs")
     if check_r2 is not None and not problems:
@@ -258,12 +441,16 @@ def compare(stock, candidate, check_r2=None):
             if problem := r2_problem(*run, check_r2):
                 problems.append(f"{label} {problem}")
         if not problems:
-            if a["time"] == b["time"]:
-                problems.append("identical run times")
+            start_a = a["time"] - left[check_r2]["measurements"]["elapsed"]
+            start_b = b["time"] - right[check_r2]["measurements"]["elapsed"]
+            if max(start_a, start_b) < min(a["time"], b["time"]):
+                problems.append("overlapping R2 runs")
             if a["carrier"] is not None and abs(right[check_r2]["measurements"]["ppm"]) > abs(
                 left[check_r2]["measurements"]["ppm"]
             ):
                 problems.append("candidate absolute clock error increased")
+        if gpsdo and not problems and (problem := gpsdo_problem(stock, candidate, check_r2, gpsdo)):
+            problems.append(problem)
     if problems:
         print("Cannot compare runs. " + ", ".join(problems))
         return 1
@@ -282,6 +469,8 @@ def compare(stock, candidate, check_r2=None):
             print(f"{key:<20} {before:>14} {after:>14} {delta:>14}")
     if check_r2 is not None:
         print("R2 report checks passed. Verify hardware, firmware and continuity separately.")
+    if gpsdo:
+        print("GPSDO snapshots agree at both ends of each run. Verify continuous lock separately.")
     return int(any(row["status"] == "FAIL" for rows in (left, right) for row in rows.values()))
 
 
@@ -294,12 +483,22 @@ def main(argv=None):
         metavar="NAME",
         help="require comparable R2 receive measurements for this radio",
     )
+    parser.add_argument(
+        "--gpsdo",
+        nargs=4,
+        type=Path,
+        metavar=("STOCK_BEFORE", "STOCK_AFTER", "CANDIDATE_BEFORE", "CANDIDATE_AFTER"),
+        help="check saved sdrbox clock --json snapshots for a single-radio --check-r2 trial",
+    )
     args = parser.parse_args(argv)
+    if args.gpsdo and args.check_r2 is None:
+        parser.error("--gpsdo requires --check-r2 NAME")
     try:
-        return compare(load(args.stock), load(args.candidate), args.check_r2)
+        return compare(load(args.stock), load(args.candidate), args.check_r2, args.gpsdo)
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
         print(
-            "Expected two valid sdrbox bench reports, up to 1 MiB and 64 radios each.",
+            "Expected valid sdrbox bench reports and any requested clock snapshots, "
+            "up to 1 MiB and 64 radios each.",
             file=sys.stderr,
         )
         return 2
