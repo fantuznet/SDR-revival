@@ -437,3 +437,122 @@ def test_png_sizes(tmp_path):
     assert satpictures.png_size(path) == (1568, 900)
     path.write_bytes(b"GIF89a")
     assert satpictures.png_size(path) is None
+
+
+def _restart(box, enabled=True):
+    from sdrbox.scheduler import Schedule
+
+    schedule = Schedule("passes", "meteor", "airspy", satellites=("METEOR-M2-4",), enabled=enabled)
+    callbacks = {}
+    manager = SimpleNamespace(
+        settings=SimpleNamespace(data_dir=box.data, demo=False),
+        subscribe=lambda event, fn: callbacks.setdefault(event, fn),
+        scheduler=SimpleNamespace(by_name={"passes": schedule}),
+    )
+    ext = satpictures.make_extension(None, None, manager)
+    ext.decoder = ext.worker.decoder = box.decoder
+    ext.attach(manager)
+    return ext, callbacks
+
+
+def _begun(token="a"):
+    from sdrbox.scheduler import Run
+
+    return Run(
+        "passes",
+        "meteor",
+        "airspy",
+        START,
+        START + timedelta(minutes=13),
+        satellite="METEOR-M2-4",
+        max_elevation=29.0,
+        northbound=True,
+        label="p" + token * 24 + "_meteor-m2-4",
+    )
+
+
+def _fragment(box, run, stamp="034010", seconds=0.1):
+    name = f"iq/2026-12-26/20261226T{stamp}Z_airspy_137.9000MHz_{run.label}"
+    return recording(
+        box.data, name, seconds=seconds, **{"core:description": run.label + " (gain 2)"}
+    )
+
+
+def test_recording_is_recovered_after_set_but_a_manual_one_stays_alone(box, monkeypatch):
+    """#492. No run_finished event arrives after the restart."""
+    monkeypatch.setattr(satpictures, "PART_S", 0.05)
+    old, hooks = _restart(box)
+    run = _begun()
+    hooks["run_recording"](run=run)
+    meta = _fragment(box, run)
+    manual = recording(box.data, "iq/2026-12-26/20261226T034030Z_airspy_137.9000MHz_meteor-m2-4")
+    _fragment(box, run, "034040", seconds=0.01)
+    # Even a file matching the ticket by name must have the correct metadata.
+    recording(box.data, f"iq/2026-12-26/20261226T034050Z_airspy_137.9000MHz_{run.label}")
+    old.worker._recover()
+    assert not box.decoder.passes()  # this process still owns the recording
+    new, _ = _restart(box)
+    new.start()
+    try:
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            if box.decoder.passes() and box.decoder.passes()[0]["state"] == "done":
+                break
+            time.sleep(0.02)
+    finally:
+        new.stop()
+    [note] = box.decoder.passes()
+    assert note["state"] == "done" and note["schedule"] == "passes"
+    assert box.decoder.recording(note) == meta
+    assert note["northbound"] and note["max_elevation"] == 29
+    assert manual.exists() and manual.with_suffix(".sigmf-data").is_file()
+    assert not _restart(box)[0].worker.pending.previous
+
+
+def test_saved_pass_survives_a_second_restart_without_redecode(box, monkeypatch):
+    monkeypatch.setattr(satpictures, "PART_S", 0.05)
+    old, hooks = _restart(box)
+    run = _begun()
+    hooks["run_recording"](run=run)
+    _fragment(box, run)
+    hooks["run_finished"](run=run)
+    with monkeypatch.context() as patch:
+        patch.setattr(old.worker.pending, "forget", lambda label: None)
+        old.worker.do(*old.worker.queue.popleft())
+    assert len(box.calls()) == 1
+    new, _ = _restart(box)
+    assert new.worker.pending.previous
+    new.worker._recover()
+    assert len(box.calls()) == 1
+    assert not _restart(box)[0].worker.pending.previous
+
+
+def test_recovery_respects_schedule_and_ticket_budget(box, monkeypatch):
+    from sdrbox import satrecovery
+
+    monkeypatch.setattr(satpictures, "PART_S", 0.05)
+    monkeypatch.setattr(satrecovery, "MAX_TICKETS", 1)
+    _, hooks = _restart(box)
+    run = _begun()
+    hooks["run_recording"](run=run)
+    _fragment(box, run)
+    hooks["run_recording"](run=_begun("b"))
+    new, _ = _restart(box, enabled=False)
+    assert new.worker.pending.previous == [run.label.partition("_")[0]]
+    new.worker._recover()
+    assert not box.decoder.passes()
+    assert not _restart(box)[0].worker.pending.previous
+
+
+def test_failed_ticket_write_does_not_leave_a_partial_request(box, monkeypatch):
+    from sdrbox import fileio
+
+    old, hooks = _restart(box)
+
+    def denied(*args):
+        raise PermissionError("busy")
+
+    monkeypatch.setattr(fileio, "replace", denied)
+    with pytest.raises(PermissionError):
+        hooks["run_recording"](run=_begun())
+    assert not list((old.decoder.root / ".pending").iterdir())

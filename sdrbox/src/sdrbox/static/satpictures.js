@@ -56,7 +56,10 @@
     if (sent(p)) {
       const got = [[p.pictures.length, "picture"], [p.packets, "packet"], [(p.beacons || []).length, "Morse text"],
         [p.telemetry, "frame"]].filter(([n]) => n).map(([n, one]) => some(n, one) + (one === "frame" ? " from gr-satellites" : ""));
-      const also = others(p).length ? `; also ${others(p).join(" and ")}` : "";
+      let also = others(p).length ? `; also ${others(p).join(" and ")}` : "";
+      const cadence = (p.doppler || []).find((t) => t.expected && t.every_s)?.every_s;
+      if (cadence) also += `; bursts about every ${cadence} s`;
+      if (p.usp && p.heard) also += "; USP telemetry expected" + (p.usp_missing ? " (gr-satellites unavailable)" : "");
       if (got.length) return got.join(", ") + also;
       if (!p.heard) return "no signal" + also;
       const seconds = Math.round(Math.max(...p.downlinks.map((d) => d.signal_s)));

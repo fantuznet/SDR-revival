@@ -495,3 +495,51 @@ def test_recordings_do_not_fill_the_disk(decoder, tmp_path, monkeypatch):
     assert [m.is_file() for m in failed] == [True, False]
     notes = {n["satellite"]: n for n in decoder.passes()}
     assert notes["rs57s"]["saved"] and notes["xi-v"]["stays"]
+
+
+def test_recovered_amateur_pass_uses_its_saved_orbit(decoder, heard, orbit, tmp_path, monkeypatch):
+    from sdrbox import satrecovery
+
+    monkeypatch.setattr(satpictures, "PART_S", 10)
+    sat, tuned, start, samples = heard
+    schedule = Schedule(
+        name="amateur",
+        station="amsat",
+        device="airspy",
+        satellites=("LASARSAT",),
+        location=PLACE,
+        tune=True,
+        per_day=12,
+    )
+    sch = SimpleNamespace(
+        by_name={"amateur": schedule},
+        _orbits={"LASARSAT": orbit},
+        config=None,
+        tuning=lambda run: tuned,
+    )
+    manager = SimpleNamespace(scheduler=sch)
+    label = "p" + "a" * 24 + "_lasarsat"
+    run = Run(
+        "amateur",
+        "amsat",
+        "airspy",
+        start - timedelta(seconds=1),
+        start + timedelta(seconds=SECONDS),
+        satellite="LASARSAT",
+        max_elevation=61.0,
+        label=label,
+        worth=0.5,
+    )
+    satrecovery.Pending(tmp_path, manager).started(run)
+    meta = record(tmp_path / "recordings" / "lasarsat", samples, start, tuned.freq, label)
+    doc = json.loads(meta.read_text())
+    doc["global"]["core:description"] = label
+    meta.write_text(json.dumps(doc))
+    sch._orbits = None  # no network and no new elements
+    worker = satpictures.Worker(decoder)
+    worker.pending = satrecovery.Pending(tmp_path, manager)
+    worker._recover()
+    [note] = decoder.passes()
+    assert note["satellite"] == sat.name and note["packets"] == 3
+    assert note["schedule"] == "amateur" and note["max_elevation"] == 61.0
+    assert not satrecovery.Pending(tmp_path, manager).previous

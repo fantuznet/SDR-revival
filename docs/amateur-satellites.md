@@ -266,6 +266,19 @@ more-decoders`; not on Windows), the box gives it the corrected recording as wel
 text with the voltages and temperatures stands beside the packets. AO-73 and AO-123 need
 it. Without it their passes are not chosen.
 
+For the USP telemetry channels of RS40S, RS18S and RS90S the box gives
+gr-satellites a temporary SatYAML file for FSK at 2400, 4800 and 9600 baud.
+This works even if the installed catalogue lacks the satellite number.
+The picture and Morse readers still run independently. The pass summary
+shows when USP is expected and, if measurable, the interval between bursts
+on the expected Doppler track. A regular burst does not prove a packet was
+decoded. The telemetry count requires frames from a successful decoder run.
+
+The automated tests exercise the handoff and failure cases with simulated
+data. A stronger pass is still needed to verify reception on the air.
+See [interrupted recordings](satellite-pictures.md#interrupted-recordings)
+for what happens if the box restarts before the satellite sets.
+
 ## The decoder by itself
 
 ```bash

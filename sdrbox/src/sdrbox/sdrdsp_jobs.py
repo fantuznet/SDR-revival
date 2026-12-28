@@ -34,6 +34,7 @@ line (assert_receive_only), so a TX command cannot slip in through `args`.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Iterable
 from dataclasses import replace
@@ -284,6 +285,12 @@ def _rx_out(st: Station, s: Settings) -> str:
     return out
 
 
+def recording_folder(label: str) -> str:
+    """Keep all passes of a satellite together, even with a per-run label."""
+    tagged = re.fullmatch(r"p[0-9a-f]{24}_([a-z0-9-]+)", label)
+    return tagged[1] if tagged else label
+
+
 def _record_meta(st: Station, dev: Device, spec: DeviceSpec) -> list[str]:
     """Rich SigMF metadata for the capture workbench: which station, radio, clock."""
     from . import __version__
@@ -371,7 +378,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
             "--format",
             str(x.get("format", "ci16_le")),
             "--out",
-            str(s.data_dir / "recordings" / st.name),
+            str(s.data_dir / "recordings" / recording_folder(st.name)),
             "--label",
             st.name,
             "--events",

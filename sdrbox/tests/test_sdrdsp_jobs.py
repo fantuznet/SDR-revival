@@ -455,3 +455,11 @@ def test_only_invent_live_runs():
     for bad in (["invent", "run", "x", "y"], ["invent", "demo", "all"], ["invent"]):
         with pytest.raises(sdrdsp_jobs.NeverTransmit):
             sdrdsp_jobs.assert_receive_only([*PREFIX, *bad])
+
+
+def test_marked_satellite_uses_its_usual_recording_folder():
+    st, spec = station(run="sdrdsp", command="record", freq="137.9M", rate="2.5M", seconds=120)
+    tagged = "p" + "1" * 24 + "_meteor-m2-4"
+    argv = commands.build(replace(st, name=tagged), AIR, spec, S)
+    assert Path(argv[argv.index("--out") + 1]).name == "meteor-m2-4"
+    assert argv[argv.index("--label") + 1] == tagged

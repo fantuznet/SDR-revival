@@ -6,7 +6,7 @@ and records it. Afterwards the worker of satpictures.py, on the computer's spare
   1. works out the Doppler shift through the recording from the satellite's orbit;
   2. runs `sdrdsp downlink` on it: pictures (SSTV), packets at 1200 and 9600 baud,
      Morse beacons. All of that is part of sdrbox;
-  3. runs gr-satellites too, where it is installed and knows the satellite, for
+  3. runs gr-satellites too, with a catalogue number or local USP profile, for
      telemetry that only it can read;
   4. measures the Doppler shift of everything that moves, and compares it with the
      orbits of all known satellites (satdoppler.py);
@@ -31,6 +31,7 @@ import json
 import logging
 import re
 import shutil
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -93,14 +94,16 @@ class Job:
     keep: str = KEEP[0]
 
 
-def job(scheduler: Any, schedule: Any, run: Any) -> Job | None:
+def job(
+    scheduler: Any, schedule: Any, run: Any, *, orbit: satpass.Orbit | None = None
+) -> Job | None:
     """For a run of a schedule that tunes for each pass."""
     keep = parse(schedule.decode)
     if keep is None:
         return None
     sat = satcatalog.load(scheduler.config).find(run.satellite)
     tuned = scheduler.tuning(run)
-    orbit = (scheduler._orbits or {}).get(run.satellite)
+    orbit = orbit or (scheduler._orbits or {}).get(run.satellite)
     if sat is None or tuned is None or orbit is None or schedule.location is None:
         return None
     return Job(sat, tuned.downlinks, orbit, schedule.location, keep)
@@ -154,7 +157,7 @@ def length(meta: Path) -> float:
     """Seconds of a recording."""
     _, rate, _ = satpictures.describe(meta)
     try:
-        kind = json.loads(meta.read_bytes()[: 1 << 20])["global"]["core:datatype"]
+        kind = json.loads(read_regular_bytes(meta, 1 << 20).data)["global"]["core:datatype"]
         size = meta.with_suffix(".sigmf-data").stat().st_size
     except (OSError, ValueError, KeyError, TypeError):
         raise PictureError(f"{meta.name} is not a readable recording") from None
@@ -179,11 +182,13 @@ def add(decoder: satpictures.Decoder, meta: Path, work: Job, **more: Any) -> dic
     """Note a pass that waits for its decoding, with its plan beside it."""
     _, _, began = satpictures.describe(meta)
     doc = plan(work, began, length(meta) + AFTER_S)
+    usp = [round(d.freq) for d in work.downlinks if d.usp]
     grs = any("gr" in d.modes or "fsk" in d.modes or "afsk" in d.modes for d in work.downlinks)
     how = {
         "keep": work.keep,
         "norad": work.satellite.norad,
-        "gr": grs,
+        "gr": grs or bool(usp),
+        "usp": usp,
         "only_gr": all(d.modes == ("gr",) for d in work.downlinks),
     }
     return decoder.add(
@@ -225,7 +230,7 @@ def decode(
     telemetry = None
     if program:
         if heard:
-            telemetry = _telemetry(decoder, program, how["norad"], work, result)
+            telemetry = _telemetry(decoder, program, how["norad"], work, result, how.get("usp", []))
         for name in result.get("channels") or []:
             for end in (SUFFIX, ".sigmf-data"):
                 (work / Path(str(name)).name).with_suffix(end).unlink(missing_ok=True)
@@ -251,6 +256,8 @@ def decode(
         telemetry=telemetry or 0,
         # Not every reader is here: say so where only gr-satellites could have read it.
         needs_gr=bool(how.get("only_gr")) and program is None,
+        usp=bool(how.get("usp")),
+        usp_missing=bool(how.get("usp")) and program is None,
         downlinks=[_downlink(d) for d in result["downlinks"]],
         doppler=curve,
     )
@@ -402,38 +409,83 @@ def _downlink(d: dict) -> dict:
 # -- gr-satellites ---------------------------------------------------------------------
 
 
-def _telemetry(
-    decoder: satpictures.Decoder, program: str, norad: int, work: Path, result: dict
-) -> int:
-    """Let gr-satellites read the channels too. Returns the number of its frames.
+def _usp_profile(norad: int, frequency: int) -> str:
+    """SatYAML with fixed decoders only. Local telemetry, no upload destinations."""
+    import yaml
 
-    What it says goes to telemetry.txt, what it read to telemetry.kss. It knows a
-    satellite or it does not: neither is an error of this pass."""
+    return yaml.safe_dump(
+        {
+            "name": f"USP {norad}",
+            "norad": norad,
+            "data": {"Telemetry": {"telemetry": "ax25"}},
+            "transmitters": {
+                f"USP {baud}": {
+                    "frequency": frequency,
+                    "modulation": "FSK",
+                    "baudrate": baud,
+                    "framing": "USP",
+                    "data": ["Telemetry"],
+                }
+                for baud in (2400, 4800, 9600)
+            },
+        }
+    )
+
+
+def _telemetry(
+    decoder: satpictures.Decoder,
+    program: str,
+    norad: int,
+    work: Path,
+    result: dict,
+    usp: tuple[int, ...] | list[int] = (),
+) -> int:
+    """Read the corrected channels under a shared deadline and output budgets."""
     frames, said = 0, []
-    for k, name in enumerate(result.get("channels") or []):
+    remaining, text_left = MAX_PACKETS, MAX_TELEMETRY
+    deadline = time.monotonic() + GR_S
+    for k, name in enumerate((result.get("channels") or [])[:8]):
+        seconds = deadline - time.monotonic()
+        if seconds <= 0 or not remaining or not text_left:
+            break
         meta = work / Path(str(name)).name
         data = meta.with_suffix(".sigmf-data")
-        _, rate, _ = satpictures.describe(meta)
+        freq, rate, _ = satpictures.describe(meta)
         kss = work / f".gr{k}.kss"
-        argv = [program, str(norad), "--rawint16", str(data), "--samp_rate", f"{rate:.0f}"]
-        argv += ["--iq", "--kiss_out", str(kss)]
+        profile = work / f".gr{k}.yml"
+        target = str(norad)
         try:
-            got, words = decoder._run(argv, GR_S, stdout_limit=MAX_TELEMETRY)
-        except PictureError as exc:
+            if round(freq) in usp:
+                profile.write_text(_usp_profile(norad, round(freq)), encoding="utf-8")
+                target = str(profile)
+            argv = [program, target, "--rawint16", str(data), "--samp_rate", f"{rate:.0f}"]
+            argv += ["--iq", "--kiss_out", str(kss)]
+            got, words = decoder._run(argv, seconds, stdout_limit=text_left)
+            blob = (
+                read_regular_bytes(kss, remaining).data
+                if got.returncode == 0 and kss.is_file()
+                else b""
+            )
+            remaining -= len(blob)
+            if found := kiss_frames(blob):
+                frames += found
+                with open(work / "telemetry.kss", "ab") as f:
+                    f.write(blob)
+            message = (got.stdout or words) if found else words
+        except (PictureError, OSError, fileio.FileBoundaryError) as exc:
             if str(exc) == "stopped":
                 raise
-            said.append(str(exc))
-            continue
-        blob = kss.read_bytes()[:MAX_PACKETS] if kss.is_file() else b""
-        kss.unlink(missing_ok=True)
-        if found := kiss_frames(blob):
-            frames += found
-            with open(work / "telemetry.kss", "ab") as f:
-                f.write(blob)
-        said.append((got.stdout or words) if found else words)
-    text = re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(s for s in said if s.strip()))
+            message = str(exc)
+        finally:
+            kss.unlink(missing_ok=True)
+            profile.unlink(missing_ok=True)
+        if message.strip():
+            chunk = message.encode("utf-8")[:text_left]
+            said.append(chunk.decode("utf-8", errors="ignore"))
+            text_left = max(0, text_left - len(chunk) - 1)
+    text = re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(said))
     if text.strip():
-        (work / "telemetry.txt").write_text(text[:MAX_TELEMETRY], encoding="utf-8", newline="\n")
+        (work / "telemetry.txt").write_text(text, encoding="utf-8", newline="\n")
     return frames
 
 
@@ -455,6 +507,16 @@ def summary(note: dict) -> str:
 
     also = [t.get("satellite") for t in note.get("doppler") or [] if not t.get("expected")]
     more = f"; also {' and '.join(n or 'an unknown satellite' for n in also[:3])}" if also else ""
+    period = next(
+        (t["every_s"] for t in note.get("doppler") or [] if t.get("expected") and t.get("every_s")),
+        None,
+    )
+    if period:
+        more += f"; bursts about every {period:g} s"
+    if note.get("usp") and note.get("heard"):
+        more += "; USP telemetry expected"
+        if note.get("usp_missing"):
+            more += " (gr-satellites unavailable)"
     parts = []
     if n := len(note.get("pictures") or []):
         parts.append(some(n, "picture"))

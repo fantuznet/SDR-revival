@@ -9,6 +9,7 @@
 # modes: sstv, afsk (1200 baud packets, APRS), fsk (G3RUH packets, `baud`, else 9600, and
 #   `deviation`, else a quarter of it), cw (Morse), gr (only gr-satellites reads it).
 #   All that may come on the channel: many send their name in Morse beside the packets.
+# usp: true also tries an explicit gr-satellites USP profile at 2400/4800/9600 baud.
 # amsat: the name in AMSAT's reports, https://status.amsat.org, up to the "_[".
 # from, until: a transmitter that is on during an event only (UTC).
 # To add or leave out satellites use the stations file, not this file:
@@ -34,7 +35,7 @@ satellites:
     amsat: RS40S
     heard: [822, 845]
     downlinks:
-      - {freq: 437.625M, modes: [sstv, cw], note: "Robot 36, a picture every 200 s; telemetry in USP between them"}
+      - {freq: 437.625M, modes: [sstv, cw], usp: true, note: "Robot 36, a picture every 200 s; telemetry in USP between them"}
   - name: HC1PX
     norad: 67279
     also: [GALAPAGOS-UTE-SWSU]
@@ -64,13 +65,13 @@ satellites:
     also: [SAKHACUBE-CHOLBON]
     amsat: RS18S
     heard: [141, 143]
-    downlinks: [{freq: 437.35M, modes: [sstv], note: "pictures now and then, else telemetry in USP"}]
+    downlinks: [{freq: 437.35M, modes: [sstv], usp: true, note: "pictures now and then, else telemetry in USP"}]
   - name: RS90S
     norad: 67287
     also: [LUCA, LUCA-1]
     amsat: RS90S
     heard: [50, 50]
-    downlinks: [{freq: 437.18M, modes: [sstv], note: "pictures now and then, else telemetry in USP, 9600 baud"}]
+    downlinks: [{freq: 437.18M, modes: [sstv], usp: true, note: "pictures now and then, else telemetry in USP, 9600 baud"}]
   - name: RS95S
     norad: 67291
     also: [QMR-KWT-2]

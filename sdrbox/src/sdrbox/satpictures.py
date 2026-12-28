@@ -48,6 +48,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,7 @@ from . import fileio, oscompat
 from .fileio import read_regular_bytes
 from .processio import bounded_run
 from .recordings import MIN_AGE_S, Recordings, RecordingsError, item_id
-from .sdrdsp_jobs import default_python, default_repo_dir
+from .sdrdsp_jobs import default_python, default_repo_dir, recording_folder
 from .units import parse_freq, parse_hz
 
 log = logging.getLogger(__name__)
@@ -258,27 +259,44 @@ def frames(folder: Path) -> int | None:
 
 
 def find_recordings(
-    data: Path, station: str, label: str, start: datetime, end: datetime
+    data: Path, station: str, label: str, start: datetime, end: datetime, *, recovery: bool = False
 ) -> list[Path]:
     """The .sigmf-meta files that began during a pass, the longest first."""
     start, end = start.astimezone(UTC), end.astimezone(UTC)
-    days = {f"{t:%Y-%m-%d}" for t in (start, end)}
+    days = {f"{t:%Y-%m-%d}" for t in (start - START_SLACK, start, end)}
     # record-iq.sh sorts by day; `sdrdsp record` by the name the run was given.
     folders = [data / "iq" / d for d in sorted(days)]
-    folders += [data / "recordings" / name for name in dict.fromkeys((label, station))]
+    names = (recording_folder(label),) if recovery else (recording_folder(label), station)
+    folders += [data / "recordings" / name for name in dict.fromkeys(names)]
     found: list[tuple[int, Path]] = []
     for folder in folders:
+        if recovery and any(fileio.is_link_or_junction(p) for p in (folder.parent, folder)):
+            continue
         with contextlib.suppress(OSError):
-            for path in folder.glob(f"*_{label}{SUFFIX}"):
+            with os.scandir(folder) as entries:
+                paths = [
+                    Path(e.path)
+                    for e in islice(entries, MAX_SCAN if recovery else None)
+                    if e.name.endswith(f"_{label}{SUFFIX}") and e.is_file(follow_symlinks=False)
+                ]
+            for path in paths:
                 stamp = STAMP.match(path.name)
                 if not stamp:
                     continue
-                at = datetime.strptime(stamp[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+                try:
+                    at = datetime.strptime(stamp[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+                except ValueError:
+                    continue
                 if not start - START_SLACK <= at < end:
                     continue
-                size = path.with_suffix(".sigmf-data").stat().st_size
+                try:
+                    size = path.with_suffix(".sigmf-data").lstat().st_size
+                except OSError:
+                    continue
                 if size:
                     found.append((size, path))
+                    if recovery and len(found) >= MAX_WAITING:
+                        return [m for _, m in found]
     return [path for _, path in sorted(found, key=lambda one: -one[0])]
 
 
@@ -632,6 +650,7 @@ class Worker:
 
     def __init__(self, decoder: Decoder):
         self.decoder = decoder
+        self.pending = None
         self.queue: deque[tuple[str, Any]] = deque()
         self.changed = 0  # the panel reads the list again when this moves
         self.active: str | None = None
@@ -662,7 +681,22 @@ class Worker:
         if self._thread:
             self._thread.join(5)
 
+    def _recover(self) -> None:
+        if self.pending is None:
+            return
+        for token in self.pending.previous:
+            if self._stop:
+                return
+            try:
+                if unfinished := self.pending.resume(token):
+                    self.do("recover", unfinished)
+                else:
+                    self.pending.forget(token)
+            except Exception:
+                log.exception("cannot resume satellite recording %s", token)
+
     def _loop(self) -> None:
+        self._recover()
         tidied = 0.0
         while True:
             with self._wake:
@@ -681,15 +715,34 @@ class Worker:
                 log.exception("satellite pictures")
 
     def do(self, kind: str, what: Any) -> None:
-        if kind == "pass":
+        if kind in ("pass", "recover"):
             run, how = what
-            found = find_recordings(self.decoder.data, run.station, run.label, run.start, run.end)
-            if not found:
+            recover = kind == "recover"
+            found = find_recordings(
+                self.decoder.data, run.station, run.label, run.start, run.end, recovery=recover
+            )
+            if recover:
+                from . import satrecovery
+
+                # A crash can occur between writing pass.json and retiring the
+                # ticket. Never replace an existing pass, including a manual one.
+                notes = []
+                for m in found:
+                    if not satrecovery.eligible(self.decoder.data, m, run):
+                        continue
+                    _, _, at = describe(m)
+                    satellite = run.satellite if isinstance(how, Decode) else how.satellite.name
+                    folder = self.decoder.folder(f"{at:%Y%m%dT%H%M%SZ}_{slug(satellite)}")
+                    if not folder.exists() and not fileio.is_link_or_junction(folder):
+                        notes.append(self._noted(m, run, how))
+            elif found:
+                notes = [self._noted(m, run, how) for m in (found[0], *self._parts(found[1:]))]
+            else:
                 log.warning("%s: no recording of %s found", run.schedule, run.satellite)
-                return
-            # A restart of the box in the middle of a pass leaves two parts of it. All are noted
-            # before the first is decoded: what then waits is decoded after another restart too.
-            notes = [self._noted(m, run, how) for m in (found[0], *self._parts(found[1:]))]
+                notes = []
+            # All waiting notes survive another restart before decoding.
+            if self.pending is not None:
+                self.pending.forget(run.label)
         else:
             note = self.decoder.note(what)
             notes = [note] if note else []
@@ -748,6 +801,11 @@ def make_extension(args, config, manager):
             self._follow(config)
 
         def attach(self, m):
+            if not self.demo:
+                from .satrecovery import Pending
+
+                self.worker.pending = Pending(self.decoder.data, m)
+                m.subscribe("run_recording", self.worker.pending.started)
             m.subscribe("run_finished", self.finished)
             m.subscribe("reloaded", self._follow)
 
