@@ -99,7 +99,13 @@ selftest() {
     index($0, marker "PASS") {
       # Ubuntu may emit terminal setup (CSI and palette reset) before
       # /dev/console output. The journal can also echo the service line.
-      sub(/^(\033\[[0-?]*[ -/]*[@-~]|\033\]104\033\\)+/, "")
+      # Keep the palette terminator (backslash) out of the awk regexp.
+      palette = sprintf("%c]104%c%c", 27, 27, 92)
+      sub(/^(\033\[[0-?]*[ -/]*[@-~])+/, "")
+      if (index($0, palette) == 1) {
+        $0 = substr($0, length(palette) + 1)
+        sub(/^(\033\[[0-?]*[ -/]*[@-~])+/, "")
+      }
       sub(/^\[ *[0-9]+\.[0-9]+\] sdrbox-live\[[0-9]+\]: /, "")
       sub(/\r+$/, "")
       if ($0 == marker "PASS") passed = 1
