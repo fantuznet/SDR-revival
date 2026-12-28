@@ -156,6 +156,59 @@ sender itself are left out, since they do not say how far this antenna
 reaches: APRS through a digipeater or the internet, aircraft from TIS-B,
 ADS-R, ADS-C or MLAT, and repeated AIS messages.
 
+### Compare signal counts by band
+
+Use this quick check when choosing an antenna for several bands, including
+ones without a decoder. **Every source in turn** measures decoded traffic
+and reach. The noise check counts peaks in a short spectrum sample, so it
+also sees interference. The following procedure uses the existing survey
+sweep with fixed gain on each receiver. It leaves the HackRF amplifier off
+and does not run an automatic gain search between bands.
+
+1. In **New survey** choose **Only a noise check** on a free receiver.
+   Verify the [antenna power settings](bias-tee.md) first. Tick **noise check**
+   and choose bands under **Bands for the noise check**. For a first pass try
+   FM, 2 m, 70 cm and ADS-B. For 27 MHz add `27` under **extra bands**.
+2. Press **Start survey**. When finished, take **Survey JSON** from
+   [Earlier surveys](#reviewing-and-downloading-a-survey) and keep it private.
+   Repeat with the other antenna or box. Record which input is A and which
+   is B. Use the same bands and similar conditions.
+3. Compare the two files locally. The command also accepts IDs from
+   `sdrbox survey list`. Select a receiver if an export includes several.
+   To compare two receivers in one survey, use its file or ID on both sides.
+
+```sh
+sdrbox survey bands roof.json
+sdrbox survey bands roof.json --against window.json
+sdrbox survey bands both.json --radio rtl-1 --against both.json --other-radio rtl-2 --json
+```
+
+Example from made-up readings, with the second antenna on B:
+
+```text
+MHz | A peaks / floor dBFS | B peaks / floor dBFS | B-A peaks / floor dB or reason withheld
+144-146 | 7 / -82.0 | 9 / -83.4 | +2 / -1.40
+```
+
+Each tuning step lasts 0.1 s. A peak is a group of adjacent FFT bins more
+than 10 dB above that step's median. B showed two more groups here. That
+does not tell how many stations transmitted or prove B has more gain.
+Activity varies by hour. A clock spur, local interference or a missed burst
+can change the count. Repeat with A after B and compare decoded traffic
+over a longer period before moving the antenna permanently.
+
+Only identical frequency spans share a row. A dash means no reading.
+A zero means the radio measured that band and found no peaks. Differences
+are withheld for clipping, an ADC-limited floor, incomplete settings or
+different drivers, gain, recorded gain stages, sample rate, FFT size or
+requested antenna power. Older surveys without FFT size still show their
+readings. Even identical settings cannot calibrate two different boxes.
+For an antenna comparison, keep the receiver, cable and location fixed.
+
+The command only reads saved results, up to two regular files of 8 MiB each.
+The table and JSON summary omit locations, labels and target IDs. Simulated
+and real surveys must be compared separately.
+
 ## GPS sky view
 
 For antennas meant for satellites, aircraft and ships say little: what

@@ -294,7 +294,8 @@ GOALS: tuple[Goal, ...] = (
                 "In Antenna survey say which antenna is on which radio, choose 15 minutes and "
                 "press “Start survey”.",
                 "A map shows how far the antenna hears in each direction, and where something "
-                "stands in the way.",
+                "stands in the way. For a quick comparison, choose the same frequencies under "
+                "“Bands for the noise check” for both antennas. Peak counts vary by time of day.",
                 "spectrum",
                 "p-antenna-survey",
                 "survey",
