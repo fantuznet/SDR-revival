@@ -95,9 +95,15 @@ selftest() {
   # The console can duplicate lines. A timeout can also race a normal exit.
   # Require a complete PASS line and let a failure in either order win.
   if LC_ALL=C awk -v marker="SDRBOX-SELFTEST $step: " '
-    { sub(/\r+$/, "") }
-    $0 == marker "PASS" { passed = 1 }
     index($0, marker "FAIL") { failed = 1 }
+    index($0, marker "PASS") {
+      # Ubuntu may emit terminal setup (CSI and palette reset) before
+      # /dev/console output. The journal can also echo the service line.
+      sub(/^(\033\[[0-?]*[ -/]*[@-~]|\033\]104\033\\)+/, "")
+      sub(/^\[ *[0-9]+\.[0-9]+\] sdrbox-live\[[0-9]+\]: /, "")
+      sub(/\r+$/, "")
+      if ($0 == marker "PASS") passed = 1
+    }
     END { exit !(passed && !failed) }
   ' "$W/selftest-$step.log"; then ok "$step"
   else bad "$step (log: $W/selftest-$step.log)"; tail -n 40 "$W/selftest-$step.log" | sed 's/^/    | /'; fi

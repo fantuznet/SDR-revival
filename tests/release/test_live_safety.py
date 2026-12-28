@@ -279,10 +279,19 @@ class LiveSafety(unittest.TestCase):
             vm() { printf '%b\n' "$serial" > "$W/$1.log"; }
             ok() { actual=pass; }
             bad() { actual=fail; }
-            serial='SDRBOX-SELFTEST boot: PASS\r\nSDRBOX-SELFTEST boot: PASS\r'
-            selftest boot ""
-            [[ "$actual" == pass ]]
+            # Ubuntu amd64 can reset the terminal just before the marker.
+            reset='\033[!p\033]104\033\\\033[0m\033[?7h\033[1G\033[0J\033[6n\033[32766;32766H\033[6n'
+            for serial in 'SDRBOX-SELFTEST boot: PASS\r\nSDRBOX-SELFTEST boot: PASS\r' \
+                "$reset"'SDRBOX-SELFTEST boot: PASS\r' \
+                '[    9.497082] sdrbox-live[1222]: SDRBOX-SELFTEST boot: PASS\r'; do
+                actual=""
+                selftest boot ""
+                [[ "$actual" == pass ]]
+            done
             for serial in 'SDRBOX-SELFTEST boot: PASSING' 'SDRBOX-SELFTEST toram: PASS' \
+                "$reset"'SDRBOX-SELFTEST boot: PASSING' \
+                '[    9.497082] other[1222]: SDRBOX-SELFTEST boot: PASS' \
+                "$reset"'SDRBOX-SELFTEST boot: PASS\r\n[ 10.0] sdrbox-live[1]: SDRBOX-SELFTEST boot: FAIL' \
                 '  sdrbox: SDRBOX-SELFTEST boot: PASS' \
                 'SDRBOX-SELFTEST boot: FAIL (timeout)\r\nSDRBOX-SELFTEST boot: PASS\r' \
                 'SDRBOX-SELFTEST boot: PASS\r\nSDRBOX-SELFTEST boot: FAIL (timeout)\r'; do

@@ -399,7 +399,8 @@ If an SDR box or SSH unit fails, the job log includes its name and the
 result reported by systemd. The check lists up to 16 such failures and
 up to 16 other failed units. A failure to read the unit list also fails
 the boot check. Each live step needs a complete serial console line
-reporting `PASS`. A `FAIL` for the same step takes precedence even if a
+reporting `PASS`. The check accepts terminal setup codes and the journal
+copy from the live service. A `FAIL` for the same step takes precedence even if a
 timeout races the final result.
 
 Each run also writes a performance report to the job summary
