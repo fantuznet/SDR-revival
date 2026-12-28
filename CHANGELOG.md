@@ -59,6 +59,7 @@ offline direction finding and more reliable monitoring across the fleet.
 - Skip unsupported tuning centres between 31 and 64 MHz in Airspy HF+
   OpenWebRX+ profiles, including after converter offsets.
 - Check the WebGL playback frame before browser compositing clears it (#496).
+- Keep keyboard focus on the same aircraft or sender during a live Map refresh.
 - Revalidate dashboard files after upgrades, defer navigation layout changes
   to the next frame and explain how to enable phone location (#509, #457, #112).
 - Retry brief Windows file locks. Preserve Guide progress and clock readings

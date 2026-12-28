@@ -970,11 +970,39 @@
   function renderList() {
     const list = items().filter((it) => layerOn(it.layer)).sort((a, b) => a.age - b.age);
     $("list-n").textContent = list.length ? `(${list.length})` : "";
-    $("list-body").innerHTML = list.slice(0, 300).map((it) => {
+    const body = $("list-body");
+    if (!list.length) {
+      body.innerHTML = `<tr><td class="empty">${traffic ? "Nothing with a position in this window." : "Loading…"}</td></tr>`;
+      return;
+    }
+    // Traffic and overlays refresh independently. Keep the row for each
+    // sender, even when a newer report changes its position in the list.
+    const rows = new Map([...body.rows].map((row) => [row.dataset.id, row]));
+    const focused = document.activeElement;
+    let next = body.firstElementChild;
+    for (const it of list.slice(0, 300)) {
       const tr = it.tr, name = tr.layer === "adsb" && tr.label ? `${esc(tr.label)} <span class="muted">${esc(tr.ident)}</span>` : esc(tr.ident);
       const far = (Number.isFinite(tr.km) ? ` · ${u.dist(tr.km)}` : "") + (tr.boxes ? ` · ${esc(tr.boxes.join(", "))}` : "");
-      return `<tr data-id="${esc(tr.id)}" tabindex="0" role="button" class="${tr.id === selected ? "sel" : ""}"><td><span class="dot" style="background:${LAYERS[it.layer].colour}"></span>${name}<div class="muted small">${ago(it.age)}${far}</div></td></tr>`;
-    }).join("") || `<tr><td class="empty">${traffic ? "Nothing with a position in this window." : "Loading…"}</td></tr>`;
+      const id = String(tr.id);
+      const row = rows.get(id) || document.createElement("tr");
+      rows.delete(id);
+      row.dataset.id = id;
+      row.tabIndex = 0;
+      row.setAttribute("role", "button");
+      row.classList.toggle("sel", tr.id === selected);
+      sdrboxPatch(row, `<td><span class="dot" style="background:${LAYERS[it.layer].colour}"></span>${name}<div class="muted small">${ago(it.age)}${far}</div></td>`);
+      if (row === next) next = row.nextElementSibling;
+      else body.insertBefore(row, next);
+    }
+    while (next) {
+      const stale = next;
+      next = next.nextElementSibling;
+      stale.remove();
+    }
+    // Moving a focused element with insertBefore can blur it.
+    if (focused?.parentNode === body && document.activeElement !== focused) {
+      focused.focus({preventScroll: true});
+    }
   }
   const speed = (tr) => u.speed(tr.speed_kmh, tr.layer === "adsb" || tr.layer === "ais");
   function field(k, v) { return v == null || v === "" ? "" : `<dt>${esc(k)}</dt><dd>${v}</dd>`; }
