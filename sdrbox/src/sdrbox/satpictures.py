@@ -42,6 +42,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -420,6 +421,8 @@ class Decoder:
         how: Decode | dict,
         satellite: str | None = None,
         extra: dict[str, str] | None = None,
+        *,
+        new_only: bool = False,
         **more: Any,
     ) -> dict:
         """Note a pass that waits for its decoding, and return the note. `extra` are
@@ -429,9 +432,6 @@ class Decoder:
         how = how if isinstance(how, dict) else asdict(how)
         rid = f"{at:%Y%m%dT%H%M%SZ}_{slug(satellite or how['pipeline'])}"
         folder = self.folder(rid)
-        folder.mkdir(parents=True, exist_ok=True)
-        for name, text in (extra or {}).items():
-            (folder / name).write_text(text + "\n", encoding="utf-8")
         with contextlib.suppress(ValueError):
             meta = meta.relative_to(self.data.absolute())
         note = {
@@ -445,7 +445,23 @@ class Decoder:
             "frames": None,
             "pictures": [],
         }
-        _write(folder, note)
+
+        def save(target: Path) -> None:
+            for name, text in (extra or {}).items():
+                (target / name).write_text(text + "\n", encoding="utf-8")
+            _write(target, note)
+
+        if not new_only and folder.exists():
+            save(folder)  # explicit re-decode
+        else:
+            # Publish the whole new pass together. A crash between plan.json
+            # and pass.json must not leave a folder that blocks recovery.
+            self.root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=self.root, prefix=".pass-") as tmp:
+                staged = Path(tmp) / rid
+                staged.mkdir()
+                save(staged)
+                staged.rename(folder)
         return note
 
     def recording(self, note: dict) -> Path:
@@ -718,6 +734,7 @@ class Worker:
         if kind in ("pass", "recover"):
             run, how = what
             recover = kind == "recover"
+            blocked = False
             found = find_recordings(
                 self.decoder.data, run.station, run.label, run.start, run.end, recovery=recover
             )
@@ -733,15 +750,20 @@ class Worker:
                     _, _, at = describe(m)
                     satellite = run.satellite if isinstance(how, Decode) else how.satellite.name
                     folder = self.decoder.folder(f"{at:%Y%m%dT%H%M%SZ}_{slug(satellite)}")
-                    if not folder.exists() and not fileio.is_link_or_junction(folder):
-                        notes.append(self._noted(m, run, how))
+                    if fileio.is_link_or_junction(folder) or (
+                        folder.exists() and not (folder / "pass.json").is_file()
+                    ):
+                        log.warning("cannot recover %s over an unrecognized folder", folder)
+                        blocked = True
+                    elif not folder.exists():
+                        notes.append(self._noted(m, run, how, new_only=True))
             elif found:
                 notes = [self._noted(m, run, how) for m in (found[0], *self._parts(found[1:]))]
             else:
                 log.warning("%s: no recording of %s found", run.schedule, run.satellite)
                 notes = []
             # All waiting notes survive another restart before decoding.
-            if self.pending is not None:
+            if self.pending is not None and not blocked:
                 self.pending.forget(run.label)
         else:
             note = self.decoder.note(what)
@@ -755,8 +777,8 @@ class Worker:
                 self.active = None
                 self.changed += 1
 
-    def _noted(self, meta: Path, run: Any, how: Any) -> dict:
-        more = {"schedule": run.schedule, "max_elevation": run.max_elevation}
+    def _noted(self, meta: Path, run: Any, how: Any, *, new_only: bool = False) -> dict:
+        more = {"schedule": run.schedule, "max_elevation": run.max_elevation, "new_only": new_only}
         if isinstance(how, Decode):
             north = run.northbound
             return self.decoder.add(meta, how, run.satellite, northbound=north, **more)

@@ -527,6 +527,38 @@ def test_saved_pass_survives_a_second_restart_without_redecode(box, monkeypatch)
     assert not _restart(box)[0].worker.pending.previous
 
 
+def test_interrupted_first_note_does_not_block_a_later_restart(box, monkeypatch):
+    monkeypatch.setattr(satpictures, "PART_S", 0.05)
+    _, hooks = _restart(box)
+    run = _begun()
+    hooks["run_recording"](run=run)
+    meta = _fragment(box, run)
+    dest = box.decoder.root / "20261226T034010Z_meteor-m2-4"
+
+    def interrupt(folder, note):
+        assert not dest.exists()
+        assert (folder / "plan.json").is_file()
+        raise OSError("interrupted before pass.json")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(satpictures, "_write", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            box.decoder.add(meta, METEOR, run.satellite, extra={"plan.json": "{}"})
+    assert not dest.exists()
+    # A directory somebody else made isn't an entry, nor ours to replace.
+    dest.mkdir()
+    other = dest / "plan.json"
+    other.write_text("manual")
+    _restart(box)[0].worker._recover()
+    assert other.read_text() == "manual"
+    assert _restart(box)[0].worker.pending.previous
+    dest.rename(dest.with_name("manual"))
+    _restart(box)[0].worker._recover()
+    assert (dest / "pass.json").is_file()
+    assert box.decoder.passes()[0]["state"] == "done"
+    assert not _restart(box)[0].worker.pending.previous
+
+
 def test_recovery_respects_schedule_and_ticket_budget(box, monkeypatch):
     from sdrbox import satrecovery
 

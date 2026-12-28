@@ -64,7 +64,10 @@ allowed. The usual retention rules apply after decoding.
 
 The service checks up to 32 notes of 8 KiB each and up to 2,000 entries per
 candidate recording folder. It leaves manual recordings and existing pass
-entries alone. For an older recording, missing note, shorter fragment or
+entries alone. The pass directory appears only once its metadata and any
+decoder plan are ready. If a directory without `pass.json` already occupies
+that name, the service logs a warning and retries at the next restart.
+For an older recording, missing note, shorter fragment or
 disabled schedule, use `sdrbox satpictures decode <recording>` to try it by
 hand. Recovery has been tested with simulated passes.
 
