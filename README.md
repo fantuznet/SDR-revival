@@ -256,6 +256,17 @@ has completed physical qualification; follow the linked support record above.
 | [bladeRF x115 + XB-200](docs/bladerf.md) (XB-300 spare) | OpenWebRX+: 6 m, 2 m, 1.25 m; TX bench |
 | HackRF One + PortaPack (Mayhem) | Free for SDR++ exploring and GNU Radio TX |
 
+**Overview** shows [matched receivers](docs/dashboard.md#which-receivers-are-shown).
+Select **Show unavailable** to check a missing USB serial, or open
+[Guided setup](docs/monitoring.md#guided-setup) to check clocks and converters.
+The full Linux setup also offers manual [OpenWebRX+ profiles](docs/openwebrx-devices.md#manual-hf-and-vhf-stations)
+for the RTL-SDR Blog V4, Airspy HF+ and SDRplay RSP. Check driver support on the
+host and in the container before starting.
+
+**Ham radio → [HF listening](docs/ham-info.md#hf-listening)** helps plan a
+shortwave session. Pick a dial frequency, check the converter offset and
+dipole length, then compare the path forecast with local noise in RF Map.
+
 ## GNU Radio, and the sdrdsp tools
 
 Nine GNU Radio Companion flowgraphs (one or more per radio, plus record,

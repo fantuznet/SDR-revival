@@ -21,6 +21,12 @@ from the receiver through recording and decoding.
 
 ### Added
 
+- **Ham radio → HF listening** offers dial presets, sideband and converter
+  calculations, dipole lengths, RF Map links and propagation estimates.
+- **Receiver diagnostics → Guided setup** asks about reference clocks and
+  converter hardware without changing the equipment.
+- Full Linux setup offers manual OpenWebRX+ profiles for newly identified
+  RTL-SDR Blog V4, Airspy HF+ and SDRplay RSP receivers with unique serials.
 - **Spectrum & RF → Direction finding** and `sdrdsp bearing configure`
   compare up to 16 frequencies for switched, paired and array trials.
   Operators can override the suggested method, signal and antenna.
@@ -51,6 +57,8 @@ from the receiver through recording and decoding.
 
 ### Changed
 
+- **Overview** shows matched receivers by default. **Show unavailable**
+  reveals missing radios, ambiguous matches and unverified serials.
 - The digital traffic map distinguishes repeat checks by the same receiver
   from other scans of a previously heard channel.
 - Browser diagnostics identify resize callbacks from the failing frame.
