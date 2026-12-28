@@ -69,7 +69,14 @@ def passes(server):  # noqa: F811
             "recovered": True,
         },
     )
-    add("20261226T034010Z_meteor-m2-4", "METEOR-M2-4", "done", 753, ["MCIR corrected map", "MSA"])
+    add(
+        "20261226T034010Z_meteor-m2-4",
+        "METEOR-M2-4",
+        "done",
+        753,
+        ["MCIR corrected map", "MSA"],
+        capture={"start": "2026-12-26T03:40:10+00:00", "receiver": "airspy", "run_overflows": 3},
+    )
     return add
 
 
@@ -85,7 +92,9 @@ def test_pictures_of_the_last_passes(page, server, passes):  # noqa: F811
     expect(rows.nth(2)).to_contain_text("no picture, 0 frames")
     page.locator("#sp-observations summary").click()
     report = page.locator("#sp-history")
-    expect(report.locator("tr")).to_have_count(2)
+    expect(report.locator("tr")).to_have_count(3)
+    expect(report).to_contain_text("3 overflows in whole run")
+    expect(report).to_contain_text("Check USB load")
     expect(report).to_contain_text("recovered, 110 s (780 s planned)")
     expect(report).to_contain_text("03:40:10 UTC")
     expect(report).to_contain_text("Unknown")

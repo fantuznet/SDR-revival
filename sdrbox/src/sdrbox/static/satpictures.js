@@ -324,8 +324,9 @@
       if (r.run_failed) capture += ", scheduler reported failure";
       if (r.seconds != null) capture += `, ${r.seconds} s` + (r.planned_s ? ` (${r.planned_s} s planned)` : "");
       if (r.pass_id) capture += ` · ${r.pass_id.slice(9, 15).replace(/(..)(..)(..)/, "$1:$2:$3")} UTC`;
+      if (r.run_overflows != null) capture += ` · ${some(r.run_overflows, "overflow")} in whole run`;
       return [when(r.start), [r.satellite, r.schedule, r.receiver].filter(Boolean).join(" · "),
-        capture, signal[r.signal], label(r.decoder), r.next];
+        capture, signal[r.signal], label(r.decoder), r.next + (r.run_overflows > 0 ? " Check USB load and sample rate." : "")];
     }));
   }
 

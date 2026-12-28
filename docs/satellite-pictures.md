@@ -58,6 +58,15 @@ in UTC to the second. Compare each segment's duration with the planned
 window before judging coverage. For recovered segments the duration comes
 from the sample count and rate. Otherwise a completed decoder supplies it.
 
+**Overflows in whole run** shows the increase in that station's overflow
+counter from just before the recorder started until the run finished.
+Each segment of the run shows the same total. Never sum those rows.
+Overflow reports alone cannot quantify the lost samples or explain a
+failed decode. Check USB load and sample rate if reports recur.
+The API field `run_overflows` is null when the counter was unavailable,
+replaced or reset, the station already ran, the run never started, or the
+recording was recovered after a restart.
+
 | Observation | What to check |
 | --- | --- |
 | Skipped | Check the competing booking or higher-priority job in the radio plan. |

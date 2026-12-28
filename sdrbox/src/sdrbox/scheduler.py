@@ -379,6 +379,10 @@ class Run:
     tries: int = 0  # starts after its program ended
     was_on: bool = False  # the station ran already, and goes on afterwards
     was_free: bool = False  # somebody had freed the radio, and gets it back so
+    run_overflows: int | None = None  # station counter change across this recording run
+    _overflow_base: tuple[dict[str, int], int] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @property
     def id(self) -> str:
@@ -435,6 +439,16 @@ def _records(st: Any) -> bool:
     return st is not None and (
         st.run == "recorder" or (st.run == "sdrdsp" and st.extra.get("command") == "record")
     )
+
+
+def _overflow_base(manager: Any, station: str) -> tuple[dict[str, int], int] | None:
+    """The existing sparse counter map and its value before opening the radio."""
+    counters = getattr(getattr(manager, "metrics", None), "overflows", None)
+    if isinstance(counters, dict):
+        before = counters.get(station, 0)
+        if type(before) is int and before >= 0:
+            return counters, before
+    return None
 
 
 def _same_run(a: Run, b: Run) -> bool:
@@ -818,6 +832,7 @@ class Scheduler:
     def _start(self, run: Run, now: datetime) -> None:
         st = self.manager.config.stations.get(run.station)
         previous: str | None = None
+        baseline = None
         if run.began is None and (first := self.retrying.get(run.id)) is not None:
             run.previous, run.was_free = first[0].previous, first[0].was_free
         before = run.previous
@@ -858,6 +873,14 @@ class Scheduler:
                 if st is None:
                     self.manager.lend(run.device, run.station)
                 else:
+                    if (
+                        run.satellite
+                        and run.label
+                        and not run.manual
+                        and run.began is None
+                        and previous != run.station
+                    ):
+                        baseline = _overflow_base(self.manager, run.station)
                     self.manager.start_station(run.station, **kw)
         except Exception as exc:
             run.reason = str(exc)
@@ -889,6 +912,7 @@ class Scheduler:
         run.status, run.reason = "running", None
         if run.began is None:  # a later try knows nothing of what ran before
             run.began = now
+            run._overflow_base = baseline
             if run.satellite and run.label:
                 self.manager.emit("run_recording", run=run)
             run.was_on = previous == run.station
@@ -937,6 +961,15 @@ class Scheduler:
                 m.freed.add(run.device)
         if run.booking and run.station not in m.config.stations:
             m.quick.pop(run.station, None)
+        # Include final driver messages, but never read counters in a later
+        # decoder job when this station could already be on its next pass.
+        if run._overflow_base is not None:
+            counters, before = run._overflow_base
+            run._overflow_base = None
+            if counters is getattr(getattr(m, "metrics", None), "overflows", None):
+                after = counters.get(run.station)
+                if type(after) is int and 0 <= after - before < 2**53:
+                    run.run_overflows = after - before
         self._note(f"{run.schedule}: {result}")
         m.emit("run_finished", run=run)
 

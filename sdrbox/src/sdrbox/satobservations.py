@@ -40,6 +40,10 @@ def _seconds(value):
     return None
 
 
+def _overflows(value):
+    return value if type(value) is int and 0 <= value < 2**53 else None
+
+
 def capture(run, recovered_s=None):
     """Small immutable facts kept beside the original recording's decoder note."""
     if getattr(run, "manual", False) or not getattr(run, "satellite", None):
@@ -50,6 +54,9 @@ def capture(run, recovered_s=None):
         "receiver": _name(getattr(run, "device", "")),
         "recovered": recovered_s is not None,
         "recovered_s": _seconds(recovered_s),
+        "run_overflows": _overflows(getattr(run, "run_overflows", None))
+        if recovered_s is None and getattr(run, "began", None) is not None
+        else None,
         "run_failed": getattr(run, "status", "") == "failed"
         and getattr(run, "began", None) is not None,
     }
@@ -101,6 +108,7 @@ def _recording(note):
         "pass_id": note["id"],
         "capture": "recovered" if data.get("recovered") else "recorded",
         "run_failed": data.get("run_failed") is True,
+        "run_overflows": None if data.get("recovered") else _overflows(data.get("run_overflows")),
         "signal": signal,
         "decoder": state,
         "next": action,
@@ -126,6 +134,7 @@ class History:
             "receiver": data["receiver"],
             "planned_s": data["planned_s"],
             "run_failed": data["run_failed"],
+            "run_overflows": data["run_overflows"],
             "capture": decision,
             "signal": "unknown",
             "decoder": "not_run",
