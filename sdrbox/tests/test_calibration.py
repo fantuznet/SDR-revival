@@ -73,7 +73,12 @@ def test_plans_for_real_radios(conf):
         "--seconds",
         "5",
         "12C",
+        "--setting",
+        "biastee=false",
     ]
+    # The simulated Blog V3 now reports both USB identity strings. Its
+    # switch must be off, and the NESDR must receive no such command.
+    assert not any(arg.startswith("biastee=") for arg in plans[1].argv)
     assert "airspy:serial=a74068c82f531693" in plans[-1].argv
     long, why = cal.ppm_plans(c, r, ["airspy"], dab="12C", carrier=None, seconds=20, simulate=False)
     assert not long and "--seconds 10" in why[0]
