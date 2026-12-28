@@ -79,6 +79,12 @@ frequencies, nothing that was received. Delete the file to start again: the
 steps that the box can see come back by themselves. The demo mode writes
 nothing.
 
+If another program has the file open on Windows, the Guide retries the
+read for up to a second. If the file still cannot be opened at startup or
+exceeds 64 KiB, the Guide leaves it untouched and warns in the log.
+New ticks then last only for that session. Restore access to the file and
+restart the dashboard to load the saved ticks.
+
 `GET /api/guide` returns the goals and steps with their state. `POST
 /api/guide/done` with `{"step": "listen", "done": true}` sets or takes back a
 tick.

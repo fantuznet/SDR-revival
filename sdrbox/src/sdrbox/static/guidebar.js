@@ -115,8 +115,8 @@
   window.addEventListener("popstate", () => data && draw());
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !bar.hidden) ask(); });
   // What gets the keyboard focus must not hide behind the strip.
-  new ResizeObserver(() => {
+  sdrboxNav.onResize(bar, () => {
     document.documentElement.style.scrollPaddingBottom = bar.offsetHeight ? bar.offsetHeight + 8 + "px" : "";
-  }).observe(bar);
+  });
   ask();
 })();

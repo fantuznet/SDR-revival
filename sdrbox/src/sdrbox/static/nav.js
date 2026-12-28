@@ -59,8 +59,17 @@
       links[next].focus({preventScroll: true});
       reveal(links[next]);
     });
-    new ResizeObserver(() => reveal(strip.querySelector("a[aria-current]"))).observe(strip);
     edges(strip);
+  }
+  // Navigation loads before dom.js. Transmit never loads dom.js. Keep
+  // scroll and style writes out of ResizeObserver delivery on both.
+  function onResize(strip, work) {
+    let pending = false;
+    new ResizeObserver(() => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; work(); });
+    }).observe(strip);
   }
   if (nav) {
     nav.setAttribute("aria-label", "Pages");
@@ -77,7 +86,10 @@
       if (v) strip.dataset.more = v; else delete strip.dataset.more;
     };
     strip.addEventListener("scroll", more, {passive: true});
-    new ResizeObserver(more).observe(strip);
+    onResize(strip, () => {
+      reveal(strip.querySelector("a[aria-current]"));
+      more();
+    });
     new MutationObserver(more).observe(strip, {childList: true});  // links of panels that load later
     more();
   }
@@ -86,6 +98,7 @@
     current,
     shortcuts,
     reveal,
+    onResize,
     pages: PAGES.map(([k, label]) => ({key: k, label, href: href(k)})),
     label: (k) => (PAGES.find((p) => p[0] === k) || [k, k])[1],
     href,

@@ -237,15 +237,30 @@ step for compression and closed everything above it: it chose 8.7 dB there, and 
 aircraft band, where 49.6 dB had shown 42 aircraft instead of 18
 ([#501](https://github.com/fantuznet/SDR-revival/issues/501)). A receiver that is really full has less than
 3 dB left, however far the gain goes up. So a small step counts as compression only if the steady
-signals do not grow by 3 dB or more in at least two of the steps above it. Near the top of the
-ladder there is nothing left to compare with, and the tuner stays below the small step.
+signals do not grow by 3 dB or more in at least two of the steps above it.
+
+The last two RTL-SDR steps have too few steps above them for this check. If the
+tuner suspects compression between adjacent settings at most 4 dB apart, it
+uses the six captures at each setting to compare the same strong signals. It
+allows the higher setting only if those signals gain more than 1 dB both in
+power and in signal to noise. Clipping, headroom and intermodulation limits
+still apply.
 
 Tried on the same stick on 2026-12-27, the search of 0.25.1 and the repaired one in turn: in the
 first band 8.7 dB before and 49.6 dB after, twice each; on the aircraft band 29.7, 33.8 and 49.6 dB
 before, 44.5 and 49.6 dB after. The last 5 dB of the table gave 1.4 to 1.6 dB in signal to noise
-there. The search does not always reach them, because the steady signal it compares in the
-aircraft band is a line of the stick's own clock, at 38 times 28.8 MHz
+there. The full search sometimes stopped early because the strongest steady signal
+was a line of the stick's own clock at 1094.4 MHz, or 38 times 28.8 MHz
 ([#522](https://github.com/fantuznet/SDR-revival/issues/522)).
+
+For an RTL-SDR the tuner now leaves out the bins around each multiple of
+28.8 MHz when comparing signals and measuring their SNR. It allows 100 ppm
+either side for clock error and three more FFT bins for leakage. This also
+excludes real signals inside those windows. The spectral peak, noise floor
+and checks for clipping and headroom still use the original measurements.
+Synthetic captures cover both changes. A repeat on the stick and a second
+receiver is still needed. The clock line lies outside the quick search at
+1090 MHz, so it cannot explain the occasional lower gain there.
 
 A radio hands its samples out in blocks, 55 ms long for a HackRF at 2.4 MS/s, and the ones from
 before a change of gain come first. The tuner therefore waits by the clock until they are gone.

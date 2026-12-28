@@ -329,6 +329,18 @@ def test_the_area_the_fox_is_in():
     assert e["a_m"] > 3 * e["b_m"] and min(e["bearing"], 180 - e["bearing"]) < 5
 
 
+def test_no_fix_from_one_site_or_two_channels():
+    first = {"lat": 47, "lon": 8, "bearing": 30, "freq": 145e6}
+    second = {**first, "bearing": 120}
+    for lat in (47, 47.000001):
+        result = foxhunt.estimate([first, {**second, "lat": lat}])
+        assert not result["ok"] and "one site" in result["why"] and "lat" not in result
+    second["lon"] += 0.01
+    mixed = foxhunt.estimate([first, {**second, "freq": 433e6}])
+    assert not mixed["ok"] and "different frequencies" in mixed["why"]
+    assert foxhunt.estimate([first, second, {"freq": 433e6, "level": -35}])["ok"]
+
+
 def test_bearings_parallel_behind_and_too_few():
     assert foxhunt.estimate([{"lat": 47, "lon": 8, "bearing": 0}]) is None
     par = [{"lat": 47, "lon": 8, "bearing": 0}, {"lat": 47, "lon": 8.01, "bearing": 1}]

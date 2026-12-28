@@ -125,7 +125,7 @@ failed() {
 
 build_dmr() {
   git init -q "$tmp/src"
-  git -C "$tmp/src" fetch -q --depth 1 "$MBELIB_URL" "$MBELIB_COMMIT"
+  git_download "Fetching mbelib" -C "$tmp/src" fetch -q --depth 1 "$MBELIB_URL" "$MBELIB_COMMIT"
   git -C "$tmp/src" checkout -q FETCH_HEAD
   got=$(git -C "$tmp/src" rev-parse HEAD)
   [[ $got == "$MBELIB_COMMIT" ]] || die "mbelib is $got, expected $MBELIB_COMMIT; not building"

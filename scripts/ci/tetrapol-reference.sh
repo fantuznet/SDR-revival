@@ -8,6 +8,8 @@
 # Run as root in a debian:trixie or ubuntu:26.04 container.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
+# shellcheck source=scripts/lib.sh
+source scripts/lib.sh
 
 KIT_URL="https://github.com/TenGbps/tetrapol-kit"
 KIT_COMMIT="8378fec8d0e8555c8604714e78f177e2e728db99"  # 2021-07-19
@@ -22,7 +24,7 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/src"
-git -C "$tmp/src" fetch -q --depth 1 "$KIT_URL" "$KIT_COMMIT"
+git_download "Fetching tetrapol-kit" -C "$tmp/src" fetch -q --depth 1 "$KIT_URL" "$KIT_COMMIT"
 git -C "$tmp/src" checkout -q FETCH_HEAD
 
 mapfile -t sources < <(find "$tmp/src/lib" -maxdepth 1 -name '*.c' ! -name 'test_*')

@@ -1077,3 +1077,60 @@ def test_capture_all_refuses_a_rate_one_radio_would_ignore():
     specs = {"rtl": "driver=rtlsdr,serial=1", "spy": "driver=remote,remote:driver=airspy"}
     with pytest.raises(ValueError, match=r"spy: an Airspy.*2\.5M suits"):
         tdoa.capture_all(specs, 1e8, 2.4e6, 0.1)  # refused before Soapy is imported
+
+
+@pytest.mark.parametrize("missing", [360, 2400])
+def test_short_unreported_gap_in_the_common_signal_is_not_a_fix(setup, missing):
+    # The missing samples are below the timestamp-free wall clock detector's 5 ms.
+    rate = 2.4e6
+    caps = tdoa.simulate(setup, seconds=0.2, snr_db=10)
+    receiver = caps["pi-north"]
+    cut = len(receiver) // 2 + 1200
+    caps["pi-north"] = np.concatenate((receiver[:cut], receiver[cut + missing :]))
+    with pytest.raises(ValueError, match="pc and pi-north: delay jumped"):
+        tdoa.locate(setup, caps, rate, segment=0.02)
+
+
+def test_a_single_bad_peak_or_smooth_relative_clock_drift_is_not_a_step():
+    delays = [(k * 20e-6, 35) for k in range(7)]
+    assert tdoa._delay_step(delays, 2.4e6, 0.05) == 0
+    delays[4] = (0.001, 35)
+    assert tdoa._delay_step(delays, 2.4e6, 0.05) == 0
+    # A quiet interval between signals is not evidence for a step either.
+    assert tdoa._delay_step([(0, 20)] * 2 + [(0, 0)] * 2 + [(0.001, 20)] * 3, 2.4e6, 0.05) == 0
+
+
+@pytest.mark.parametrize("key", ["sdrbox:lost_s", "sdrbox:overflows"])
+def test_reported_loss_prevents_using_file_for_a_fix(tmp_path, setup, key):
+    sigmf_io.write_samples(tmp_path / "pc", np.zeros(32), 2.4e6, 145e6, extra={key: 1})
+    with pytest.raises(ValueError, match=r"pc\.sigmf-meta: recording reports dropped samples"):
+        tdoa._captures_in(tmp_path, setup)
+
+
+def test_plan_cannot_locate_with_one_pair(nodes_file, capsys):
+    pair = tdoa.single_site(np.zeros(3), 3.0, 2)
+    points = np.array([[500, 300, 0], [-123, 456, 0]], float)
+    assert np.isinf(tdoa.expected_error(pair, points, 7.5)).all()
+    assert np.isinf(tdoa.bearing_sigma_deg(pair, 7.5))
+    args = ["tdoa", "plan", str(nodes_file), "--single-site", "3"]
+    with pytest.raises(SystemExit, match="bearing plan"):
+        main([*args, "--antennas", "2"])
+    main([*args, "--cells", "21"])
+    assert "timing uncertainty" in last_json(capsys)["single_site"]["warning"]
+
+
+@pytest.mark.parametrize(
+    "option,value",
+    [
+        ("--cells", "1"),
+        ("--cells", "402"),
+        ("--sigma-ns", "0"),
+        ("--single-site", "nan"),
+        ("--radius-km", "inf"),
+    ],
+)
+def test_plan_rejects_bad_geometry_before_writing(nodes_file, tmp_path, option, value):
+    out = tmp_path / "plan"
+    with pytest.raises(SystemExit, match="error"):
+        main(["tdoa", "plan", str(nodes_file), option, value, "--out", str(out)])
+    assert not out.exists()

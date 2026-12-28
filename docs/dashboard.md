@@ -240,6 +240,12 @@ The server builds one snapshot per second for every open page, and a job's
 last output lines stay in the log viewer (only a failed job's last lines
 come with the status). Pages, scripts and JSON are sent gzip-compressed.
 
+The dashboard serves its pages and files under `/static/` with
+`Cache-Control: no-cache`. On the next visit the browser checks for updates
+before reusing a file. Unchanged scripts and styles can get a short
+`304 Not Modified` reply. After upgrading from a version without this
+header, a hard refresh may be needed once to discard older cached files.
+
 Panels draw, and fetch their own data, only while they are on screen or
 near it, and not at all in a background tab: scroll to one and it catches
 up at once. The bar under the tabs jumps to each panel of the page; **Hide** on a
@@ -1366,6 +1372,11 @@ local or SSH session before accepting/importing the certificate:
 openssl x509 -in /etc/sdrbox/tls/server.crt -noout -fingerprint -sha256
 curl --cacert /etc/sdrbox/tls/server.crt https://$(hostname):8080/api/auth
 ```
+
+For phone location, a browser may still refuse access after you bypass a
+certificate warning. See [Phone location for fox hunts and RF surveys](tracks.md#phone-location-for-fox-hunts-and-rf-surveys)
+for trust settings, permission checks and a test that leaves the station
+unchanged.
 
 Prefer the hostname or `.local` name. SANs are recorded in the managed marker:
 a valid-pair restart does no address discovery and never rotates a pinned

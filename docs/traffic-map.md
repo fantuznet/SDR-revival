@@ -10,7 +10,7 @@ traffic:
 | Aircraft | readsb / dump1090: the live `aircraft.json` plus the store's history for trails | arrow along the track, coloured by altitude |
 | Ships | AIS-catcher | boat shape along the heading |
 | Sensors with GPS | rtl_433 decodes that carry `lat`/`lon` (most sensors have none and stay off the map) | square |
-| Sondes and other | [weather balloons](inventions.md#radiosonde) (`sdrdsp invent live radiosonde`, or a radio's menu), ACARS position reports, any other decode with `lat`/`lon` | star |
+| Sondes and other | [weather balloons](inventions.md#radiosonde) (`sdrdsp invent live radiosonde`, or a radio's menu), [ADS-C reports in ACARS messages](ais-acars.md#aircraft-positions-in-ads-c-reports), any other decode with `lat`/`lon` | star |
 | WSPR spots | the WSPR log (`--wspr-log`, the same file as the WSPR and APRS panel) | the sender's locator square, green (strong) to red (weak); the path from the box when zoomed out |
 | FT8 and FT4 spots | the log of WSJT-X or JTDX ([`--ft8-log`](#ft8-and-ft4-spots)) | the same: one square per locator, coloured by its strongest station |
 | Satellites | the satellites in `schedules:` plus `map: satellites:` (default ISS) | where it is, its footprint (where it is above the horizon) and its ground track 30 min back, 90 min ahead |

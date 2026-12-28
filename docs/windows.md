@@ -311,7 +311,10 @@ sdrdsp adsb file:capture.sigmf-meta      the same from a recording
 compile software. OpenBLAS replaces Intel's MKL, which was the largest part.
 
 `packaging/windows/check_setup.ps1` installs, updates over a running dashboard and
-uninstalls, and checks what is left each time.
+uninstalls, and checks what is left each time. The final uninstall reports
+its exit code and elapsed time. A nonzero exit or a program folder still
+present after 60 seconds fails the check. The report includes up to 40
+remaining entries, running program names and recent uninstall log lines.
 `packaging/windows/smoke.ps1` unzips the zip into a folder with spaces and an
 accented letter and checks it from there: the launchers, GNU Radio imports, the
 four SoapySDR modules, the driver tools and the driver step (`check_drivers.py`),

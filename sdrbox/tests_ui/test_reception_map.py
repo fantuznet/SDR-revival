@@ -14,6 +14,11 @@ ANOTHER_PERIOD_MS = 60_000
 
 
 def opened(page):
+    # This hook runs after the 3D meshes are drawn and before the browser
+    # clears the WebGL buffer. A separate animation callback can miss the frame.
+    page.add_init_script("""(window.sdrboxReach ||= []).push((r3) => {
+        r3.on("label", () => window.sampleReceptionFrame?.(r3));
+    })""")
     log_in(page)
     go(page, "spectrum")
     show(page, "#r3-card")
@@ -21,31 +26,36 @@ def opened(page):
 
 
 def drawn(page):
-    """Different colours in the middle of the 3D picture, read from a screenshot
-    made by the page itself (the drawing buffer is empty after each frame). A
-    drawing that was already due takes the click's place and is gone by the
-    next frame: then look again. A busy computer can also take the graphics away
-    from the page for a moment; the page draws again as soon as it has them back."""
+    """Count colours in a completed 3D frame, without the overlaid labels."""
     colours, lost = page.evaluate(
         """() => new Promise((done) => {
           const gl = document.querySelector("#r3-gl"), c = document.createElement("canvas");
           c.width = 80; c.height = 50;
-          const ctx = c.getContext("2d", {willReadFrequently: true}), until = performance.now() + 10000;
-          const look = () => {
-            document.querySelector('[data-look="tilt"]').click();
-            requestAnimationFrame(() => {
-              ctx.clearRect(0, 0, 80, 50);
-              ctx.drawImage(gl, 0, 0, 80, 50);
-              const d = ctx.getImageData(0, 0, 80, 50).data, seen = new Set();
-              for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
-              if (seen.size > 1 || performance.now() > until) done([seen.size, !!gl.getContext("webgl")?.isContextLost()]);
-              else look();
-            });
+          const ctx = c.getContext("2d", {willReadFrequently: true});
+          let frames = 0, colours = 0;
+          function finish() {
+            clearTimeout(timer);
+            delete window.sampleReceptionFrame;
+            done([colours, !!gl.getContext("webgl")?.isContextLost()]);
+          }
+          // A restored context draws again by itself. Bound the wait even
+          // when the browser stops delivering animation frames altogether.
+          const timer = setTimeout(finish, 10000);
+          window.sampleReceptionFrame = (r3) => {
+            if (r3.gl.isContextLost()) return;
+            ctx.clearRect(0, 0, 80, 50);
+            ctx.drawImage(gl, 0, 0, 80, 50);
+            const d = ctx.getImageData(0, 0, 80, 50).data, seen = new Set();
+            for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+            colours = seen.size;
+            if (colours > 1 || ++frames >= 3) finish();
+            else r3.draw();
           };
-          requestAnimationFrame(look);
+          document.querySelector('[data-look="tilt"]').click();
         })"""
     )
     assert not lost, "the browser took the graphics away and did not give them back"
+    assert colours, "the 3D view did not draw a frame within 10 seconds"
     return colours
 
 
@@ -520,6 +530,18 @@ def test_the_picture_comes_back_after_the_graphics_were_away(page):
       setTimeout(() => lose.restoreContext(), 1000);
     }""")
     assert drawn(page) > 6
+
+
+def test_a_blank_3d_frame_is_still_detected(page):
+    opened(page)
+    assert drawn(page) > 6
+    # Leave WebGL working but omit every mesh. The background and the labels
+    # are still painted. Only the background should reach the sample.
+    page.evaluate("""() => {
+      const gl = document.querySelector("#r3-gl").getContext("webgl");
+      gl.drawArrays = gl.drawElements = () => {};
+    }""")
+    assert drawn(page) == 1
 
 
 def test_a_day_is_played(page):

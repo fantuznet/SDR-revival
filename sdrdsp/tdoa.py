@@ -49,6 +49,7 @@ import json
 import math
 import time
 import tomllib
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -134,6 +135,23 @@ class Delay:
     segments: int
 
 
+def _delay_step(recent, rate: float, duration: float) -> float:
+    """A sustained change of peak is unsafe even when neither radio flags loss.
+
+    Three strong segments on each side; ignore the transition segment. Smooth
+    clock drift, a single bad peak and a pause in reception are insufficient.
+    """
+    if len(recent) < 7 or any(q < 10 for i, (_, q) in enumerate(recent) if i != 3):
+        return 0.0
+    before = [recent[i][0] for i in (0, 1, 2)]
+    after = [recent[i][0] for i in (4, 5, 6)]
+    step = abs(sorted(before)[1] - sorted(after)[1])
+    noise = max(max(before) - min(before), max(after) - min(after))
+    # Four segment intervals between medians. Each radio can be off by CRYSTAL.
+    limit = max(8 / rate, 50e-6, 8 * streamloss.CRYSTAL * duration, 4 * noise)
+    return step if step > limit else 0.0
+
+
 def segment_delays(
     a: np.ndarray,
     b: np.ndarray,
@@ -142,6 +160,8 @@ def segment_delays(
     max_lag: float | None = None,
     phat: bool = False,
     min_quality: float = 6.0,
+    *,
+    pair: str = "recordings",
 ) -> Delay | None:
     """Delay of b after a, from short segments (robust to small clock drift).
 
@@ -151,9 +171,15 @@ def segment_delays(
     seg = max(1024, int(segment * rate))
     n = min(len(a), len(b)) // seg
     found = []
+    recent = deque(maxlen=7)
     for i in range(n):
         s = slice(i * seg, (i + 1) * seg)
         d, q = xcorr_delay(a[s], b[s], rate, max_lag, phat)
+        recent.append((d, q))
+        if step := _delay_step(recent, rate, seg / rate):
+            raise ValueError(
+                f"{pair}: delay jumped by {streamloss.ms(step)}; check sample loss or a changed path"
+            )
         if q >= min_quality:
             found.append((d, q))
     if not found:
@@ -502,7 +528,9 @@ def locate(
             a_t, node_t = _overlap(base_t, node_t, shift)
             if ref:
                 a_r, node_r = _overlap(base_r, node_r, shift)
-        dt = segment_delays(a_t, node_t, rate, segment, max_lag, phat)
+        dt = segment_delays(
+            a_t, node_t, rate, segment, max_lag, phat, pair=f"{names[0]} and {name}"
+        )
         if dt is None:
             raise ValueError(f"target not found in the recording of {name}")
         dt.seconds += shift / rate
@@ -511,7 +539,9 @@ def locate(
         if shift:
             entry["coarse_shift"] = shift
         if ref is not None:
-            dr = segment_delays(a_r, node_r, rate, segment, max_lag, phat)
+            dr = segment_delays(
+                a_r, node_r, rate, segment, max_lag, phat, pair=f"{names[0]} and {name}"
+            )
             if dr is None:
                 raise ValueError(f"reference {ref.name} not found in the recording of {name}")
             dr.seconds += shift / rate
@@ -540,6 +570,19 @@ def locate(
 # -------------------------------------------------------------------- planning
 
 
+def _horizontal_covariance(jac: np.ndarray, cov_inv: np.ndarray) -> np.ndarray | None:
+    """Invert the 2D information matrix only when both axes are observable."""
+    if len(jac) < 2:
+        return None
+    f = jac.T @ cov_inv @ jac
+    a, b, d = float(f[0, 0]), float(f[0, 1]), float(f[1, 1])
+    det = a * d - b * b
+    # Roundoff in a singular layout can give either sign of determinant.
+    if not (a > 0 and d > 0 and det > 1e-14 * (a + d) * (a + d)):
+        return None
+    return np.array([[d, -b], [-b, a]]) / det
+
+
 def expected_error(nodes: np.ndarray, pts: np.ndarray, sigma_m: float) -> np.ndarray:
     """1-sigma horizontal position error (m) at each point, from geometry alone.
 
@@ -553,11 +596,8 @@ def expected_error(nodes: np.ndarray, pts: np.ndarray, sigma_m: float) -> np.nda
     out = np.empty(len(pts))
     for i, p in enumerate(pts):
         jac = _jacobian(p, nodes, 2)
-        fisher = jac.T @ cov_inv @ jac
-        try:
-            out[i] = math.sqrt(max(float(np.trace(np.linalg.inv(fisher))), 0.0))
-        except np.linalg.LinAlgError:
-            out[i] = math.inf
+        cov = _horizontal_covariance(jac, cov_inv)
+        out[i] = math.inf if cov is None else math.sqrt(float(np.trace(cov)))
     return out
 
 
@@ -581,9 +621,8 @@ def bearing_sigma_deg(nodes: np.ndarray, sigma_m: float, distance_m: float = 100
         u = np.array([math.cos(a), math.sin(a)])
         p = np.array([c[0] + distance_m * u[0], c[1] + distance_m * u[1], c[2]])
         jac = _jacobian(p, nodes, 2)
-        try:
-            cov = np.linalg.inv(jac.T @ cov_inv @ jac)
-        except np.linalg.LinAlgError:
+        cov = _horizontal_covariance(jac, cov_inv)
+        if cov is None:
             continue
         t = np.array([-u[1], u[0]])
         out.append(math.degrees(math.sqrt(max(float(t @ cov @ t), 0.0)) / distance_m))
@@ -698,6 +737,15 @@ def plan_svg(pl: Plan, names: list[str], title: str) -> str:
 
 def cmd_plan(args) -> int:
     setup = load_setup(args.nodes)
+    if not 3 <= len(setup.nodes) <= 32 or not 2 <= args.cells <= 401:
+        raise ValueError("plan needs 3–32 nodes and 2–401 grid cells per side")
+    if not 1e-6 <= args.sigma_ns <= 1e9 or not 0 < args.radius_km <= 20000:
+        raise ValueError("check timing noise in ns and the map radius in km")
+    if args.single_site is not None:
+        if not 0 < args.single_site <= 1e6:
+            raise ValueError("single-site spacing must be positive and at most 1000000 m")
+        if not 3 <= args.antennas <= 32:
+            raise ValueError("use 3–32 antennas for a position or bearing plan for two antennas")
     frame = setup.frame()
     names = [n.name for n in setup.nodes]
     pos = np.array([frame.enu(n.lat, n.lon, n.alt) for n in setup.nodes])
@@ -713,12 +761,18 @@ def cmd_plan(args) -> int:
     if args.single_site:
         site = single_site(pos[0], args.single_site, args.antennas)
         one = plan(site, sigma_m, radius, args.cells)
+        sigma_deg = bearing_sigma_deg(site, sigma_m)
         report["single_site"] = {
             "spacing_m": args.single_site,
             "antennas": args.antennas,
-            "bearing_sigma_deg": bearing_sigma_deg(site, sigma_m),
+            "bearing_sigma_deg": sigma_deg if math.isfinite(sigma_deg) else None,
             **one.stats(),
         }
+        if math.sqrt(2) * sigma_m >= args.single_site:
+            report["single_site"]["warning"] = (
+                "Pair timing uncertainty reaches or exceeds the maximum delay "
+                "between adjacent antennas. Increase spacing or improve timing."
+            )
         if out:
             labels = [f"{names[0]}-{k + 1}" for k in range(len(site))]
             title = (
@@ -945,6 +999,8 @@ def _captures_in(folder: Path, setup: Setup) -> tuple[dict, float, float, tuple 
         if not meta.exists():
             continue
         m = sigmf_io.read_meta(meta)
+        if sigmf_io.lost(m["raw"]["global"]):
+            raise ValueError(f"{meta}: recording reports dropped samples")
         if rate is not None and (m["sample_rate"] != rate or m["frequency"] != freq):
             raise ValueError(f"{meta}: rate or frequency differs from the other recordings")
         rate, freq = m["sample_rate"], m["frequency"]

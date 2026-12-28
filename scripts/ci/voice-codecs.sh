@@ -11,6 +11,8 @@
 # Run as root in a debian:trixie or ubuntu:26.04 container.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
+# shellcheck source=scripts/lib.sh
+source scripts/lib.sh
 
 DSD_FME_URL="https://github.com/lwvmobile/dsd-fme"
 DSD_FME_COMMIT="45fd696ef3b888fb9dcc707152f520317abbf125"  # as in dmr-control-reference.sh
@@ -46,7 +48,7 @@ export DMR_SAMPLE="$tmp/dmr_it_8.dis"
 
 fetch() {  # fetch FOLDER URL COMMIT
   git init -q "$1"
-  git -C "$1" fetch -q --depth 1 "$2" "$3"
+  git_download "Fetching ${1##*/}" -C "$1" fetch -q --depth 1 "$2" "$3"
   git -C "$1" checkout -q FETCH_HEAD
 }
 fetch "$tmp/dsd-fme" "$DSD_FME_URL" "$DSD_FME_COMMIT"

@@ -86,8 +86,8 @@ else
   apt-get update -qq
   install_each "${READSB_DEPS[@]}"
   install -d -m 2775 -g plugdev /opt/sdr-box/src
-  [[ -d "$SRC/.git" ]] || git clone -q "$READSB_URL" "$SRC"
-  git -C "$SRC" fetch -q --tags origin
+  [[ -d "$SRC/.git" ]] || git_download "Cloning readsb" clone -q "$READSB_URL" "$SRC"
+  git_download "Fetching readsb tags" -C "$SRC" fetch -q --tags origin
   git -C "$SRC" checkout -q "$READSB_TAG"
   got=$(git -C "$SRC" rev-parse HEAD)
   [[ $got == "$READSB_COMMIT" ]] || die "readsb $READSB_TAG is $got, expected $READSB_COMMIT; not building"
@@ -122,7 +122,7 @@ if [[ $airspy == 1 ]]; then
     curl -fsSL --retry 5 --retry-all-errors -o "$2" "$AIRSPY_URL/$1" && return 0
     have git || return 1
     git init -q "$2.git" \
-      && git -C "$2.git" fetch -q --depth 1 "$AIRSPY_REPO" "$AIRSPY_COMMIT" \
+      && git_download "Fetching airspy-conf" -C "$2.git" fetch -q --depth 1 "$AIRSPY_REPO" "$AIRSPY_COMMIT" \
       && git -C "$2.git" show "FETCH_HEAD:bookworm/$1" >"$2"
   }
   info "airspy_adsb (ADS-B on an Airspy)"
@@ -156,8 +156,8 @@ if [[ $blade == 1 ]]; then
   apt-get update -qq
   install_each git build-essential pkg-config libbladerf-dev
   install -d -m 2775 -g plugdev /opt/sdr-box/src
-  [[ -d "$BLADERF_ADSB_SRC/.git" ]] || git clone -q "$BLADERF_ADSB_URL" "$BLADERF_ADSB_SRC"
-  git -C "$BLADERF_ADSB_SRC" fetch -q origin
+  [[ -d "$BLADERF_ADSB_SRC/.git" ]] || git_download "Cloning bladeRF-adsb" clone -q "$BLADERF_ADSB_URL" "$BLADERF_ADSB_SRC"
+  git_download "Fetching bladeRF-adsb" -C "$BLADERF_ADSB_SRC" fetch -q origin
   git -C "$BLADERF_ADSB_SRC" checkout -q "$BLADERF_ADSB_COMMIT"
   got=$(git -C "$BLADERF_ADSB_SRC" rev-parse HEAD)
   [[ $got == "$BLADERF_ADSB_COMMIT" ]] || die "bladeRF-adsb is at $got, expected $BLADERF_ADSB_COMMIT; not building"

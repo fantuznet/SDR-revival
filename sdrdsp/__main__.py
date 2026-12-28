@@ -918,6 +918,7 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
     sat.set_defaults(fn=cmd_downlink)
 
     part("doppler", ".doppler")
+    part("bearing", ".bearing")
 
     iq = sub.add_parser("iq", help="stream a slice of the band as ci16_le IQ to a decoder (fd:3)")
     hw(iq)

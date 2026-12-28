@@ -12,6 +12,7 @@ def test_fox_explains_insecure_context_and_keeps_manual_input(page):
     show(page, "#fx-here")
     page.click("#fx-here")
     expect(page.locator("#fx-location")).to_contain_text("trusted HTTPS")
+    expect(page.locator("#fx-location")).to_contain_text("certificate fingerprint")
     expect(page.locator("#fx-location")).to_contain_text("Enter coordinates")
     page.fill("#fx-lat", "46.1")
     page.fill("#fx-lon", "7.2")

@@ -40,14 +40,18 @@ function Uninstall {
   Write-Output "     uninstaller: exit code $($p.ExitCode) after $([int]$watch.Elapsed.TotalSeconds) s"
   $script:UninstallExit = $p.ExitCode
 }
-# Why files are still there: what they are, who has them open, what the uninstaller said.
+# Keep a failed uninstall readable even if the entire Python tree remains.
 function Show-Left {
-  $left = @(Get-ChildItem -Recurse -Force $App -ErrorAction SilentlyContinue)
-  Write-Output "     left in the program folder: $($left.Count)"
-  $left | Select-Object -First 40 | ForEach-Object { "       $($_.FullName.Substring($App.Length))  $($_.Attributes)" }
-  Ours | ForEach-Object { "       running: $($_.ProcessId) $($_.CommandLine)" }
-  Select-String -Path $UninstallLog -Pattern 'fail|error|in use|denied|not empty|exit code' | Select-Object -Last 40 | ForEach-Object { "       log: $($_.Line)" }
-  Get-Content $UninstallLog -Tail 15 | ForEach-Object { "       end of the log: $_" }
+  $limit = 40
+  Write-Output "     left in the program folder (first $limit entries)"
+  Get-ChildItem -LiteralPath $App -Force -Recurse -Depth 8 -ErrorAction SilentlyContinue |
+    Select-Object -First $limit | ForEach-Object { "       $($_.FullName.Substring($App.Length))  $($_.Attributes)" }
+  Ours | Select-Object -First 10 | ForEach-Object { "       running: $($_.ProcessId) $($_.Name)" }
+  if ($UninstallLog) {
+    $tail = @(Get-Content -LiteralPath $UninstallLog -Tail 256 -ErrorAction SilentlyContinue)
+    $tail -match 'fail|error|in use|denied|not empty|exit code' | Select-Object -Last $limit | ForEach-Object { "       log: $_" }
+    $tail | Select-Object -Last 15 | ForEach-Object { "       end of the log: $_" }
+  }
 }
 function Start-Dashboard {
   $script:Dashboard = Start-Process -PassThru -WindowStyle Minimized "$App\sdrbox-dashboard.cmd" -ArgumentList '--simulate', 'demo', '--no-open', '--port', '8099'
@@ -59,12 +63,14 @@ function Start-Dashboard {
 }
 function Wait-Gone($what) {
   foreach ($i in 1..60) { if (-not (& $what)) { return $true }; Start-Sleep -Seconds 1 }
-  return $false
+  return -not (& $what)  # Check once more after the last second of waiting.
 }
 
 Write-Output '==> a folder with something else in it is refused'
 New-Item -ItemType Directory -Force "$App\python" | Out-Null
 Set-Content "$App\python\mine.txt" 'not from SDR box'
+$UninstallLog = $null
+Expect ((Show-Left) -match 'mine\.txt') 'the report shows a leftover file even without an uninstall log'
 Install "/DIR=`"$App`""
 Expect ($SetupExit -ne 0 -and (Test-Path "$App\python\mine.txt") -and -not (Test-Path "$App\app")) 'nothing is installed over other files'
 Remove-Item -Recurse $App
@@ -113,9 +119,9 @@ Expect ($SetupExit -eq 0 -and (Get-FileHash "$Data\etc\sdrbox\stations.yaml").Ha
 
 Write-Output '==> uninstall'
 Uninstall
-Expect ($UninstallExit -eq 0) 'the uninstaller ends well'
-$gone = Wait-Gone { Test-Path $App }
+$gone = ($UninstallExit -eq 0) -and (Wait-Gone { Test-Path -LiteralPath $App })
 if (-not $gone) { Show-Left }
+Expect ($UninstallExit -eq 0) 'the uninstaller ends well'
 Expect $gone 'the program folder is gone'
 Expect (-not (Test-Path $Entry) -and -not (Test-Path $Menu)) 'and so are the Start menu entries and the entry in Windows'
 Expect (Test-Path "$Data\srv\sdr\iq\mine.cs8") 'the recordings are still there'

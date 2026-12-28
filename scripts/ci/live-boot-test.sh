@@ -91,7 +91,7 @@ selftest() {
   vm "selftest-$step" "$t" -kernel "$W/vmlinuz" -initrd "$W/initrd.img" \
     -append "boot=live $extra console=$CONSOLE,115200n8 systemd.unit=multi-user.target sdrbox.selftest=$step" "$@"
   printf 'SDRBOX-METRIC vm_wall_s=%s\n' "$(( $(date +%s) - t0 ))" >> "$W/selftest-$step.log"
-  grep -a 'SDRBOX-SELFTEST\|^  \(ok\|FAIL\|failed unit:\|sdrbox:\) ' "$W/selftest-$step.log" | sed 's/^/    /' || true
+  grep -a 'SDRBOX-SELFTEST\|^  \(ok\|FAIL\|failed unit:\|unit result:\|sdrbox:\|ssh:\) ' "$W/selftest-$step.log" | sed 's/^/    /' || true
   if grep -aq "SDRBOX-SELFTEST $step: PASS" "$W/selftest-$step.log"; then ok "$step"
   else bad "$step (log: $W/selftest-$step.log)"; tail -n 40 "$W/selftest-$step.log" | sed 's/^/    | /'; fi
 }

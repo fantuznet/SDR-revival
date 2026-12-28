@@ -24,10 +24,15 @@ SRC=/opt/sdr-box/src
 sudo install -d -m 2775 -g plugdev "$SRC"
 
 if [[ -d "$SRC/$name/.git" ]]; then
-  info "Updating $name"; git -C "$SRC/$name" fetch --tags -q
-  git -C "$SRC/$name" pull -q --ff-only || warn "Not on a branch; leaving checkout as is"
+  git_download "Fetching $name" -C "$SRC/$name" fetch --tags -q
+  # Use the fetched tracking branch. A pull would download a second time.
+  if git -C "$SRC/$name" rev-parse --verify --quiet '@{upstream}' >/dev/null 2>&1; then
+    git -C "$SRC/$name" merge -q --ff-only '@{upstream}'
+  else
+    warn "No tracking branch, leaving checkout as is"
+  fi
 else
-  info "Cloning $name"; git clone -q "$url" "$SRC/$name"
+  git_download "Cloning $name" clone -q -- "$url" "$SRC/$name"
 fi
 [[ -n "$ref" ]] && git -C "$SRC/$name" checkout -q "$ref"
 cd "$SRC/$name"

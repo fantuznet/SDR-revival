@@ -82,6 +82,10 @@ OWN_DB = 10.0  # the same tenth, where the own noise is measured by itself
 OUTRUN_DB = 3.0  # a floor that grows this much more than the signals is overload
 CONFIRM = 5  # more captures of two steps before an overload between them counts
 GROWS_DB = 3.0  # a full receiver has less than this left, however far the gain goes up
+RTL_CLOCK_HZ = 28.8e6
+RTL_CLOCK_PPM = 100.0  # up to 100 kHz at 1 GHz
+RTL_STEP_DB = 4.0  # the largest adjacent step of the R820T table
+SNR_TOL_DB = 1.0  # improvements smaller than this do not justify more gain
 
 
 # -- measuring ----------------------------------------------------------------
@@ -133,6 +137,21 @@ def measure(x: np.ndarray, rate: float | None = None, *, bins: int = NFFT) -> di
         "psd": np.where(keep, db, np.nan),
         "power": np.where(keep, average, np.nan),
     }
+
+
+def _omit_rtl_clock(part: dict, centre: float, rate: float) -> None:
+    """Ignore the stick's own harmonics in signal comparisons, including total power.
+
+    The measured floor, spectral peak and converter headroom still describe the capture.
+    """
+    n = len(part["psd"])
+    width = rate / n
+    hz = centre + (np.arange(n) - n // 2) * width
+    harmonic = np.rint(hz / RTL_CLOCK_HZ) * RTL_CLOCK_HZ
+    # Include the Hann main lobe and first side lobes of an off-bin clock.
+    guard = harmonic * RTL_CLOCK_PPM * 1e-6 + 3 * width
+    omit = (harmonic > 0) & (np.abs(hz - harmonic) <= guard)
+    part["psd"][omit] = part["power"][omit] = np.nan
 
 
 def merge(captures: list[dict]) -> dict:
@@ -212,6 +231,17 @@ def compare(prev: dict, cur: dict, step_db: float | None, in_db: bool = True) ->
     return {"signal_rise_db": rise, "im_spurs": im, "compressed": compressed}
 
 
+def _steady_rise(prev: dict, cur: dict) -> float | None:
+    """Growth of the same strong bins in both median spectra, ignoring bursts."""
+    a, b = prev["psd"], cur["psd"]
+    strong = (a > prev["floor_db"] + STRONG_DB) & (b > cur["floor_db"] + STRONG_DB)
+    if not np.any(strong):
+        return None
+    return 10 * math.log10(
+        float(np.sum(10 ** (b[strong] / 10))) / float(np.sum(10 ** (a[strong] / 10)))
+    )
+
+
 def grows_on(here: dict, later: list[tuple[dict, float]]) -> bool:
     """Whether the steady signals of a step that looked compressed grow on above it.
 
@@ -220,18 +250,18 @@ def grows_on(here: dict, later: list[tuple[dict, float]]) -> bool:
     hardly anything any more, whatever the gain. later: (capture, dB of gain by the
     table over this step) of the steps above. Two of them must show it.
     """
-    a, shown = here["psd"], 0
+    shown = 0
     for cur, more_db in later:
-        b = cur["psd"]
-        with np.errstate(invalid="ignore"):
-            strong = (a > here["floor_db"] + STRONG_DB) & (b > cur["floor_db"] + STRONG_DB)
-        if np.any(strong):
-            # The median spectrum: a louder burst does not count as growth.
-            rise = 10 * math.log10(
-                float(np.sum(10 ** (b[strong] / 10))) / float(np.sum(10 ** (a[strong] / 10)))
-            )
+        rise = _steady_rise(here, cur)
+        if rise is not None:
             shown += rise >= max(GROWS_DB, more_db / 4)
     return shown >= 2
+
+
+def _better_snr(prev: dict, cur: dict) -> bool:
+    """The signals must grow both in absolute power and relative to the floor."""
+    rise = _steady_rise(prev, cur)
+    return rise is not None and rise > SNR_TOL_DB + max(0, cur["floor_db"] - prev["floor_db"])
 
 
 # -- deciding -------------------------------------------------------------------
@@ -247,7 +277,9 @@ def overloaded_from(steps: list[dict]) -> int | None:
     return None
 
 
-def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, tol_db: float = 1.0):
+def decide(
+    steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, tol_db: float = SNR_TOL_DB
+):
     """Pick a step. steps: dicts with index, floor_db, top_dbfs, clip_pct,
     snr_db (or None), gain_db (or None), own_db (or None), im_spurs, compressed; in ladder
     order. Marks each with usable/why and returns (chosen position in steps, reason, warnings)."""
@@ -352,6 +384,7 @@ class SoapyCapture:
 
         self.soapy = soapy
         spec = parse_spec(spec_text)
+        self.kind = spec.kind
         settings = driver_settings({**spec.device.settings, **settings})
         self.rx = soapy.SOAPY_SDR_RX
         self.dev = soapy.Device(spec.soapy_args())
@@ -546,6 +579,7 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
     done: dict[int, dict] = {}
     raw: dict[int, list[dict]] = {}
     sure: set[int] = set()  # steps measured more than once
+    rtl = getattr(radio, "kind", None) == "rtlsdr"
 
     def total(i: int) -> float | None:
         v = ladder[i].get("total")
@@ -574,7 +608,10 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             if len(samples) < NFFT or not np.isfinite(samples).all() or not samples.any():
                 raise ValueError("gain capture was short, non-finite or silent")
             at_converter = getattr(radio, "full_scale", dict)()
-            parts.append(measure(samples, radio.rate) | at_converter)
+            part = measure(samples, radio.rate) | at_converter
+            if rtl:
+                _omit_rtl_clock(part, f, radio.rate)
+            parts.append(part)
         return parts
 
     def step(i: int) -> None:
@@ -616,9 +653,23 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             cmp = [compare(a, b, step_db, in_db) for a, b in zip(raw[j], raw[i], strict=True)]
             row["im_spurs"] = max(c["im_spurs"] for c in cmp)
             above = [m for m in order[k + 1 :] if ti is not None and total(m) is not None]
+            # At the last two RTL steps grows_on cannot find two more measurements.
+            # Check the same signals after both steps have been remeasured. A
+            # coarse jump or the end of a partial re-check is insufficient.
+            check_snr = (
+                rtl
+                and in_db
+                and i >= len(ladder) - 2
+                and i == j + 1
+                and i in sure
+                and j in sure
+                and step_db is not None
+                and step_db <= RTL_STEP_DB
+            )
             row["compressed"] = any(
                 c["compressed"]
                 and not grows_on(raw[i][n], [(raw[m][n], total(m) - ti) for m in above])
+                and not (check_snr and _better_snr(raw[j][n], raw[i][n]))
                 for n, c in enumerate(cmp)
             )
             rises = [c["signal_rise_db"] for c in cmp if c["signal_rise_db"] is not None]

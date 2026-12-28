@@ -19,6 +19,29 @@ die()   { fail "$*"; exit 1; }
 need_root() { [[ $EUID -eq 0 ]] || die "Run this with sudo."; }
 have()      { command -v "$1" >/dev/null 2>&1; }
 
+# git_download LABEL GIT_ARGS... for clone and fetch only. Send progress to
+# stderr even when a caller captures stdout. Never echo a URL with credentials.
+# Git detects stalled HTTP transfers. A separate deadline covers connection
+# setup, other transports and peers that send just enough to avoid that check.
+git_download() {
+  local label=$1 attempt rc
+  shift
+  for attempt in 1 2 3; do
+    info "$label (attempt $attempt/3)" >&2
+    GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1000}" \
+      GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}" \
+      timeout --kill-after=10s 300s git "$@" && return 0
+    rc=$?
+    # Do not repeat a cancelled command or a failure to start git.
+    if (( attempt == 3 || (rc >= 125 && rc != 128) )); then
+      warn "$label failed (exit $rc)" >&2
+      return "$rc"
+    fi
+    warn "$label failed (exit $rc), retrying in ${attempt}s" >&2
+    sleep "$attempt" || return
+  done
+}
+
 # decoder_pin PROGRAM version|commit: from the list of decoders built from source.
 decoder_pin() {
   local table col
