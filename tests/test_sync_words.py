@@ -141,3 +141,80 @@ def test_run_reads_a_recording(tmp_path):
     got = sw.run(str(tmp_path / "ysf.sigmf-meta"), {})
     assert got["system"] == "YSF"
     assert got["frequency_hz"] == pytest.approx(433.0e6, rel=1e-6)
+
+
+def _intermittent(*signals, rate=48000):
+    """Unrelated start times and noise during each quiet gap."""
+    gap = rate * 2 + 319
+    size = sum(map(len, signals)) + gap * (len(signals) + 1)
+    iq = sw.cnoise(np.random.default_rng(42), size, 0.01)
+    at = gap
+    for signal in signals:
+        iq[at : at + len(signal)] += signal
+        at += gap + len(signal)
+    return iq
+
+
+@pytest.mark.parametrize(
+    "mode,period",
+    [
+        ("DMR", 1728),
+        ("DMR", 288),
+        ("DMR", 144),
+        ("P25 Phase 1", 864),
+        ("YSF", 480),
+        ("D-STAR", 2016),
+    ],
+)
+def test_pauses_longer_than_the_transmission(mode, period):
+    burst, rate = sw.simulate(mode, rate=48000, period=period, seconds=1.8)
+    result = sw.classify(_intermittent(burst), rate)
+    assert result["system"] == mode
+    assert result["matching_windows"] == result["active_windows"] == 1
+
+
+def test_independent_call_starts_are_not_joined_across_a_pause():
+    from sdrdsp.dmr import synth
+
+    ch = synth.Channel(slots=("idle", "idle"))
+    ch.calls_at = ((1, 0.0, 2.0), (2, 0.0, 2.0))
+    call = synth.scene([ch], ch.freq_hz + 1500, 72000, 2.0, snr_db=15.0, seed=3)
+    result = sw.classify(_intermittent(call, call, rate=72000), 72000)
+    assert result["system"] == "DMR"
+    assert result["matching_windows"] == result["active_windows"] == 2
+
+
+def test_different_modes_in_separate_windows_are_left_unnamed():
+    first, rate = sw.simulate("DMR", rate=48000)
+    second, _ = sw.simulate("YSF", rate=48000)
+    result = sw.classify(_intermittent(first, second), rate)
+    assert result["active_windows"] == 2
+    assert result["system"] is None and result["confidence"] == "none"
+    assert result["reason"] == "conflicting modes"
+
+
+def test_paused_noise_and_unrelated_frames_stay_unnamed():
+    from sdrdsp.tetra import synth
+
+    cell = synth.iq(synth.slot_bits(synth.Cell(traffic_share=0.9), 2, seed=4), 72000)
+    noise = sw.cnoise(np.random.default_rng(13), 2 * 72000)
+    result = sw.classify(_intermittent(noise, cell, rate=72000), 72000)
+    assert result["active_windows"] == 2
+    assert result["system"] is None
+
+
+def test_activity_windows_bound_work_bridge_slots_and_ignore_clicks():
+    # 20 ms blocks at 1 kHz. Tiny spikes cannot create a sync grid.
+    block = np.zeros(6000)
+    block[1100:1140] = 1
+    block[1400:5600] = 1
+    block[1880:1960] = 0
+    assert sw._active_windows(block, 1000) == [(1400, 4400)]
+    assert len(sw._active_windows(np.tile(block, 10), 1000)) == sw.MAX_WINDOWS
+    assert sw._active_windows(np.ones(6000), 1000) == []
+
+
+@pytest.mark.parametrize("count", [-1, "nan", "inf", sw.MAX_SAMPLES + 1])
+def test_input_limit_before_any_recording_is_opened(count):
+    with pytest.raises(ValueError, match="samples"):
+        sw.run("missing.sigmf-meta", {"samples": count})

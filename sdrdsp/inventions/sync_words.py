@@ -13,12 +13,14 @@ and carrying nothing private — never the voice or data that follow, so it work
 the same on encrypted traffic and stores only a label, a confidence and the
 match scores.
 
-How: FM-demodulate the channel, narrow and decimate it to a few samples per
-symbol, then slide each mode's known sync pattern over the demodulated stream
+Narrow the channel and decimate it to a few samples per symbol. On recordings
+with long quiet gaps, score up to four active intervals independently. If
+strong matches disagree, leave the recording unnamed. For each interval,
+FM-demodulate and slide each mode's known sync pattern over the resulting stream
 and measure the normalised correlation (both polarities, since FM can invert).
 A strong peak that recurs is the frame sync; the mode with the best, most
 repeated match wins. Each mode is looked for at the distances its specification puts
-between two sync words, from 192 symbols (M17) to 2016 (D-STAR). A sync short enough
+between two sync words, from 144 symbols (DMR data) to 2016 (D-STAR). A sync short enough
 to line up by chance counts only there, so another system's frame (a TETRA time slot,
 say) is left unnamed.
 
@@ -32,7 +34,7 @@ from __future__ import annotations
 import numpy as np
 
 from ._common import cnoise, fft_filter, read_iq, rng
-from .trunk_id import fm_demod
+from .trunk_id import _segments, fm_demod
 
 META = {
     "name": "sync-id",
@@ -138,15 +140,42 @@ MIN_RECUR = 0.5  # a sync that recurs worse than this is chance, and no rival fo
 SHORT_RECUR = 0.7  # the same for a short sync, which random symbols resemble more often
 ANCHORS = 6  # the strongest matches tried as the start of the grid
 
+MAX_SAMPLES = 4_000_000
+MAX_WINDOWS = 4
+WINDOW_SECONDS = 3.0
+BLOCK_SECONDS = 0.02
+
 
 def _prepare(iq: np.ndarray, rate: float) -> tuple[np.ndarray, float]:
-    """Narrow to one channel, decimate to a few samples per symbol, FM-demodulate."""
+    """Narrow to one channel and keep the envelope until pauses have been found."""
     if rate > 2 * CHANNEL_HZ:
         iq = fft_filter(iq, rate, -CHANNEL_HZ, CHANNEL_HZ)
     step = max(1, round(rate / TARGET_RATE))
-    iq, rate = iq[::step], rate / step
-    f = fm_demod(iq, rate)
-    return f - np.mean(f), rate
+    return iq[::step], rate / step
+
+
+def _active_windows(iq: np.ndarray, rate: float) -> list[tuple[int, int]]:
+    """Contiguous periods of activity. Never join frame grids across quiet gaps."""
+    block = max(1, round(rate * BLOCK_SECONDS))
+    n = len(iq) // block
+    if n < 50:
+        return []
+    power = (np.abs(iq[: n * block]).reshape(n, block) ** 2).mean(axis=1)
+    floor, busy = np.percentile(power, [10, 98])
+    if busy <= 4 * floor:
+        return []
+    active = power > max(4 * floor, 0.01 * busy)
+    # Bridge pauses between time slots, but require a genuine long break
+    # before switching away from the normal whole-recording classifier.
+    gaps = _segments(~active, 1)
+    if not any(end - start >= 20 for start, end in gaps):
+        return []
+    for start, end in gaps:
+        if end - start <= 4 and start and end < n:
+            active[start:end] = True
+    runs = sorted(_segments(active, 25), key=lambda pair: pair[0] - pair[1])
+    limit = round(rate * WINDOW_SECONDS)
+    return [(int(a * block), int(min(b * block, a * block + limit))) for a, b in runs[:MAX_WINDOWS]]
 
 
 def _sliding_corr(f: np.ndarray, template: np.ndarray) -> np.ndarray:
@@ -265,8 +294,8 @@ def _score_template(
     return (float(corr.max()) * comb if comb >= MIN_RECUR else 0.0), period
 
 
-def classify(iq: np.ndarray, rate: float) -> dict:
-    """Name the mode on a channel from its frame sync, or say none was found.
+def _classify_window(iq: np.ndarray, used: float) -> dict:
+    """Name the mode in one uninterrupted interval, or say none was found.
 
     Each mode keeps two numbers: the raw match quality of its best sync word, and a
     ranking score that multiplies that quality by the square root of the word's length.
@@ -274,7 +303,8 @@ def classify(iq: np.ndarray, rate: float) -> dict:
     that matched by chance; the raw quality is what the floor and the demo report, so a
     short word (M17) is not punished when it really is the signal present.
     """
-    f, used = _prepare(iq, rate)
+    f = fm_demod(iq, used)
+    f -= np.mean(f)
     scores: dict[str, dict] = {}
     for mode, spec in MODES.items():
         best_rank, best_raw, period, at_rate = 0.0, 0.0, 0, None
@@ -313,6 +343,35 @@ def classify(iq: np.ndarray, rate: float) -> dict:
         "frame_symbols": scores[best_mode]["frame_symbols"],
         "scores": scores,
     }
+
+
+def classify(iq: np.ndarray, rate: float) -> dict:
+    """Name one mode, leaving conflicting or weak intermittent traffic unnamed."""
+    if len(iq) > MAX_SAMPLES:
+        raise ValueError(f"sync-id takes up to {MAX_SAMPLES} samples")
+    channel, used = _prepare(iq, rate)
+    windows = _active_windows(channel, used)
+    if not windows:
+        return _classify_window(channel, used)
+    # Trying several intervals gives chance matches more opportunities. Require
+    # high confidence and a published frame period for an intermittent signal.
+    results = [_classify_window(channel[a:b], used) for a, b in windows]
+    matches = [
+        row
+        for row in results
+        if row["confidence"] == "high" and row["frame_symbols"] in FRAMES[row["system"]]
+    ]
+    if len({row["system"] for row in matches}) != 1:
+        reason = "conflicting modes" if matches else "no clear recurring sync"
+        return {
+            "system": None,
+            "confidence": "none",
+            "scores": results[0]["scores"],
+            "active_windows": len(windows),
+            "reason": reason,
+        }
+    winner = max(matches, key=lambda row: row["scores"][row["system"]]["rank"])
+    return {**winner, "active_windows": len(windows), "matching_windows": len(matches)}
 
 
 # -- synthesis, for the demo and the tests --------------------------------------------------
@@ -367,7 +426,10 @@ def demo(seed: int = 1) -> dict:
 
 
 def run(path: str, opts: dict) -> dict:
-    iq, rate, freq = read_iq(path, int(float(opts.get("samples", 2e6))))
+    count = float(opts.get("samples", 2e6))
+    if not 1 <= count <= MAX_SAMPLES:
+        raise ValueError(f"sync-id takes 1 to {MAX_SAMPLES} samples")
+    iq, rate, freq = read_iq(path, int(count))
     if len(iq) < rate * 0.05:
         raise ValueError(f"only {len(iq) / rate * 1000:.1f} ms recorded: give it a second or more")
     return {"frequency_hz": freq, **classify(iq, rate)}
