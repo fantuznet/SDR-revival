@@ -491,7 +491,16 @@ def _telemetry(
 
 def kiss_frames(blob: bytes) -> int:
     """Data frames in a KISS file. gr-satellites puts the time in frames of type 9."""
-    return sum(1 for part in blob.split(b"\xc0") if len(part) > 1 and part[0] & 0x0F == 0)
+    # The delimiter ending a frame can also start the next. Ignore any
+    # leading garbage and incomplete tail, without copying the packet log.
+    count = 0
+    start = blob.find(b"\xc0")
+    while start >= 0:
+        end = blob.find(b"\xc0", start + 1)
+        if end - start > 2 and blob[start + 1] & 0x0F == 0:
+            count += 1
+        start = end
+    return count
 
 
 # -- words -----------------------------------------------------------------------------

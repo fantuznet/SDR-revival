@@ -106,3 +106,17 @@ def test_periodic_evidence_is_separate_from_decoding():
     assert "USP telemetry expected" in summary and "unavailable" in summary
     assert "every 30 s" in summary and "every 4 s" not in summary
     assert "nothing decoded" in summary
+
+
+@pytest.mark.parametrize(
+    "blob, count",
+    [
+        (b"\x00noise\xc0", 0),
+        (b"\xc0\x00partial", 0),
+        (b"\xc0\x00\xc0\x09stamp\xc0", 0),
+        (b"\xc0\x00frame\xc0\x00partial", 1),
+        (b"\xc0\x00frame\xc0\x10second\xc0", 2),
+    ],
+)
+def test_count_only_delimited_kiss_data(blob, count):
+    assert satsignals.kiss_frames(blob) == count
