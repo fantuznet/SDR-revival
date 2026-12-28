@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -113,9 +114,12 @@ class TileSource:
             else None
         )
         self.max_zoom = max(0, min(int(max_zoom), 22))
+        # Match the tile host only. A folder, query or path may also name the upstream.
+        host = urllib.parse.urlsplit(template).hostname if self.remote else None
+        host = (host or "").rstrip(".")
         if attribution:
             self.attribution = attribution
-        elif "openstreetmap.org" in template:
+        elif host == "openstreetmap.org" or host.endswith(".openstreetmap.org"):
             self.attribution = OSM_ATTRIBUTION
         else:
             self.attribution = ""

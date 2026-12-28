@@ -62,6 +62,10 @@ ADSB_DRIVERS = ("rtlsdr", "airspy", "hackrf", "bladerf")
 ENV_MODE = 0o640
 AIRCRAFT_JSON_MAX_BYTES = 8 * 1024 * 1024
 AIRCRAFT_JSON_MAX_ENTRIES = 10_000
+STATS_JSON_MAX_BYTES = 128 * 1024
+STATS_JSON_PER_TICK = 32  # at most 4 MiB, read one file at a time
+STATS_MAX_AGE_S = 75  # allow a decoder writing once a minute
+RTL_HIGH_NOISE_DBFS = -25.0
 
 
 def write_env(path: Path, text: str) -> None:
@@ -247,6 +251,36 @@ def read_json(path: Path) -> dict | None:
     if not isinstance(aircraft, list) or len(aircraft) > AIRCRAFT_JSON_MAX_ENTRIES:
         return None
     return doc
+
+
+def high_noise_dbfs(path: Path, started: float, now: float) -> float | None:
+    """Only the local decoder's last minute of noise, never an aircraft's RSSI."""
+    try:
+        stats, _identity = read_json_object(path, STATS_JSON_MAX_BYTES)
+    except (FileBoundaryError, OSError):
+        return None
+    window = stats.get("last1min")
+    if not isinstance(window, dict):
+        return None
+    end, local = window.get("end"), window.get("local")
+    if (
+        not isinstance(end, int | float)
+        or isinstance(end, bool)
+        or not max(started, now - STATS_MAX_AGE_S) <= end <= now + 1
+    ):
+        return None
+    # readsb and dump1090-fa report local.noise in dBFS. Ignore empty windows
+    # and any explicitly different scale.
+    if not isinstance(local, dict) or local.get("units", "dBFS") != "dBFS":
+        return None
+    if "samples_processed" in local:
+        samples = local["samples_processed"]
+        if type(samples) is not int or samples <= 0:
+            return None
+    noise = local.get("noise")
+    if isinstance(noise, int | float) and RTL_HIGH_NOISE_DBFS < noise < 0:
+        return noise
+    return None
 
 
 def find_json(station: str, data_dir: Path) -> Path:
@@ -751,6 +785,34 @@ def make_extension(args, config, manager):
                     }
                 self.comparison.update(docs, now)
                 self.report = self.comparison.report(now)
+                if not self.simulated and not oscompat.WINDOWS:
+                    self.add_noise_hints(now)
+
+        def add_noise_hints(self, now: float) -> None:
+            remaining = STATS_JSON_PER_TICK
+            for row in self.report["receivers"]:
+                name = row["name"]
+                st, job = manager.station(name), manager.supervisor.get(name)
+                # Use the radio actually leased by this job. A station can
+                # match by serial alone, and its decoder defaults to 1090 MHz.
+                if (
+                    not is_adsb(st)
+                    or st.freq not in (None, 1_090_000_000)
+                    or st.offset
+                    or st.extra.get("source")
+                    or st.extra.get("own_decoder")
+                    or job is None
+                    or job.state != "running"
+                    or not job.device.startswith("rtlsdr:")
+                ):
+                    continue
+                if not remaining:
+                    break
+                remaining -= 1
+                path = live_json_dir(manager.settings, name) / "stats.json"
+                noise = high_noise_dbfs(path, job.started_at, now)
+                if noise is not None:
+                    row["high_noise_dbfs"] = noise
 
         def _loop(self) -> None:
             while not self._stop.wait(2.0):

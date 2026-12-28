@@ -7,7 +7,7 @@ import contextlib
 import os
 
 import pytest
-from test_dashboard import TOKEN
+from test_dashboard import TOKEN, show
 from test_dashboard import server as dashboard_server  # noqa: F401
 from test_theme_phone import brightest, watch_size_loops
 
@@ -86,8 +86,14 @@ def test_resize_loop_reports_page_and_callback(browser_name):
                     body="""<div id="probe"></div>
                     <script>
                     const box = document.getElementById("probe");
-                    new ResizeObserver(function resizeProbe(entries, observer) {
-                      if (!box.style.width) box.style.width = "40px";
+                    new ResizeObserver(function previousFrame(entries, observer) {
+                      observer.disconnect();
+                      requestAnimationFrame(() => {
+                        new ResizeObserver(function watchProbe() {}).observe(box);
+                        new ResizeObserver(function resizeProbe() {
+                          if (!box.style.width) box.style.width = "40px";
+                        }).observe(box);
+                      });
                     }).observe(box);
                     </script>""",
                 ),
@@ -98,6 +104,8 @@ def test_resize_loop_reports_page_and_callback(browser_name):
                 page.goto("http://127.0.0.1/resize-check")
             assert loops and "size loop on /resize-check" in loops[0]
             assert "resizeProbe [probe]" in loops[0]
+            assert "watchProbe [probe]" in loops[0]
+            assert "previousFrame [probe]" not in loops[0]
         finally:
             browser.close()
 
@@ -122,7 +130,13 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             expect(page.locator("#devices .card").first).to_be_visible()
 
             # The snapshot and the planner must work without live receiver access.
-            page.click("#rh-refresh")
+            # The first scroll starts lazy panels above the button. Let them draw
+            # before the real click, just as the dedicated diagnostics test does.
+            show(page, "#rh-refresh")
+            with page.expect_response("**/api/system/receivers", timeout=15000) as snapshot:
+                page.locator("#rh-refresh").click()
+            assert snapshot.value.ok, snapshot.value.status
+            expect(page.locator("#rh-time")).to_contain_text("Simulation")
             expect(page.locator("#rh-results")).to_contain_text("rtl-v3")
 
             # Follow the survey shortcut on a phone. Only check the simulated
@@ -174,7 +188,8 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             expect(page.locator("#edit-dlg")).to_be_visible()
             red, green, blue = brightest(browser, page.screenshot())
             assert red > 150 and max(green, blue) <= 2, ("dialog", red, green, blue)
-            assert errors + loops == []
+            # WebKit also emits a generic pageerror. Keep the frame details visible in pytest -q.
+            assert not (loops or errors), "\n".join(loops + errors)
         finally:
             with contextlib.suppress(Exception):
                 page.screenshot(

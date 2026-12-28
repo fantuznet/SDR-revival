@@ -238,7 +238,8 @@ class WorkflowConcurrency(unittest.TestCase):
 class SecurityWorkflow(unittest.TestCase):
     def test_codeql_and_dependency_review_are_sha_pinned(self):
         workflow = (ROOT / ".github/workflows/security.yml").read_text(encoding="utf-8")
-        self.assertIn("language: [python, javascript-typescript, c-cpp]", workflow)
+        self.assertIn("language: [python, javascript-typescript, c-cpp, actions]", workflow)
+        self.assertIn("fail-on-severity: low", workflow)
         self.assertIn("build-mode: none", workflow)
         self.assertIn(
             "github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c",

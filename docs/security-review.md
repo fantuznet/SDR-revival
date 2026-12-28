@@ -28,13 +28,19 @@ Ubuntu, browser, package, image, CodeQL and dependency-review jobs.
 
 ## Code scanning alerts
 
-CodeQL reads the Python, JavaScript and C code on every pull request and on
-`main` ([security.yml](../.github/workflows/security.yml)). A new alert of high
+CodeQL scans Python, JavaScript, C/C++ and GitHub Actions workflows on
+every pull request and on `main` ([security.yml](../.github/workflows/security.yml)). A new alert of high
 severity stops the merge. Fix what is right. Dismiss an alert only when the code
 shows that it is wrong, and write the reason into the dismissal; only the owner
 of the repository can do that.
 
-All 16 open alerts were checked against the code on 2026-12-26
+Dependency review rejects newly introduced vulnerable dependencies at low
+severity and above. Dependabot checks Actions, Python and Compose weekly.
+Before a release, review the [security dashboard](https://github.com/fantuznet/SDR-revival/security)
+with the appropriate repository permissions. Successful scans alone cannot
+establish whether earlier alerts remain open.
+
+The following table records the review of 16 alerts on 2026-12-26
 ([#395](https://github.com/fantuznet/SDR-revival/issues/395)):
 
 | Alerts | What CodeQL says | Result |
@@ -45,6 +51,10 @@ All 16 open alerts were checked against the code on 2026-12-26
 | 14, `basemap.py` | an incomplete check of an address | False: it only picks the credit line for map tiles the operator chose |
 | 17, `tdoa_node.py` | a stack trace sent to a visitor | False: it is one line that says why `chronyc` could not start |
 | 10, `nav.js` | only the first `&` of a label is escaped | Right, without effect: the labels are fixed text. Now every `&` is escaped |
+
+In v0.28.0, automatic map credit uses the tile URL's hostname. The TDOA node
+now returns fixed error messages for clock command failures and invalid output.
+For a local diagnosis, run `chronyc -c tracking` on that node.
 
 Two more came up on 2026-12-27, before 0.25.0
 ([#446](https://github.com/fantuznet/SDR-revival/pull/446)). Both were right and are repaired:

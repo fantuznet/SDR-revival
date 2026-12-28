@@ -104,6 +104,11 @@
       : `<a href="${esc(mapUrl)}" target="_blank" rel="noopener" style="color:inherit">open the map</a>`;
     const notes = [`<div>${esc(hubText)} · ${mapText}</div>`];
     if (map.problem) notes.push(`<div class="warn-text">Map: ${esc(map.problem)}</div>`);
+    for (const r of res.receivers) {
+      if (Number.isFinite(r.high_noise_dbfs)) {
+        notes.push(`<div class="warn-text">${esc(r.name)} has high noise at 1090 MHz (${fmt(r.high_noise_dbfs, 1)} dBFS). Try lower RTL-SDR gain and compare messages per second.</div>`);
+      }
+    }
     const running = (res.stations || []).filter((n) => live.has(n));
     if (!res.receivers.length && running.length) {
       notes.push(`<div class="muted">Counting again: ${esc(running.join(", "))} ${running.length > 1 ? "show up" : "shows up"} with ${running.length > 1 ? "their" : "its"} next aircraft messages.</div>`);

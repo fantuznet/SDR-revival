@@ -473,6 +473,125 @@ WantedBy=sysinit.target
         changed = self.UNIT.replace("control --reload", "control --reload --timeout=90")
         self.assertEqual(self.drop_in(changed), "")
 
+    def run_unit_check(self, stub, *, report=False):
+        script = PI_BOOT.read_text(encoding="utf-8")
+        check = script[script.index("check() {") : script.index('info "On the emulated Pi"')]
+        if report:
+            units = script[script.index('if ! remote "bash') : script.index("\necho\n[[ $FAILS")]
+        else:
+            units = script[
+                script.index('check "SDR box and SSH units did not fail"') : script.index(
+                    "# The dashboard runs"
+                )
+            ]
+        setup = (
+            """
+        W=. FAILS=0
+        ok() { echo ok; }
+        fail() { echo fail; }
+        remote() { bash -c "$1"; }
+        journalctl() { echo "journal: $*"; }
+        systemctl() {
+        """
+            + stub
+            + """
+        }
+        export -f systemctl journalctl
+        """
+        )
+        with tempfile.TemporaryDirectory() as work:
+            done = subprocess.run(
+                [BASH, "-euo", "pipefail", "-c", setup + check + units + "\nexit $FAILS"],
+                cwd=work,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        return done.returncode, done.stdout + done.stderr
+
+    def test_failed_unit_query_cannot_pass_as_an_empty_list(self):
+        for report in (False, True):
+            for stub in ("return 124", 'echo "other.service failed"; return 1'):
+                rc, log = self.run_unit_check(stub, report=report)
+                self.assertEqual(rc, 1, log)
+                self.assertIn("could not list failed units", log)
+            rc, log = self.run_unit_check("return 0", report=report)
+            self.assertEqual(rc, 0, log)
+
+    def test_unit_names_survive_verbose_status(self):
+        rc, log = self.run_unit_check("""
+            case "$1" in
+                --failed) echo sdr-firstboot.service; echo ssh.socket ;;
+                show) echo exit-code ;;
+                status) for n in {1..30}; do echo detail; done; return 3 ;;
+            esac""")
+        self.assertEqual(rc, 1, log)
+        self.assertIn("sdr-firstboot.service (Result=exit-code)", log)
+        self.assertIn("ssh.socket (Result=exit-code)", log)
+
+    def test_timeout_exception_requires_a_successful_query(self):
+        rc, log = self.run_unit_check("""
+            case "$1" in
+                --failed) echo ssh.socket ;;
+                show) echo timeout; return 1 ;;
+            esac""")
+        self.assertEqual(rc, 1, log)
+        self.assertIn("ssh.socket (Result=unknown)", log)
+
+    def test_unit_query_cannot_silently_overflow(self):
+        for report, limit in ((False, 16), (True, 32)):
+            for count in (limit, limit + 1):
+                rc, log = self.run_unit_check(
+                    f"""
+                    case "$1" in
+                        --failed) for n in {{1..{count}}}; do echo "sdr-$n.service"; done ;;
+                        show) echo timeout ;;
+                    esac""",
+                    report=report,
+                )
+                self.assertEqual(rc, int(count > limit), log)
+                if count > limit:
+                    self.assertIn(f"sdr-{limit}.service", log)
+                    self.assertNotIn(f"sdr-{limit + 1}.service", log)
+
+    def test_verbose_diagnostics_cannot_crowd_out_the_next_unit(self):
+        rc, log = self.run_unit_check(
+            """
+            case "$1" in
+                --failed) echo other.service; echo netplan-configure.service ;;
+                status) printf '%020000d' 0 ;;
+            esac""",
+            report=True,
+        )
+        self.assertEqual(rc, 0, log[:200])
+        self.assertEqual(log.count("0" * 16384), 2)
+        self.assertNotIn("0" * 16385, log)
+        self.assertIn(
+            "\n[WARN] failed in the emulator, worth a look: netplan-configure.service", log
+        )
+
+    def test_netplan_diagnostics_come_from_one_snapshot(self):
+        rc, log = self.run_unit_check(
+            """
+            case "$1" in
+                --failed)
+                    [[ ! -e queried ]] || return 1
+                    touch queried
+                    echo sdr-healthcheck.service
+                    echo rpi-eeprom-update.service
+                    echo netplan-configure.service ;;
+                show) echo Result=timeout ;;
+                status) echo "$*"; return 3 ;;
+            esac""",
+            report=True,
+        )
+        self.assertEqual(rc, 0, log)
+        self.assertIn("failed unit: netplan-configure.service", log)
+        self.assertIn("Result=timeout", log)
+        self.assertIn("status --no-pager -n 0 -- netplan-configure.service", log)
+        self.assertIn("-n 25 -u netplan-configure.service", log)
+        self.assertEqual(log.count("journal:"), 1)
+
     def test_failed_units_are_still_shown(self):
         text = PI_BOOT.read_text(encoding="utf-8")
         listed = text[text.index("others=$(") :]

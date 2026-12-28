@@ -11,8 +11,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.28.0] - 2026-12-28
+
+[SDR box v0.28.0](docs/releases/v0.28.0.md) compares direction finding
+setups before a trial and helps operators trace a missing observation
+from the receiver through recording and decoding.
+
 ### Added
 
+- **Ham radio → HF listening** offers dial presets, sideband and converter
+  calculations, dipole lengths, RF Map links and propagation estimates.
+- **Receiver diagnostics → Guided setup** asks about reference clocks and
+  converter hardware without changing the equipment.
+- Full Linux setup offers manual OpenWebRX+ profiles for newly identified
+  RTL-SDR Blog V4, Airspy HF+ and SDRplay RSP receivers with unique serials.
 - **Spectrum & RF → Direction finding** and `sdrdsp bearing configure`
   compare up to 16 frequencies for switched, paired and array trials.
   Operators can override the suggested method, signal and antenna.
@@ -23,6 +37,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Antenna surveys retain optional receive path details. Converter planning
   checks bandwidth and oscillator error against the Airspy HF+ Discovery
   and individual SDRplay RSPdx-R2 inputs.
+- The ADS-B receiver panel suggests checking gain when a 1090 MHz
+  RTL-SDR reports high local noise through readsb or dump1090-fa.
 
 ### Fixed
 
@@ -32,11 +48,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
   aircraft feed no longer counts as missed aircraft in online comparisons.
 - Band noise advice excludes clipped readings and compares matching gain
   stages, FFT sizes and receive paths.
+- TDOA nodes reject invalid clock readings and keep local command errors
+  out of remote replies. Windows retries brief sharing conflicts when
+  rotating the direction finding log.
+- Automatic OpenStreetMap attribution matches the tile host.
+- LIVE boot checks reject conflicting results. Pi checks preserve failed
+  unit names and reject incomplete unit lists.
 
 ### Changed
 
+- **Overview** shows matched receivers by default. **Show unavailable**
+  reveals missing radios, ambiguous matches and unverified serials.
 - The digital traffic map distinguishes repeat checks by the same receiver
   from other scans of a previously heard channel.
+- Browser diagnostics identify resize callbacks from the failing frame.
+  The tests use Hypothesis 6.179.0 and Playwright 1.66.1.
+- CodeQL scans Actions workflows. Dependency review includes newly
+  introduced low-severity vulnerabilities.
 
 ## [0.27.0] - 2026-12-28
 

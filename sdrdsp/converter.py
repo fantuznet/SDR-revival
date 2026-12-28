@@ -16,6 +16,8 @@ PRESETS = {
 # Published RF input limits only (docs/rf-frontend.md). A and B share the
 # same limits but refer to separate connectors on a single tuner.
 INPUTS = {
+    "rtl-blog-v4": ((500_000, 1_766_000_000),),
+    "airspy-hf-dual-port": ((9_000, 31_000_000), (64_000_000, 260_000_000)),
     "airspy-hf-discovery": ((500, 31_000_000), (64_000_000, 260_000_000)),
     "rspdx-r2-a": ((1_000, 2_000_000_000),),
     "rspdx-r2-b": ((1_000, 2_000_000_000),),

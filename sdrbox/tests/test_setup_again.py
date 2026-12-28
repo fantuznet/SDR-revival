@@ -275,8 +275,8 @@ def test_a_second_stick_is_told_from_the_first(tmp_path):
     # The one named after it keeps the entry, now by its serial. ADS-B is not
     # started twice: the new stick takes the next job.
     assert conf.devices["nesdr"].match["serial"] == "00000002" and conf.devices["nesdr"].ppm == 3
-    assert conf.devices["rtl-v3"].match["serial"] == "00001090"
-    assert conf.stations["ism"].device == "rtl-v3" and conf.stations["adsb"].device == "nesdr"
+    assert conf.devices["rtl"].match["serial"] == "00001090"
+    assert conf.stations["ism"].device == "rtl" and conf.stations["adsb"].device == "nesdr"
     assert "# the only stick" in path.read_text()
     after = path.read_text()
     assert "nothing to write" in setup(path, [MAST, NESDR]) and path.read_text() == after
@@ -323,7 +323,7 @@ def test_after_rtl_serial_the_sticks_keep_their_names(tmp_path):
     setup(path, [MAST, same[1]])
     conf = cfg.load(path)
     assert {n: d.match["serial"] for n, d in conf.devices.items()} == {
-        "rtl-v3": "00001090",
+        "rtl": "00001090",
         "nesdr": "00000001",
     }
     assert all(r.device for r in cfg.resolve(conf, sim(MAST, same[1])).values())

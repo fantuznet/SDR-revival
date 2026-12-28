@@ -92,7 +92,26 @@ selftest() {
     -append "boot=live $extra console=$CONSOLE,115200n8 systemd.unit=multi-user.target sdrbox.selftest=$step" "$@"
   printf 'SDRBOX-METRIC vm_wall_s=%s\n' "$(( $(date +%s) - t0 ))" >> "$W/selftest-$step.log"
   grep -a 'SDRBOX-SELFTEST\|^  \(ok\|FAIL\|failed unit:\|unit result:\|sdrbox:\|ssh:\) ' "$W/selftest-$step.log" | sed 's/^/    /' || true
-  if grep -aq "SDRBOX-SELFTEST $step: PASS" "$W/selftest-$step.log"; then ok "$step"
+  # The console can duplicate lines. A timeout can also race a normal exit.
+  # Require a complete PASS line and let a failure in either order win.
+  if LC_ALL=C awk -v marker="SDRBOX-SELFTEST $step: " '
+    index($0, marker "FAIL") { failed = 1 }
+    index($0, marker "PASS") {
+      # Ubuntu may emit terminal setup (CSI and palette reset) before
+      # /dev/console output. The journal can also echo the service line.
+      # Keep the palette terminator (backslash) out of the awk regexp.
+      palette = sprintf("%c]104%c%c", 27, 27, 92)
+      sub(/^(\033\[[0-?]*[ -/]*[@-~])+/, "")
+      if (index($0, palette) == 1) {
+        $0 = substr($0, length(palette) + 1)
+        sub(/^(\033\[[0-?]*[ -/]*[@-~])+/, "")
+      }
+      sub(/^\[ *[0-9]+\.[0-9]+\] sdrbox-live\[[0-9]+\]: /, "")
+      sub(/\r+$/, "")
+      if ($0 == marker "PASS") passed = 1
+    }
+    END { exit !(passed && !failed) }
+  ' "$W/selftest-$step.log"; then ok "$step"
   else bad "$step (log: $W/selftest-$step.log)"; tail -n 40 "$W/selftest-$step.log" | sed 's/^/    | /'; fi
 }
 

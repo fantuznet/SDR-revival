@@ -159,6 +159,24 @@ def test_tile_component_is_a_decimal_basename():
         assert Path(component).name == component and component.isascii() and component.isdecimal()
 
 
+@pytest.mark.parametrize(
+    ("base", "credit"),
+    [
+        ("https://openstreetmap.org", True),
+        ("https://TILE.OpenStreetMap.org.:443", True),
+        ("https://tiles.example/openstreetmap.org", False),
+        ("https://notopenstreetmap.org", False),
+        ("https://openstreetmap.org.example", False),
+        ("openstreetmap.org", False),
+    ],
+)
+def test_automatic_tile_credit_uses_hostname_only(base, credit):
+    template = base + "/{z}/{x}/{y}.png"
+    source = basemap.TileSource(template, None)
+    assert source.attribution == (basemap.OSM_ATTRIBUTION if credit else "")
+    assert basemap.TileSource(template, None, attribution="Custom").attribution == "Custom"
+
+
 def test_defaults_to_openstreetmap_with_credit(tmp_path, monkeypatch):
     monkeypatch.delenv("SDRBOX_MAP_TILES", raising=False)
     src = basemap.source_from_args(SimpleNamespace(), tmp_path)

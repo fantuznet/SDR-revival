@@ -268,6 +268,43 @@ class LiveSafety(unittest.TestCase):
         ):
             self.assertIn(line, logs)
 
+    def test_live_report_requires_a_complete_pass_without_a_conflicting_failure(self):
+        script = (ROOT / "scripts/ci/live-boot-test.sh").read_text(encoding="utf-8")
+        start = script.index("selftest() {")
+        report = script[start : script.index("\n}\n", start) + 3]
+        self.shell(
+            report
+            + r"""
+            W=. SLOW=3 CONSOLE=ttyAMA0
+            vm() { printf '%b\n' "$serial" > "$W/$1.log"; }
+            ok() { actual=pass; }
+            bad() { actual=fail; }
+            # Ubuntu amd64 can reset the terminal just before the marker.
+            reset='\033[!p\033]104\033\0134\033[0m\033[?7h\033[1G\033[0J\033[6n\033[32766;32766H\033[6n'
+            for serial in 'SDRBOX-SELFTEST boot: PASS\r\nSDRBOX-SELFTEST boot: PASS\r' \
+                "$reset"'SDRBOX-SELFTEST boot: PASS\r' \
+                '[    9.497082] sdrbox-live[1222]: SDRBOX-SELFTEST boot: PASS\r'; do
+                actual=""
+                selftest boot ""
+                [[ "$actual" == pass ]]
+            done
+            for serial in 'SDRBOX-SELFTEST boot: PASSING' 'SDRBOX-SELFTEST toram: PASS' \
+                "$reset"'SDRBOX-SELFTEST boot: PASSING' \
+                '[    9.497082] other[1222]: SDRBOX-SELFTEST boot: PASS' \
+                "$reset"'SDRBOX-SELFTEST boot: PASS\r\n[ 10.0] sdrbox-live[1]: SDRBOX-SELFTEST boot: FAIL' \
+                '\033[0mextra SDRBOX-SELFTEST boot: PASS' \
+                '\033]104\033XSDRBOX-SELFTEST boot: PASS' \
+                '  sdrbox: SDRBOX-SELFTEST boot: PASS' \
+                'SDRBOX-SELFTEST boot: FAIL (timeout)\r\nSDRBOX-SELFTEST boot: PASS\r' \
+                'SDRBOX-SELFTEST boot: PASS\r\nSDRBOX-SELFTEST boot: FAIL (timeout)\r'; do
+                actual=""
+                selftest boot ""
+                [[ "$actual" == fail ]]
+            done
+            """,
+            ok=True,
+        )
+
     def test_unrelated_unit_does_not_fail_boot_but_query_error_does(self):
         self.shell('timeout() { echo "other.service failed"; }; selftest_units', ok=True)
         logs = self.shell("timeout() { return 124; }; selftest_units")

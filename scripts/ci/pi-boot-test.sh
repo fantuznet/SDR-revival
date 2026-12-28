@@ -122,9 +122,31 @@ check "setup wizard ran and found no radio" \
   "test \"\$(systemctl show -P Result sdrbox-firstboot.service)\" = success && ! test -e /etc/sdrbox/.configured"
 # The daily health check has no radio to check and says so. A unit that ran
 # into its own time limit is the slow emulator's fault (listed below).
-check "SDR box and SSH units did not fail" \
-  "bad=0; for u in \$(systemctl --failed --no-legend --plain | awk '{print \$1}' | grep -E '^(sdr|ssh)' | grep -vx sdr-healthcheck.service); do
-     [ \"\$(systemctl show -P Result \$u)\" = timeout ] && continue; bad=1; systemctl status --no-pager -n 15 \$u; done; exit \$bad"
+# Fail closed if systemctl or the filter fails. Keep a summary within the
+# last 20 lines printed by check(), even when status prints a long journal.
+check "SDR box and SSH units did not fail" "bash -o pipefail -s" <<'UNITS'
+units=$(systemctl --failed --no-legend --plain --no-pager | LC_ALL=C awk '
+  $1 ~ /^(sdr|ssh)/ && $1 != "sdr-healthcheck.service" {
+    if (++count > 16 || length($1) > 255) exit 1
+    print $1
+  }') || {
+  printf 'could not list failed units (limit 16 SDR box or SSH units)\n%s\n' "$units"
+  exit 1
+}
+failed=()
+while read -r unit; do
+  [[ -n "$unit" ]] || continue
+  result=$(systemctl show -P Result -- "$unit" | head -c 128) || result=unknown
+  [[ "$result" == timeout ]] && continue
+  failed+=("$unit (Result=${result:-unknown})")
+  systemctl status --no-pager -n 15 -- "$unit" 2>&1 | head -c 16384
+done <<< "$units"
+if (( ${#failed[@]} )); then
+  echo
+  printf 'failed unit: %s\n' "${failed[@]}"
+  exit 1
+fi
+UNITS
 # The dashboard runs without radios. Its button looks for some, and starts no
 # setup when there are none.
 API="curl -fsS --cacert /etc/sdrbox/tls/server.crt -H \"Authorization: Bearer \$(cat /etc/sdrbox/token)\" -H 'X-Sdrbox: 1'"
@@ -138,16 +160,36 @@ check "a request from the dashboard starts the setup wizard" \
    echo test > /var/lib/sdrbox/find-radios &&
    for i in \$(seq 30); do [ \"\$(systemctl show -P ExecMainStartTimestampMonotonic sdrbox-firstboot.service)\" != \"\$before\" ] && exit 0; sleep 2; done; exit 1"
 check "security updates install by themselves" "systemctl is-active --quiet apt-daily-upgrade.timer"
-remote "systemctl --failed --no-legend --plain" | sed 's/^/    failed unit: /' || true
-# No board revision in the emulator and no radios, so these two fail here. Any
-# other unit is shown with its own words: the console says only that it failed.
-others=$(remote "systemctl --failed --no-legend --plain" | awk '{print $1}' | grep -vxE '(rpi-eeprom-update|sdr-healthcheck).service' || true)
-if [[ -n "$others" ]]; then
-  warn "failed in the emulator, worth a look: $(tr '\n' ' ' <<<"$others")"
-  for u in $others; do
-    remote "systemctl show -p Result -p ExecMainStatus -p ExecStart -p ExecStartPost '$u'; systemctl status --no-pager -n 0 '$u'; journalctl -b --no-pager -o short-monotonic -n 25 -u '$u'" 2>&1 \
-      | sed 's/^/    /' || true
-  done
+# The dashboard checks can change the running units. Use one fresh snapshot
+# for both the final list and the diagnostics, in a single timed SSH session.
+if ! remote "bash -o pipefail -s" <<'REPORT'
+others=$(systemctl --failed --no-legend --plain --no-pager | LC_ALL=C awk '
+  NF {
+    if (++count > 32 || length($1) > 255) exit 1
+    print $1
+  }') || {
+  printf 'could not list failed units (limit 32 units)\n%s\n' "$others"
+  exit 1
+}
+while read -r unit; do
+  [[ -n "$unit" ]] || continue
+  echo "    failed unit: $unit"
+done <<< "$others"
+while read -r unit; do
+  # No board revision in the emulator and no radios, so these two fail here.
+  case "$unit" in ""|rpi-eeprom-update.service|sdr-healthcheck.service) continue ;; esac
+  echo "[WARN] failed in the emulator, worth a look: $unit"
+  {
+    systemctl show -p Result -p ExecMainStatus -p ExecStart -p ExecStartPost -- "$unit"
+    systemctl status --no-pager -n 0 -- "$unit"
+    journalctl -b --no-pager -o short-monotonic -n 25 -u "$unit"
+  } 2>&1 | head -c 16384 | sed 's/^/    /' || echo "    incomplete diagnostics for $unit"
+  echo  # A clipped log may end mid-line.
+done <<< "$others"
+REPORT
+then
+  fail "could not report failed units after dashboard checks"
+  FAILS=$((FAILS + 1))
 fi
 
 echo

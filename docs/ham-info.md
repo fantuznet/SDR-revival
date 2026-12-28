@@ -52,6 +52,37 @@ at once, and a cached copy for another place is never shown for this one.
 SatNOGS lookup. Satellite orbital elements have separate settings. Use a
 local `satellites.tle_file` to predict passes without fetching elements.
 
+## HF listening
+
+On **Ham radio → HF listening**, choose a starting frequency or type one
+from 3 to 30 MHz. The calculations run in the browser and leave receivers
+alone. They work offline without a radio. The broadcast presets mark places
+to start searching in AM. They make no assertion about a station's schedule.
+
+- **FT8** and **WSPR** use dial frequencies in USB, before adding the audio
+  tone. Check the computer's UTC clock. FT8 uses 15-second slots. A two-minute
+  WSPR interval begins on an even minute. Check the local frequency plan and
+  the mode settings in [WSJT-X](https://wsjt.sourceforge.io/wsjtx-doc/wsjtx-main.html).
+- **Time signals** include CHU, WWV and WWVH. A missing signal at one
+  frequency may simply indicate poor propagation. See [calibration](calibration.md)
+  before using a signal for a clock check.
+- **Receive path** translates the dial to the signal at the receiver input.
+  For example, the 20 m WSPR dial at 14.095600 MHz through a 125 MHz
+  upconverter is 139.095600 MHz in USB. Selecting the difference
+  125 − 14.095600 MHz gives 110.904400 MHz and reverses USB to LSB.
+  Use the output the hardware actually filters. If the receiver software
+  already applies the conversion, enter the original RF dial there.
+  **Map** opens RF Map at that original frequency to compare local noise.
+  It leaves the saved location unchanged and starts no survey.
+- **Dipole lengths** use the RF wavelength in free space. Start with two
+  quarter-wave legs shortened by 5% for end effects. Height, nearby
+  conductors and insulation affect the final length.
+- **Compare propagation by distance** uses the latest [HF model](propagation.md#ionosphere-hf)
+  from Ham info at 500, 1,500 and 3,000 km. Check the timestamp. The
+  displayed window runs from the lowest to the maximum usable frequency.
+  Reception also depends on interference, fading and antenna direction.
+  Compare with the [beacon schedule](#beacons) or actual WSPR spots.
+
 ## Nearby repeaters
 
 1. Set the station position. Open **Ham radio → Ham info → Nearby repeaters**.

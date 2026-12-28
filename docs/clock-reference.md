@@ -98,7 +98,8 @@ in the radio moves. No command can reach it, so no software can switch it to its
 The box asks each configured radio that no program has open, every 10 seconds, the one
 question that every USB device must answer (Linux only). After two looks without an answer:
 
-- the radio's card on the Overview, the health check and the panel **Clock reference** say
+- the radio's card under [Overview → Show unavailable](dashboard.md#which-receivers-are-shown),
+  the health check and the panel **Clock reference** say
   since when, why, what to do, which radios are on the same clock, and which satellite pass is
   planned on this radio. An alert goes out if `alerts:` is set up. The log of the failed station
   gets the same line

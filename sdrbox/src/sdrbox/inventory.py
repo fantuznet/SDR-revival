@@ -1,7 +1,7 @@
 """Find SDRs on the USB bus.
 
-Real devices come from SoapySDR, which covers RTL-SDR, Airspy, HackRF and
-bladeRF through one API. The simulated backend returns fake devices so the
+Real devices come from SoapySDR, which covers RTL-SDR, Airspy, Airspy HF+,
+SDRplay, HackRF and bladeRF. The simulated backend returns fake devices so the
 rest of sdrbox can be developed and tested without hardware.
 """
 
@@ -27,6 +27,24 @@ SYSFS_USB = Path("/sys/bus/usb/devices")
 LOCAL_DRIVERS = ("airspy", "airspyhf", "bladerf", "hackrf", "rtlsdr", "sdrplay")
 MAX_EXTRA_DRIVERS = 32
 MAX_DRIVER_BYTES = 64
+
+# Receive profiles only. Keep the Airspy HF+ tuner gap and the common
+# lower limit of both variants. SDRplay coverage depends on model and port.
+WEB_RECEIVERS = {
+    "airspyhf": "Airspy HF+ Dual Port / Discovery",
+    "sdrplay": "SDRplay RSP",
+}
+AIRSPYHF_RANGES = ((9_000, 31_000_000), (64_000_000, 260_000_000))
+SDRPLAY_RANGE = (1_000, 2_000_000_000)
+RTL_V4_RANGE = (500_000, 1_766_000_000)
+RTL_V4_USB = {"manufacturer": "RTLSDRBlog", "product": "Blog V4"}
+
+
+def blog_v4(identity: Device | dict[str, str]) -> bool:
+    """Use the driver's USB pair, never a display label, tuner or serial."""
+    return identity.get("driver") == "rtlsdr" and all(
+        identity.get(key) == value for key, value in RTL_V4_USB.items()
+    )
 
 
 def local_drivers(
@@ -375,7 +393,9 @@ DEMO_DEVICES = [
     {
         "driver": "rtlsdr",
         "serial": "00000001",
-        "label": "Generic RTL2832U OEM :: 00000001",
+        "label": "RTLSDRBlog Blog V3 :: 00000001",
+        "manufacturer": "RTLSDRBlog",
+        "product": "Blog V3",
         "tuner": "R820T",
     },
     {

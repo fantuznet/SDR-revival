@@ -99,10 +99,14 @@ def test_lost_10_mhz_on_the_radio_card_and_in_automation(box, open_page):
     expect(pg.locator("#ap-recovering")).to_contain_text("at most 10 times")
     box.lose_10_mhz()
     box.go(20)
+    # The silent Airspy has dropped out of the scan. Its fault and recovery
+    # instructions remain in the unavailable group and in Health.
+    expect(pg.locator("#health")).to_contain_text("answers")
+    expect(card).to_have_count(0)
+    pg.get_by_role("button", name="Show unavailable").click()
     expect(card).to_contain_text("no answer since", timeout=15000)
     expect(card).to_contain_text("runs from its 10 MHz input")
     expect(card.locator("button.primary")).to_be_disabled()
-    expect(pg.locator("#health")).to_contain_text("answers")
     expect(pg.locator("#ap-recovering")).to_contain_text("waits for its radio")
     usb.check()
     expect(pg.locator("#ap-recovering")).to_contain_text("3 USB resets at most")
@@ -111,6 +115,7 @@ def test_lost_10_mhz_on_the_radio_card_and_in_automation(box, open_page):
     box.bus.unplug("airspy")
     box.bus.plug("airspy", AIRSPY, "1-4")
     box.go(20)
+    expect(pg.locator("#show-unavailable")).to_be_hidden()
     expect(card).not_to_contain_text("no answer", timeout=15000)
     expect(card).to_contain_text("band-2m")
 

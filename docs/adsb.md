@@ -300,8 +300,21 @@ Press **Reset comparison** after changing an antenna, a cable or a gain,
 so the numbers only cover the new setup. With `--simulate demo` the panel
 shows made-up aircraft so you can see what it looks like.
 
-The same from the command line, e.g. over 5 minutes, or on aircraft.json
-files from elsewhere (another box, an older recording):
+For an RTL-SDR at 1090 MHz, the panel suggests **lower gain** if the
+receiver's noise over the last minute exceeds about -25 dBFS. Try a small
+reduction and compare **msg/s** under similar traffic. The hint never changes
+the gain. This threshold comes from a simulation and needs a check on a real
+receiver.
+
+The panel uses `last1min.local.noise` from that receiver's `stats.json`
+when readsb or dump1090-fa supplies it. The window must end during the
+current job and within the last 75 seconds. The panel checks up to 32 such
+receivers per update, with a 128 KiB limit per file. Aircraft signal levels
+and spectrum noise density in dBFS/Hz cannot supply this reading. The box's
+own decoder and the demo radios omit the hint.
+
+The command line compares aircraft reports over a chosen interval or from
+`aircraft.json` files on another box or an older recording.
 
 ```bash
 sdrbox adsb compare --seconds 300

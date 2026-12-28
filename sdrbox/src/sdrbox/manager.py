@@ -719,6 +719,13 @@ class Manager:
                     "label": r.device.label if r.device else "",
                     "driver": r.spec.match.get("driver") or (r.device.driver if r.device else ""),
                     "present": r.device is not None and name not in self.silent,
+                    # A label or device_id can supply the inventory key when Soapy
+                    # omits the serial. It cannot confirm a configured serial.
+                    "serial_unverified": bool(
+                        r.device
+                        and "serial" in r.spec.match
+                        and (r.device.serial_fallback or not r.device.serial)
+                    ),
                     # On USB, but it answers nothing (then `problem` says why).
                     "silent": name in self.silent,
                     "trouble": None if active else self.gave_up(name),

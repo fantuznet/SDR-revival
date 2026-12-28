@@ -99,6 +99,8 @@ physical input or establish driver support, usable sample rate or sensitivity.
 
 | Input | Published frequency limits |
 | --- | --- |
+| [RTL-SDR Blog V4](https://www.rtl-sdr.com/wp-content/uploads/2024/12/RTLSDR_V4_Datasheet_V_1_0.pdf) `rtl-blog-v4` | 500 kHz–1.766 GHz with a V4-compatible driver |
+| [Airspy HF+ Dual Port](https://airspy.com/airspy-hf-plus/) `airspy-hf-dual-port` | 9 kHz–31 MHz or 64–260 MHz. Use the corresponding antenna port. |
 | [Airspy HF+ Discovery](https://airspy.com/airspy-hf-discovery/) `airspy-hf-discovery` | 500 Hz–31 MHz or 64–260 MHz. Airspy reports reduced performance toward the upper end. |
 | [SDRplay RSPdx-R2](https://www.sdrplay.com/rspdxr2/) `rspdx-r2-a`, `rspdx-r2-b` | SMA A or B, 1 kHz–2 GHz |
 | `rspdx-r2-c` | BNC C, 1 kHz–200 MHz |

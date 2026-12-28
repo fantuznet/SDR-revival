@@ -284,6 +284,28 @@ The "Dashboard in a browser" CI job checks this in light, dark and night
 night and nothing is cut off on a phone (`test_theme_phone.py`). The touch kiosk (`/kiosk`) keeps its own
 larger, dark style on purpose.
 
+## Which receivers are shown
+
+**Overview → Receivers** opens with the configured radios that the latest
+scan could identify. A radio must match every field in its `match:` entry.
+A driver alone works when there is just one match. For several sticks of
+the same kind, use each one's full serial number, including leading zeros,
+for example `match: {driver: rtlsdr, serial: "00000002"}`. The card shows
+the inventory key, including the node name for a remote receiver. A busy
+radio stays visible when the controller can still identify it on USB.
+
+Use **Show unavailable** next to **Receivers** to see missing, ambiguous
+or unresponsive radios and the reason for each. A label or device ID that
+happens to equal a required serial also goes here if the driver supplied
+no serial (`serial_unverified` in `/api/status`). Unavailable cards disable
+**Start** and keep **Free** available for an active job. Check the reported values
+with `sdrbox devices`. After reconnecting a radio, press **Rescan USB** or
+wait for the next health check. The cards update automatically.
+
+This filter only changes the cards on the current page. The stations file,
+station controls and health checks stay intact. **Health** also lists
+newly detected radios that still need a stations file entry.
+
 ## Every radio's menu
 
 Each receiver card has one dropdown and a **Start** button. The dropdown

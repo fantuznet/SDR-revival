@@ -129,6 +129,24 @@ def test_check_command_validates_the_node_section(tmp_path):
 # ------------------------------------------------------------------- clock
 
 
+@pytest.mark.parametrize("code", [0, 1, 124, 125, 126])
+def test_clock_status_keeps_local_diagnostics_off_the_wire(code):
+    status = tdoa_node.chrony_tracking(lambda a, t: (code, "cannot run /private/clock"))
+    assert not status["ok"] and status["error"]
+    assert "/private/clock" not in str(status)
+
+
+@pytest.mark.parametrize(
+    ("value", "bad"),
+    [("-0.000231", "nan"), ("0.000412", "inf"), ("0.000412", "-1"), (",2,", ",0,")],
+)
+def test_invalid_clock_measurement_is_never_ready(value, bad):
+    line = CHRONY_OK.replace(value, bad, 1)
+    report = tdoa_node.chrony_tracking(lambda a, t: (0, line))
+    assert not report["ok"]
+    json.dumps(report, allow_nan=False)
+
+
 def test_chrony_tracking():
     ok = tdoa_node.chrony_tracking(lambda argv, t: (0, CHRONY_OK))
     assert ok["ok"] and ok["stratum"] == 2 and ok["offset_s"] == pytest.approx(-0.000231)

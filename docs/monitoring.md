@@ -30,6 +30,33 @@ response slots and 64 KiB limit. The snapshot includes up to 32 receivers,
 and checks the first 256 configured stations for previous failures.
 A partial inventory is labelled.
 
+### Guided setup
+
+After **Read snapshot**, open **Guided setup** on a receiver. Both questions
+start at **Not sure**. Trace the clock and antenna cables separately, then
+choose what is connected. The advice changes as you answer.
+
+- **Clock** — Compare the wiring with the configured expectation. Use
+  [Clock reference](clock-reference.md) to check a supported idle receiver,
+  or [Calibration](calibration.md) to measure frequency error. A connected
+  cable cannot prove lock. Even a shared reference leaves sample timing
+  and phase to be verified.
+- **Converter** — For a direct input, check its tuning range. For an HF
+  upconverter, check the local oscillator and use **Ham radio → HF listening**
+  to plan the dial frequency. A SpyVerter with a 120 MHz oscillator puts
+  7.1 MHz at 127.1 MHz. Apply the offset only once.
+- **Downconverter or LNB** — Use the [offline converter](rf-frontend.md#plan-a-receive-frequency-offline)
+  with the active oscillator. Keep the receiver [bias tee](bias-tee.md)
+  off for an LNB and isolate its supply with a DC block toward the radio.
+  A power request in the snapshot is a setting. Only a measurement can
+  establish the actual voltage.
+
+Answers are notes for the configured receiver on this page. They survive
+another snapshot with the same receiver name and driver. Choose **Clear
+answers** after swapping hardware. Removing the receiver from the snapshot
+or reloading the page also clears its answers. Answering sends no requests,
+changes no settings and supplies no power.
+
 ## What is watched
 
 | Signal | Source | Health check | Metric |

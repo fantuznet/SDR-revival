@@ -514,11 +514,41 @@ applies to every band of that station.
 | Device | `type` written | `device` written | Rates used | Reaches |
 | --- | --- | --- | --- | --- |
 | RTL-SDR Blog V3, NooElec NESDR | `rtl_sdr` | the serial, e.g. `00000002` | 1.024, 2.048, 2.4 MS/s | 24 MHz-1.766 GHz; HF on the Blog V3 with `options: {direct_sampling: 2}` on the device (set on the HF bands only) |
+| [RTL-SDR Blog V4](https://www.rtl-sdr.com/wp-content/uploads/2024/12/RTLSDR_V4_Datasheet_V_1_0.pdf) | `rtl_sdr` | the serial | 1.024, 2.048, 2.4 MS/s | 500 kHz–1.766 GHz with a V4-compatible driver and direct sampling off |
 | Airspy R2 / Mini | `airspy` | `serial=<hex serial>` | R2: 2.5, 10 MS/s. Mini: 3, 6 MS/s with `rate: 6M` on the station | 24 MHz-1.8 GHz; HF only with `upconverter: spyverter` on the device |
 | bladeRF x115 | `bladerf` | `serial=...,xb200=auto` | 2, 4, 5, 10 MS/s | 300 MHz-3.8 GHz; down to 60 kHz with the XB-200 (`options: {xb200: auto}`) |
 | HackRF + PortaPack | `hackrf` | `serial=...` | 2, 4, 8, 10 MS/s | 1 MHz-6 GHz; usually kept `free` for SDR++ and TX, PortaPack in HackRF mode |
 | Airspy HF+ Dual Port / Discovery | `airspyhf` | `serial=...` | 192, 384, 768, 912 kS/s | 9 kHz–31 MHz and 64–260 MHz |
-| SDRplay | `sdrplay` | `serial=...` | per device | Not in this box, but rendered if added |
+| SDRplay RSP | `sdrplay` | `serial=...` | per device | The bridge allows 1 kHz–2 GHz. Check the [model and input](rf-frontend.md#check-the-receiver-input) before adding bands. |
+
+### Manual HF and VHF stations
+
+On a full Linux box, `sdrbox setup` offers newly detected receivers a manual
+station with `profiles: [40m, 20m, 2m]` and `autostart: false`. The station
+requires a unique, usable serial. Windows and edge nodes leave the Airspy
+HF+ and SDRplay free. The V4 keeps the usual RTL decoder assignments on
+every platform. Existing stations stay in place. Preview the setup
+and, after saving, check one station by its actual name.
+
+```sh
+sdrbox setup --dry-run
+sdrbox openwebrx render --station airspyhf-web
+```
+
+| Default station | Fixed sample rate | Check before starting |
+| --- | --- | --- |
+| `rtl-v4-web` | 2.4 MS/s | The USB manufacturer and product must be `RTLSDRBlog` and `Blog V4`. Use a V4-compatible librtlsdr in OpenWebRX+. The V4 handles HF internally. |
+| `airspyhf-web` | 768 kS/s | Check the SoapyAirspyHF driver and connect the antenna to the appropriate input on the Dual Port. |
+| `sdrplay-web` | 2 MS/s | Check the SDRplay API, SoapySDRPlay driver and selected input. The wizard leaves antenna selection to the operator. |
+
+The host and the OpenWebRX+ installation both need the corresponding
+drivers. A generic RTL label or an R828D tuner alone cannot identify a V4.
+The wizard includes both USB strings in the V4 match so that an offline
+preview uses the same limits. Leave `direct_sampling` and `direct_samp` out.
+The live sdrdsp jobs still use the generic RTL limits. Airspy HF+ and SDRplay
+have no native sdrdsp source. These setup and rendering paths have been
+tested with simulated radios. Physical reception and sustained sample rates
+remain to be checked on the installed hardware.
 
 The [HF+ Dual Port](https://airspy.com/airspy-hf-plus/) and
 [HF+ Discovery](https://airspy.com/airspy-hf-discovery/) share the same

@@ -351,6 +351,13 @@ USB ports, Wi-Fi, touch screens or speed. It is so slow that Ubuntu's
 image as well, so the test gives that step 10 minutes. The image itself is
 unchanged.
 
+The boot test checks up to 16 failed SDR box and SSH units. After the
+dashboard checks, it lists up to 32 failed units and prints up to 16 KiB
+of diagnostics per unexpected failure. The test fails if it cannot read
+either list in full. The emulator has no board revision or radios, so
+`rpi-eeprom-update.service` and `sdr-healthcheck.service` appear in the
+list without their journals.
+
 On a physical Pi running the Ubuntu image, run
 `systemctl status --no-pager netplan-configure.service` after the first
 boot and again after the second boot. Record both results and the Pi model
