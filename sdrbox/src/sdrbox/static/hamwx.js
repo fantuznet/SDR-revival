@@ -627,6 +627,7 @@
     if (!res) return;
     localSites(res);
     beacons(res);
+    compareHF();
     const sw = res.spacewx, nowSec = res.now;
     const failed = sw ? Object.values(sw.sources).filter((s) => s.error) : [];
     const cached = failed.filter((s) => s.fetched).length, never = failed.length - cached;
@@ -678,4 +679,151 @@
       if (Date.now() - last > every) load();
     },
   });
+
+  // A separate jump target on /ham. Calculations use integer Hz so that
+  // WSPR dial frequencies survive the trip through a converter.
+  const hf = document.createElement("div");
+  hf.id = "p-hf-listening";
+  hf.innerHTML = `<h2>HF listening <span class="sub">3–30 MHz · receive only</span></h2>
+    <div class="card" style="overflow-wrap:anywhere">
+      <form id="hf-plan" class="row" style="flex-wrap:wrap;align-items:end;gap:10px;margin:0">
+        <label>Listen for<br><select id="hf-mode">
+          <option>FT8</option><option>WSPR</option><option>Time signals</option>
+          <option>Shortwave broadcast</option><option>Custom</option></select></label>
+        <label id="hf-band-label">Band or station<br><select id="hf-band"></select></label>
+        <label>RF dial (MHz)<br><input id="hf-rf" type="number" min="3" max="30" step="0.000001" required style="width:9em"></label>
+        <label>Receive path<br><select id="hf-path">
+          <option value="direct">Direct</option><option value="up">Up · LO + RF</option>
+          <option value="high">Inverted · LO − RF</option><option value="low">Down · RF − LO</option>
+        </select></label>
+        <label id="hf-lo-label" hidden>Oscillator (MHz)<br><input id="hf-lo" type="number" required disabled
+          min="0.000001" max="10000" step="0.000001" value="125" style="width:9em"></label>
+        <button type="reset" class="small">Reset</button>
+      </form>
+      <div role="status" id="hf-result" style="margin-top:12px"></div>
+      <span id="hf-map" class="small"></span>
+      <p class="small" id="hf-hint"></p>
+      <div class="small muted" id="hf-wire"></div>
+      <details id="hf-conditions" style="margin-top:10px">
+        <summary>Compare propagation by distance</summary>
+        <p class="small" id="hf-windows"></p>
+        <div class="small muted">The model estimates the lower and upper usable frequencies for a path.
+          Local noise, antenna gain and conditions along the route can change reception.</div>
+      </details>
+      <p class="small muted" style="margin-bottom:0">Check the receiver's tuning limits and the converter's selected output.
+        Apply the offset only once. This planner leaves the radio and antenna power untouched.</p>
+    </div>`;
+  document.getElementById("panels-main").appendChild(hf);
+  const hfBands = {
+    FT8: [["80 m", 3573000], ["40 m", 7074000], ["30 m", 10136000], ["20 m", 14074000],
+      ["17 m", 18100000], ["15 m", 21074000], ["12 m", 24915000], ["10 m", 28074000]],
+    WSPR: [["80 m", 3568600], ["40 m", 7038600], ["30 m", 10138700], ["20 m", 14095600],
+      ["17 m", 18104600], ["15 m", 21094600], ["12 m", 24924600], ["10 m", 28124600]],
+    "Time signals": [["CHU", 3330000], ["WWV / WWVH", 5000000], ["CHU", 7850000],
+      ["WWV / WWVH", 10000000], ["CHU", 14670000], ["WWV / WWVH", 15000000], ["WWV", 20000000]],
+    "Shortwave broadcast": [["49 m", 6050000], ["41 m", 7350000], ["31 m", 9650000],
+      ["25 m", 11850000], ["19 m", 15400000], ["16 m", 17700000], ["13 m", 21600000]],
+    Custom: [],
+  };
+  const hfMode = $("hf-mode"), hfBand = $("hf-band"), rf = $("hf-rf"), lo = $("hf-lo");
+  const mhz = hz => (hz / 1e6).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+  function chooseHF() {
+    const rows = hfBands[hfMode.value];
+    const previous = hfBand.selectedOptions[0]?.dataset.band;
+    hfBand.replaceChildren(...rows.map(([name, hz]) => {
+      const option = new Option(name + " · " + mhz(hz), hz);
+      option.dataset.band = name;
+      return option;
+    }));
+    $("hf-band-label").hidden = !rows.length;
+    if (rows.length) {
+      const choice = rows.find(([name]) => name === previous) || rows.find(([name]) => name === "20 m") || rows[0];
+      hfBand.value = String(choice[1]);
+      rf.value = mhz(choice[1]);
+    }
+  }
+  function compareHF() {
+    const out = $("hf-windows");
+    if (!$("hf-conditions").open) return;
+    const freq = rf.valueAsNumber, rows = data?.spacewx?.bands?.muf;
+    if (!rf.validity.valid) {
+      out.textContent = "Enter a valid RF dial frequency first.";
+      return;
+    }
+    if (!data?.has_location || !Array.isArray(rows) || !rows.length || !data.spacewx_at) {
+      out.textContent = "A station position and band forecast are needed. Check Ham info above.";
+      return;
+    }
+    const stamp = new Date(data.spacewx_at * 1000);
+    const lines = rows.slice(0, 3).filter(r => [r?.km, r?.luf_mhz, r?.muf_mhz].every(Number.isFinite))
+      .map(({km, luf_mhz: low, muf_mhz: high}) => {
+        const state = high < low ? "closed" : freq < low ? "below window" : freq > high ? "above window" : "in window";
+        return far(km) + " · " + low + "–" + high + " MHz · " + state;
+      });
+    out.replaceChildren();
+    for (const line of ["RF " + mhz(Math.round(freq * 1e6)) + " MHz · model snapshot " + stamp.toUTCString(), ...lines]) {
+      const row = document.createElement("div");
+      row.textContent = line;
+      out.appendChild(row);
+    }
+  }
+  function planHF() {
+    const mode = hfMode.value, path = $("hf-path").value;
+    $("hf-lo-label").hidden = lo.disabled = path === "direct";
+    const f = Math.round(rf.valueAsNumber * 1e6), osc = Math.round(lo.valueAsNumber * 1e6);
+    const dial = path === "up" ? osc + f : path === "high" ? osc - f : path === "low" ? f - osc : f;
+    const hint = $("hf-hint"), result = $("hf-result");
+    hint.textContent = $("hf-map").textContent = $("hf-wire").textContent = "";
+    compareHF();
+    if (!rf.validity.valid || (!lo.disabled && !lo.validity.valid) || dial <= 0) {
+      result.textContent = !rf.validity.valid ? "Enter 3 to 30 MHz, to the nearest Hz."
+        : !lo.validity.valid ? "Enter a positive oscillator frequency up to 10000 MHz."
+        : "This mixer choice produces zero or a negative frequency. Check the oscillator and path.";
+      return;
+    }
+    const inverted = path === "high";
+    result.textContent = "Receiver dial " + mhz(dial) + " MHz" + (inverted ? " · spectrum inverted" : "");
+    const map = document.createElement("a");
+    map.href = spectrum + "?rx_hz=" + f + "#p-rf-map";
+    map.textContent = "Map " + mhz(f) + " MHz";
+    $("hf-map").replaceChildren(map);
+    if (mode === "FT8" || mode === "WSPR") {
+      const side = inverted ? "LSB" : "USB";
+      hint.textContent = mode === "WSPR"
+        ? side + " · start at an even UTC minute. Allow two minutes. Tones are near 1500 Hz audio."
+        : side + " · 15 s slots starting at 00, 15, 30 and 45 s UTC. Check the computer clock.";
+    } else if (mode === "Time signals") {
+      hint.textContent = "Listen in AM. Propagation and fading affect time and frequency comparisons.";
+    } else if (mode === "Shortwave broadcast") {
+      hint.textContent = "AM · search around this band marker in 5 kHz steps. Station schedules vary.";
+    } else {
+      hint.textContent = inverted ? "Swap USB and LSB at the receiver." : "The receiver preserves sideband order.";
+    }
+    const wave = 299792458 / f, leg = 0.95 * wave / 4;
+    $("hf-wire").textContent = "Wavelength " + wave.toFixed(2) + " m · half-wave dipole starting length " +
+      (2 * leg).toFixed(2) + " m total, " + leg.toFixed(2) + " m per leg (5% shortening).";
+  }
+  $("hf-plan").addEventListener("submit", e => e.preventDefault());
+  $("hf-plan").addEventListener("input", e => {
+    if (e.target === hfMode) chooseHF();
+    if (e.target === hfBand) rf.value = mhz(Number(hfBand.value));
+    if (e.target === rf) { hfMode.value = "Custom"; chooseHF(); }
+    planHF();
+  });
+  $("hf-plan").addEventListener("reset", e => {
+    e.preventDefault();
+    hfMode.value = "FT8";
+    $("hf-path").value = "direct";
+    lo.value = lo.defaultValue;
+    hfBand.replaceChildren();
+    chooseHF();
+    planHF();
+  });
+  $("hf-conditions").addEventListener("toggle", () => {
+    compareHF();
+    if ($("hf-conditions").open && Date.now() - last > REFRESH_MS) load();
+  });
+  chooseHF();
+  planHF();
+  sdrbox.panels.push({render() {}});
 })();
