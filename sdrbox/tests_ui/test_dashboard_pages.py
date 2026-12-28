@@ -66,6 +66,26 @@ def test_adsb_reset_keeps_the_running_receivers(page):
     expect(page.locator("#ab-polar circle").first).to_be_attached()
 
 
+def test_adsb_high_noise_hint_clears_with_the_reading(page):
+    high = True
+
+    def compare(route):
+        body = route.fetch().json()
+        if high and body["receivers"]:
+            body["receivers"][0].update(name="roof <b>RTL</b>", high_noise_dbfs=-14.2)
+        route.fulfill(json=body)
+
+    page.route("**/api/adsb/compare", compare)
+    log_in(page)
+    go(page, "track")
+    show(page, "#ab-reset")
+    notes = page.locator("#ab-notes")
+    expect(notes).to_contain_text("roof <b>RTL</b> has high noise at 1090 MHz (-14.2 dBFS)")
+    expect(notes).to_contain_text("Try lower RTL-SDR gain")
+    high = False
+    expect(notes).not_to_contain_text("Try lower RTL-SDR gain", timeout=15000)
+
+
 def test_adsb_panel_says_when_the_map_is_missing_or_empty(page):
     answer = {}
 

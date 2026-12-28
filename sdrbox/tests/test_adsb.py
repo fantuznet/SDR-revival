@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,33 @@ def test_aircraft_json_reader_is_bounded_and_fail_safe(tmp_path, monkeypatch):
         fh.seek(1024 * 1024 * 1024)
         fh.write(b"}")
     assert adsb.read_json(path) is None
+
+
+def test_noise_advice_needs_recent_local_noise_in_dbfs(tmp_path, monkeypatch):
+    path = tmp_path / "stats.json"
+
+    def level(local, end=999, started=800):
+        window = {"local": local, "end": end, "remote": {"noise": -14}}
+        path.write_text(json.dumps({"last1min": window, "total": {"local": {"noise": -14}}}))
+        return adsb.high_noise_dbfs(path, started, 1000)
+
+    high = {"noise": -24.9, "samples_processed": 10_000}
+    assert level(high) == -24.9
+    assert level(high, end=900) is None
+    assert level(high, end=1020) is None
+    assert level(high, end=998, started=999) is None
+    assert level(high, end=None) is None
+    for value in (-25, -26, 0, 2, "-14", None, True, float("nan"), float("inf")):
+        assert level({"noise": value}) is None
+    for count in (0, -1, "0", True):
+        assert level({"noise": -14, "samples_processed": count}) is None
+    assert level({"noise": -14, "units": "dBFS/Hz"}) is None
+    assert level({"signal": -12, "peak_signal": -3, "floor_dbfs_hz": -20}) is None
+    assert level([]) is None
+    path.write_text("{")
+    assert adsb.high_noise_dbfs(path, 800, 1000) is None
+    monkeypatch.setattr(adsb, "STATS_JSON_MAX_BYTES", 32)
+    assert level(high) is None
 
 
 def test_render(stations):
@@ -246,6 +274,60 @@ def test_compare_cli_on_files(tmp_path):
 class _Job:
     def __init__(self, state="running"):
         self.state = state
+
+
+def test_dashboard_noise_advice_only_for_running_1090_rtl(tmp_path, monkeypatch):
+    from sdrbox.commands import Settings
+    from sdrbox.inventory import SimulatedBackend
+    from sdrbox.manager import Manager
+    from sdrbox.supervisor import Job
+
+    path = tmp_path / "s.yaml"
+    path.write_text(TWO)
+    conf = cfg.load(path)
+    mgr = Manager(conf, SimulatedBackend([]), Settings(data_dir=tmp_path))
+    ext = adsb.make_extension(None, conf, mgr)
+    monkeypatch.delenv("RUNTIME_DIRECTORY", raising=False)
+    monkeypatch.setattr(adsb.oscompat, "WINDOWS", False)
+    monkeypatch.setattr(adsb.Hub, "ensure", lambda self, now: None)
+    jobs = {
+        name: Job(name, device, None, state="running", started_at=900)
+        for name, device in (("adsb", "rtlsdr:00001090"), ("adsb-airspy", "airspy:1"))
+    }
+    monkeypatch.setattr(mgr.supervisor, "jobs", lambda: jobs)
+    monkeypatch.setattr(mgr.supervisor, "get", jobs.get)
+    for name in jobs:
+        folder = tmp_path / "decoded" / name
+        folder.mkdir(parents=True)
+        (folder / "stats.json").write_text('{"last1min":{"end":999,"local":{"noise":-14}}}')
+
+    def hints():
+        ext.tick(1000)
+        rows = ext.payload()["receivers"]
+        return {r["name"]: r["high_noise_dbfs"] for r in rows if "high_noise_dbfs" in r}
+
+    assert hints() == {}  # demonstration radios
+    monkeypatch.setattr(type(ext), "simulated", False)
+    assert hints() == {"adsb": -14}  # even with no aircraft decoded
+    jobs["adsb"].state = "restarting"
+    assert hints() == {}
+    jobs["adsb"].state = "running"
+    station = mgr.station("adsb")
+    monkeypatch.setitem(mgr.config.stations, "adsb", replace(station, freq=978_000_000))
+    assert hints() == {}
+    monkeypatch.setitem(mgr.config.stations, "adsb", station)
+    monkeypatch.setitem(station.extra, "own_decoder", True)
+    assert hints() == {}
+    monkeypatch.delitem(station.extra, "own_decoder")
+    assert hints() == {"adsb": -14}
+    (tmp_path / "decoded" / "adsb" / "stats.json").unlink()
+    assert hints() == {}
+    # An absent file still consumes a read. The next tick has a fresh budget.
+    jobs["adsb-airspy"].device = "rtlsdr:2"
+    monkeypatch.setattr(adsb, "STATS_JSON_PER_TICK", 1)
+    assert hints() == {}
+    monkeypatch.setattr(adsb, "STATS_JSON_PER_TICK", 2)
+    assert hints() == {"adsb-airspy": -14}
 
 
 def test_extension_merges_and_compares_in_demo(tmp_path):
