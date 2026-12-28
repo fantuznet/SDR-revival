@@ -7,7 +7,7 @@ import contextlib
 import os
 
 import pytest
-from test_dashboard import TOKEN
+from test_dashboard import TOKEN, show
 from test_dashboard import server as dashboard_server  # noqa: F401
 from test_theme_phone import brightest, watch_size_loops
 
@@ -130,7 +130,13 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             expect(page.locator("#devices .card").first).to_be_visible()
 
             # The snapshot and the planner must work without live receiver access.
-            page.click("#rh-refresh")
+            # The first scroll starts lazy panels above the button. Let them draw
+            # before the real click, just as the dedicated diagnostics test does.
+            show(page, "#rh-refresh")
+            with page.expect_response("**/api/system/receivers", timeout=15000) as snapshot:
+                page.locator("#rh-refresh").click()
+            assert snapshot.value.ok, snapshot.value.status
+            expect(page.locator("#rh-time")).to_contain_text("Simulation")
             expect(page.locator("#rh-results")).to_contain_text("rtl-v3")
 
             # Follow the survey shortcut on a phone. Only check the simulated
