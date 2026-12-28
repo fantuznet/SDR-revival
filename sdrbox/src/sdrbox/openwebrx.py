@@ -338,6 +338,8 @@ DEVICE_TYPES: dict[str, DeviceType] = {
     ),
 }
 AIRSPY_MINI_RATES = (3_000_000, 6_000_000)  # it ignores an R2's rates without a word
+# Both the HF+ Dual Port and Discovery have separate HF and VHF tuners.
+AIRSPYHF_HF_MAX, AIRSPYHF_VHF_MIN = 31_000_000, 64_000_000
 RTL_DIRECT = (500_000, 28_800_000)  # RTL-SDR Blog V3 direct sampling (Q branch)
 BLADERF_GAIN = 30  # dB, the same start as sdrdsp
 # Where the connector's AGC does not do the job. A bladeRF 1 with an FPGA older
@@ -897,24 +899,41 @@ def render_device(
         if ppm:
             # On every band: a field one band lacks reaches the connector as "None".
             out["lfo_offset"] = offset - round(tuned * ppm / 1e6)
+        in_gap = False
+        if driver == "airspyhf":
+            # Check the actual tuner centre after conversion, ppm correction
+            # and any explicit OpenWebRX+ profile override.
+            shift = prof.extra.get("lfo_offset", out.get("lfo_offset", offset))
+            try:
+                tuned = center + int(shift)
+            except (TypeError, ValueError, OverflowError):
+                raise RenderError(f"{st.name}/{pid}: lfo_offset must be in Hz") from None
+            in_gap = AIRSPYHF_HF_MAX < tuned < AIRSPYHF_VHF_MIN
         sampled = RTL_DIRECT[0] <= center <= RTL_DIRECT[1] and not converted and not down
         if direct and sampled and not remote:
             out["direct_sampling"] = direct
-        elif not low <= tuned <= high:
+        elif in_gap or not low <= tuned <= high:
             if not named:
                 continue  # a group or `all`: only what this radio reaches
             hint = ""
+            coverage = f"{format_hz(low)}-{format_hz(high)}"
             if driver == "airspy" and not lo:
                 hint = " (HF needs a SpyVerter: 'upconverter: spyverter' on the device)"
+            elif driver == "airspyhf":
+                coverage = (
+                    f"{format_hz(low)}-{format_hz(AIRSPYHF_HF_MAX)} and "
+                    f"{format_hz(AIRSPYHF_VHF_MIN)}-{format_hz(high)}"
+                )
             elif driver == "rtlsdr" and direct and remote:
                 hint = " (OpenWebRX+ cannot switch direct sampling over the network)"
             elif driver == "rtlsdr":
                 hint = " (RTL-SDR Blog V3 HF: device option direct_sampling: 2)"
             elif driver == "bladerf":
                 hint = " (below 300 MHz needs the XB-200: device option xb200: auto)"
+            # Rounding a corrected centre to 31 or 64 MHz can hide why it failed.
+            frequency = f"{tuned} Hz" if in_gap else format_hz(tuned)
             skipped.append(
-                f"profile {pid!r} tunes {driver} to {format_hz(tuned)}, "
-                f"outside {format_hz(low)}-{format_hz(high)}{hint}"
+                f"profile {pid!r} tunes {driver} to {frequency}, outside {coverage}{hint}"
             )
             continue
         if not center - rate / 2 <= prof.start_freq <= center + rate / 2:

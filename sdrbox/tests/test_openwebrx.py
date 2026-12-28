@@ -298,6 +298,43 @@ def test_render_downconverter_offset_applies_to_every_band():
     assert entry["lfo_offset"] == -1_800_000_000 and "s-band" in entry["profiles"]
 
 
+def test_airspyhf_groups_and_explicit_bands_respect_both_tuners():
+    entry, warnings = rendered("airspyhf", ["all"])
+    assert {"10m", "4m", "2m"} <= entry["profiles"].keys()
+    assert "6m" not in entry["profiles"] and not warnings
+    entry, warnings = rendered("airspyhf", ["ham", "6m"])
+    assert "6m" not in entry["profiles"]
+    assert len(warnings) == 1 and "9 kHz-31 MHz and 64 MHz-260 MHz" in warnings[0]
+    with pytest.raises(ow.RenderError, match="profile '6m'"):
+        rendered("airspyhf", ["6m"])
+    # R2 and Mini use the other driver, which does cover 6 m.
+    assert "6m" in rendered("airspy", ["6m"], rate="6M")[0]["profiles"]
+
+
+def test_airspyhf_edges_and_profile_offsets_in_reachable_bands():
+    centres = [9_000, 31_000_000, 31_000_001, 63_999_999, 64_000_000, 260_000_000]
+    profiles = {str(hz): {"center": hz, "start_freq": hz, "start_mod": "am"} for hz in centres}
+    profiles["shifted"] = {**profiles["64000000"], "lfo_offset": -1}
+    bridge = ow.parse_section({"profiles": profiles})
+    st, spec = station({"driver": "airspyhf"}, **owrx(list(profiles)))
+    assert [p.center for p in ow.reachable(st, spec, bridge)] == [
+        9_000,
+        31_000_000,
+        64_000_000,
+        260_000_000,
+    ]
+
+
+def test_airspyhf_checks_the_converted_and_corrected_centre():
+    # The 2 m profile has a 145.5 MHz centre on this receiver.
+    entry, _ = rendered("airspyhf", ["2m"], offset="-81.5M")
+    assert entry["profiles"]["2m"]["center_freq"] + entry["lfo_offset"] == 64_000_000
+    with pytest.raises(ow.RenderError, match="63999936 Hz"):
+        rendered("airspyhf", ["2m"], offset="-81.5M", ppm=1)
+    with pytest.raises(ow.RenderError, match="profile '2m'"):
+        rendered("airspyhf", ["2m"], offset="-95M")
+
+
 def test_all_and_groups_keep_only_reachable_bands():
     bridge = ow.BridgeConfig()
     st, spec = station({"driver": "airspy"}, **owrx(["all"]))

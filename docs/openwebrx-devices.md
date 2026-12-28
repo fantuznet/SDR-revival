@@ -517,7 +517,18 @@ applies to every band of that station.
 | Airspy R2 / Mini | `airspy` | `serial=<hex serial>` | R2: 2.5, 10 MS/s. Mini: 3, 6 MS/s with `rate: 6M` on the station | 24 MHz-1.8 GHz; HF only with `upconverter: spyverter` on the device |
 | bladeRF x115 | `bladerf` | `serial=...,xb200=auto` | 2, 4, 5, 10 MS/s | 300 MHz-3.8 GHz; down to 60 kHz with the XB-200 (`options: {xb200: auto}`) |
 | HackRF + PortaPack | `hackrf` | `serial=...` | 2, 4, 8, 10 MS/s | 1 MHz-6 GHz; usually kept `free` for SDR++ and TX, PortaPack in HackRF mode |
-| Airspy HF+, SDRplay | `airspyhf`, `sdrplay` | `serial=...` | per device | Not in this box, but rendered if added |
+| Airspy HF+ Dual Port / Discovery | `airspyhf` | `serial=...` | 192, 384, 768, 912 kS/s | 9 kHz–31 MHz and 64–260 MHz |
+| SDRplay | `sdrplay` | `serial=...` | per device | Not in this box, but rendered if added |
+
+The [HF+ Dual Port](https://airspy.com/airspy-hf-plus/) and
+[HF+ Discovery](https://airspy.com/airspy-hf-discovery/) share the same
+driver. The bridge uses their common tuning ranges, retaining the 9 kHz
+lower limit even though the Discovery is rated down to 0.5 kHz. Airspy
+reports reduced performance at the upper end of VHF. The bridge checks the
+centre frequency after conversion and frequency correction. With `all` or a
+group it skips the gap between the two tuners. Naming a profile in the gap
+(such as `6m` without a converter) gives a diagnostic. This check does not
+guarantee reception across the entire waterfall at a band edge.
 
 An Airspy Mini needs `rate: 6M` (or `3M`) on its station. sdrbox can't tell it
 from an R2, and a Mini given an R2's rate keeps its old one without a word: every
