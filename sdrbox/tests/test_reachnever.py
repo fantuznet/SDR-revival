@@ -320,10 +320,10 @@ def pressed(tmp_path, monkeypatch):
     monkeypatch.setattr(adsbonline, "THERE_S", 0.0)
     monkeypatch.setattr(reachnever, "THERE_S", 0.0)
     ext = adsbonline.make_extension(None, manager.config, manager)
-    # Heard just now, whenever the test asks: with a time of its own the file was of the
-    # minute before whenever a full minute passed in between, and nothing in it counted.
+    # An untimed feed uses the read time, including across a minute boundary.
+    # A snapshot timestamped an hour ahead would fail the receiver clock check.
     rows = [{"hex": f"4b{k:04x}", "seen": 0, "seen_pos": 0} for k in range(6)]
-    file.write_text(json.dumps({"now": time.time() + 3600, "aircraft": rows}))
+    file.write_text(json.dumps({"aircraft": rows}))
     planes = [{"hex": f"4b{k:04x}", "lat": HOME[0] + 0.2 + k / 50, "lon": HOME[1],
                "alt_geom": 30_000, "type": "adsb_icao"} for k in range(9)]  # fmt: skip
     world.engine.ensure_setup(HOME)

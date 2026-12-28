@@ -909,6 +909,7 @@
   function onlineKey() {
     if (!online) return '<div class="muted small" id="online-key">loading…</div>';
     const r = online.report, pct = (v) => (v == null ? "too few to say" : `${Math.round(100 * v)} %`);
+    const noLocal = r?.skipped_local && r.skipped_local === r.answers;
     const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
     const before = online.earlier.filter((e) => online.running || e.from !== Math.round(online.from)).at(-1);
     const source = `<a href="${esc(online.service.url)}" target="_blank" rel="noopener">${esc(online.service.name)}</a>`;
@@ -917,7 +918,8 @@
         : `Set the antenna’s position on the <a href="/spectrum#p-rf-map">RF map</a> first.`;
     return `<div class="muted small" id="online-key">${buttons}
       ${online.problem ? `<br><span class="err">${esc(online.problem)}</span>` : ""}
-      ${r && !r.aircraft.all ? "<br>An aircraft counts once it was there for half a minute." : r ? `<br><b>${r.aircraft.heard} of ${r.aircraft.all}</b> aircraft in sight heard, ${pct(r.total.share)} of the time${r.furthest_km ? `, furthest ${u.dist(r.furthest_km)}` : ""}<br>${r.advice.map(esc).join("<br>")}
+      ${(r?.local_notes || []).map((note) => `<br>${esc(note)}`).join("")}
+      ${noLocal ? `<br>${r.advice.map(esc).join("<br>")}` : r && !r.aircraft.all ? "<br>An aircraft counts once it was there for half a minute." : r ? `<br><b>${r.aircraft.heard} of ${r.aircraft.all}</b> aircraft in sight heard, ${pct(r.total.share)} of the time${r.furthest_km ? `, furthest ${u.dist(r.furthest_km)}` : ""}<br>${r.advice.map(esc).join("<br>")}
         <br>${SHARES.map(([, c, name]) => `<span style="white-space:nowrap"><span class="dot" style="background:${c}"></span>${name}</span>`).join(" ")}` : ""}
       ${before ? `<br>Before, ${new Date(before.from * 1000).toLocaleDateString()} ${clock(before.from)}: ${before.aircraft.heard} of ${before.aircraft.all}, ${pct(before.total.share)}` : ""}
       <br>${online.running || r ? "Online data" : "Asks an online service for the aircraft around this place, given to 0.1°. Online data"}: ${source}</div>${meterKey()}`;

@@ -22,6 +22,13 @@ traffic:
 | Fox hunt bearings | the readings of a [fox hunt](tracks.md#fox-hunt) that have a bearing and a place (`/api/fox/layer`); the newest hunt, or another from the list | a line from each place, as wide as it is unsure, a cross where they meet and the area the fox is in 95 % of the time |
 | Digital stations (register) | the fixed DMR and TETRA stations a public repeater register places near the box, joined to the [network watch](network-watch.md) (`/api/map/digital`) | a circle with a short mast, coloured by how it came in during the chosen **Time**: filled teal heard in the last 10 minutes (with level, read share and load), pale teal heard earlier (with how long ago), grey outline listened for but silent, faint dotted not listened to |
 
+The **Missed aircraft** comparison needs a current local receiver feed.
+A missing or malformed list, or a timestamp more than 30 seconds from the
+box clock, cannot establish a miss. If no local feed qualifies, the map
+skips that comparison and starts a new 30-second observation window on
+recovery. A fresh empty list counts. Legacy lists without timestamps use
+read time with a warning that the age cannot be verified.
+
 The digital-stations layer draws only stations a register gives a place to. A
 channel that was heard and that no register names is **not** guessed onto the map;
 it is listed under the layer as "place unknown", with its system and frequency, and

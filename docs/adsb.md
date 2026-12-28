@@ -337,6 +337,15 @@ What counts: aircraft in the air, above the horizon of flat ground, there for at
 30 seconds, with a position no older than that. Each one counts once a minute. A share needs
 20 of those from 5 aircraft.
 
+The map and terminal count online answers skipped because no usable local
+`aircraft.json` was available. A missing or malformed list, or one whose
+`now` differs from the box clock by more than 30 seconds, cannot establish
+a miss. Check the decoder and system clock. Another current receiver can
+still supply the comparison. A current empty list records silence, so it can
+count toward a miss. After an outage the 30-second observation starts again.
+Earlier valid counts remain. Legacy lists without `now` use read time and
+show a warning because a frozen file cannot be detected that way.
+
 The comparison needs the antenna's position: set it on the RF map, or as `location:` in the
 stations file. Working it out from the aircraft alone was tried on an hour from a real antenna
 and gave a wrong place, so the box does not do that
