@@ -160,6 +160,37 @@ static void busy_paths(void)
     assert(primes == 1 && slot.td.buffer_pointer_page[0] == BASE + RAW);
 }
 
+static void delayed_dma(void)
+{
+    for (unsigned packed = 0; packed < 2; packed++) {
+        unsigned stride = packed ? 8192 : RAW;
+        unsigned length = packed ? PACKED : RAW;
+        reset();
+        r2_submit(BASE, 0, length);
+        for (unsigned offset = stride; offset < 32768; offset += stride) {
+            r2_submit(BASE, offset, length);
+            assert(!r2_diag.fault && primes == 1);
+        }
+        r2_submit(BASE, 0, length);
+        assert(r2_diag.fault == R2_RING_REUSE);
+        slot.td.total_bytes = 0;
+        r2_complete(&rx);
+        r2_submit(BASE, stride, length);
+        assert(primes == 1 && !r2_diag.completed);
+    }
+    reset();
+    r2_diag.submitted = r2_diag.completed = UINT32_MAX;
+    r2_submit(BASE, RAW, RAW);
+    // Software reclaimed the slot during stop. No confirmed DMA completion.
+    q->active = NULL;
+    q->free_transfers = &slot;
+    r2_submit(BASE, 0, PACKED);
+    assert(r2_diag.fault == R2_UNCONFIRMED_FLUSH && primes == 1);
+    r2_complete(&rx);
+    r2_submit(BASE, 8192, PACKED);
+    assert(primes == 1 && r2_diag.completed == UINT32_MAX);
+}
+
 static void invalid_blocks(void)
 {
     const uint32_t blocks[][3] = {
@@ -205,6 +236,7 @@ int main(void)
     tokens();
     ring();
     busy_paths();
+    delayed_dma();
     invalid_blocks();
     invalid_queues(false);
     invalid_queues(true);

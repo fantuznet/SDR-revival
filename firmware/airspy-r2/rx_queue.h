@@ -24,7 +24,10 @@ struct r2_diagnostics {
 
 static volatile struct r2_diagnostics r2_diag;
 
-enum { R2_INVALID_BLOCK = 1, R2_USB_ERROR, R2_SHORT_TRANSFER, R2_BAD_QUEUE };
+enum {
+    R2_INVALID_BLOCK = 1, R2_USB_ERROR, R2_SHORT_TRANSFER, R2_BAD_QUEUE,
+    R2_UNCONFIRMED_FLUSH, R2_RING_REUSE
+};
 
 static void r2_complete(usb_endpoint_t *endpoint)
 {
@@ -77,7 +80,28 @@ void r2_submit(uint32_t base, uint32_t offset, uint32_t length)
         r2_diag.fault = R2_BAD_QUEUE;
         return;
     }
-    if (q->active || !q->free_transfers ||
+    // Stock stop/reset can put the descriptor back on the free list before
+    // the hardware confirms a flush. One outstanding slot means the counters
+    // differ even across wrap. Only r2_complete can acknowledge it here.
+    usb_transfer_t *pending = q->active;
+    if (!pending && r2_diag.submitted != r2_diag.completed) {
+        r2_diag.fault = R2_UNCONFIRMED_FLUSH;
+        return;
+    }
+    if (pending) {
+        const uint32_t address = pending->td.buffer_pointer_page[0];
+        const uint32_t token = pending->td.total_bytes;
+        // A producer report overlapping the active range is evidence of
+        // possible data loss. This cannot undo bytes already sent to the host.
+        if ((token & USB_TD_DTD_TOKEN_STATUS_ACTIVE) &&
+            base + offset < address + pending->maximum_length &&
+            address < base + offset + length) {
+            r2_diag.fault_token = token;
+            r2_diag.fault = R2_RING_REUSE;
+            return;
+        }
+    }
+    if (pending || !q->free_transfers ||
         (USB0_ENDPTPRIME & USB0_ENDPTPRIME_PETB(2u)) ||
         (USB0_ENDPTFLUSH & USB0_ENDPTFLUSH_FETB(2u)) ||
         (USB0_ENDPTCOMPLETE & USB0_ENDPTCOMPLETE_ETCE(2u)) ||

@@ -29,6 +29,13 @@ CORES = {
 }
 SOURCE_PATHS = {*CORES, "airspy_m4", "common", "libopencm3", "LICENSE", "README.md"}
 FORBIDDEN = {
+    "enable_biast_power",
+    "usb_vendor_request_ms_vendor_command",
+    "usb_vendor_request_write_gpio_command",
+    "usb_vendor_request_gpiodir_write_command",
+    "usb_vendor_request_write_si5351c",
+    "usb_vendor_request_write_r820t",
+    "usb_vendor_request_reset",
     "w25q80bv_write_enable",
     "w25q80bv_chip_erase",
     "w25q80bv_sector_erase",
@@ -38,12 +45,7 @@ FORBIDDEN = {
     "usb_vendor_request_erase_spiflash",
     "usb_vendor_request_erase_sector_spiflash",
     "usb_vendor_request_read_spiflash",
-    "usb_vendor_request_reset",
-    "usb_vendor_request_write_si5351c",
-    "usb_vendor_request_write_r820t",
-    "usb_vendor_request_write_gpio_command",
     "usb_vendor_request_read_gpio_command",
-    "usb_vendor_request_gpiodir_write_command",
     "usb_vendor_request_gpiodir_read_command",
 }
 
@@ -155,6 +157,8 @@ def inspect_elf(source: Path, core: str) -> None:
         raise ValueError(f"Unexpected {core} vector table or missing reset handler")
     if core == "airspy_m0" and not {"r2_complete", "r2_diag"} <= addresses.keys():
         raise ValueError("R2 completion callback or diagnostics missing from the linked M0")
+    if core == "airspy_rom_to_ram" and "si5351c_read" not in addresses:
+        raise ValueError("Missing reference-clock snapshots")
     if core == "airspy_rom_to_ram" and "m0_bin" not in addresses:
         raise ValueError("M0 payload symbol missing from M4")
 

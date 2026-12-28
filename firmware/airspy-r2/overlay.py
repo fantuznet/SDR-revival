@@ -11,7 +11,11 @@ M0 = "airspy_m0/airspy_m0.c"
 ENDPOINTS = "airspy_m0/usb_endpoint.c"
 REQUESTS = "airspy_m0/airspy_usb_req.c"
 FLASH = "common/w25q80bv.c"
+CORE = "common/airspy_core.c"
+USB = "common/usb.c"
 ORIGINAL = {
+    USB: "433030d991538f2dc429e93ebc27021d0591c4626bca1c8b442076dd75cb40c4",
+    CORE: "060efce2c6d9ca3fd0be5714739e54c9f64b13c3d8f45dde6a8f78b708fddc98",
     M0: "5db70849d7360bbd18c8d3b39b85d1b4b71124a59ecbfbd62943dd40c67d46d4",
     ENDPOINTS: "2d95149f17d5310830842f61daa1a0a7d3814876e260af417a278b1de835a1fa",
     REQUESTS: "d19ed73319ac8d2080bfd5a3662a9ce4a23b415f20c565a2abbaf22401f7e655",
@@ -32,7 +36,6 @@ ALLOWED = frozenset(
         "SET_VGA_GAIN",
         "SET_LNA_AGC",
         "SET_MIXER_AGC",
-        "MS_VENDOR_CMD",
         "SET_RF_BIAS_CMD",
         "GET_SAMPLERATES",
         "SET_PACKING",
@@ -92,7 +95,7 @@ def apply(root):
         data = (root / path).read_bytes()
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(f"expected pristine upstream {path}")
-        sources[path] = data.decode("ascii").replace("\r\n", "\n")
+        sources[path] = data.decode("utf-8").replace("\r\n", "\n")
     version = (HERE / "VERSION").read_text().strip()
     if not re.fullmatch(r"\d+\.\d+\.\d+-alpha\.\d+", version) or len(version) > 24:
         raise ValueError("invalid lab version")
@@ -136,6 +139,16 @@ void r2_submit(uint32_t base, uint32_t offset, uint32_t length);""",
     }
     __asm__ volatile ("" ::: "memory");
     cm_enable_interrupts();""",
+    )
+    # Order the controller-visible descriptor and queue head before the MMIO prime.
+    marker = "USB_TD_DTD_TOKEN_STATUS_ACTIVE | USB_TD_DTD_TOKEN_STATUS_HALTED );"
+    sources[USB] = sources[USB].replace(
+        marker, marker + '\n  __asm__ volatile ("dmb" ::: "memory");', 1
+    )
+    # Keep the four existing M4 status observations visible to a debugger.
+    # Do not introduce I2C traffic, change clock selection or export a USB command.
+    sources[CORE] = sources[CORE].replace(
+        "uint8_t si5351c_read[4]", "volatile uint8_t si5351c_read[4]"
     )
     sources[REQUESTS] = requests(sources[REQUESTS])
     sources[FLASH] = section(sources[FLASH], "void w25q80bv_write_enable(void)", "/* read data */")

@@ -1,10 +1,9 @@
 # Receiver firmware performance trials
 
-**Decision for the Airspy R2 — keep the stock image.** The first experiment
-worth running is a change to how the receiver handles a failed USB transfer.
-No candidate in this project has passed a physical R2 performance test or a
-rollback drill. This document describes a proposed experiment. It supplies
-no custom firmware and authorises no hardware writes.
+**Keep stock firmware on the Airspy R2.** The [R2 source preview](../firmware/airspy-r2/README.md)
+tests USB fault handling and reference-clock selection without hardware.
+No candidate has passed a physical R2 performance test or a rollback drill.
+The preview supplies no installable firmware and authorises no hardware writes.
 
 ## What could improve
 
@@ -29,14 +28,13 @@ can loop indefinitely on flagged transfer errors. This source observation
 does not diagnose an R2 that fails to enumerate on a particular clock or
 host. A streaming fix runs too late to fix an initial USB enumeration failure.
 
-A narrow candidate would change only the receive bulk IN path. Leave active
-descriptors alone. Retire a completed, errored descriptor exactly once,
-record the gap separately from ADC overruns and host drops, and bound the
-restart attempt. If it fails, stop and tell the host. Preserve the byte
-stream expected by older software. Keep the stock clock tables, sample
-formats, gain, pin assignments, boot behaviour and calibration. Before a
-device trial, test partial completions, cancellation, queue wrap, repeated
-failures, stop/start, the next valid transfer and counter rollover.
+The source preview tests the actual M0 receive code on a simulated endpoint.
+The producer skips busy slots. A failed or partial transfer stops further
+submissions until the M0 boots again. A late completion cannot replay the
+block. The same stop applies if the producer visibly reuses an active range
+or a software flush returns a descriptor without an observed completion.
+Real DMA can overwrite samples before detection. A full ring turn can also
+escape detection. Exact loss counts require a producer sequence number.
 
 The [stock endpoint](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/airspy_m0/usb_endpoint.c#L46-L54)
 uses one bulk IN descriptor. The [producer](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/usb_queue.c#L194-L207)
@@ -47,9 +45,12 @@ clean completion and requires a confirmed flush to reuse a stopped endpoint.
 The deadlines use synthetic ticks. The test exercises the proposed policy,
 without running the microcontroller code or modelling DMA timing.
 
-A separate diagnostic could retain the [startup clock decision](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L471-L516)
-and expose it through a read-only query. Leave source selection unchanged.
-A query over USB can only help once the receiver enumerates.
+The C preview leaves automatic restart to a later experiment. It retains
+the stock [startup clock readings](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L471-L516)
+for a debugger. Playback tests exercise the clock choice and calibration
+branch using simulated register values. An external signal can change
+after the selection. A future read-only query can only help after USB
+enumeration succeeds.
 
 ### Why the existing community branch needs more work
 
