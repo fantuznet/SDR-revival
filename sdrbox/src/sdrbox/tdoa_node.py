@@ -205,19 +205,28 @@ def chrony_tracking(runner=None) -> dict:
     """
     code, out = (runner or bench.run)(["chronyc", "-c", "tracking"], 5)
     if code != 0:
-        return {"ok": False, "source": "chrony", "error": out.strip() or f"exit {code}"}
-    parts = out.strip().splitlines()[-1].split(",") if out.strip() else []
-    if len(parts) < 14:
-        return {"ok": False, "source": "chrony", "error": f"unexpected output: {out.strip()!r}"}
+        # This result goes to remote nodes. A command error can include local paths.
+        message = {
+            124: "chronyc timed out",
+            125: "chronyc output unavailable",
+            126: "cannot start chronyc",
+        }.get(code, "Cannot talk to chrony")
+        return {"ok": False, "source": "chrony", "error": message}
+    invalid = {"ok": False, "source": "chrony", "error": "unexpected chronyc output"}
+    parts = out.strip().rsplit("\n", 1)[-1].split(",", 14)
+    if len(parts) != 14:
+        return invalid
     try:
         offset = float(parts[4])
         rms = float(parts[6])
         stratum = int(parts[2])
     except ValueError:
-        return {"ok": False, "source": "chrony", "error": f"unexpected output: {out.strip()!r}"}
+        return invalid
+    if not math.isfinite(offset) or not math.isfinite(rms) or rms < 0:
+        return invalid
     leap = parts[13].strip()
     return {
-        "ok": leap == "Normal" and abs(offset) < 0.01 and stratum < 16,
+        "ok": leap == "Normal" and abs(offset) < 0.01 and 1 <= stratum < 16,
         "source": "chrony",
         "reference": parts[1],
         "stratum": stratum,
