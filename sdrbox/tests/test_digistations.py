@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -13,7 +12,7 @@ from sdrbox import digistations, networks
 DMR_HZ = 439_100_000
 TETRA_HZ = 420_112_500
 POL_HZ = 391_050_000  # inside 380-400 MHz: never placed, never listed
-NOW = time.time()
+NOW = 1_800_000_000.0
 
 
 def _ch(system, hz, state=networks.HEARD, levels=(-80.0,), read_share=0.9, load=0.3, last=NOW - 30):
@@ -170,9 +169,12 @@ def test_placed_are_ordered_heard_first_then_by_level():
     assert [s["name"] for s in out["placed"]] == ["strong", "weak", "silent"]
 
 
-def test_the_layer_endpoint_answers_with_the_join():
+def test_the_layer_endpoint_answers_with_the_join(monkeypatch):
+    # Collection can precede this test by longer than the ten-minute window.
+    # Keep the register cache, observations and endpoint on one clock.
+    monkeypatch.setattr(digistations, "time", SimpleNamespace(time=lambda: NOW))
     # A fake manager that exposes a netwatch coordinator and the box location.
-    view = _view(_ch("dmr", DMR_HZ))
+    view = _view(_ch("dmr", DMR_HZ, last=NOW - 600))
 
     asked, rows = [], []
 
@@ -189,7 +191,7 @@ def test_the_layer_endpoint_answers_with_the_join():
         settings=SimpleNamespace(location=(46.2, 6.14), demo=False),
     )
     ext = digistations.make_extension(SimpleNamespace(), None, manager)
-    ext._cache = (time.time(), (46.2, 6.14), [_station("dmr", DMR_HZ)])  # skip register IO
+    ext._cache = (NOW, (46.2, 6.14), [_station("dmr", DMR_HZ)])  # skip register IO
     app = FastAPI()
     ext.routes(app)
     client = TestClient(app)
@@ -203,6 +205,9 @@ def test_the_layer_endpoint_answers_with_the_join():
     assert body["home"] == {"lat": 46.2, "lon": 6.14}
     assert body["counts"] == {"placed": 1, "unplaced": 0}
     assert body["placed"][0]["reception"]["state"] == "heard"
+    view = _view(_ch("dmr", DMR_HZ, last=NOW - 601))
+    older = client.get("/api/map/digital").json()
+    assert older["placed"][0]["reception"]["state"] == "heard earlier"
 
 
 def test_the_layer_is_empty_without_a_location_or_a_netwatch():

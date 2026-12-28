@@ -56,6 +56,9 @@ def _not_this_computers_box():
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(cfg, "DEFAULT_PATH", Path("/nonexistent/sdrbox-tests/stations.yaml"))
         mp.setattr(cli, "DEFAULT_TOKEN_FILE", Path("/nonexistent/sdrbox-tests/token"))
+        # sdrdsp.site.saved() gives these overrides priority over both files.
+        mp.delenv("SDRBOX_LAT", raising=False)
+        mp.delenv("SDRBOX_LON", raising=False)
         # `sdrbox --config FILE` sets it for its jobs: not for the tests that follow.
         mp.setenv("SDRBOX_STATIONS", os.environ["SDRBOX_STATIONS"])
         yield
