@@ -31,6 +31,8 @@ from the receiver through recording and decoding.
 - Antenna surveys retain optional receive path details. Converter planning
   checks bandwidth and oscillator error against the Airspy HF+ Discovery
   and individual SDRplay RSPdx-R2 inputs.
+- The ADS-B receiver panel suggests checking gain when a 1090 MHz
+  RTL-SDR reports high local noise through readsb or dump1090-fa.
 
 ### Fixed
 
@@ -40,11 +42,21 @@ from the receiver through recording and decoding.
   aircraft feed no longer counts as missed aircraft in online comparisons.
 - Band noise advice excludes clipped readings and compares matching gain
   stages, FFT sizes and receive paths.
+- TDOA nodes reject invalid clock readings and keep local command errors
+  out of remote replies. Windows retries brief sharing conflicts when
+  rotating the direction finding log.
+- Automatic OpenStreetMap attribution matches the tile host.
+- LIVE boot checks reject conflicting results. Pi checks preserve failed
+  unit names and reject incomplete unit lists.
 
 ### Changed
 
 - The digital traffic map distinguishes repeat checks by the same receiver
   from other scans of a previously heard channel.
+- Browser diagnostics identify resize callbacks from the failing frame.
+  The tests use Hypothesis 6.179.0 and Playwright 1.66.1.
+- CodeQL scans Actions workflows. Dependency review includes newly
+  introduced low-severity vulnerabilities.
 
 ## [0.27.0] - 2026-12-28
 
