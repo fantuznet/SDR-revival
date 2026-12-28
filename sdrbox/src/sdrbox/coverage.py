@@ -768,6 +768,7 @@ def noise_advice(noise: dict[str, list[dict]], paths: dict | None = None) -> lis
                     f"{device}: samples clip in {band[0] / 1e6:g}-{band[1] / 1e6:g} MHz at gain "
                     f"{row['gain']:g}: a strong nearby signal overloads it. Lower the gain or add a band filter."
                 )
+                continue
             if row.get("adc_limited"):
                 tips.append(
                     f"{device}: the noise floor in {band[0] / 1e6:g}-{band[1] / 1e6:g} MHz at gain "
@@ -775,13 +776,15 @@ def noise_advice(noise: dict[str, list[dict]], paths: dict | None = None) -> lis
                     "Signals above it still count. Only a higher gain can show the antenna's noise."
                 )
                 continue
-            # Different gain, bandwidth or antenna power can change the noise
-            # floor without any change in the local RF environment.
+            # Distribution of gain between stages and bandwidth per FFT bin
+            # can shift the floor even at the same overall gain and sample rate.
             key = (
                 band,
                 row.get("driver"),
                 row.get("gain"),
+                row.get("gain_stages"),
                 row.get("rate"),
+                row.get("bins"),
                 row.get("bias_tee"),
                 chain,
             )
