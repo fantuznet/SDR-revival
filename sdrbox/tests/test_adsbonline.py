@@ -147,6 +147,22 @@ def test_current_silence_is_evidence_and_an_outage_restarts_the_wait():
     assert "skipped_local" not in adsbonline.summary(report)
 
 
+@pytest.mark.parametrize("peer", [False, True])
+def test_receiver_outage_only_skips_an_answer_when_no_peer_remains(peer):
+    comparison = Comparison(HOME)
+    for now in (1000, 1015, 1030):
+        docs = {"roof": own(["400001"], now) if now < 1030 else None}
+        if peer:
+            docs["other"] = own([], now)
+        comparison.own(docs, now)
+        comparison.online([plane(1, 90, 40, 9000, now)], now)
+    report = comparison.report()
+    assert comparison.feeds == ({"other": 1030} if peer else {})
+    assert report["skipped_local"] == (0 if peer else 1)
+    # A genuine recent reception remains evidence in the combined comparison.
+    assert report["aircraft"] == {"heard": int(peer), "all": int(peer)}
+
+
 def test_legacy_receiver_uses_read_time_but_reports_uncertainty():
     comparison = Comparison(HOME)
     for now in (1000, 1030):

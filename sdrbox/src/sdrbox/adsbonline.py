@@ -197,12 +197,16 @@ class Comparison:
         # when it heard anything. `heed` is told after every answer (reachnever.py).
         self.by: dict[str, dict[str, float]] = {}
         self.on: dict[str, float] = {}
+        # Only usable feeds from the latest read. Historical sightings above
+        # remain valid even when a receiver disappears from the next snapshot.
+        self.feeds: dict[str, float] = {}
         self.heed: Callable[[Comparison, float], None] | None = None
 
     def own(self, docs: Iterable[dict | None] | Mapping[str, dict | None], now: float) -> None:
         """What the box's receivers hear, from the aircraft.json of each."""
         named = docs.items() if isinstance(docs, Mapping) else ((None, doc) for doc in docs)
         latest, untimed = -math.inf, False
+        feeds = {}
         for name, doc in named:
             rows = doc.get("aircraft") if isinstance(doc, dict) else None
             if not isinstance(rows, list):
@@ -227,13 +231,16 @@ class Comparison:
                     if age is not None and age >= 0:
                         usable = True
                         at = min(now, base) - age
-                        key[address] = max(key.get(address, 0.0), at)
+                        key[address] = max(key.get(address, -math.inf), at)
                         if name is not None and seen == "seen":
-                            self.on[name] = max(self.on.get(name, 0.0), at)
+                            self.on[name] = max(self.on.get(name, -math.inf), at)
             if usable:
+                if name is not None:
+                    feeds[name] = min(now, base)
                 latest = max(latest, min(now, base))
                 untimed |= "now" not in doc
         self._local_at, self._untimed = latest, untimed
+        self.feeds = feeds
 
     def online(self, planes: Iterable[Plane], now: float) -> None:
         self.answers += 1

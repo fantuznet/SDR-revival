@@ -341,10 +341,14 @@ The map and terminal count online answers skipped because no usable local
 `aircraft.json` was available. A missing or malformed list, or one whose
 `now` differs from the box clock by more than 30 seconds, cannot establish
 a miss. Check the decoder and system clock. Another current receiver can
-still supply the comparison. A current empty list records silence, so it can
-count toward a miss. After an outage the 30-second observation starts again.
-Earlier valid counts remain. Legacy lists without `now` use read time and
-show a warning because a frozen file cannot be detected that way.
+still supply the combined comparison. The 3D map checks each receiver's
+feed separately. A missing file stops that receiver's count immediately.
+A current empty list records silence, so it can count toward a miss. The
+per-receiver map allows up to 60 seconds of silence after a message.
+When all feeds are unavailable, the 30-second observation starts again
+on recovery. Earlier valid counts remain. Legacy lists without `now` use
+read time and show a warning because a frozen file cannot be detected
+that way.
 
 The comparison needs the antenna's position: set it on the RF map, or as `location:` in the
 stations file. Working it out from the aircraft alone was tried on an hour from a real antenna

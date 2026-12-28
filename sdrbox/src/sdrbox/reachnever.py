@@ -22,6 +22,7 @@ that somebody else started.
 from __future__ import annotations
 
 import json
+import math
 import random
 import threading
 from collections.abc import Iterable
@@ -33,6 +34,7 @@ from .adsbonline import (
     DISTANCES,
     FEW_AIRCRAFT,
     FEW_MINUTES,
+    HEARD_S,
     HEIGHTS,
     MINUTE_S,
     SECTOR,
@@ -102,7 +104,14 @@ class Tally:
             self.flush()
             self._minute = minute
             self.minutes[setup] = self.minutes.get(setup, 0) + 1
-        on = {s: d for s, d in radios.items() if now - comparison.on.get(s, 0.0) <= ON_S}
+        # A current but quiet feed gets the usual grace period. Another
+        # receiver's valid file cannot keep a missing feed in the tally.
+        on = {
+            s: d
+            for s, d in radios.items()
+            if now - comparison.feeds.get(s, -math.inf) <= HEARD_S
+            and now - comparison.on.get(s, -math.inf) <= ON_S
+        }
         if not on:
             return
         for plane, case in comparison.now:
@@ -114,7 +123,7 @@ class Tally:
             by = self._now.setdefault(plane.address, (where, {}))[1]
             for station, device in on.items():
                 # In this very minute, as the map counts: adsbonline.py takes the last 30 s.
-                last = comparison.by[station].get(plane.address, 0.0)
+                last = comparison.by[station].get(plane.address, -math.inf)
                 by[device] = by.get(device, False) or last >= minute[1] * MINUTE_S
 
     def flush(self) -> None:
@@ -210,7 +219,7 @@ class Never(Part):
         here = engine._setup_at(setups, home, now) if setups else None
         if here is None:
             return
-        radios = {s: d for s in comparison.by if (d := engine.device_of(s)) is not None}
+        radios = {s: d for s in comparison.feeds if (d := engine.device_of(s)) is not None}
         with self._guard:
             if self._tally is None:
                 return
