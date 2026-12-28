@@ -565,7 +565,11 @@ def create_app(
     app.add_middleware(
         RequestBodyLimit,
         maximum=max_request_body,
-        path_limits={"/api/login": MAX_LOGIN_BODY, "/api/rfmap/import": MAX_RF_IMPORT_BODY},
+        path_limits={
+            "/api/login": MAX_LOGIN_BODY,
+            "/api/bearing/plan": min(2048, max_request_body),
+            "/api/rfmap/import": MAX_RF_IMPORT_BODY,
+        },
     )
     app.add_middleware(TrustedHosts, allowed=tuple(trusted_hosts))
     app.add_middleware(Compress)

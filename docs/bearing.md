@@ -13,6 +13,79 @@ only read files or measurements. They never switch antenna power or transmit.
 | Three or more receivers | [Array trial](#three-antennas-on-one-pc) with a triangle and optional independent monitors | Possible directions and repeatability |
 | Several sites | [Cross bearings](tracks.md#fox-hunt) or [compare arrival times](tdoa.md) | Position only with adequate geometry and timing |
 
+## Compare setups before recording
+
+Open **Spectrum & RF → Direction finding** on the dashboard or use the CLI.
+Compare up to 16 beacon frequencies per call. Enter the RF at the antenna in
+the range 1 kHz to 7 GHz. Use the longest distance between phase centres,
+from 0.001 to 1000 m. With three qualified receivers, try the following.
+
+```sh
+python3 -m sdrdsp bearing configure --freq 145M --freq 433M --spacing 0.8 \
+  --equipment mixed --channels 3 --clock verified --json
+```
+
+This triangle fits below half a wavelength at 145 MHz. At 433 MHz the same
+spacing exceeds a wavelength and several headings may fit. The planner suggests
+0.4 wavelengths as a starting point for **phase** trials, about 0.83 and 0.28 m
+respectively. Check every baseline and antenna pattern. Very close elements can
+couple. For a shared layout, start with the highest frequency's spacing
+and check for poor sensitivity on the lowest band. The spacing suggestion and alias flag do not apply to level sweeps.
+
+For two radios sharing a frequency reference, try a manual level sweep instead.
+
+```sh
+python3 -m sdrdsp bearing configure --freq 145M --freq 433M --spacing 3 \
+  --equipment mixed --clock reference --method switched --mode fm --antenna yagi
+```
+
+- **Clock and channels.** Use `independent` by default or `reference` for a
+  shared 10 MHz clock alone. Both lead to a level sweep. Select `verified`
+  only after checking sample alignment and stable relative phase at each RF.
+  Count only the qualified channels in that case. `--channels` accepts 1–5.
+  Defaults are two for `mixed`, one for `single` and five for `kraken`.
+  Keep free-running radios as [monitors](#free-running-receivers).
+- **Method and antenna.** Automatic selection favors a pair, triangle or larger
+  array with matched omnis or vertical dipoles for a qualified phase trial.
+  Otherwise it suggests a fixed reference and rotating directional antenna
+  such as a Yagi. A loop's opposing nulls can leave a 180° ambiguity. Override
+  `--method`, `--mode` and `--antenna` independently to compare alternatives.
+- **Mode and band.** Auto proposes a continuous carrier. For AM, isolate its
+  carrier for phase work. For continuous FM, compare total in-channel power
+  using fixed gain and bandwidth. SSB speech, packets and short bursts can
+  change between switch positions. The steady-tone solver cannot follow that
+  modulation. Prefer a clear local path over a distant HF skywave. At UHF,
+  even small changes in cable length or position can shift phase appreciably.
+  Recalibrate on each frequency and compare the results separately.
+
+JSON lists each plan in input order. `preferred` means the setup passes the
+planning rules. `conditional` includes cautions such as mirror bearings.
+Both give `ready: true` for a trial. `unsuitable` lists obstacles that a
+manual override cannot clear. Each plan suggests an alternative, such as a
+shorter baseline or rotating a directional antenna. The planner highlights a
+single preferred choice if one stands out among the frequencies supplied.
+No selection probes or configures a receiver.
+
+### Five-channel KrakenSDR check
+
+```sh
+python3 -m sdrdsp bearing configure --equipment kraken --clock verified \
+  --method array --freq 145M --spacing 0.8
+```
+
+Check direct tuning against the [KrakenSDR specifications](https://www.krakenrf.com/).
+Verify calibration and synchronization on the unit after tuning. Trace all five
+cables to their surveyed positions, check orientation and repeat a known beacon
+trial across all ten pairs. A shared reference alone does not qualify the
+channels. A pair tests one baseline and a triangle tests three. With four
+qualified KrakenSDR inputs the planner suggests a three-channel subset.
+None of those trials checks the remaining channels. The planner uses the
+nominal 24–1766 MHz direct tuning range.
+For recorded files use the [array trial](#three-antennas-on-one-pc).
+For bearings already computed by the unit use the existing
+[Kraken feed](tracks.md#bearings-from-a-direction-finder). These planning rules
+have synthetic test coverage. Field qualification remains an operator check.
+
 ## Check the spacing
 
 ```sh

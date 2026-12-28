@@ -75,6 +75,7 @@ FEATURES: list[str] = [
     "sdrbox.invent",
     "sdrbox.rfmap",
     "sdrbox.survey",
+    "sdrbox.bearingplan",
     # after survey: reads its antenna answers and finished surveys
     "sdrbox.reception",
     "sdrbox.basemap",

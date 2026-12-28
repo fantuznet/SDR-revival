@@ -11,25 +11,12 @@ from itertools import combinations
 import numpy as np
 
 from . import sigmf_io
-from .geo import C
+from .bearing_config import add_configure, configure, plan
 from .units import parse_hz
 
 BLOCKS = 8
 MAX_PHASE_DEG = 10.0
 MAX_SAMPLES = 262144
-
-
-def plan(freq: float, spacing: float) -> dict:
-    if not (1e3 <= freq <= 7e9 and 0.001 <= spacing <= 1000):
-        raise ValueError("use 1 kHz to 7 GHz and 0.001 to 1000 m")
-    wavelength = C / freq
-    return {
-        "wavelength_m": wavelength,
-        "half_wave_m": wavelength / 2,
-        "max_delay_ns": spacing * 1e9 / C,
-        "phase_wrap_possible": spacing >= wavelength / 2,
-        "doppler_hz_per_m_s": freq / C,
-    }
 
 
 def _wrap(deg: float) -> float:
@@ -375,6 +362,7 @@ def switched(looks) -> dict:
 def add_parser(sub):
     p = sub.add_parser("bearing", help="offline antenna trials for a steady test beacon")
     modes = p.add_subparsers(dest="method", required=True)
+    add_configure(modes)
     planner = modes.add_parser("plan", help="check spacing")
     mode = modes.add_parser("phase", help="two aligned SigMF recordings")
     for command in (planner, mode):
@@ -455,6 +443,8 @@ def run(args):
     try:
         if args.method == "plan":
             result = plan(args.freq, args.spacing)
+        elif args.method == "configure":
+            result = configure(args)
         elif args.method == "phase":
             result = phase_pair(
                 args.a,
@@ -470,7 +460,7 @@ def run(args):
             result = phase_array(args)
         else:
             result = switched(args.look)
-        if args.method != "plan" and (args.skyline or args.reflectors):
+        if args.method in ("phase", "array", "switch") and (args.skyline or args.reflectors):
             from . import bearing_terrain
 
             headings = (
