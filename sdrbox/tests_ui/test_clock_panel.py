@@ -164,7 +164,7 @@ def test_clock_table_and_page_order_on_a_phone(page):  # noqa: F811
     log_in(page)
     go(page, "spectrum")
     names = [
-        "Live spectrum", "RF map", "Antenna survey", "3D reception map", "FM stations",
+        "Live spectrum", "RF map", "Antenna survey", "Direction finding", "3D reception map", "FM stations",
         "Gain", "Calibration", "Clock reference",
     ]  # fmt: skip
     expect(page.locator("#jump a")).to_have_count(len(names))

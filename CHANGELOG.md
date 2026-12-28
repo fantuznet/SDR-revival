@@ -26,6 +26,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Turning live traffic off cancels pending map requests. The Fresnel zone
+  outline meets the far antenna even at distances affected by rounding.
 - A full decoder queue preserves enqueued retries. An unavailable local
   aircraft feed no longer counts as missed aircraft in online comparisons.
 - Band noise advice excludes clipped readings and compares matching gain
