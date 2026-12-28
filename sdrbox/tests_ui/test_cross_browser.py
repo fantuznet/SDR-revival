@@ -27,6 +27,13 @@ def _browser_names() -> list[str]:
     return names
 
 
+def _launch(pw, browser_name):
+    options = {}
+    if browser_name == "chromium" and os.environ.get("SDRBOX_CHROMIUM"):
+        options["executable_path"] = os.environ["SDRBOX_CHROMIUM"]
+    return getattr(pw, browser_name).launch(**options)
+
+
 def _check_phone_position(page, origin):
     """Use the browser's secure loopback context and simulated coordinates."""
     assert page.evaluate("window.isSecureContext")
@@ -65,14 +72,41 @@ def _check_phone_position(page, origin):
 
 
 @pytest.mark.parametrize("browser_name", _browser_names())
+def test_resize_loop_reports_page_and_callback(browser_name):
+    """Make one real loop in isolation. The dashboard smoke check must still reject every loop."""
+    with playwright.sync_playwright() as pw:
+        browser = _launch(pw, browser_name)
+        try:
+            page = browser.new_page()
+            loops = watch_size_loops(page)
+            page.route(
+                "**/*",
+                lambda route: route.fulfill(
+                    content_type="text/html",
+                    body="""<div id="probe"></div>
+                    <script>
+                    const box = document.getElementById("probe");
+                    new ResizeObserver(function resizeProbe(entries, observer) {
+                      if (!box.style.width) box.style.width = "40px";
+                    }).observe(box);
+                    </script>""",
+                ),
+            )
+            with page.expect_console_message(
+                lambda m: m.text.startswith("size loop"), timeout=15000
+            ):
+                page.goto("http://127.0.0.1/resize-check")
+            assert loops and "size loop on /resize-check" in loops[0]
+            assert "resizeProbe [probe]" in loops[0]
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("browser_name", _browser_names())
 def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_name, request):
     """Keep the non-Chromium gate small while crossing the important browser boundaries."""
     with playwright.sync_playwright() as pw:
-        launch = getattr(pw, browser_name)
-        options = {}
-        if browser_name == "chromium" and os.environ.get("SDRBOX_CHROMIUM"):
-            options["executable_path"] = os.environ["SDRBOX_CHROMIUM"]
-        browser = launch.launch(**options)
+        browser = _launch(pw, browser_name)
         page = browser.new_page(viewport={"width": 375, "height": 667})
         errors = []
         page.on("pageerror", lambda error: errors.append(f"{error} {error.stack}"))

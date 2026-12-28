@@ -31,13 +31,15 @@ SIZE_LOOPS = """(() => {
   const last = [], Real = window.ResizeObserver;
   window.ResizeObserver = class extends Real {
     constructor(work) {
-      const from = (new Error().stack || "").split("\\n").slice(1, 5).map((l) => l.trim()).join(" < ");
+      const name = (work.name || "anonymous").slice(0, 64);
+      const from = (new Error().stack || "").split("\\n").slice(1, 5)
+        .map((l) => l.trim().slice(0, 180)).filter(Boolean).join(" < ");
       super((entries, observer) => {
         const targets = entries.slice(0, 3).map(({target}) =>
-          target.id || target.closest("[id]")?.id || target.tagName);
-        last.push(targets.join(",") + " at " + from);
+          (target.id || target.closest("[id]")?.id || target.tagName).slice(0, 64));
+        last.push(name + " [" + targets.join(",") + "] " + from);
         if (last.length > 6) last.shift();
-        work(entries, observer);
+        work.call(observer, entries, observer);
       });
     }
   };
@@ -51,7 +53,13 @@ def watch_size_loops(page) -> list[str]:
     """What the page says about size loops, from now on."""
     said: list[str] = []
     page.add_init_script(SIZE_LOOPS)
-    page.on("console", lambda m: m.text.startswith("size loop") and said.append(m.text))
+
+    # Keep the earliest evidence even if a bug repeats on every frame.
+    def remember(message):
+        if len(said) < 6 and message.text.startswith("size loop"):
+            said.append(message.text[:6400])
+
+    page.on("console", remember)
     return said
 
 

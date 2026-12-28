@@ -279,7 +279,7 @@ Start with the page for the task at hand:
 
 | Task | Start here |
 | --- | --- |
-| See current priorities and follow-up issues | [Project roadmap](docs/roadmap.md) |
+| See current priorities and follow-up issues | [Project roadmap](docs/roadmap.md) and [operator needs](docs/operator-needs.md) |
 | Choose a platform and understand what has actually been tested | [Support and qualification levels](docs/support-levels.md), then [Platforms and radios](docs/platforms.md) |
 | Install or update a Linux PC | [Installation](docs/install.md), then [Your first evening with the box](docs/first-evening.md) |
 | Boot a live system, prepare a Pi or use Windows | [USB images](image/README.md), [Raspberry Pi](docs/raspberry-pi.md), [Windows](docs/windows.md) |

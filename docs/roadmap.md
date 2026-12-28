@@ -5,7 +5,11 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.26.0 priorities
+## v0.27.0 priorities
+
+The [operator review](operator-needs.md) compares 26 public discussions and
+existing receiver projects. The next priorities are a pass history that
+explains missing data and reproducible antenna and converter comparisons.
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock. Every check on a real
@@ -58,6 +62,14 @@ The [hardware milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
 tracks receiver and endurance records. Mobile geolocation, bearings from
 a real direction finder, conducted band-edge measurements and the voltage
 checks that remain need field evidence.
+
+## Baseline in v0.27.0
+
+[SDR box v0.27.0](releases/v0.27.0.md) compares saved antenna surveys,
+checks [bearings](bearing.md) from calibrated recordings, plans receiver
+frequencies behind converters and recovers scheduled satellite recordings.
+For field checks, record the feed path, gain and reference signal. Repeat
+the same observation after a retune before trusting a bearing.
 
 ## Baseline in v0.26.0
 

@@ -848,3 +848,28 @@ def test_features_are_wired_into_serve(tmp_path, manager):
     assert {"store", "schedule"} <= set(by_name)
     assert by_name["schedule"].scheduler.elements.file == DATA / "sats.tle"
     by_name["store"].store.close()
+
+
+def test_starting_a_pass_gives_only_scheduled_files_a_recovery_key(manager, monkeypatch, tmp_path):
+    from sdrbox import satpictures
+
+    sch = runner(
+        manager, {"passes": {"station": "meteor", "satellites": ["METEOR-M2-3"]}}, Clock(T0)
+    )
+    manager.scheduler = sch
+    calls = []
+    monkeypatch.setattr(manager, "start_station", lambda name, **kw: calls.append(kw))
+    monkeypatch.setattr(manager, "settings", Settings(data_dir=tmp_path))
+    ext = satpictures.make_extension(None, sch.config, manager)
+    ext.attach(manager)
+    run = Run("passes", "meteor", "airspy", T0, T0 + timedelta(minutes=8), satellite="METEOR-M2-3")
+    sch._begin(run, T0)
+    token, name = calls[0]["label"].split("_", 1)
+    assert name == "meteor-m2-3"
+    ticket = tmp_path / "satellites" / ".pending" / token
+    assert ticket.is_file() and not ext.worker.pending.previous
+    sch._begin(run, T0 + timedelta(minutes=1))
+    assert calls[0]["label"] == calls[1]["label"]
+    ext.finished(run)
+    ext.worker.do(*ext.worker.queue.popleft())
+    assert not ticket.exists()

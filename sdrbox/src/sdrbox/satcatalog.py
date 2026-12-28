@@ -59,6 +59,7 @@ class Downlink:
     begins: datetime | None = None
     ends: datetime | None = None
     source: str = ""
+    usp: bool = False
 
     def on(self, when: datetime) -> bool:
         """Not outside its event. Whether it is on air nobody can know beforehand."""
@@ -130,7 +131,7 @@ def _downlink(raw: Any) -> Downlink:
     if not isinstance(raw, dict) or not raw.get("freq"):
         raise CatalogError("a downlink needs freq and modes")
     if unknown := set(raw) - {
-        "freq", "modes", "mode", "baud", "deviation", "note", "from", "until", "source"
+        "freq", "modes", "mode", "baud", "deviation", "note", "from", "until", "source", "usp"
     }:  # fmt: skip
         raise CatalogError(f"downlink: unknown {', '.join(sorted(map(str, unknown)))}")
     modes = raw.get("modes", raw.get("mode"))
@@ -150,6 +151,8 @@ def _downlink(raw: Any) -> Downlink:
         raise CatalogError("downlink: baud is 1200 to 9600")
     if deviation is not None and not 100 <= deviation <= 10_000:
         raise CatalogError("downlink: deviation is 100 to 10000 (Hz)")
+    if not isinstance(raw.get("usp", False), bool):
+        raise CatalogError("downlink: usp must be true or false")
     begins, ends = _when(raw.get("from")), _when(raw.get("until"))
     if ends is not None and begins is not None and ends <= begins:
         raise CatalogError("downlink: until lies before from")
@@ -162,6 +165,7 @@ def _downlink(raw: Any) -> Downlink:
         begins,
         ends,
         str(raw.get("source") or "")[:200],
+        raw.get("usp", False),
     )
 
 

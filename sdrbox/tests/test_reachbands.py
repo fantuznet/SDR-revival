@@ -623,8 +623,10 @@ def test_a_period_and_an_older_setup():
 # ---------------------------------------------------------------- the page
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def demo():
+    # A successful lookup populates the engine's demo history. Each test needs
+    # its own first request, regardless of which calculator is available.
     eng = reception.Reception(box(None, demo=True), None, None, lambda: NOW)
     app = FastAPI()
 
@@ -647,6 +649,9 @@ def test_the_demo_without_the_program_that_does_the_sums(demo, monkeypatch):
     assert not {"fm", "dmr", "tetra", "digi", "base"} & set(idle(out))
     text = list(reachbands.lines(out))
     assert any("are not judged this time: no-such-python not found" in line for line in text)
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", "another-missing-python")
+    retry = demo.get("/api/reception/bands?days=30").json()
+    assert "another-missing-python not found" in retry["without"]
 
 
 def test_the_list_without_the_senders_that_never_move():

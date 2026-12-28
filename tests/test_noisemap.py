@@ -208,3 +208,25 @@ def test_hackrf_sweep_reaches_the_highest_gain_without_the_amplifier(captures, c
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [r["gain"] for r in rows] == [0, 10, 20, 30, 40, 48]
     assert all("adc_limited" in r for r in rows)
+
+
+def test_bandcheck_counts_groups_on_each_band_above_the_local_floor():
+    # Same receiver settings and dwell as the survey, two quiet artificial bands.
+    rate = 2_048_000
+    bands = [(144e6, 145e6), (435e6, 436e6)]
+    rng = np.random.default_rng(472)
+
+    def grab(freq, gain, dwell):
+        n = int(rate * dwell)
+        x = 0.001 * (rng.normal(size=n) + 1j * rng.normal(size=n))
+        # A strong signal at receiver DC must not count. Only the second band
+        # carries the two separated tones, each spread over several FFT bins.
+        x += 0.05
+        if freq > 400e6:
+            for offset in (-192e3, 96e3):
+                x += 0.01 * np.exp(2j * np.pi * offset * np.arange(n) / rate)
+        return x
+
+    result = noisemap.sweep(grab, bands, [48], rate, 0.1)
+    assert [r["signals"] for r in result] == [0, 2]
+    assert all(r["clip_pct"] == 0 for r in result)

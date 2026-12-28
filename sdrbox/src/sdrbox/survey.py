@@ -247,7 +247,7 @@ MAX_NOISE_LINE = 4096
 
 
 def _finite(value: Any, low: float, high: float) -> bool:
-    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+    return type(value) in (int, float) and low <= value <= high and math.isfinite(value)
 
 
 def noise_row(line: str) -> dict | None:
@@ -264,6 +264,11 @@ def noise_row(line: str) -> dict | None:
         return None
     if not isinstance(row, dict) or row.get("event") != "noisemap":
         return None
+    return checked_noise(row)
+
+
+def checked_noise(row: dict) -> dict | None:
+    """Validate the measurement fields common to a sweep and a saved survey."""
     band = row.get("band")
     if (
         not isinstance(band, list)
@@ -281,6 +286,7 @@ def noise_row(line: str) -> dict | None:
         "band": [float(band[0]), float(band[1])],
         "gain": row["gain"],
         "rate": rate,
+        **({"bins": bins} if type(bins := row.get("bins")) is int and 1 <= bins <= 65536 else {}),
         "floor_db": row["floor_db"],
         "peak_db": row["peak_db"],
         "signals": int(row["signals"]),
@@ -1508,6 +1514,13 @@ def _print(res: dict, out) -> None:
 
 def cmd_survey(args, out) -> int:
     folder = Folder(default_dir(args.survey_dir))
+    if args.action == "bands":
+        from .bandcheck import report
+
+        return report(args, folder, out)
+    if any(getattr(args, key, None) is not None for key in ("radio", "against", "other_radio")):
+        out.write("error: --radio, --against and --other-radio require survey bands\n")
+        return 2
     if args.action == "list":
         runs = folder.all()
         if not runs:
@@ -1591,10 +1604,13 @@ def add_commands(sub) -> None:
     p = sub.add_parser("survey", help="antenna coverage surveys (run them from the dashboard)")
     p.add_argument(
         "action",
-        choices=("list", "show", "analyse"),
-        help="list, show ID, or analyse the last hours",
+        choices=("list", "show", "analyse", "bands"),
+        help="list, show ID, analyse the last hours or compare band checks",
     )
-    p.add_argument("id", nargs="?", help="with show: the survey")
+    p.add_argument("id", nargs="?", help="survey ID (show, bands) or Survey JSON file (bands)")
+    p.add_argument("--radio", help="with bands: receiver in the first survey")
+    p.add_argument("--against", help="with bands: second survey ID or Survey JSON file")
+    p.add_argument("--other-radio", help="with bands: receiver in the second survey")
     p.add_argument("--hours", type=float, default=24.0, help="with analyse: how far back")
     p.add_argument("--json", action="store_true")
     p.add_argument("--db", help="message database (analyse)")

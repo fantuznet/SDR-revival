@@ -7,6 +7,7 @@ emoji, a list where a mapping belongs."""
 
 import io
 import json
+import os
 import random
 import re
 import sys
@@ -52,8 +53,12 @@ def box(tmp_path_factory):
     import uvicorn
 
     apps = []
+    previous_stations = os.environ["SDRBOX_STATIONS"]
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(uvicorn, "run", lambda app, **kw: apps.append(app))
+        # cli.main(--config) sets this before the per-test fixture in conftest
+        # runs. Restore it here so later tests cannot inherit the demo position.
+        mp.setenv("SDRBOX_STATIONS", previous_stations)
         mp.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
         mp.setenv("SDRBOX_SDRDSP_DIR", str(ROOT))
         mp.setenv("SDRBOX_LOCATION_FILE", str(tmp / "location.yaml"))
@@ -72,6 +77,7 @@ def box(tmp_path_factory):
         ) as client:
             client.names = names
             yield client
+    assert os.environ["SDRBOX_STATIONS"] == previous_stations
 
 
 def routes(client, get):

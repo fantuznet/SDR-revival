@@ -48,6 +48,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+import secrets
 import threading
 from collections import Counter, deque
 from collections.abc import Callable
@@ -825,7 +826,18 @@ class Scheduler:
             if st is None:
                 pass  # booked for a program outside: only keep the radio
             elif _records(st):
-                run.label = run.file_label()
+                if not run.label:
+                    run.label = run.file_label()
+                    if run.satellite and not getattr(self.manager.settings, "demo", False):
+                        s = self.by_name.get(run.schedule)
+                        if (
+                            s
+                            and s.decode is not False
+                            and (s.tune or satpictures.parse(s.decode, run.satellite))
+                        ):
+                            # Distinguish a scheduled recording from a manual one
+                            # with the same satellite name, even across a reboot.
+                            run.label = f"p{secrets.token_hex(12)}_{run.label}"
                 seconds = max(1, int((run.end - now).total_seconds()))
                 kw = {"label": run.label, "extra": {"seconds": seconds}}
                 if run.worth is not None:
@@ -877,6 +889,8 @@ class Scheduler:
         run.status, run.reason = "running", None
         if run.began is None:  # a later try knows nothing of what ran before
             run.began = now
+            if run.satellite and run.label:
+                self.manager.emit("run_recording", run=run)
             run.was_on = previous == run.station
             if run.was_on:
                 run.previous = None

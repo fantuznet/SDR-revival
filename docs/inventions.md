@@ -1041,8 +1041,8 @@ sync word tells them apart.
 | M17 | 4800 | LSF `0x55F7`, stream `0xFF5D`, packet `0x75FF`, BERT `0xDF55` | 192 symbols (40 ms) |
 | D-STAR | 4800 (GMSK) | voice/data frame sync (2-level) | 2016 symbols (420 ms) |
 
-**Analysis.** The channel is filtered to 20 kHz, FM-demodulated and decimated to a
-few samples per symbol. Each mode's known sync word, turned into its 4FSK symbol
+**Analysis.** The channel is filtered to 20 kHz, decimated to a few samples per
+symbol and FM-demodulated. Each mode's known sync word, turned into its 4FSK symbol
 sequence with the C4FM dibit mapping (`01`→+3, `00`→+1, `10`→-1, `11`→-3), or into a
 two-level pattern for D-STAR's GMSK, is slid over the stream as a matched filter. The
 normalised correlation is taken in both polarities (FM can invert).
@@ -1071,10 +1071,28 @@ rates. Noise, analogue FM, other 4FSK and GMSK signals and TETRA never got a nam
 so it works the same on encrypted traffic and keeps only a label, a confidence and the
 scores.
 
-On recordings from the air it named two DMR control channels with high confidence, and gave
-two TETRA channels and an empty one no name. A DMR data channel got its name while it was
-busy, and none with long pauses: the sync has to stand in most of the frames of a recording. A
-DMR voice call and the other six modes still have to be tried on real signals.
+**Calls with pauses.** A quiet gap of at least 400 ms can hide the repeating
+pattern. On recordings of at least a second, the classifier compares power in
+20 ms blocks after filtering. It looks for activity at least 6 dB above the
+quiet floor (10th percentile) and within 20 dB of the busy level (98th
+percentile). Gaps up to 80 ms between time slots stay inside a call. With
+a clear break it checks the four longest active intervals lasting at least
+half a second, up to three seconds each. Each interval has its own frame grid.
+Without a clear break or a usable interval it checks the whole input.
+
+For separate intervals the result includes `active_windows`. Only a high
+confidence match at a published frame spacing counts. If the matches agree,
+`matching_windows` counts them and the scores describe the strongest one.
+If different modes qualify, the recording stays unnamed. In that case the
+scores show only the first interval. Short calls, fading and automatic gain
+can still hide activity. The input defaults to two million samples. Use
+`--set samples=4000000` for the maximum, about 42 seconds at 96 kS/s.
+
+Tests with simulated gaps identified DMR, P25, D-STAR and YSF bursts. Separately,
+recordings from the air identified two DMR control channels and a busy DMR
+data channel. Two TETRA channels and an empty channel stayed unnamed.
+The original data recording with pauses, a DMR voice call and the other
+six modes still need field checks ([#495](https://github.com/fantuznet/SDR-revival/issues/495)).
 
 **Use cases.** Tell real signals of the same modulation apart once `trunk-id`
 says "4FSK at 4800": is that channel P25, DMR, YSF or M17? Point an operator at

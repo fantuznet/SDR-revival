@@ -15,6 +15,7 @@
     python3 -m sdrdsp testsignal /tmp/cw --morse "CQ DE HB9GUS" --wpm 20
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
     python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
+    python3 -m sdrdsp converter --rf 10489.75M --preset ku-9750    # receive IF, offline
     python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
     python3 -m sdrdsp steady  rtlsdr --freq 1090M      # noise, and carriers that never stop
     python3 -m sdrdsp autotune airspy 144.8M            # best gain for the band (quick)
@@ -961,6 +962,7 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
     part("waterfall", ".waterfall")
     part("spectrum", ".spectrum")
     part("calibrate", ".dabcal")
+    part("converter", ".converter")
     part("listen", ".listen")
     part("noisemap", ".noisemap")
     part("steady", ".steady")

@@ -36,12 +36,6 @@ took 2 minutes, up to 730 MB of memory (SatDump) and, for that time, 0.8 GB of d
 Each of the two programs has 30 minutes. A decoding that a restart interrupted begins
 anew.
 
-When the box restarts while it records, it records the rest of the pass by itself. That
-gives two recordings, and each one becomes a pass of its own in the panel, with its own
-time, as long as it has a minute or more. A restart that lasts until the satellite has
-set leaves the first part on the disk only: decode it with
-`sdrbox satpictures decode <recording>`.
-
 SatDump also ends with "Done!" when it found nothing. The panel therefore counts
 the frames in its files: "no picture, 0 frames" means that the signal was too weak
 or not there. **Decode again** repeats a pass without a picture, for example after
@@ -51,6 +45,31 @@ The files are in `$SDR_DATA/satellites/<time>_<satellite>/`: `pass.json`, the la
 lines of SatDump's log and everything it wrote. They go after
 `DECODED_RETENTION_DAYS` (180 days), the recordings after `IQ_RETENTION_DAYS`
 (14 days), both in `/etc/sdr-box.conf`.
+
+## Interrupted recordings
+
+If the service comes back after a satellite has set, it now picks up an
+interrupted scheduled recording for decoding. If the pass is still in
+progress, the scheduler can also record the rest. Each recovered segment
+of at least a minute gets its own entry in the panel. A successful decode
+still depends on the signal and the decoder.
+
+Starting with 0.27.0, each automatically decoded pass has a random identifier
+before the satellite name in the filename and SigMF description. The service
+keeps a matching note in `$SDR_DATA/satellites/.pending/` until the pass
+entries are on disk. For [amateur satellites](amateur-satellites.md) the
+note also carries the orbit used when recording began. On restart the
+schedule must still be enabled for that station and satellite, with decoding
+allowed. The usual retention rules apply after decoding.
+
+The service checks up to 32 notes of 8 KiB each and up to 2,000 entries per
+candidate recording folder. It leaves manual recordings and existing pass
+entries alone. The pass directory appears only once its metadata and any
+decoder plan are ready. If a directory without `pass.json` already occupies
+that name, the service logs a warning and retries at the next restart.
+For an older recording, missing note, shorter fragment or
+disabled schedule, use `sdrbox satpictures decode <recording>` to try it by
+hand. Recovery has been tested with simulated passes.
 
 ## Settings
 

@@ -74,7 +74,18 @@ def test_map_treats_decoded_aircraft_labels_as_data(dashboard_server):
             route.fulfill(response=response)
             return
         payload = response.json()
-        payload.setdefault("layers", {}).setdefault("adsb", []).append(
+        aircraft = payload.setdefault("layers", {}).setdefault("adsb", [])
+        aircraft.append(
+            {
+                "id": "earlier-row",
+                "layer": "adsb",
+                "ident": "FIRST",
+                "points": [[payload["until"], 47.38, 8.56, 1100]],
+                "stations": ["simulated"],
+                "count": 1,
+            }
+        )
+        aircraft.append(
             {
                 "id": "hostile-aircraft",
                 "layer": "adsb",
@@ -101,8 +112,19 @@ def test_map_treats_decoded_aircraft_labels_as_data(dashboard_server):
         assert page.evaluate("window.__sdrbox_xss") == 0
 
         # The result list is a keyboard control, not only a mouse target.
+        # Extras and traffic update independently. Force the sidebar redraw
+        # between focus and activation, then use the keyboard without refocusing.
         row.focus()
-        row.press("Enter")
+        page.evaluate("window.dispatchEvent(new Event('sdrbox-theme'))")
+        expect(row).to_be_focused()
+        # Change the order without giving focus to the filter. An update
+        # must never silently transfer keyboard activation to another track.
+        for query in ("TEST<script>", ""):
+            page.locator("#filter").evaluate(
+                "(el, q) => { el.value = q; el.dispatchEvent(new Event('input')); }", query
+            )
+            expect(row).to_be_focused()
+        page.keyboard.press("Enter")
         expect(page.locator("#detail")).to_be_visible()
         expect(page.locator("#detail")).to_contain_text(attack)
         assert page.locator("#detail img, #detail script").count() == 0
