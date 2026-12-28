@@ -92,7 +92,7 @@ IMG = {"x40": b"X40", "x115": b"X115", "xA4": b"XA4", "xA5": b"XA5", "xA9": b"XA
 def catalogue(monkeypatch, tmp_path):
     """Small catalogue whose pins match fake images; downloads served from memory."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    monkeypatch.setattr(fw, "usb_devices", lambda sysfs=None: [])
+    monkeypatch.setattr(fw, "usb_devices", lambda sysfs=None, ids=None: [])
     fx3 = dataclasses.replace(
         blade.FX3,
         versions=(

@@ -564,7 +564,13 @@ stations:
 ```
 
 The host and the OpenWebRX+ installation both need the corresponding
-drivers. A generic RTL label or an R828D tuner alone cannot identify a V4.
+drivers. Debian 13 packages [airspyhf](https://packages.debian.org/trixie/airspyhf)
+for vendor utilities. Check separately for the SoapyAirspyHF module. The
+Airspy One module serves R2 and Mini. For the Blog V4, an older driver
+can appear to tune successfully while showing [missing or misplaced signals](https://www.rtl-sdr.com/v4/).
+Check the driver loaded by the receiving process before changing gain.
+
+A generic RTL label or an R828D tuner alone cannot identify a V4.
 The wizard includes both USB strings in the V4 match so that an offline
 preview uses the same limits. Leave `direct_sampling` and `direct_samp` out.
 The live sdrdsp jobs still use the generic RTL limits. Airspy HF+ and SDRplay

@@ -37,6 +37,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .fileio import read_regular_bytes
+
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
 
 CALIB_OFFSET = 0x20000
@@ -115,7 +117,13 @@ def read(serial: str, runner: Runner) -> tuple[Calibration | None, str]:
         if code != 0 or not path.exists():
             last = (text.strip().splitlines() or ["no output"])[-1]
             return None, f"airspy_spiflash exit {code}: {last}"
-        return parse(path.read_bytes()), ""
+        try:
+            data = read_regular_bytes(path, CALIB_SIZE).data
+        except (OSError, ValueError) as exc:
+            return None, f"cannot read calibration: {exc}"
+        if len(data) != CALIB_SIZE:
+            return None, "incomplete calibration record"
+        return parse(data), ""
 
 
 REG_RE = re.compile(r"\[ *([0-9]{1,3})\] *-> *0x([0-9a-fA-F]{2})")

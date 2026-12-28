@@ -36,6 +36,7 @@ class Radio:
         self.regs = {0: reg0, 15: reg15}
         self.calls: list[list[str]] = []
         self.info = AIRSPY
+        self.sector = struct.pack("<II", 0x10091FE0, 0x101).ljust(65536, b"\xff")
 
     def __call__(self, argv, timeout):
         argv = list(argv)
@@ -50,7 +51,9 @@ class Radio:
             return 0, "Reading 12 bytes from 0x020000."
         if tool == "airspy_spiflash":
             if "-r" in argv:
-                Path(argv[argv.index("-r") + 1]).write_bytes(b"F" * 100)
+                Path(argv[argv.index("-r") + 1]).write_bytes(self.sector)
+            if "-w" in argv:
+                self.sector = Path(argv[-1]).read_bytes().ljust(65536, b"\xff")
             return 0, "ok"
         if tool == "airspy_si5351c":
             reg = int(argv[argv.index("-n") + 1])
@@ -401,7 +404,7 @@ def test_status_hackrf_clkin():
 def test_flash_records_and_checks_the_correction(tmp_path, monkeypatch):
     radio = Radio(record(1234))
     image = tmp_path / "fw.bin"
-    image.write_bytes(b"A" * 100)
+    image.write_bytes(struct.pack("<II", 0x10091FE0, 0x101) + b"AB" * 200)
 
     def changing(argv, timeout):
         code, text = radio(argv, timeout)
@@ -410,13 +413,13 @@ def test_flash_records_and_checks_the_correction(tmp_path, monkeypatch):
         return code, text
 
     target = fw.TARGETS["airspy"]
-    img = fw.Image(target, image, "0" * 64, "test image", ["--sha256"])
-    r = fw.Radio(kind="airspy", serial=SERIAL, board="Airspy R0/R2", firmware="v1")
+    img = fw.Image(target, image, fw.sha256(image.read_bytes()), "test image", ["--sha256"])
+    r = fw.Radio(kind="airspy", serial=SERIAL, board="Airspy R0/R2", board_id=0, firmware="v1")
     a = SimpleNamespace(
         no_backup=False, backup_dir=str(tmp_path / "bk"), dry_run=False, confirm="AACD"
     )
     out = io.StringIO()
-    assert fw._write(a, out, changing, None, target, r, img, [], "Flash") == 0
+    assert fw._write(a, out, changing, None, target, r, img, [], "Flash") == 1
     text = out.getvalue()
     assert "stored clock correction: +1.234 ppm" in text
     assert "--ppb 1234" in text  # how to put it back

@@ -33,7 +33,7 @@ as --confirm SERIAL in a script). Before writing:
   against the pin in PINS below (both, when both exist; either is enough);
   a file with neither is refused unless --sha256 gives the expected value;
 - the HackRF flash is read back into a backup file (hackrf_spiflash -r), and
-  the Airspy flash for the same length as the new image;
+  the full first Airspy sector is read twice and checked before erasure;
 - stock HackRF firmware is never written over Mayhem unless --replace-mayhem
   is given: it removes the PortaPack screen and its apps.
 
@@ -55,12 +55,13 @@ import sys
 import tarfile
 import time
 import urllib.request
+import uuid
 import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from . import airspy_cal
+from . import airspy_cal, firmware_airspy
 from . import config as cfg
 from .fileio import read_regular_bytes
 from .firmware_steps import run_live, run_step
@@ -378,7 +379,7 @@ def _hf_guidance(part: int | None, firmware: str) -> str:
     if firmware == "R1.00.00":
         advice = "Use Airspy's special recovery instructions for R1.00.00."
     elif not version:
-        advice = "Check the installed version with Airspy first."
+        return "Check the installed version with Airspy first. Report only."
     elif tuple(map(int, version.groups())) < HF_REFERENCE:
         advice = "An update is documented. Check the release notes before updating."
     else:
@@ -393,9 +394,31 @@ def _hf_serial(value: str) -> str:
     return m[1].lower().zfill(16) if m and int(m[1], 16) else ""
 
 
+HF_INFO_LIMIT = 128 * 1024
+HF_BOARD_LIMIT = 32
+HF_RATE_LIMIT = 32
+
+
+def _hf_duplicates(serials: list[str]) -> set[str]:
+    seen, duplicates = set(), set()
+    for raw in serials:
+        serial = _hf_serial(raw)
+        if serial in seen:
+            duplicates.add(serial)
+        seen.add(serial)
+    return duplicates
+
+
+def _hf_ambiguous(radio: Radio) -> None:
+    radio.board = "Airspy HF+ family"
+    radio.board_id = None
+    radio.firmware = ""
+    radio.notes = ["Duplicate serial. Check one receiver at a time before identifying the model."]
+
+
 def parse_airspyhf_info(text: str) -> list[Radio]:
     """The old tool prints the firmware before the serial. New tools lead with S/N."""
-    if len(text) > 128 * 1024:
+    if len(text) > HF_INFO_LIMIT:
         return []
     library = re.search(
         r"(?im)^(?:AirSpy HF library version|airspyhf_lib_version):[ \t]*([0-9.]{1,32})[ \t]*\r?$",
@@ -403,13 +426,25 @@ def parse_airspyhf_info(text: str) -> list[Radio]:
     )
     tools = library[1] if library else ""
     start = r"(?im)^[ \t]*Found AirSpy board\b"
-    if not re.search(start, text):
+    legacy_format = bool(re.search(start, text))
+    if not legacy_format:
         start = r"(?im)^[ \t]*(?=(?:S/N|Serial Number)[ \t]*:|airspyhf_board_partid_serialno_read\(\) failed)"
+    # run() appends stderr to stdout. In the current tool a failed ID read
+    # omits the entire receiver header. A following version or rate could
+    # belong to any preceding receiver. Legacy tools have separate markers.
+    missing_id = not legacy_format and re.search(
+        r"airspyhf_board_partid_serialno_read\(\)[ \t]+failed", text, re.I
+    )
+    blocks = re.split(start, text, maxsplit=HF_BOARD_LIMIT + 1)[1:]
+    if len(blocks) > HF_BOARD_LIMIT:
+        return []  # an omitted record could duplicate a serial
     radios = []
-    for block in re.split(start, text, maxsplit=33)[1:33]:
+    for block in blocks:
         fields = {}
         rates = []
         for line in block.splitlines():
+            if not legacy_format and not line.strip():
+                break
             key, _, value = line.strip().partition(":")
             key = key.lower().strip()
             if key in ("serial number", "s/n"):
@@ -417,13 +452,16 @@ def parse_airspyhf_info(text: str) -> list[Radio]:
             elif key in ("part id", "part id number"):
                 key = "part"
             elif key.startswith(("available sample rate", "supported sample rate")):
-                rates.extend(
-                    int(n) for n in re.findall(r"\b(\d{1,5})\s*k(?:s/s|sps)\b", value, re.I)
-                )
+                for rate in re.finditer(r"\b(\d{1,5})\s*k(?:s/s|sps)\b", value, re.I):
+                    if len(rates) >= HF_RATE_LIMIT:
+                        break
+                    rates.append(int(rate[1]))
+                if not legacy_format and key.startswith("available sample rate"):
+                    break  # the last line of the current format
                 continue
             elif key != "firmware version":
                 legacy = re.fullmatch(r"(\d{1,2}\.\d{1,6})\s+MSPS", key, re.I)
-                if legacy:
+                if legacy and len(rates) < HF_RATE_LIMIT:
                     rates.append(round(float(legacy[1]) * 1000))
                 continue
             # Never identify a model from conflicting fields.
@@ -434,11 +472,11 @@ def parse_airspyhf_info(text: str) -> list[Radio]:
         part = fields.get("part", "")
         board_id = int(part, 16) if re.fullmatch(r"(?:0[xX])?[a-fA-F0-9]{1,8}", part) else None
         firmware = fields.get("firmware version", "")
-        if len(firmware) > 255 or not firmware.isprintable():
+        if missing_id or len(firmware) > 255 or not firmware.isprintable():
             firmware = ""
         notes = [_hf_guidance(board_id, firmware)]
-        if rates:
-            notes.append("Reported sample rates (kS/s): " + ", ".join(map(str, rates[:32])))
+        if rates and not missing_id:
+            notes.append("Reported sample rates (kS/s): " + ", ".join(map(str, rates)))
         radios.append(
             Radio(
                 kind="airspyhf",
@@ -450,6 +488,10 @@ def parse_airspyhf_info(text: str) -> list[Radio]:
                 notes=notes,
             )
         )
+    duplicates = _hf_duplicates([r.serial for r in radios])
+    for r in radios:
+        if _hf_serial(r.serial) in duplicates:
+            _hf_ambiguous(r)
     return radios
 
 
@@ -461,8 +503,8 @@ def parse_lsusb(text: str) -> list[Radio]:
             out.append(
                 Radio(
                     kind="hackrf-dfu",
-                    board="HackRF in DFU recovery mode (1fc9:000c)",
-                    notes=["run: sdrbox firmware recover"],
+                    board="NXP LPC in DFU recovery mode (1fc9:000c)",
+                    notes=["Shared USB ID. Only use HackRF recovery with an identified HackRF."],
                 )
             )
     return out
@@ -471,11 +513,12 @@ def parse_lsusb(text: str) -> list[Radio]:
 USB_IDS = {
     ("1d50", "6089"): "hackrf",
     ("1d50", "60a1"): "airspy",
-    ("03eb", "800c"): "airspyhf",
     ("2cf0", "5246"): "bladerf",  # bladeRF 1
     ("2cf0", "5250"): "bladerf",  # bladeRF 2.0 micro
     ("1d50", "6066"): "bladerf",  # bladeRF 1, FX3 firmware older than v2.0.0
 }
+# USB_IDS also feeds clock monitoring and USB resets. Keep HF+ report-only.
+REPORT_USB_IDS = {**USB_IDS, ("03eb", "800c"): "airspyhf"}
 SYSFS_USB = Path("/sys/bus/usb/devices")
 PROC = Path("/proc")
 
@@ -536,6 +579,9 @@ def holders(busnum: str, devnum: str, proc: Path = PROC) -> list[str]:
 
 def _match_usb(radio: Radio, devices: list[dict]) -> dict | None:
     mine = [d for d in devices if d["kind"] == radio.kind]
+    if radio.kind == "airspy":
+        matches = [d for d in mine if firmware_airspy.usb_matches(radio.serial, d["serial"])]
+        return matches[0] if len(matches) == 1 else None
     if radio.kind == "airspyhf":
         serial = _hf_serial(radio.serial)
         matches = [d for d in mine if serial and _hf_serial(d["serial"]) == serial]
@@ -570,16 +616,45 @@ def detect(
                 "Stop the sdrbox stations using it (dashboard, or sudo systemctl stop sdrbox) "
                 "and other SDR programs, then try again."
             )
+        if code != 0 and argv[0] in ("airspy_info", "lsusb"):
+            notes.append(f"{argv[0]} did not complete. Ignoring partial device identities.")
+            continue
+        if argv[0] == "airspyhf_info":
+            # The vendor tool can return success even after a failed open.
+            if "No devices attached." in text:
+                continue
+            rows = parser(text) if code == 0 else []
+            if not rows or re.search(r"(?im)^[ \t]*airspyhf_.*failed", text):
+                notes.append(
+                    "airspyhf_info returned an incomplete report. Check permissions and retry "
+                    "with one idle receiver at a time."
+                )
+            radios.extend(rows)
+            continue
         radios.extend(parser(text))
         if argv[0] == "lsusb":
             radios.extend(bladerf.parse_lsusb(text))
     blade, blade_notes = bladerf.detect(runner)
     radios.extend(blade)
     notes.extend(blade_notes)
-    devices = usb_devices(sysfs)
+    devices = usb_devices(sysfs, REPORT_USB_IDS)
+    duplicate_hf = _hf_duplicates([r.serial for r in radios if r.kind == "airspyhf"])
+    duplicate_hf.update(_hf_duplicates([d["serial"] for d in devices if d["kind"] == "airspyhf"]))
     for r in radios:
+        if r.kind == "airspyhf" and _hf_serial(r.serial) in duplicate_hf:
+            _hf_ambiguous(r)
+            continue
         if r.kind in ("hackrf", "airspy", "airspyhf", "bladerf"):
             r.usb = _match_usb(r, devices)
+            if r.kind == "airspy":
+                if r.usb is None and any(d["kind"] == "airspy" for d in devices):
+                    r.board_id = None
+                    r.notes.append("USB does not uniquely confirm the reported Airspy serial.")
+                try:
+                    firmware_airspy.check_radio(r)
+                except ValueError as exc:
+                    r.notes.append(str(exc))
+                    r.board_id = None
             if r.usb:
                 r.users = holders(r.usb["busnum"], r.usb["devnum"], proc)
     for dev in devices:
@@ -804,21 +879,13 @@ def get_image(
 # ---------------------------------------------------------------- flashing
 
 
-def plan(target: Target, image: Path, radio: Radio, backup: Path | None) -> list[list[str]]:
-    """The commands the vendor's guide gives, for one radio."""
+def _hackrf_plan(image: Path, radio: Radio, backup: Path | None) -> list[list[str]]:
     steps: list[list[str]] = []
-    if target.tool == "hackrf_spiflash":
-        dev = ["-d", radio.serial] if radio.serial else []
-        if backup:
-            steps.append(["hackrf_spiflash", *dev, "-r", str(backup)])
-        steps.append(["hackrf_spiflash", *dev, "-w", str(image)])
-        steps.append(["hackrf_spiflash", *dev, "-R"])
-    else:
-        dev = ["-s", radio.serial] if radio.serial else []
-        if backup:
-            size = image.stat().st_size if image.exists() else 0
-            steps.append(["airspy_spiflash", *dev, "-r", str(backup), "-l", str(size)])
-        steps.append(["airspy_spiflash", *dev, "-w", str(image)])
+    dev = ["-d", radio.serial] if radio.serial else []
+    if backup:
+        steps.append(["hackrf_spiflash", *dev, "-r", str(backup)])
+    steps.append(["hackrf_spiflash", *dev, "-w", str(image)])
+    steps.append(["hackrf_spiflash", *dev, "-R"])
     return steps
 
 
@@ -831,7 +898,7 @@ def pick_radio(
         found = [r for r in found if r.serial.lower().endswith(serial.lower())]
     if not found:
         hint = (
-            " in DFU mode: run `sdrbox firmware recover`"
+            " (shared DFU ID detected, verify the hardware first)"
             if any(r.kind == "hackrf-dfu" for r in radios)
             else ""
         )
@@ -1028,6 +1095,8 @@ def probe_clocks(radios: list[Radio], runner: Runner, *, calibration: bool = Tru
         if r.users:
             continue
         if r.kind == "airspy":
+            if r.board_id is None and r.notes:
+                continue  # detection could not validate the identity
             if r.board != "Airspy Mini":  # the Mini has no clock input
                 state = airspy_cal.clock_state(r.serial, runner)
                 r.clock = state.describe()
@@ -1160,12 +1229,12 @@ def cmd_status(
             continue
         new = latest.get(r.target or "", "")
         if r.kind == "hackrf-dfu":
-            action = "recover (sdrbox firmware recover)"
+            action = "verify hardware before recovery (shared DFU ID)"
         elif r.kind == "bladerf-boot":
             action = "recover (sdrbox firmware recover bladerf)"
         elif r.kind == "bladerf-old":
             action = "see the bladeRF line" if any(b.kind == "bladerf" for b in radios) else ""
-        elif r.target is None:
+        elif r.target is None or (r.kind == "airspy" and r.board_id != 0):
             action = "report only"
         elif not new:
             action = "?" if not args.offline else ""
@@ -1201,7 +1270,7 @@ def cmd_status(
         out.write(json.dumps({"radios": rows, "notes": notes}, indent=2) + "\n")
         return 0
     if not rows:
-        out.write("No HackRF, Airspy or bladeRF found.\n")
+        out.write("No HackRF, Airspy or bladeRF status available.\n")
     for row in rows:
         out.write(
             f"{row['board'] or row['kind']}  serial {row['serial'] or '-'}"
@@ -1269,6 +1338,8 @@ def _backup_path(args, radio: Radio) -> Path | None:
     if args.no_backup:
         return None
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    if radio.kind == "airspy":
+        stamp += "-" + uuid.uuid4().hex[:12]
     return backup_dir(args) / f"{radio.kind}-{radio.serial[-8:] or 'unknown'}-{stamp}.bin"
 
 
@@ -1318,7 +1389,22 @@ def _write(
 ) -> int:
     """Show the plan, get the serial typed, run the vendor's steps."""
     backup = _backup_path(args, radio)
-    steps = plan(target, img.path, radio, backup)
+    if target.family == "airspy" and backup is None:
+        out.write(
+            "error: an Airspy write requires a verified full-sector backup. Omit --no-backup.\n"
+        )
+        return 1
+    cal_before = None
+    if target.family == "airspy":
+        try:
+            firmware_airspy.check_radio(radio)
+            firmware_airspy.checked_image(img.path, img.sha256)
+            cal_before, why = airspy_cal.read(radio.serial, runner)
+            if cal_before is None:
+                raise ValueError(f"cannot verify the Airspy clock correction record ({why})")
+        except (OSError, ValueError) as exc:
+            out.write(f"error: {exc}. Nothing written.\n")
+            return 1
     out.write(
         f"{title}\n"
         f"  radio    {radio.board} serial {radio.serial} {radio.revision}\n"
@@ -1329,16 +1415,15 @@ def _write(
     )
     for w in warnings:
         out.write(f"  warning: {w}\n")
-    out.write("  steps:\n" + "".join(f"    {' '.join(s)}\n" for s in steps))
-    cal_before = None
-    if target.family == "airspy":
-        # The stored clock correction lives at 0x20000, outside what -w erases;
-        # read it anyway, so a surprise shows and can be written back.
-        cal_before, why = airspy_cal.read(radio.serial, runner)
+    if cal_before is None:
+        steps = _hackrf_plan(img.path, radio, backup)
+        out.write("  steps:\n" + "".join(f"    {' '.join(s)}\n" for s in steps))
+    else:
         out.write(
-            "  stored clock correction: "
-            + (cal_before.describe() if cal_before else f"unknown ({why})")
-            + " (kept: only the first 64 KB are erased)\n"
+            f"  stored clock correction: {cal_before.describe()}\n"
+            "  Read the entire first sector twice, save firmware and calibration, "
+            "write a checked private copy, then verify the sector and unchanged correction.\n"
+            "  Restore requires working Airspy USB firmware. A backup cannot guarantee recovery.\n"
         )
     if args.dry_run:
         out.write("Dry run: nothing written.\n")
@@ -1350,6 +1435,8 @@ def _write(
             "--confirm <last 4+ characters of the serial>.\n"
         )
         return 3
+    if cal_before is not None:
+        return firmware_airspy.program(runner, out, radio, img, backup, cal_before)
     if backup:
         backup.parent.mkdir(parents=True, exist_ok=True)
     for step in steps:
@@ -1360,32 +1447,13 @@ def _write(
             if backup and "-r" in step:
                 out.write(set_aside(backup))
             if "-w" in step:
-                out.write(
-                    "The radio may not boot. HackRF: `sdrbox firmware recover`. "
-                    f"Airspy: replug and retry, then see {target.guide}.\n"
-                )
+                out.write("The radio may not boot. HackRF: `sdrbox firmware recover`.\n")
             return 1
         if backup and "-r" in step:
             if not backup.exists():
                 out.write(f"error: {step[0]} left no backup file\n{set_aside(backup)}")
                 return 1
-            extra = {}
-            if cal_before is not None:
-                extra["calibration_ppb"] = cal_before.ppb if cal_before.valid else None
-            write_note(backup, radio, img.source, extra)
-    if cal_before is not None:
-        after, _ = airspy_cal.read(radio.serial, runner)
-        if after is not None and after.raw != cal_before.raw:
-            out.write(
-                "warning: the stored clock correction changed during the write "
-                f"(now {after.describe()}). Put it back with: sdrbox firmware calibrate "
-                + (
-                    f"airspy --serial {radio.serial} --ppb {cal_before.ppb}"
-                    if cal_before.valid
-                    else f"airspy --serial {radio.serial} --clear"
-                )
-                + "\n"
-            )
+            write_note(backup, radio, img.source)
     out.write("Written. Unplug and replug the radio, then run: sdrbox firmware status\n")
     if backup:
         out.write(f"Previous flash content: {backup} (sdrbox firmware restore puts it back)\n")
@@ -1411,14 +1479,22 @@ def cmd_flash(
         radio = pick_radio(radios, target, args.serial, notes)
         board = args.board or radio.board_key
         warnings = guard(target, radio, args.replace_mayhem, board, args.tag, args.portapack)
+        if target.family == "airspy" and args.member:
+            raise FirmwareError("Airspy updates require the official airspy_rom_to_ram.bin member")
         if args.file:
             path = Path(args.file)
-            blob = path.read_bytes()
+            maximum = firmware_airspy.SECTOR if target.family == "airspy" else MAX_DOWNLOAD
+            blob = read_regular_bytes(path, maximum).data
             got = sha256(blob)
             if not args.sha256 or got != args.sha256.lower():
                 raise FirmwareError(
                     f"{path}: SHA-256 is {got}; a local file needs --sha256 with the value "
                     "from the vendor's release page"
+                )
+            if target.family == "airspy" and got != firmware_airspy.STOCK_DIGEST:
+                raise FirmwareError(
+                    "local Airspy files must match the pinned stock image. "
+                    "Use restore for a verified full-sector backup"
                 )
             img = Image(target, path, got, str(path), ["--sha256"])
         else:
@@ -1466,12 +1542,34 @@ def cmd_erase_autoload(
     return bladerf.cmd_erase_autoload(args, out, runner, ask, sysfs, proc)
 
 
+def cmd_backup_airspy(
+    args, out, runner: Runner = run, sysfs: Path = SYSFS_USB, proc: Path = PROC
+) -> int:
+    """Save the same rollback files as flash without fetching or programming an image."""
+    try:
+        radios, notes = detect(runner, sysfs, proc)
+        radio = pick_radio(radios, TARGETS["airspy"], args.serial, notes)
+        firmware_airspy.check_radio(radio)
+        if radio.users:
+            raise FirmwareError("the Airspy is in use. Stop its station first")
+        before, why = airspy_cal.read(radio.serial, runner)
+        if before is None:
+            raise FirmwareError(f"cannot read the stored correction: {why}")
+        firmware_airspy.save_backup(runner, out, radio, _backup_path(args, radio), before)
+    except (FirmwareError, OSError, ValueError) as exc:
+        out.write(f"error: {exc}. No radio write attempted.\n")
+        return 1
+    return 0
+
+
 def list_backups(directory: Path) -> list[tuple[Path, dict]]:
     found = []
     for path in sorted(directory.glob("*.bin")):
         note_path = path.with_suffix(".json")
         try:
-            note = json.loads(note_path.read_text())
+            note = json.loads(read_regular_bytes(note_path, firmware_airspy.NOTE_LIMIT).data)
+            if not isinstance(note, dict):
+                note = {}
         except (OSError, ValueError):
             note = {}
         found.append((path, note))
@@ -1489,7 +1587,11 @@ def cmd_backups(args, out) -> int:
             f"{note.get('kind', '?')} serial {note.get('serial', '?')}, "
             f"firmware {note.get('firmware') or '?'}, taken {note.get('taken', '?')}"
             if note
-            else f"no .json note{bladerf.describe_image(path)}: restore needs --sha256"
+            else (
+                "no valid .json note, Airspy restore unavailable"
+                if path.name.startswith("airspy-")
+                else f"no .json note{bladerf.describe_image(path)}: restore needs --sha256"
+            )
         )
         out.write(f"{path}\n  {what}\n")
     return 0
@@ -1508,12 +1610,17 @@ def cmd_restore(
         ask = _tty_ask
     path = Path(args.backup)
     try:
-        blob = path.read_bytes()
+        blob = read_regular_bytes(path, MAX_DOWNLOAD).data
         got = sha256(blob)
+        metadata = path.with_suffix(".json")
         try:
-            note = json.loads(path.with_suffix(".json").read_text())
-        except (OSError, ValueError):
+            metadata.lstat()
+        except FileNotFoundError:
             note = {}
+        else:
+            note = json.loads(read_regular_bytes(metadata, firmware_airspy.NOTE_LIMIT).data)
+        if not isinstance(note, dict) or not isinstance(note.get("sha256", ""), str):
+            raise FirmwareError("invalid backup note")
         expected = (args.sha256 or note.get("sha256") or "").lower()
         if not expected:
             raise FirmwareError(f"{path}: no .json note next to it; pass --sha256")
@@ -1531,6 +1638,8 @@ def cmd_restore(
         else:
             target = TARGETS["hackrf" if kind == "hackrf" else "airspy"]
             radio = pick_radio(radios, target, args.serial, notes)
+            if kind == "airspy":
+                firmware_airspy.check_restore(note, radio, blob, got)
         if radio.users:
             raise FirmwareError(f"the radio is in use by {', '.join(radio.users)}; stop it first")
         if note.get("serial") and note["serial"] != radio.serial and not args.any_radio:
@@ -1607,6 +1716,7 @@ def cmd_calibrate(
     try:
         radios, notes = detect(runner, sysfs, proc)
         radio = pick_radio(radios, TARGETS["airspy"], args.serial, notes)
+        firmware_airspy.check_radio(radio)
         if radio.users:
             raise FirmwareError(f"the Airspy is in use by {', '.join(radio.users)}; stop it first")
         current, why = airspy_cal.read(radio.serial, runner)
@@ -1766,6 +1876,9 @@ def cmd_list(args, out, fetcher: Fetcher = fetch) -> int:
 RECOVER_TEXT = """HackRF DFU recovery (Great Scott Gadgets guide:
 https://hackrf.readthedocs.io/en/latest/updating_firmware.html):
 
+The ROM USB ID is shared with other LPC devices including Airspy.
+Only continue if the one DFU device is your HackRF.
+
 1. Unplug the HackRF. Hold the DFU button, plug it in (or press and release
    RESET), then release DFU. The 3V3 LED lights; `lsusb` shows 1fc9:000c.
    On a PortaPack the DFU button is under the case or is the centre button,
@@ -1793,8 +1906,8 @@ def cmd_recover(
     if ask is None and sys.stdin.isatty():
         ask = _tty_ask
     radios, _ = detect(runner)
-    if not any(r.kind == "hackrf-dfu" for r in radios):
-        out.write("error: no HackRF in DFU mode (1fc9:000c) on USB. Step 1:\n" + RECOVER_TEXT)
+    if sum(r.kind == "hackrf-dfu" for r in radios) != 1:
+        out.write("error: expected one DFU device (1fc9:000c) on USB.\n" + RECOVER_TEXT)
         return 1
     target = TARGETS["hackrf"]
     try:
@@ -1806,6 +1919,7 @@ def cmd_recover(
     out.write(
         f"image {img.source} SHA-256 {img.sha256} ({', '.join(img.checks)})\n$ {' '.join(step)}\n"
     )
+    out.write("The DFU ID is shared. Stop unless this is a HackRF. Never use this for Airspy.\n")
     answer = args.confirm or (ask("Type DFU to load it into the HackRF's RAM: ") if ask else "")
     if answer.strip().upper() != "DFU":
         out.write("Not confirmed: nothing loaded.\n")
@@ -1875,7 +1989,9 @@ def add_commands(sub) -> None:
             help="last 4+ characters of the serial, instead of the prompt",
         )
         p.add_argument("--dry-run", action="store_true", help="show the steps, write nothing")
-        p.add_argument("--no-backup", action="store_true", help="do not read the old flash first")
+        p.add_argument(
+            "--no-backup", action="store_true", help="skip the backup (unavailable for Airspy)"
+        )
         p.add_argument("--backup-dir", help="where flash backups go")
 
     every = sorted([*TARGETS, *bladerf.TARGETS])
@@ -1972,7 +2088,15 @@ def add_commands(sub) -> None:
     ca.add_argument("--backup-dir", help="where the previous value is saved")
     ca.set_defaults(func=cmd_calibrate)
 
-    bk = fsub.add_parser("backups", help="flash backups taken before each write")
+    capture = fsub.add_parser(
+        "backup", help="save the Airspy One sector and correction without writing to the radio"
+    )
+    capture.add_argument("target", choices=["airspy"])
+    capture.add_argument("--serial", help="which connected Airspy")
+    capture.add_argument("--backup-dir", help="where to save the sector and JSON note")
+    capture.set_defaults(func=cmd_backup_airspy, no_backup=False)
+
+    bk = fsub.add_parser("backups", help="list saved flash backups")
     bk.add_argument("--backup-dir", help="where flash backups go")
     bk.set_defaults(func=cmd_backups)
 
@@ -1983,7 +2107,9 @@ def add_commands(sub) -> None:
         "--kind", choices=["hackrf", "airspy", "bladerf"], help="radio, without a .json note"
     )
     rs.add_argument(
-        "--any-radio", action="store_true", help="allow a backup taken from another serial"
+        "--any-radio",
+        action="store_true",
+        help="allow a backup taken from another serial (unavailable for Airspy)",
     )
     writing(rs)
     rs.set_defaults(func=cmd_restore)

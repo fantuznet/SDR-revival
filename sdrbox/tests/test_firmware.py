@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import re
+import struct
 import tarfile
 import zipfile
 from pathlib import Path
@@ -45,12 +46,21 @@ Available sample rates: 768 ksps
 def runner_for(**outputs):
     """Fake runner: tool name -> (code, text); unknown tools are not installed."""
     calls = []
+    sector = struct.pack("<II", 0x10091FE0, 0x101).ljust(65536, b"\xff")
 
     def run(argv, timeout):
+        nonlocal sector
         calls.append(list(argv))
         if argv[0] in outputs:
             out = outputs[argv[0]]
-            if "-r" in argv and "-a" not in argv:  # *_spiflash: the backup of the whole flash
+            if argv[0] == "airspy_spiflash":
+                if "-w" in argv:
+                    sector = Path(argv[-1]).read_bytes().ljust(65536, b"\xff")
+                elif "-r" in argv:
+                    Path(argv[argv.index("-r") + 1]).write_bytes(
+                        b"\xff" * 12 if "-a" in argv else sector
+                    )
+            elif "-r" in argv and "-a" not in argv:
                 Path(argv[argv.index("-r") + 1]).write_bytes(b"OLD-FLASH")
             return out if isinstance(out, tuple) else (0, out)
         return 127, f"({argv[0]} is not installed)"
@@ -158,7 +168,7 @@ REAL_USB_DEVICES = fw.usb_devices
 @pytest.fixture(autouse=True)
 def no_real_usb(monkeypatch):
     """Tests see no USB devices in sysfs unless they build their own tree."""
-    monkeypatch.setattr(fw, "usb_devices", lambda sysfs=None: [])
+    monkeypatch.setattr(fw, "usb_devices", lambda sysfs=None, ids=None: [])
 
 
 def args(**kw):
@@ -298,6 +308,97 @@ Firmware Version: R1.2.3
     assert not fw.parse_airspyhf_info(HF_CURRENT + "X" * 131072)
 
 
+@pytest.mark.parametrize("rates", ["Available sample rate: 912 kS/s\n\n", ""])
+def test_airspyhf_failed_id_on_stderr_cannot_assign_the_next_firmware(rates):
+    # The first receiver has no version. The second has no ID. run() joins
+    # stdout and stderr, so the error lines arrive after both receivers.
+    stdout = (
+        "S/N: 0x016ABC1234567812\nPart ID: 0x2\n"
+        + rates
+        + "Firmware Version: R1.00.00\nAvailable sample rate: 768 kS/s\n"
+    )
+    stderr = "airspyhf_version_string_read() failed\nairspyhf_board_partid_serialno_read() failed"
+    (radio,), notes = fw.detect(runner_for(airspyhf_info=stdout + stderr))
+    assert radio.board == "Airspy HF+ Discovery" and not radio.firmware
+    assert not any("recovery" in n or "768" in n or "updater" in n for n in radio.notes)
+    assert any("airspyhf_info" in n and "incomplete" in n for n in notes)
+
+
+@pytest.mark.parametrize("sep", ["\n\n", "\nAvailable sample rate: 912 kS/s\n"])
+def test_airspyhf_unnamed_record_cannot_supply_a_version(sep):
+    (r,) = fw.parse_airspyhf_info(
+        "S/N: 0x016ABC1234567812\nPart ID: 0x2" + sep + "Firmware Version: R1.00.00\n"
+    )
+    assert not r.firmware and "recovery" not in r.notes[0]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "",
+        "airspyhf_open() receiver #1 failed",
+        "airspyhf_board_partid_serialno_read() failed",
+        "Firmware Version: R1.00.00",
+        "S/N: 0x0\nPart ID: 1\nFirmware Version: R1.00.00",
+        (124, "(airspyhf_info timed out after 20 s)"),
+        (1, HF_CURRENT),
+    ],
+)
+def test_airspyhf_incomplete_tool_report_without_sysfs(output):
+    out = io.StringIO()
+    run = runner_for(airspyhf_info=output)
+    assert fw.cmd_status(args(offline=True, json=True), out, run) == 0
+    report = json.loads(out.getvalue())
+    assert not report["radios"]
+    assert any("airspyhf_info" in n and "incomplete" in n for n in report["notes"])
+    assert not any("recovery" in n or "update is documented" in n for n in report["notes"])
+
+
+def test_airspyhf_normal_empty_inventory_and_usb_only_status(monkeypatch, tmp_path):
+    empty = (1, "AirSpy HF library version: 1.6.8\n\nNo devices attached.\n")
+    _, notes = fw.detect(runner_for(airspyhf_info=empty))
+    assert not any("airspyhf_info" in n for n in notes)
+    monkeypatch.setattr(fw, "usb_devices", REAL_USB_DEVICES)
+    usb = fake_sysfs(tmp_path, {"1-4": {"idVendor": "03eb", "idProduct": "800c"}})
+    out = io.StringIO()
+    assert fw.cmd_status(args(offline=True), out, runner_for(), sysfs=usb, proc=tmp_path) == 0
+    text = out.getvalue()
+    assert "No HackRF, Airspy or bladeRF found" not in text
+    assert "USB port 1-4" in text and "airspyhf_info is not installed" in text
+
+
+def test_airspyhf_repeated_tool_serial_cannot_identify_a_port_or_model(monkeypatch, tmp_path):
+    monkeypatch.setattr(fw, "usb_devices", REAL_USB_DEVICES)
+    usb = fake_sysfs(
+        tmp_path,
+        {
+            "1-3": {
+                "idVendor": "03eb",
+                "idProduct": "800c",
+                "serial": "AIRSPYHF SN:016ABC1234567812",
+            }
+        },
+    )
+    output = HF_CURRENT.replace("0x016ABC1234567813", "16abc1234567812")
+    (a, b, ranger), notes = fw.detect(runner_for(airspyhf_info=output), usb, tmp_path)
+    for r in (a, b):
+        assert r.usb is None and r.board_id is None and not r.firmware
+        assert "duplicate" in r.notes[0].lower() and "updater" not in r.notes[0]
+    assert ranger.board_id == 3 and any("no unique" in n for n in notes)
+
+
+def test_airspyhf_report_limits_cannot_hide_a_duplicate_outside_the_window():
+    text = "".join(
+        f"S/N: 0x{n:016x}\nPart ID: 2\nFirmware Version: R5.0.0\n"
+        for n in range(1, fw.HF_BOARD_LIMIT + 1)
+    )
+    rates = "Available sample rates:" + " 912 kS/s" * (fw.HF_RATE_LIMIT + 1) + "\n"
+    rows = fw.parse_airspyhf_info(text + rates)
+    assert len(rows) == fw.HF_BOARD_LIMIT
+    assert rows[-1].notes[1].count("912") == fw.HF_RATE_LIMIT
+    assert fw.parse_airspyhf_info(text + "S/N: 0x1\nPart ID: 1\n") == []
+
+
 @pytest.mark.parametrize(
     "ports", [[], ["116ABC1234567812"], ["016abc1234567812"] * 2, ["016abc1234567812"]]
 )
@@ -313,6 +414,8 @@ def test_airspyhf_usb_match_requires_one_full_serial(monkeypatch, tmp_path, port
         for i, sn in enumerate(ports)
     }
     sysfs = fake_sysfs(tmp_path, usb)
+    # Clock monitoring and recovery use the default set, not the reporting set.
+    assert not REAL_USB_DEVICES(sysfs)
     radios, notes = fw.detect(runner_for(airspyhf_info=HF_CURRENT), sysfs, tmp_path)
     if ports == ["016abc1234567812"]:
         assert radios[0].usb["speed"] == "480" and radios[0].usb["port"] == "1-0"
@@ -320,6 +423,8 @@ def test_airspyhf_usb_match_requires_one_full_serial(monkeypatch, tmp_path, port
     else:
         assert not radios[0].usb
         assert sum("no unique" in n for n in notes) == len(ports)
+        if len(ports) == 2:
+            assert "duplicate" in radios[0].notes[0].lower() and not radios[0].firmware
     assert not radios[1].usb and not radios[2].usb
     _, missing = fw.detect(runner_for(), sysfs, tmp_path)
     assert sum("no unique" in n for n in missing) == len(ports)
@@ -520,7 +625,14 @@ def test_flash_mayhem_device_refuses_stock_then_takes_mayhem(tmp_path, monkeypat
 
 def test_flash_airspy_without_digest_needs_sha256(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    blob = zip_of({"airspy_fw/airspy_rom_to_ram/airspy_rom_to_ram.bin": b"A" * 100})
+    blob = zip_of(
+        {
+            "airspy_fw/airspy_rom_to_ram/airspy_rom_to_ram.bin": struct.pack(
+                "<II", 0x10091FE0, 0x101
+            )
+            + b"AB" * 200
+        }
+    )
     r, url = rel("v1.0.0-rc11", "airspy_fw_v1.0.0-rc11.zip", blob, digest=False)
     fetch = github("airspy/airspyone_firmware", [r], {url: blob})
     run = runner_for(airspy_info=AIRSPY, airspy_spiflash="ok")
@@ -535,8 +647,9 @@ def test_flash_airspy_without_digest_needs_sha256(tmp_path, monkeypatch):
     assert next(c for c in calls if "-a" in c)[-4:] == ["-a", "0x20000", "-l", "12"]
     spi = [c for c in calls if "-a" not in c]
     assert spi[0][:4] == ["airspy_spiflash", "-s", "0x644064DC2354AACD", "-r"]
-    assert spi[0][-2:] == ["-l", "100"]
-    assert spi[1][3] == "-w" and spi[1][4].endswith("airspy_rom_to_ram.bin")
+    assert [c[3] for c in spi] == ["-r", "-r", "-w", "-r"]
+    assert all(c[-2:] == ["-l", "65536"] for c in spi if "-r" in c)
+    assert spi[2][4].endswith("airspy_rom_to_ram.bin")
 
 
 def test_flash_failed_write_points_at_recovery(tmp_path, monkeypatch):
