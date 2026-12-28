@@ -320,6 +320,12 @@ def test_steady_senders_tell_what_a_new_antenna_changed(box):  # noqa: F811
     assert change["db"] == 3.5 and change["than"] == "old whip" and change["n"] == 6
     assert change["other_gain"] is False
     assert any(f["kind"] == "change" for f in out["findings"])
+    new_ant = new["setup"]["receivers"][0]["antenna"]
+    new_ant["receive_path"] = {"filter": "70 cm"}
+    out = surveybands.result(m, new, new["listened_until"], old, _panel)
+    assert out["rows"] and all(r["change"] is None for r in out["rows"])
+    assert not any(f["kind"] == "change" for f in out["findings"])
+    del new_ant["receive_path"]
     # One of another place says nothing about this antenna.
     old["home"] = [HOME[0] + 0.1, HOME[1]]
     out = surveybands.result(m, new, new["listened_until"], old, _panel)

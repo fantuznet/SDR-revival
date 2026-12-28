@@ -159,6 +159,45 @@ def compass(deg: float) -> str:
 # ---------------------------------------------------------------- antennas
 
 
+PATH_FIELDS = ("input", "feed", "filter", "gain_db", "calibration")
+MAX_PATHS = 64
+
+
+def receive_path(raw: Any) -> dict:
+    """Operator notes about one receive path. Never interpreted as device settings."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or len(raw) > len(PATH_FIELDS) or set(raw) - set(PATH_FIELDS):
+        raise ValueError("receive_path accepts input, feed, filter, gain_db and calibration")
+    path = {}
+    for key in PATH_FIELDS:
+        value = raw.get(key)
+        if value is None or value == "":
+            continue
+        if isinstance(value, str) and (len(value) > 64 or not value.isprintable()):
+            raise ValueError(f"receive path {key} must be up to 64 printable characters")
+        if key == "gain_db":
+            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                raise ValueError("receive path gain must be a number")
+            try:
+                gain = float(value)
+            except (ValueError, OverflowError):
+                raise ValueError("receive path gain must be a number") from None
+            if not -120 <= gain <= 120:
+                raise ValueError("receive path gain must be between -120 and 120 dB")
+            path[key] = gain
+        else:
+            if not isinstance(value, str):
+                raise ValueError(f"receive path {key} must be text")
+            if value.strip():
+                path[key] = value.strip()
+    return path
+
+
+def path_changes(a: dict, b: dict) -> list[str]:
+    return [k for k in PATH_FIELDS if a.get(k) != b.get(k)]
+
+
 def antenna(raw: Any) -> dict:
     """A wizard answer about one antenna, checked and completed; ValueError if wrong."""
     raw = raw if isinstance(raw, dict) else {}
@@ -194,6 +233,7 @@ def antenna(raw: Any) -> dict:
         "height_m": height,
         "place": place,
         "label": str(raw.get("label") or ANTENNA_TYPES[kind][2])[:80],
+        **({"receive_path": path} if (path := receive_path(raw.get("receive_path"))) else {}),
     }
 
 
@@ -697,6 +737,10 @@ def compare(now: dict, before: dict) -> dict:
                 "sectors_better": better,
                 "sectors_worse": worse,
                 "antenna_changed": changed,
+                "path_changed": path_changes(
+                    (o.get("antenna") or {}).get("receive_path", {}),
+                    (r.get("antenna") or {}).get("receive_path", {}),
+                ),
                 "ranges_before": [t["range_km"] for t in o["sectors"]],
             }
         )
@@ -708,11 +752,13 @@ def compare(now: dict, before: dict) -> dict:
     }
 
 
-def noise_advice(noise: dict[str, list[dict]]) -> list[str]:
+def noise_advice(noise: dict[str, list[dict]], paths: dict | None = None) -> list[str]:
     """Plain words about the band noise checks: overload, and the same band on two antennas."""
     tips = []
     by_band: dict[tuple, list] = {}
     for device, rows in noise.items():
+        path = (paths or {}).get(device, {})
+        chain = tuple(path.get(k) for k in PATH_FIELDS)
         for row in rows:
             if row.get("error"):
                 continue
@@ -731,7 +777,14 @@ def noise_advice(noise: dict[str, list[dict]]) -> list[str]:
                 continue
             # Different gain, bandwidth or antenna power can change the noise
             # floor without any change in the local RF environment.
-            key = (band, row.get("driver"), row.get("gain"), row.get("rate"), row.get("bias_tee"))
+            key = (
+                band,
+                row.get("driver"),
+                row.get("gain"),
+                row.get("rate"),
+                row.get("bias_tee"),
+                chain,
+            )
             by_band.setdefault(key, []).append((device, row))
     for (band, *_), rows in by_band.items():
         if len(rows) < 2:

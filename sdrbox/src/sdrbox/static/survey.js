@@ -95,7 +95,20 @@
     return rows.find((r) => r.device === dev);
   }
 
-  function radioRow(r) {
+  const pathLabels = {input: "Input / port", feed: "Feed line", filter: "Filter", gain_db: "External gain (dB)", calibration: "Calibration ID"};
+  function pathForm(r, k, path = {}) {
+    const choices = ov.receive_inputs?.[r.driver] || [];
+    const list = `sv-inputs-${k}`;
+    const fields = Object.entries(pathLabels).map(([key, label]) => {
+      const attrs = key === "gain_db" ? 'inputmode="decimal"' : key === "input" && choices.length ? `list="${list}"` : "";
+      return `<div><label>${label}<br><input class="sv-path-${key}" maxlength="64" ${attrs} style="width:180px" value="${esc(path[key] ?? "")}"></label></div>`;
+    }).join("");
+    return `<details class="sv-path" style="max-width:220px"><summary>Receive path (optional)</summary>
+      <div class="muted">Notes only. Confirm the actual wiring before each run. No hardware settings change.</div>
+      ${fields}<datalist id="${list}">${choices.map((v) => `<option value="${esc(v)}"></option>`).join("")}</datalist></details>`;
+  }
+
+  function radioRow(r, k) {
     const prev = remembered(r.device) || {};
     const ant = prev.antenna || {};
     const busy = r.running.filter((j) => j.state !== "stopped");
@@ -122,7 +135,8 @@
         ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}
         <details class="sv-turns" hidden style="max-width:260px"><summary></summary>${sources}</details></td>
       <td data-label="Antenna"><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:270px">${types}</select>
-        <div><input class="sv-label" placeholder="antenna name (optional)" aria-label="Name of the antenna on ${esc(r.device)} (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px"></div></td>
+        <div><input class="sv-label" placeholder="antenna name (optional)" aria-label="Name of the antenna on ${esc(r.device)} (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px"></div>
+        ${pathForm(r, k, ant.receive_path)}</td>
       <td class="sv-dir" data-label="Direction"><label>points <input class="sv-heading" inputmode="decimal" value="${val(ant.heading)}" placeholder="°" style="width:52px" aria-label="Heading in degrees from north"></label>
         <label>beam <input class="sv-beam" inputmode="decimal" value="${val(ant.beamwidth)}" placeholder="°" style="width:46px" aria-label="Beamwidth in degrees"></label></td>
       <td data-label="Height"><label><input class="sv-height" inputmode="decimal" value="${val(ant.height_m ?? 5)}" style="width:48px" aria-label="Height above ground in metres"> m</label></td>
@@ -155,7 +169,7 @@
   }
 
   function buildWizard() {
-    const key = JSON.stringify(ov.radios.map((r) => [r.device, r.problem, r.bias_tee, r.running.map((j) => j.station + j.state)]));
+    const key = JSON.stringify(ov.radios.map((r) => [r.device, r.driver, r.problem, r.bias_tee, r.running.map((j) => j.station + j.state)]));
     if (key === radiosKey) return;
     const first = !radiosKey;
     radiosKey = key;
@@ -211,6 +225,7 @@
         antenna: {
           type: t,
           label: q(".sv-label").value.trim() || undefined,
+          receive_path: Object.fromEntries(Object.keys(pathLabels).map((key) => [key, q(`.sv-path-${key}`).value.trim()]).filter(([, v]) => v)),
           heading: dir || all ? q(".sv-heading").value.trim() : undefined,
           beamwidth: dir || all ? q(".sv-beam").value.trim() || undefined : undefined,
           height_m: q(".sv-height").value.trim(),
@@ -512,13 +527,17 @@
     $("sv-terrain-status").textContent = run.demo ? "Simulated" : !run.result ? "" :
       "Terrain: " + (shown.terrain_status || (shown.terrain ? "unverified" : "off"));
     const comp = shown.composite || {advice: []};
+    const paths = Object.entries(shown.receive_paths || {}).map(([device, path]) => {
+      const fields = Object.entries(pathLabels).filter(([key]) => path[key] != null).map(([key, label]) => `${label}: ${esc(path[key])}`);
+      return `<div><b>${esc(device)}</b> · receive path (manual) · ${fields.join(" · ")}</div>`;
+    }).join("");
     const cmp = shown.compare;
     const cmpRows = cmp && cmp.receivers.length
       ? `<h3>Compared with “${esc(cmp.name || cmp.with)}” <span class="muted">${when(cmp.finished)}</span></h3><table>
-          <tr><th>Radio</th><th>Area before</th><th>now</th><th>Change</th><th>Directions better / worse</th><th>Antenna changed</th></tr>
+          <tr><th>Radio</th><th>Area before</th><th>now</th><th>Change</th><th>Directions better / worse</th><th>Antenna or receive path changed</th></tr>
           ${cmp.receivers.map((c) => `<tr><td>${esc(c.device)}</td><td>${area(c.area_before)}</td><td>${area(c.area_after)}</td>
             <td><b style="color:${c.change_pct >= 0 ? "var(--ok)" : "var(--fail)"}">${c.change_pct > 0 ? "+" : ""}${c.change_pct} %</b></td>
-            <td>${c.sectors_better} / ${c.sectors_worse}</td><td>${esc(c.antenna_changed.join(", ") || "no")}</td></tr>`).join("")}</table>` : "";
+            <td>${c.sectors_better} / ${c.sectors_worse}</td><td>${esc([...c.antenna_changed, ...(c.path_changed || []).map((k) => pathLabels[k])].join(", ") || "no")}</td></tr>`).join("")}</table>` : "";
     before = cmp ? {receivers: (shown.receivers || []).filter((r) => cmp.receivers.some((c) => c.device === r.device)).map((r) => {
       const c = cmp.receivers.find((x) => x.device === r.device);
       const ring = [];
@@ -527,6 +546,7 @@
     })} : null;
     const tips = [...(comp.advice || []), ...(shown.noise_advice || [])];
     patch($("sv-result"), `
+      ${paths}
       ${shown.receivers.length > 1 ? `<div><b>All radios together:</b> ${area(comp.area_km2 || 0)}</div>` : ""}
       ${tips.length ? `<ul style="margin:4px 0 6px 18px;padding:0">${tips.map((t) => `<li>${esc(units.words(t))}</li>`).join("")}</ul>` : ""}
       ${shown.receivers.map((r) => receiverCard(r, (run.noise || {})[r.device])).join("")}

@@ -337,6 +337,7 @@ def parse_setup(raw: Any, devices: list[str], bands: dict = NOISE_BANDS) -> dict
     if not isinstance(rows, list) or not rows:
         raise SurveyError("pick at least one radio")
     receivers, seen = [], set()
+    profiles = 0
     for row in rows:
         if not isinstance(row, dict):
             raise SurveyError("each radio is an object")
@@ -353,6 +354,10 @@ def parse_setup(raw: Any, devices: list[str], bands: dict = NOISE_BANDS) -> dict
             ant = coverage.antenna(row.get("antenna"))
         except ValueError as exc:
             raise SurveyError(f"{dev}: {exc}") from None
+        if ant.get("receive_path"):
+            profiles += 1
+            if profiles > coverage.MAX_PATHS:
+                raise SurveyError(f"at most {coverage.MAX_PATHS} receive paths per survey")
         rx = {"device": dev, "job": job, "antenna": ant, "take_over": bool(row.get("take_over"))}
         if job == "all":
             rx["sources"] = source_names(dev, row.get("sources"))
@@ -631,7 +636,7 @@ class Survey:
             try:
                 self._start_jobs(run)
                 self.folder.save(run)
-                self.folder.remember(raw)
+                self.folder.remember(setup)
                 self.run = run
                 self._thread = threading.Thread(target=self._main, name="survey", daemon=True)
                 self._thread.start()
@@ -1183,7 +1188,14 @@ class Survey:
         )
         if live:
             return res
-        res["noise_advice"] = coverage.noise_advice(run.get("noise") or {})
+        paths = {
+            rx["device"]: path
+            for rx in run["setup"]["receivers"]
+            if (path := rx["antenna"].get("receive_path"))
+        }
+        if paths:
+            res["receive_paths"] = paths  # includes GPS and noise-only receivers
+        res["noise_advice"] = coverage.noise_advice(run.get("noise") or {}, paths)
         res["terrain_status"] = run["terrain_status"]
         res["compare"] = self._comparison(run, res)
         res["bands"] = None  # add_bands
@@ -1374,6 +1386,10 @@ def make_extension(args, config, manager):
                     for k, v in coverage.ANTENNA_TYPES.items()
                 },
                 "places": coverage.PLACES,
+                "receive_inputs": {
+                    "airspyhf": ["Airspy HF+ Discovery"],
+                    "sdrplay": ["RSPdx-R2 A (SMA)", "RSPdx-R2 B (SMA)", "RSPdx-R2 C (BNC)"],
+                },
                 "durations": DURATIONS,
                 "noise_bands": {
                     k: {"group": v[0], "label": v[1], "start": v[2], "stop": v[3]}
@@ -1482,6 +1498,12 @@ def _sample_note(page: dict) -> str:
 def _print(res: dict, out) -> None:
     if res.get("sample_note"):
         out.write(res["sample_note"] + "\n")
+    for device, path in res.get("receive_paths", {}).items():
+        fields = ", ".join(f"{k}={v}" for k, v in path.items())
+        out.write(f"{device} receive path (manual): {fields}\n")
+    for row in (res.get("compare") or {}).get("receivers", []):
+        if changed := row.get("path_changed"):
+            out.write(f"{row['device']} receive path changed: {', '.join(changed)}\n")
     for r in res["receivers"]:
         ant = r["antenna"]
         out.write(

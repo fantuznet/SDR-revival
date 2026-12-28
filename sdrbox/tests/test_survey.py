@@ -433,6 +433,71 @@ def test_second_survey_compares_with_the_first(box):
     assert comp["with"] == first and comp["receivers"][0]["antenna_changed"] == ["height_m"]
 
 
+def test_manual_path_follows_the_survey_without_becoming_a_setting(box):
+    _m, eng = box()
+    first = {
+        "input": "SMA A",
+        "feed": "roof",
+        "filter": "wide",
+        "gain_db": "0",
+        "calibration": "ref-3",
+    }
+    for filt in ("wide", "1090 MHz"):
+        path = first | {"filter": filt}
+        rx = {"device": "airspy", "job": "adsb", "antenna": {"receive_path": path}}
+        eng.start({"receivers": [rx]})
+        eng.finish()
+        _wait(eng)
+        saved = eng.folder.load(eng.run["id"])
+        expected = path | {"gain_db": 0.0}
+        assert eng.folder.last_setup()["receivers"][0]["antenna"]["receive_path"] == expected
+        assert saved["result"]["receive_paths"] == {"airspy": expected}
+        assert saved["result"]["receivers"][0]["antenna"]["receive_path"] == expected
+        assert "ref-3" not in json.dumps(coverage.layer(saved["result"]))
+    assert len(eng.fake_runner.calls) == 2 and eng.fake_runner.calls[0] == eng.fake_runner.calls[1]
+    assert "ref-3" not in eng.fake_runner.calls[0]
+    [diff] = saved["result"]["compare"]["receivers"]
+    assert diff["path_changed"] == ["filter"] and diff["antenna_changed"] == []
+    out = io.StringIO()
+    survey._print(saved["result"], out)
+    assert "filter=1090 MHz" in out.getvalue() and "receive path changed: filter" in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [],
+        {"input": "a" * 65},
+        {"feed": "bad\nname"},
+        {"filter": {}},
+        {"bias_tee": True},
+        {"gain_db": True},
+        {"gain_db": "0" * 65},
+        {"gain_db": "inf"},
+        {"gain_db": -121},
+        {"gain_db": 121},
+    ],
+)
+def test_bad_receive_path_never_starts_a_job(box, bad):
+    _m, eng = box()
+    rx = {"device": "airspy", "job": "adsb", "antenna": {"receive_path": bad}}
+    with pytest.raises(survey.SurveyError, match="receive"):
+        eng.start({"receivers": [rx]})
+    assert not eng.fake_runner.calls and not eng.folder.all()
+
+
+def test_receive_path_limits_and_missing_fields():
+    names = [f"d{i}" for i in range(coverage.MAX_PATHS + 1)]
+    rows = [{"device": d, "antenna": {"receive_path": {"feed": "a" * 64}}} for d in names]
+    assert survey.parse_setup({"receivers": rows[:-1]}, names)["receivers"]
+    with pytest.raises(survey.SurveyError, match="receive paths"):
+        survey.parse_setup({"receivers": rows}, names)
+    assert coverage.antenna({"receive_path": {"input": "  "}}) == coverage.antenna({})
+    noise = {"a": [{"band": [1, 2], "floor_db": -60}], "b": [{"band": [1, 2], "floor_db": -82}]}
+    assert coverage.noise_advice(noise)
+    assert not coverage.noise_advice(noise, {"a": {"gain_db": 0}})
+
+
 def test_survey_keeps_initial_location_and_elapsed_time(box):
     m, eng = box()
     eng.clock = lambda: 1_800_000_000.0

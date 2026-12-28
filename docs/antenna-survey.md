@@ -58,6 +58,39 @@ and the traffic types actually heard. The earlier area must be positive.
 Selecting a survey explicitly uses the same rules. Keep the listening
 window and radio settings similar when judging a change in antenna or gain.
 
+### Record the receive path
+
+Under **Antenna**, expand **Receive path (optional)**. Give the antenna a
+name separately, then record which physical input, feed line and filter
+are connected. **External gain (dB)** describes an amplifier or attenuator
+outside the radio. Use a negative value for attenuation, zero for a known
+passive path with no added gain, or leave it blank if unknown. **Calibration
+ID** is a reference to your own measurement record.
+
+These notes never switch a port or set gain, power, frequency or clocks.
+The wizard remembers the last answers, so check them when moving a cable or
+changing radios. Input suggestions follow the configured driver and require
+manual confirmation of the actual model and wiring. The
+[offline input planner](rf-frontend.md#check-the-receiver-input) checks a
+frequency range independently of the survey.
+
+The Survey JSON and `sdrbox survey show` retain these notes. Treat them as
+private. The dashboard still shows both coverage areas when the path changes
+and lists the changed fields. A change on one radio suppresses the steady
+sender level comparison for that radio. Noise comparisons also require
+matching path notes. A missing field on one side counts as a difference.
+Two older surveys with no notes keep their previous comparison behavior.
+Matching notes alone do not establish calibration.
+
+For API use, this optional object belongs under
+`receivers[].antenna.receive_path` in `POST /api/survey/start`. Each of
+the four text fields accepts up to 64 printable characters, gain accepts
+−120 to +120 dB and one survey accepts up to 64 nonempty paths.
+
+```json
+{"input":"A","feed":"10 m coax","filter":"1090 MHz","gain_db":-3,"calibration":"bench-04"}
+```
+
 ### Every source in turn
 
 An antenna is used on many bands, and how far it hears aircraft at 1090 MHz says
@@ -201,7 +234,9 @@ Only identical frequency spans share a row. A dash means no reading.
 A zero means the radio measured that band and found no peaks. Differences
 are withheld for clipping, an ADC-limited floor, incomplete settings or
 different drivers, gain, recorded gain stages, sample rate, FFT size or
-requested antenna power. Older surveys without FFT size still show their
+requested antenna power. A [receive path](#record-the-receive-path)
+mismatch also withholds the difference. The `bands` command names the
+changed fields without printing their contents. Older surveys without FFT size still show their
 readings. Even identical settings cannot calibrate two different boxes.
 For an antenna comparison, keep the receiver, cable and location fixed.
 
