@@ -162,8 +162,15 @@ def test_the_planner_on_a_phone(server):  # noqa: F811
         show(pg, "#pl-card")
         expect(pg.locator("#pl-list tr")).to_have_count(3, timeout=15000)
         no_sideways_scroll(pg)
-        wide = pg.locator("#pl-sky").bounding_box()["width"]
-        assert pg.locator("#pl-sky svg").bounding_box()["width"] <= wide + 1
+        # The resize callback replaces the SVG. Measure the current drawing
+        # and its parent together so a redraw cannot detach it between reads.
+        chart = pg.locator("#pl-sky")
+        expect(chart.locator("svg")).to_be_visible()
+        wide, plotted = chart.evaluate(
+            """el => [el.getBoundingClientRect().width,
+                       el.querySelector("svg").getBoundingClientRect().width]"""
+        )
+        assert 0 < plotted <= wide + 1
 
 
 def test_what_an_amateur_satellite_sent(page, server):  # noqa: F811
