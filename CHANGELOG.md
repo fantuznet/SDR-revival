@@ -20,6 +20,14 @@ offline direction finding and more reliable monitoring across the fleet.
 
 ### Added
 
+- Compare signal counts in saved antenna surveys by receiver and band with
+  `sdrbox survey bands`. Check fixed gain and clipping before interpreting
+  a change in antenna performance (#472).
+- Plan the receive dial frequency, inversion and oscillator error with
+  [sdrdsp converter](docs/rf-frontend.md#plan-a-receive-frequency-offline).
+  See [operator reports and equipment priorities](docs/operator-needs.md).
+- Supply local USP profiles to gr-satellites for RS40S, RS18S and RS90S.
+  Report the burst interval independently of decoded packets (#447).
 - Show aircraft positions reported over ADS-C in Map and place searches.
   Backfill old messages without treating reports as direct reception (#507).
 - [Bearing trials](docs/bearing.md) with `sdrdsp bearing`. Check
@@ -44,6 +52,12 @@ offline direction finding and more reliable monitoring across the fleet.
 
 ### Fixed
 
+- Resume decoding of interrupted scheduled passes after the satellite sets.
+  Verify the schedule and recording identity before recovery (#492).
+- Check repeated frame patterns across pauses in `sync-id` and leave
+  conflicting readings unnamed (#495).
+- Skip unsupported tuning centres between 31 and 64 MHz in Airspy HF+
+  OpenWebRX+ profiles, including after converter offsets.
 - Check the WebGL playback frame before browser compositing clears it (#496).
 - Revalidate dashboard files after upgrades, defer navigation layout changes
   to the next frame and explain how to enable phone location (#509, #457, #112).
