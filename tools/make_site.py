@@ -34,7 +34,6 @@ import base64
 import json
 import math
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -47,6 +46,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 import site_real  # noqa: E402  (this folder)
 import site_record  # noqa: E402
+import site_seo  # noqa: E402  (this folder)
 
 from sdrdsp import mlat, modes, tdoa  # noqa: E402
 
@@ -80,11 +80,6 @@ SHARE_PICTURES = {
     "dashboard/tx.html": "transmit",
     "dashboard/kiosk.html": "kiosk",
 }
-DASHBOARD_TITLE = "SDR box: the dashboard, replayed"
-DASHBOARD_ABOUT = (
-    "The real SDR box dashboard in the browser, playing back a recorded session of simulated "
-    "radios: maps, decoders, calibration and live spectrum."
-)
 
 
 def rnd(x, n=6):
@@ -422,35 +417,8 @@ def build_dashboard(out: Path, seconds: float, tick: float) -> None:
 
 
 def head_tags(out: Path) -> None:
-    """Icon, address and link preview of every page, from its title and description."""
-    for path in sorted([*out.glob("*.html"), *out.glob("dashboard/*.html")]):
-        name = path.relative_to(out).as_posix()
-        if name == "404.html":
-            continue
-        page = path.read_text(encoding="utf-8")
-        title = re.search(r"<title>(.*?)</title>", page)[1]
-        about = re.search(r'<meta name="description" content="([^"]*)">', page)
-        tags = []
-        if name.startswith("dashboard/"):
-            title = DASHBOARD_TITLE
-            tags.append(f'<meta name="description" content="{DASHBOARD_ABOUT}">')
-        elif not about:
-            raise SystemExit(f"site/{name} has no description")
-        address = SITE_URL + re.sub(r"(^|/)index\.html$", r"\1", name)
-        picture = f"{SITE_URL}img/cards/{SHARE_PICTURES.get(name, 'hero')}.jpg"
-        tags += [
-            f'<link rel="canonical" href="{address}">',
-            f'<link rel="icon" href="{"../" if "/" in name else ""}assets/icon.svg">',
-            f'<meta property="og:title" content="{title}">',
-            f'<meta property="og:description" content="{about[1] if about else DASHBOARD_ABOUT}">',
-            f'<meta property="og:url" content="{address}">',
-            '<meta property="og:type" content="website">',
-            f'<meta property="og:image" content="{picture}">',
-            '<meta name="twitter:card" content="summary_large_image">',
-        ]
-        page = page.replace('<link rel="icon" href="data:,">\n', "", 1)
-        page = page.replace("</title>\n", "</title>\n" + "\n".join(tags) + "\n", 1)
-        path.write_text(page, encoding="utf-8")
+    """Static metadata and sitemap for the final pages, with real image URLs."""
+    site_seo.add_metadata(out, SITE_URL, SHARE_PICTURES)
 
 
 # ----------------------------------------------------------------------- main
@@ -493,7 +461,6 @@ def main(argv=None) -> int:
         print(
             f"dashboard.json       {(out / 'data' / 'dashboard.json').stat().st_size / 1024:7.1f} KiB"
         )
-    head_tags(out)
     captures = site_real.load()
     build = {
         "commit": os.environ.get("GITHUB_SHA", "local"),
@@ -514,6 +481,12 @@ def main(argv=None) -> int:
 
         build["pictures"] = site_screenshots.take_cards(out)
         write("build.json", build)
+    # A committed screenshot of the recorded demo also gives quick builds a real
+    # preview image. The publication build prefers fresh per-page screenshots.
+    shutil.copyfile(
+        ROOT / "docs" / "img" / "demo-dashboard.png", out / site_seo.DEFAULT_SHARE_IMAGE
+    )
+    head_tags(out)
     return 0
 
 

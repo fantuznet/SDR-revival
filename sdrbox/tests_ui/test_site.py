@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -280,20 +281,50 @@ def test_signals_tuner(open_page):
 
 
 def test_every_page_has_a_link_preview(site):
-    pages = [p for p in site["dir"].rglob("*.html") if p.name != "404.html"]
+    folder = site["dir"]
+    site_url = "https://fantuznet.github.io/SDR-revival/"
+    pages = [p for p in folder.rglob("*.html") if p.name != "404.html"]
     assert len(pages) > 15
-    addresses = set()
+    addresses, titles = set(), set()
     for page in pages:
         text = page.read_text(encoding="utf-8")
         for tag in (
             'name="description"',
+            'rel="canonical"',
             'property="og:title"',
+            'property="og:description"',
             'property="og:image"',
+            'name="twitter:card"',
+            'name="twitter:title"',
+            'name="twitter:description"',
+            'name="twitter:image"',
             'rel="icon"',
         ):
             assert text.count(tag) == 1, (page, tag)
-        addresses.add(re.search(r'<link rel="canonical" href="([^"]+)">', text)[1])
+        canonical = re.search(r'<link rel="canonical" href="([^"]+)">', text)[1]
+        name = page.relative_to(folder).as_posix()
+        assert canonical == site_url + re.sub(r"(^|/)index\.html$", r"\1", name)
+        addresses.add(canonical)
+        titles.add(re.search(r"<title>(.*?)</title>", text)[1])
+        og = re.search(r'<meta property="og:image" content="([^"]+)">', text)[1]
+        twitter = re.search(r'<meta name="twitter:image" content="([^"]+)">', text)[1]
+        assert og == twitter and og.startswith(site_url)
+        assert (folder / og.removeprefix(site_url)).is_file(), (page, og)
     assert len(addresses) == len(pages)
+    assert len(titles) == len(pages)
+
+    sitemap = ElementTree.parse(folder / "sitemap.xml")
+    ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    locations = [loc.text for loc in sitemap.findall("s:url/s:loc", ns)]
+    assert set(locations) == addresses and len(locations) == len(addresses)
+    home = (folder / "index.html").read_text(encoding="utf-8")
+    schema = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', home)[1])
+    assert schema["@type"] == "SoftwareSourceCode"
+    assert schema["url"] == site_url
+    assert schema["codeRepository"] == "https://github.com/fantuznet/SDR-revival"
+    assert schema["image"].startswith(site_url)
+    assert (folder / schema["image"].removeprefix(site_url)).is_file()
+    assert '<meta name="robots" content="noindex">' in (folder / "404.html").read_text()
 
 
 def test_inventions_every_demo_has_a_card(open_page, site):
