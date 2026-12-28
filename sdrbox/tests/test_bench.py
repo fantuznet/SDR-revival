@@ -248,14 +248,18 @@ def test_run_reports_missing_program_timeout_and_output_flood(monkeypatch):
     assert code == 125 and output == "child stdout exceeded 1024 bytes"
 
 
-def test_judge_radio_on_the_10_mhz_reference():
-    c = cfg.parse({"devices": {"h": {"match": {"driver": "hackrf"}, "clock": "external"}}})
-    spec = c.devices["h"]
-    locked = judged(result(ppm=0.03), spec=spec, carrier=144.3e6)
-    assert locked.checks[-1] == ("clock", "PASS", "+0.03 ppm, locked to the reference")
-    loose = judged(result(ppm=-2.6), spec=spec, carrier=144.3e6)
-    assert loose.checks[-1][1] == "FAIL" and "not locked" in loose.checks[-1][2]
-    assert loose.status == "FAIL"
+@pytest.mark.parametrize("driver", ["airspy", "hackrf"])
+@pytest.mark.parametrize(
+    "ppm, verdict",
+    [(0.03, "PASS"), (-0.2, "PASS"), (0.2, "PASS"), (-0.201, "FAIL"), (0.204, "FAIL")],
+)
+def test_external_carrier_error_is_judged_before_rounding(driver, ppm, verdict):
+    c = cfg.parse({"devices": {"rx": {"match": {"driver": driver}, "clock": "external"}}})
+    outcome = judged(result(ppm=ppm), spec=c.devices["rx"], carrier=144.3e6)
+    label, status, detail = outcome.checks[-1]
+    assert label == "clock" and status == outcome.status == verdict
+    assert f"{ppm:+.3f} ppm against carrier" in detail and "locked" not in detail
+    assert ("reference lock unverified" if status == "PASS" else "outside ±0.2 ppm") in detail
 
 
 @pytest.mark.parametrize(

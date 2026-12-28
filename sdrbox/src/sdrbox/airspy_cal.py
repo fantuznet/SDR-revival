@@ -134,7 +134,16 @@ def _register(serial: str, reg: int, runner: Runner) -> tuple[int, int | None]:
     code, text = runner(["airspy_si5351c", *_dev(serial), "-n", str(reg), "-r"], 15.0)
     if code != 0:
         return code, None
-    rows = [line.strip() for line in text.splitlines() if "->" in line]
+    rows = [line.strip() for line in text.splitlines() if line.strip()]
+    if rows and rows[0].startswith("Board serial number to open:"):
+        echo = rows.pop(0).split(":", 1)[1].strip()
+        selected = serial.lower().removeprefix("0x")
+        if (
+            not re.fullmatch(r"[0-9a-f]{1,16}", selected)
+            or not int(selected, 16)
+            or echo.lower() != "0x" + selected.zfill(16)
+        ):
+            return code, None
     m = REG_RE.fullmatch(rows[0]) if len(rows) == 1 else None
     return code, int(m[2], 16) if m and int(m[1]) == reg else None
 

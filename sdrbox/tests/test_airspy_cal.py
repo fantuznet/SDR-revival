@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from sdrbox import airspy_cal as ac
+from sdrbox import calibration
 from sdrbox import firmware as fw
 
 AIRSPY = """airspy_lib_version: 1.0.10
@@ -261,12 +262,31 @@ def test_calibrate_clear(tmp_path):
     assert "none stored" in text
 
 
-def test_calibrate_from_log_adds_to_stored_value(tmp_path):
+def logged_measurement(**changes):
+    now = time.time()
+    return {
+        "kind": "ppm",
+        "device": "airspy",
+        "driver": "airspy",
+        "method": "dab",
+        "simulated": False,
+        "time": now - 1,
+        "ppm": -0.4,
+        "expected_clock": "internal",
+        "clock_state": "crystal",
+        "clock_checked": now - 10,
+        "airspy_id": calibration.airspy_id(SERIAL),
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("state", ["crystal", "present"])
+def test_calibrate_from_log_adds_to_stored_value(tmp_path, state):
     radio = Radio(record(1000, stamp=1_000))
     log = tmp_path / "log.jsonl"
     rows = [
         {"kind": "ppm", "device": "airspy", "time": 2_000, "ppm": 0.9},
-        {"kind": "ppm", "device": "airspy", "time": time.time(), "ppm": -0.4},
+        logged_measurement(clock_state=state),
         {"kind": "ppm", "device": "rtl", "time": time.time(), "ppm": 30.0},
     ]
     log.write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -280,7 +300,22 @@ def test_calibrate_from_log_adds_to_stored_value(tmp_path):
     "change",
     [
         {"simulated": True},
+        {"simulated": None},
         {"driver": "rtlsdr"},
+        {"driver": None},
+        {"method": "gps"},
+        {"kind": "ppm_miss"},
+        {"airspy_id": None},
+        {"airspy_id": calibration.airspy_id(SERIAL[-8:])},
+        {"expected_clock": "external"},
+        {"expected_clock": None},
+        {"clock_state": None},
+        {"clock_state": "lost"},
+        {"clock_state": "external"},
+        {"clock_checked": None},
+        {"clock_checked": time.time() + 3600},
+        {"clock_checked": time.time() - 3600},
+        {"time": time.time() - 90000, "clock_checked": time.time() - 90010},
         {"time": 1e30},
         {"time": None},
         {"ppm": None},
@@ -291,8 +326,8 @@ def test_calibrate_from_log_adds_to_stored_value(tmp_path):
 )
 def test_calibrate_from_log_does_not_skip_an_unsafe_latest_reading(tmp_path, change):
     radio = Radio(record(1000, stamp=1))
-    old = {"kind": "ppm", "device": "airspy", "driver": "airspy", "time": 100, "ppm": 0.1}
-    latest = {**old, "time": time.time(), **change}
+    old = logged_measurement(time=time.time() - 60, clock_checked=time.time() - 70)
+    latest = logged_measurement(**change)
     (tmp_path / "log.jsonl").write_text(json.dumps(old) + "\n" + json.dumps(latest) + "\n")
     code, text = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
     assert code == 1, text
@@ -302,11 +337,127 @@ def test_calibrate_from_log_does_not_skip_an_unsafe_latest_reading(tmp_path, cha
 def test_calibrate_from_log_refuses_stale_or_missing(tmp_path):
     radio = Radio(record(1000, stamp=int(time.time())))
     log = tmp_path / "log.jsonl"
-    log.write_text(json.dumps({"kind": "ppm", "device": "airspy", "time": 5, "ppm": 1}) + "\n")
+    code, text = calibrate(tmp_path, radio, from_log="airspy")
+    assert code == 1 and "sdrbox calibrate ppm airspy" in text
+    log.write_text(json.dumps(logged_measurement()) + "\n")
     code, text = calibrate(tmp_path, radio, from_log="airspy")
     assert code == 1 and "older than the stored correction" in text
     code, text = calibrate(tmp_path, radio, from_log="nope")
     assert code == 1 and "sdrbox calibrate ppm nope" in text
+
+
+@pytest.mark.parametrize("status,plan", [(0, 12), (16, 12), (0, 4), (0x40, 0), (0x80, 0)])
+def test_from_log_requires_current_crystal(tmp_path, status, plan):
+    radio = Radio(reg0=status, reg15=plan)
+    (tmp_path / "log.jsonl").write_text(json.dumps(logged_measurement()) + "\n")
+    code, text = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
+    assert code == 1 and "crystal" in text and not hasattr(radio, "written")
+    assert not (tmp_path / "backups").exists()
+
+
+@pytest.mark.parametrize("during_confirmation", [False, True])
+def test_from_log_refuses_a_replugged_receiver(tmp_path, monkeypatch, during_confirmation):
+    dev = tmp_path / "nosys" / "1-1"
+    (dev / "power").mkdir(parents=True)
+    (dev / "idVendor").write_text("1d50")
+    (dev / "idProduct").write_text("60a1")
+    (dev / "serial").write_text("AIRSPY SN:" + SERIAL[2:])
+    age = dev / "power" / "connected_duration"
+    age.write_text("60000" if during_confirmation else "5000")
+    if during_confirmation:
+        monkeypatch.setattr(fw, "confirm", lambda *args: bool(age.write_text("5000")))
+    (tmp_path / "log.jsonl").write_text(json.dumps(logged_measurement()) + "\n")
+    radio = Radio()
+    code, text = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
+    assert code == 1 and "replugged" in text and not hasattr(radio, "written")
+
+
+def test_from_log_mini_needs_identity_but_has_no_clock_input(tmp_path):
+    radio = Radio()
+    radio.info = MINI
+    row = logged_measurement()
+    del row["clock_checked"], row["clock_state"]
+    (tmp_path / "log.jsonl").write_text(json.dumps(row) + "\n")
+    code, text = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
+    assert code == 0, text
+    assert ac.parse(radio.written[1]).ppb == -400
+    assert not any(c[0] == "airspy_si5351c" for c in radio.calls)
+
+
+@pytest.mark.parametrize("change", ["clock", "correction", "log"])
+def test_from_log_rechecks_after_confirmation(tmp_path, monkeypatch, change):
+    radio = Radio()
+    (tmp_path / "log.jsonl").write_text(json.dumps(logged_measurement()) + "\n")
+
+    def confirm(*args):
+        if change == "clock":
+            radio.regs = {0: 0, 15: 12}
+        elif change == "log":
+            (tmp_path / "log.jsonl").write_text(json.dumps(logged_measurement(ppm=0.1)) + "\n")
+        else:
+            radio.cal = record(700)
+        return True
+
+    monkeypatch.setattr(fw, "confirm", confirm)
+    code, text = calibrate(tmp_path, radio, from_log="airspy")
+    assert code == 1 and "Nothing written" in text and not hasattr(radio, "written")
+
+
+@pytest.mark.parametrize("limit", ["MAX_LOG_ROW_BYTES", "MAX_LOG_BYTES"])
+def test_from_log_size_limits_block_a_write(tmp_path, monkeypatch, limit):
+    radio = Radio()
+    monkeypatch.setattr(calibration, limit, 128)
+    (tmp_path / "log.jsonl").write_text(json.dumps(logged_measurement()) + "\n")
+    code, _ = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
+    assert code == 1 and not hasattr(radio, "written")
+
+
+@pytest.mark.parametrize("status", [127, 1])
+def test_from_log_missing_or_failed_clock_tool_is_not_internal(tmp_path, status):
+    class Unreadable(Radio):
+        def __call__(self, argv, timeout):
+            if argv[0] == "airspy_si5351c":
+                return status, ""
+            return super().__call__(argv, timeout)
+
+    radio = Unreadable()
+    (tmp_path / "log.jsonl").write_text(json.dumps(logged_measurement()) + "\n")
+    code, text = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
+    assert code == 1 and "crystal" in text and not hasattr(radio, "written")
+    assert calibrate(tmp_path, radio, ppb=35, confirm="AACD")[0] == 0
+    assert ac.parse(radio.cal).ppb == 35
+
+
+@pytest.mark.parametrize("tail", ["{", '{"device":"airspy","device":"other"}', "legacy"])
+def test_from_log_never_skips_an_unreadable_or_legacy_tail(tmp_path, tail):
+    radio = Radio()
+    if tail == "legacy":
+        tail = json.dumps({"kind": "ppm", "device": "airspy", "time": time.time(), "ppm": 1})
+    (tmp_path / "log.jsonl").write_text(json.dumps(logged_measurement()) + "\n" + tail)
+    code, _ = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
+    assert code == 1 and not hasattr(radio, "written")
+
+
+def test_calibration_backup_never_overwrites_an_earlier_copy(tmp_path, monkeypatch):
+    radio = Radio(record(1500))
+    monkeypatch.setattr(fw.uuid, "uuid4", lambda: SimpleNamespace(hex="123456789abc"))
+    monkeypatch.setattr(fw.time, "strftime", lambda *args: "fixed")
+    assert calibrate(tmp_path, radio, ppb=1, confirm="AACD")[0] == 0
+    (backup,) = (tmp_path / "backups").glob("*.json")
+    original = backup.read_bytes()
+    code, text = calibrate(tmp_path, radio, ppb=2, confirm="AACD")
+    assert code == 1 and "Nothing written" in text and backup.read_bytes() == original
+    assert ac.parse(radio.cal).ppb == 1
+
+
+def test_correction_backup_must_be_synced_before_write(tmp_path, monkeypatch):
+    def fail(fd):
+        raise OSError("cannot sync backup")
+
+    monkeypatch.setattr(fw.os, "fsync", fail)
+    radio = Radio()
+    code, text = calibrate(tmp_path, radio, clear=True, confirm="AACD")
+    assert code == 1 and "cannot sync backup" in text and not hasattr(radio, "written")
 
 
 def test_calibrate_refuses_implausible_and_unreadable(tmp_path):
@@ -414,7 +565,9 @@ def test_flash_records_and_checks_the_correction(tmp_path, monkeypatch):
 
     target = fw.TARGETS["airspy"]
     img = fw.Image(target, image, fw.sha256(image.read_bytes()), "test image", ["--sha256"])
-    r = fw.Radio(kind="airspy", serial=SERIAL, board="Airspy R0/R2", board_id=0, firmware="v1")
+    r = fw.Radio(
+        kind="airspy", serial=SERIAL, board="Airspy R0/R2", board_id=0, firmware="v1.0.0-rc10-6"
+    )
     a = SimpleNamespace(
         no_backup=False, backup_dir=str(tmp_path / "bk"), dry_run=False, confirm="AACD"
     )
@@ -528,3 +681,28 @@ def test_unrecognized_clkin_is_not_a_positive_result(message):
     radio = fw.Radio(kind="hackrf", serial="abc")
     fw.probe_clocks([radio], lambda *_: (0, "CLKIN status: " + message))
     assert radio.clock_state == "unknown"
+
+
+@pytest.mark.parametrize(
+    "fault", ["other_serial", "extra_echo", "reported_error", "swapped", "zero", "ok"]
+)
+def test_clock_source_rejects_crossed_serial_and_zero_exit_errors(fault):
+    def run(argv, timeout):
+        assert argv[0] == "airspy_si5351c" and "-r" in argv and "-w" not in argv
+        reg = int(argv[argv.index("-n") + 1])
+        echo = f"Board serial number to open: {SERIAL}\n"
+        value = f"[{reg:3d}] -> 0x{12 if reg else 1:02x}\n"
+        if fault == "other_serial":
+            echo = echo.replace(SERIAL, "0xEEEEEEEEEEEEEEEE")
+        if fault == "extra_echo":
+            echo *= 2
+        if fault == "reported_error":
+            value += "airspy_si5351c_read() failed: AIRSPY_ERROR_OTHER (-9999)\n"
+        if fault == "swapped" and reg == 15:
+            value = "[  0] -> 0x0c\n"
+        if fault == "zero":
+            echo = echo.replace(SERIAL, "0x0000000000000000")
+        return 0, echo + value
+
+    status = ac.clock_state(SERIAL, run)
+    assert status.source == ("external" if fault == "ok" else "unknown")

@@ -112,7 +112,7 @@ def main() -> int:
             print(f"::error::{asset}: pinned {digest}, downloaded {got}")
             failures += 1
         failures += check_images(target, asset, data)
-        if target.family == "airspy" and tag == "v1.0.0-rc10-6":
+        if target.family == "airspy" and tag == fw.firmware_airspy.STOCK_TAG:
             _, payload = fw.extract(data, asset, fw.patterns_for(target, "one"))
             if fw.sha256(payload) != fw.firmware_airspy.STOCK_DIGEST:
                 print("::error::The Airspy ROM-to-RAM image differs from its local update pin")

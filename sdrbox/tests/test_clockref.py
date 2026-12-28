@@ -507,7 +507,7 @@ def test_probe_clocks_gives_each_radio_a_state():
     radios = [
         fw.Radio(kind="hackrf", serial=HACKRF),
         fw.Radio(kind="hackrf", serial="beef", mayhem=True),
-        fw.Radio(kind="airspy", serial=AIRSPY, board="Airspy R2"),
+        fw.Radio(kind="airspy", serial="0x" + AIRSPY, board="Airspy R0/R2", board_id=0),
         blade(),
         fw.Radio(kind="hackrf", serial="busy", users=["sdrdsp (pid 7)"]),
     ]
@@ -627,6 +627,14 @@ def test_busy_radio_shows_its_last_reading(tmp_path):
     assert "openwebrx" in got[1].line(5_000.0)
 
 
+def test_airspy_cache_lookup_does_not_borrow_another_radios_serial_suffix(tmp_path):
+    cache = clockref.Cache([tmp_path / "c.json"])
+    cache.save([reading("external", 1_000.0, serial=AIRSPY, kind="airspy")])
+    other = fw.Radio("airspy", "0x00000000" + AIRSPY[-8:], users=["busy"])
+    (last,) = clockref.readings_from([other], cache, 1_001.0)
+    assert last.state == "unknown" and last.checked is None
+
+
 # ---------------------------------------------------------------- sdrbox clock
 
 
@@ -727,6 +735,38 @@ def test_sdrbox_clock_shows_what_a_measurement_proves(tmp_path):
         clock_args(config=stations(tmp_path), json=True), out, runner=fake_tools(), **kw
     )
     assert json.loads(out.getvalue())["devices"][0]["proof"]["verdict"] == "match"
+
+
+def test_sdrbox_clock_failed_airspy_read_keeps_history_without_a_match(tmp_path):
+    config = tmp_path / "stations.yaml"
+    config.write_text("devices: {airspy: {match: {driver: airspy}, clock: external}}\n")
+    log = tmp_path / "calibration.jsonl"
+    log.write_text(json.dumps(measured("airspy")) + "\n")
+    cache = clockref.Cache([tmp_path / "c.json"])
+    cache.save([reading("external", time.time() - 10, serial=AIRSPY, kind="airspy")])
+
+    def failed_read(argv, timeout):
+        if argv[0] == "airspy_info":
+            return Tools()(argv, timeout)
+        return (1, "read failed") if argv[0] == "airspy_si5351c" else (127, "")
+
+    out = io.StringIO()
+    clockref.cmd_clock(
+        clock_args(config=str(config), json=True),
+        out,
+        runner=failed_read,
+        sysfs=tmp_path / "usb",
+        proc=tmp_path / "proc",
+        pps_root=tmp_path / "pps",
+        cache=cache,
+        gpsd_reader=no_gpsd,
+        bodnar_reader=lambda: [],
+        calibration_log=log,
+    )
+    (row,) = json.loads(out.getvalue())["devices"]
+    assert row["reading"]["state"] == "external" and not row["reading"]["live"]
+    assert row["agrees"] is None
+    assert row["proof"]["verdict"] == "weak" and row["proof"]["ppm"] == 0.001
 
 
 def test_sdrbox_clock_cached_opens_nothing_and_flags_mismatch(tmp_path):
@@ -853,7 +893,8 @@ class Tools:
         if argv[0] == "airspy_info":
             return (
                 0,
-                f"Found AirSpy board 1\nFirmware Version: AirSpy R2 v1.0\nSerial Number: 0x{AIRSPY}\n",
+                "Found AirSpy board 1\nBoard ID Number: 0 (AIRSPY)\n"
+                f"Firmware Version: AirSpy R2 v1.0\nSerial Number: 0x{AIRSPY}\n",
             )
         if argv[0] == "bladeRF-cli":
             if "info" in argv:
@@ -1078,6 +1119,56 @@ def test_api_joins_the_clock_input_and_the_measurement(api):
     plug_in(api.ext.sysfs, "airspy", AIRSPY, seconds_ago=1)
     got = proof_of(api, "airspy")
     assert got["verdict"] == "old" and got["ppm"] == 0.001
+
+
+def test_airspy_evidence_stays_with_its_receiver_and_clock_source(api):
+    from sdrbox.calibration import airspy_id
+
+    entries = [measured("airspy", airspy_id=airspy_id("ffff" + AIRSPY[4:]))]
+    api.manager.calibration_entries = lambda: entries
+    api.post("/api/clock/probe?device=airspy")
+    assert proof_of(api, "airspy") is None
+    entries.append(measured("airspy", airspy_id=airspy_id(AIRSPY), clock_state="present"))
+    assert proof_of(api, "airspy")["verdict"] == "old"
+    entries[-1]["clock_state"] = "external"
+    proof = proof_of(api, "airspy")
+    assert proof["verdict"] == "match" and proof["runs"] == 1
+    assert "airspy_id" not in proof
+
+
+def test_airspy_signal_present_on_crystal_is_not_reference_evidence(api):
+    def crystal(argv, timeout):
+        if argv[0] == "airspy_si5351c" and argv[-2] == "15":
+            return 0, "[ 15] -> 0x00"
+        return api.tools(argv, timeout)
+
+    api.ext.runner = crystal
+    api.manager.calibration_entries = lambda: [measured("airspy")]
+    row = _airspy(api.post("/api/clock/probe?device=airspy").json())
+    assert row["reading"]["live"] and row["state"] == "present" and row["agrees"] is False
+    assert row["proof"]["verdict"] == "weak" and "own crystal" in row["proof"]["text"]
+    assert proof_of(api, "airspy")["verdict"] == "weak"
+
+
+@pytest.mark.parametrize("age", [-1, clockref.AUTO_MAX_AGE + 1])
+def test_cached_airspy_probe_from_outside_the_recent_window_is_only_history(api, age):
+    now = time.time()
+    api.ext.now = lambda: now
+    api.manager.calibration_entries = lambda: [measured("airspy", now=now)]
+    row = _airspy(api.post("/api/clock/probe?device=airspy").json())
+    assert row["proof"]["verdict"] == "match"
+    api.ext.now = lambda: now + age
+    old = _airspy(api.get("/api/clock").json())
+    assert old["reading"]["checked"] == now and old["agrees"] is None
+    assert old["proof"]["verdict"] == "weak" and old["proof"]["ppm"] == 0.001
+
+
+def test_skipped_clock_cannot_back_a_saved_calibration(api):
+    api.post("/api/clock/probe")
+    assert "airspy" in api.manager.clock_evidence()[0]
+    api.ext._skipped[key_of(api.manager, "airspy")] = "USB serial is missing or ambiguous"
+    assert "airspy" not in api.manager.clock_evidence()[0]
+    assert "hackrf" in api.manager.clock_evidence()[0]
 
 
 def test_api_says_which_radios_can_be_measured_now(api):
@@ -1321,13 +1412,22 @@ def test_skip_unconfirmed_identity(api, driver):
     assert len(api.tools.calls) == 1 and not m.leases.all()
 
 
-def test_skip_airspy_mini_before_register_read(api):
-    def mini(argv, timeout):
+@pytest.mark.parametrize(
+    "field,replacement",
+    [
+        ("AirSpy R2", "AirSpy MINI"),
+        ("AirSpy R2", "Unrecognized"),
+        ("Board ID Number: 0 (AIRSPY)", ""),
+        ("Board ID Number: 0", "Board ID Number: 1"),
+    ],
+)
+def test_skip_airspy_mini_or_unverified_model_before_register_read(api, field, replacement):
+    def other_board(argv, timeout):
         code, text = api.tools(argv, timeout)
-        return code, text.replace("AirSpy R2", "AirSpy MINI")
+        return code, text.replace(field, replacement)
 
-    api.ext.runner = mini
-    api.post("/api/clock/probe")
+    api.ext.runner = other_board
+    assert api.post("/api/clock/probe?device=airspy").json()["observed"] == 0
     assert not any(c[0] == "airspy_si5351c" for c in api.tools.calls)
     assert not api.ext.cache.find("airspy", AIRSPY)
 
@@ -1475,11 +1575,13 @@ def test_exception_revokes_only_targeted_clock_edits(api):
 
 def test_selective_probe_and_failure_never_revalidate_stale_results(api):
     url = "/api/clock/probe?device=airspy"
+    api.manager.calibration_entries = lambda: [measured("airspy")]
     assert api.post("/api/clock/probe?device=missing").status_code == 404
     assert api.tools.calls == []
     res = api.post(url).json()
     assert res["observed"] == 1
     assert _airspy(res)["reading"]["live"]
+    assert _airspy(res)["proof"]["verdict"] == "match"
     assert {argv[0] for argv in api.tools.calls} == {"airspy_info", "airspy_si5351c"}
     assert not _airspy(api.get("/api/clock").json())["reading"]["live"]
 
@@ -1493,11 +1595,14 @@ def test_selective_probe_and_failure_never_revalidate_stale_results(api):
     air = _airspy(failed)
     assert not failed["observed"] and not air["reading"]["live"]
     assert "loss of lock" in air["reading"]["why_old"]
+    assert air["proof"]["verdict"] == "weak" and air["proof"]["ppm"] == 0.001
     assert air["agrees"] is None and not any(row.device == "airspy" for row in api.ext.health())
     assert api.post("/api/clock/probe?device=hackrf").json()["observed"] == 1
     assert _airspy(api.get("/api/clock").json())["agrees"] is None
+    assert proof_of(api, "airspy")["verdict"] == "weak"
     api.ext.runner = api.tools
     assert _airspy(api.post(url).json())["agrees"] is True
+    assert proof_of(api, "airspy")["verdict"] == "match"
     assert not api.manager.leases.all()
 
 

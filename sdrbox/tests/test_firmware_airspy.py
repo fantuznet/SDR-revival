@@ -31,6 +31,15 @@ class Device:
                 "Found AirSpy board 1\nBoard ID Number: 0 (AIRSPY)\n"
                 f"Firmware Version: AirSpy NOS v1.0.0-rc10-6\nSerial Number: {self.serial}\n"
             )
+        if argv[0] == "airspy_si5351c":
+            assert argv[1:3] == ["-s", self.serial]
+            reg = int(argv[4])
+            if self.fault == "missing_probe":
+                return 127, ""
+            external = self.fault == "external" or (self.fault == "changed_clock" and self.reads)
+            signal = external or self.fault == "late_clock"
+            values = {0: 0 if signal else 0x10, 15: 0x0C if external else 0}
+            return 0, f"[{reg:3d}] -> 0x{values[reg]:02x}"
         if argv[0] != "airspy_spiflash":
             return 127, ""
         assert argv[1:3] == ["-s", self.serial]
@@ -87,6 +96,40 @@ def invoke(cmd, dev, args):
     out = io.StringIO()
     rc = cmd(args, out, dev, sysfs=Path(args.backup_dir) / "absent")
     return rc, out.getvalue()
+
+
+@pytest.mark.parametrize("fault", ["external", "late_clock", "missing_probe", "changed_clock"])
+def test_unsafe_program_clock_blocks_before_erase(setup, fault):
+    dev, args = setup
+    dev.fault = fault
+    code, text = invoke(fw.cmd_flash, dev, args)
+    assert code == 1 and "internal crystal" in text
+    assert dev.writes == 0 and dev.sector == ORIGINAL
+    assert dev.reads == (2 if fault == "changed_clock" else 0)
+
+
+def test_external_clock_allows_read_only_backup_but_blocks_restore(setup):
+    dev, args = setup
+    dev.fault = "external"
+    assert invoke(fw.cmd_backup_airspy, dev, args)[0] == 0
+    (path,) = Path(args.backup_dir).glob("*.bin")
+    args.backup, args.sha256 = str(path), None
+    code, text = invoke(fw.cmd_restore, dev, args)
+    assert code == 1 and "internal crystal" in text
+    assert dev.writes == 0 and path.read_bytes() == ORIGINAL
+
+
+def test_mini_programming_needs_no_clock_chip(setup):
+    dev, args = setup
+
+    def mini(argv, timeout):
+        assert argv[0] != "airspy_si5351c"
+        code, text = dev(argv, timeout)
+        return code, text.replace("AirSpy NOS", "AirSpy MINI")
+
+    code, text = invoke(fw.cmd_flash, mini, args)
+    assert code == 0, text
+    assert dev.writes == 1
 
 
 def test_shorter_image_backup_and_complete_same_radio_restore(setup):
@@ -309,3 +352,74 @@ def test_prewrite_calibration_change_stops_operation(setup):
 
     assert invoke(fw.cmd_flash, run, args)[0] == 1
     assert dev.writes == 0 and not Path(args.backup_dir).exists()
+
+
+@pytest.mark.parametrize(
+    "version",
+    ["v1.0.0-rc7-0-gc2b2bbe", "v1.0.0-rc8-0-g26ff9cf", "v1.0.0-rc10-dirty", "development"],
+)
+def test_unverified_flash_protocol_is_inventory_only(setup, version):
+    dev, args = setup
+
+    def run(argv, timeout):
+        assert argv[0] != "airspy_spiflash"
+        code, text = dev(argv, timeout)
+        return code, text.replace("v1.0.0-rc10-6", version)
+
+    args.dry_run = True
+    for cmd in (fw.cmd_backup_airspy, fw.cmd_flash, fw.cmd_calibrate):
+        assert invoke(cmd, run, args)[0] == 1
+    args.json, args.offline = True, True
+    code, text = invoke(fw.cmd_status, run, args)
+    assert code == 0 and json.loads(text)["radios"][0]["action"] == "report only"
+    assert dev.reads == dev.writes == 0
+
+
+@pytest.mark.parametrize(
+    "version", ["v1.0.0-rc9-0-ga56adfd", "v1.0.0-rc10-0-g946184a", "v1.0.0-rc10-6-g4008185"]
+)
+def test_recognised_flash_protocol_is_eligible_for_read_only_backup(setup, version):
+    dev, args = setup
+
+    def run(argv, timeout):
+        code, text = dev(argv, timeout)
+        return code, text.replace("v1.0.0-rc10-6", version)
+
+    assert invoke(fw.cmd_backup_airspy, run, args)[0] == 0
+    assert dev.reads == 2 and dev.writes == 0
+
+
+@pytest.mark.parametrize(
+    "fault", ["duplicate", "conflicting", "malformed", "empty", "unknown", "mini"]
+)
+def test_no_airspy_clock_claim_for_ambiguous_or_incompatible_models(setup, fault):
+    dev, args = setup
+    args.json, args.offline = True, True
+
+    def run(argv, timeout):
+        assert argv[0] != "airspy_si5351c"
+        code, text = dev(argv, timeout)
+        if argv[0] == "airspy_info":
+            if fault == "duplicate":
+                text *= 2
+            if fault == "conflicting":
+                text += "Serial Number: 0x9999999999999999\n"
+            if fault == "empty":
+                text = text.replace("AirSpy NOS v1.0.0-rc10-6", "")
+            if fault == "unknown":
+                text = text.replace("NOS", "OTHER")
+            if fault == "malformed":
+                text = text.replace("Board ID Number: 0", "Board ID Number: 0oops")
+            if fault == "mini":
+                text = text.replace("NOS", "MINI")
+        return code, text
+
+    rc, text = invoke(fw.cmd_status, run, args)
+    assert rc == 0
+    rows = json.loads(text)["radios"]
+    assert rows and all(r["clock_state"] != "external" for r in rows)
+    if fault != "mini":
+        assert all(r["action"] == "report only" for r in rows)
+        assert invoke(fw.cmd_backup_airspy, run, args)[0] == 1
+    else:
+        assert rows[0]["board"] == "Airspy Mini"

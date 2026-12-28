@@ -59,7 +59,7 @@ from typing import Any
 
 import yaml
 
-from . import bodnar, clockproof, fileio, gpsdo, oscompat, qualification, usbport
+from . import bodnar, clockproof, fileio, firmware_airspy, gpsdo, oscompat, qualification, usbport
 from . import firmware as fw
 from .extensions import Extension
 from .inventory import NOT_ANSWERING, Device
@@ -190,7 +190,7 @@ def agreement(
     if state == "lost":
         return (
             False,
-            f"{label} booted on a reference that is gone: replug it or reconnect the GPSDO",
+            f"{label} lost its startup reference. Check the source and input level",
         )
     if state in ("crystal", "present"):
         return True, "runs on its own crystal, as `clock: internal` says"
@@ -435,7 +435,7 @@ def readings_from(radios: list[fw.Radio], cache: Cache, now: float) -> list[Read
             continue
         base.why_old = _why_unread(r)
         old = cache.find(r.kind, r.serial) if r.serial else None
-        if old:
+        if old and (r.kind != "airspy" or norm_serial(old["serial"]) == norm_serial(r.serial)):
             base.state, base.detail, base.checked = old["state"], old["detail"], old["checked"]
             base.board = base.board or old["board"]
             base.mayhem = base.mayhem if base.mayhem is not None else old["mayhem"]
@@ -460,8 +460,14 @@ def cached_readings(cache: Cache, why: str = "not probed (--cached)") -> list[Re
     ]
 
 
-def match_devices(readings: list[Reading], devices: dict[str, Any]) -> list[dict]:
-    """Each configured radio with a reference input, its reading and the agreement."""
+def match_devices(
+    readings: list[Reading], devices: dict[str, Any], *, cached_at: float | None = None
+) -> list[dict]:
+    """Compare each configured reference input with its reading.
+
+    A cached view may reuse a recent Airspy reading. A failed live probe
+    must keep that reading historical, even if it was taken seconds ago.
+    """
     out = []
     for name, spec in devices.items():
         driver = spec.match.get("driver", "")
@@ -475,7 +481,18 @@ def match_devices(readings: list[Reading], devices: dict[str, Any]) -> list[dict
         ]
         hit = hits[0] if len(hits) == 1 else None
         agrees, note = (None, "")
-        if hit is not None:
+        if (
+            hit is not None
+            and driver == "airspy"
+            and not hit.live
+            and (
+                cached_at is None
+                or hit.checked is None
+                or not 0 <= cached_at - hit.checked <= AUTO_MAX_AGE
+            )
+        ):
+            note = "No current verification."
+        elif hit is not None:
             agrees, note = agreement(spec.clock, hit.kind, hit.state, hit.mayhem, hit.label)
         elif len(hits) > 1:
             note = f"several {driver} radios and no serial in the stations file: which one?"
@@ -510,17 +527,33 @@ def gnss_info(
     }
 
 
+def _receiver_id(driver: str, serial: str) -> str | None:
+    if driver != "airspy" or not serial:
+        return None
+    from .calibration import airspy_id
+
+    return airspy_id(serial)
+
+
 def add_proof(rows: list[dict], entries: list[dict], since: dict[str, float], now: float) -> None:
     """Join what each radio measured with the clock input it reported."""
     for d in rows:
         reading = d.get("reading") or {}
+        state = reading.get("state", "unknown")
+        if d["driver"] == "airspy":
+            if d["agrees"] is None:
+                state = "unknown"  # stale, skipped, busy or failed probe
+            elif state == "present":
+                # The R2 saw CLKIN after power-up but kept its crystal.
+                state = "crystal"
         d["proof"] = clockproof.evidence(
             entries,
             d["name"],
             d["clock"],
-            reading.get("state", "unknown"),
+            state,
             since.get(f"{d['driver']}:{norm_serial(reading.get('serial', ''))}"),
             now,
+            receiver_id=_receiver_id(d["driver"], reading.get("serial", "")),
         )
 
 
@@ -630,10 +663,17 @@ def cmd_clock(
         if not (u["busnum"] and u["devnum"]) or usbport.claimed(u["port"], sysfs):
             continue
         if ask(usbport.node(u["busnum"], u["devnum"])) is False:
-            notes.append(
-                f"{u['kind']} {u['serial'][-8:]} is on USB but does not answer. An Airspy that "
-                "lost its 10 MHz does that: unplug its USB cable and plug it in again"
+            note = (
+                f"{u['kind']} {u['serial'][-8:]} is on USB but does not answer. "
+                "Check the kernel log and USB power. After a failed firmware write, "
+                "contact the vendor before disconnecting"
             )
+            if u["kind"] == "airspy":
+                note += (
+                    ". For an R2 with an external clock, check the loaded 10 MHz level "
+                    "and whether the reference was stable at power-up"
+                )
+            notes.append(note)
     if args.cached:
         readings = cached_readings(cache)
         for r in readings:
@@ -644,7 +684,9 @@ def cmd_clock(
         fw.probe_clocks(radios, runner)
         readings = readings_from(radios, cache, now())
         cache.save(readings)
-    devices = match_devices(readings, conf.devices if conf else {})
+    devices = match_devices(
+        readings, conf.devices if conf else {}, cached_at=now() if args.cached else None
+    )
     rep = report(
         readings, devices, gnss_info(target, gpsd_reader, sysfs, pps_root, bodnar_reader), now()
     )
@@ -739,6 +781,10 @@ def _identify(dev: Device, serial: str, runner: fw.Runner, previous: dict | None
         radio = radios[0]
         if radio.board == "Airspy Mini":
             raise _SkipProbe("Airspy Mini has no clock input")
+        try:
+            firmware_airspy.check_radio(radio)
+        except ValueError as exc:
+            raise _SkipProbe(str(exc)) from None
     else:
         blade = fw.bladerf
         code, text = runner(
@@ -951,8 +997,10 @@ class ClockExtension(Extension):
         since = self._plugged_in()
         probes = {} if self._probe_lock.locked() else self._observations.copy()
         for name, (dev, checked, _) in list(probes.items()):
-            if (checked or 0) < since.get(f"{dev.driver}:{norm_serial(dev.serial)}", 0):
-                del probes[name]  # read before the radio was plugged in again
+            if dev.key in self._skipped or (checked or 0) < since.get(
+                f"{dev.driver}:{norm_serial(dev.serial)}", 0
+            ):
+                del probes[name]  # superseded by a failed probe or a new USB connection
         gnss = None if self._gpsdo_lock.locked() or self._gnss_lock.locked() else self._gnss
         return probes, gnss
 
@@ -1010,7 +1058,7 @@ class ClockExtension(Extension):
             readings.append(reading)
             # The manager has already resolved this device. Do not re-match a
             # shortened stations-file suffix against the other rows.
-            row = match_devices([reading], {name: r.spec})[0]
+            row = match_devices([reading], {name: r.spec}, cached_at=now)[0]
             if not reading.live and (
                 busy
                 or sim
@@ -1482,7 +1530,15 @@ class ClockExtension(Extension):
             if not r.device or r.spec.clock != "external":
                 continue
             plugged = since.get(f"{r.device.driver}:{norm_serial(r.device.serial)}")
-            ev = clockproof.evidence(entries, name, r.spec.clock, "external", plugged, now)
+            ev = clockproof.evidence(
+                entries,
+                name,
+                r.spec.clock,
+                "external",
+                plugged,
+                now,
+                receiver_id=_receiver_id(r.device.driver, r.device.serial),
+            )
             if ev and ev["verdict"] == "mismatch":
                 text = f"{clockproof.value(ev)} against {ev['reference']} at {ev['time_text']}. "
                 out.append(Result(name, "measured clock", "WARN", text + ev["text"]))

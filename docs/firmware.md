@@ -48,7 +48,7 @@ sdrbox firmware recover bladerf     # bladeRF FX3 bootloader steps; --run loads 
 | `hackrf` | Stock HackRF firmware (Great Scott Gadgets), HackRF One and Pro | [greatscottgadgets/hackrf](https://github.com/greatscottgadgets/hackrf/releases) | Newest by default; any older one with `--tag` |
 | `mayhem` | PortaPack Mayhem, stable | [portapack-mayhem/mayhem-firmware](https://github.com/portapack-mayhem/mayhem-firmware/releases) | Newest stable by default; older ones with `--tag` |
 | `mayhem-nightly` | PortaPack Mayhem daily build | same | Newest `nightly-tag-YYYY-MM-DD`; untested, so it carries a warning |
-| `airspy` | Airspy R2 / Mini | [airspy/airspyone_firmware](https://github.com/airspy/airspyone_firmware/releases) | Newest by default |
+| `airspy` | Airspy R2 / Mini | [airspy/airspyone_firmware](https://github.com/airspy/airspyone_firmware/releases) | Reviewed rc10-6 payload only |
 | `bladerf-fx3` | bladeRF FX3 USB firmware, every model (v2.2.0+) | [Nuand FX3 images](https://www.nuand.com/fx3_images/) | v2.6.0, v2.4.0, v2.3.2 (v2.2.0 left out: Nuand's file and its published SHA-256 differ); default follows libbladeRF (below) |
 | `bladerf-hosted` | bladeRF standard FPGA, x40, x115, xA4, xA5, xA9 | [Nuand FPGA images](https://www.nuand.com/fpga_images/) | v0.16.0, v0.15.3, v0.15.0, v0.14.0, and v0.11.1 for x40 and x115; `load` (RAM), `install` (the PC's copy) or `flash` (autoload) |
 | `bladerf-adsb` | Nuand's ADS-B decoder FPGA, all five sizes | [Nuand/bladeRF-adsb](https://github.com/Nuand/bladeRF-adsb), files on nuand.com | One build (2021); `load` only; refused by FX3 firmware 2.5.0 and later ([adsb.md](adsb.md#with-a-bladerf)) |
@@ -140,6 +140,15 @@ run `sdrbox firmware status` again.
 
 ## Airspy One backups
 
+Check the [Airspy model and reference guide](airspy-families.md) first.
+Only recognised rc9 and rc10 builds, including their point releases, are
+eligible for backup, restore or correction writes. Older builds may
+return RAM instead of flash or use a different correction format.
+[rc8 changed flash reads](https://github.com/airspy/airspyone_firmware/releases/tag/v1.0.0-rc8)
+and [rc9 unified calibration](https://github.com/airspy/airspyone_firmware/releases/tag/v1.0.0-rc9).
+The version string is a compatibility check. It cannot authenticate
+the running firmware.
+
 The [stock erase handler](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/airspy_m0/airspy_usb_req.c#L217-L223)
 erases all 65,536 bytes of sector zero. The pinned rc10-6 image occupies
 21,556 bytes. A backup the size of that image could miss 43,980 bytes of
@@ -149,11 +158,22 @@ ID 0 and a full nonzero serial. Confirm the actual model on the enclosure.
 - Save a standalone copy before any trial with `sdrbox firmware backup airspy`.
   Use `--serial` to choose the receiver and `--backup-dir` for the destination.
   The command reads the device and writes files only on the host.
+- Before a planned update, stop stations and suspend automatic USB resets
+  and power cycling. Use stable USB power. On R0/R2, programming and
+  restore require `airspy_si5351c` to confirm the crystal is selected and
+  no signal is detected on CLKIN, both at preview and just before writing.
+  The external clock can also drive the processor and USB. Never remove
+  a running reference. Plan cabling changes with the radio powered down.
+  This check does not restrict reception or standalone backups. The Mini
+  has no external clock input.
 - Review the proposed update with `sdrbox firmware flash airspy --dry-run`.
   This reads the calibration and validates the image. It makes no backup
   and writes nothing to the receiver.
-- For an approved update, use the official release. Local `--file` updates
-  also require the verified SHA-256 of the pinned stock `airspy_rom_to_ram.bin`.
+- By default the updater looks up the newest stable release. If the
+  vendor ships a different image, it stops. To select the reviewed archive
+  explicitly, use `--tag v1.0.0-rc10-6`. Downloads and local `--file`
+  updates must both match the pinned stock `airspy_rom_to_ram.bin`.
+  Supply the extracted image digest with `--sha256` for a local file.
   The wrapper `scripts/03-update-firmware.sh airspy <file.bin> <sha256>`
   now uses the same checks. The [stock archive](https://github.com/airspy/airspyone_firmware/releases/tag/v1.0.0-rc10-6)
   and its extracted image have **different** digests. The extracted rc10-6
@@ -170,7 +190,7 @@ ID 0 and a full nonzero serial. Confirm the actual model on the enclosure.
   Older short backups cannot reconstruct a complete sector. Keep both
   files safe. A digest stored alongside a file detects accidental changes,
   so use only backups you trust.
-- **If a write fails, stop and consult Airspy before disconnecting the radio.**
+- **If writing or verification fails or is interrupted, keep the Airspy connected and contact Airspy support.**
   The normal restore needs a responding device and a readable current
   sector with a valid boot header. Code running from RAM may still answer
   USB requests after that header has been damaged. In that case or if the
@@ -242,22 +262,41 @@ reference, so **every program** that opens the Airspy (OpenWebRX+, SDR++,
 readsb, airspy_adsb) gets a corrected frequency, with no ppm setting of its
 own. It is ignored while the R2 runs on the external 10 MHz reference.
 
+The examples below show separate options. The commands using `--ppm`,
+`--clear` and `--from-log` without `--dry-run` request a persistent change.
+Use a known reference for the carrier frequency shown.
+
 ```sh
 sdrbox firmware calibrate airspy                    # stored correction and clock source
 sdrbox firmware calibrate airspy --ppm -1.25        # store the crystal's whole error
-sudo sdrbox calibrate ppm airspy --carrier 145.000M # measure (radio opened directly)
-sdrbox firmware calibrate airspy --from-log airspy  # stored value + latest measurement
+sudo sdrbox clock                                  # check the R2 is using its crystal
+sudo sdrbox calibrate ppm airspy --carrier 145.000M # measure against a known RF carrier
+sudo sdrbox firmware calibrate airspy --from-log airspy --dry-run
+sudo sdrbox firmware calibrate airspy --from-log airspy # stored value + latest measurement
 sdrbox firmware calibrate airspy --clear            # erase it
 ```
 
 The sign is the rtl_sdr one used everywhere in sdrbox (the stations file's
 `ppm:`): positive when the crystal runs fast. `--from-log` adds the latest
-logged residual to the stored correction. It refuses an older reading, a
-simulated result, an explicitly different driver or invalid values. Older
-logs may lack driver or simulation metadata. Verify that the device name
-still refers to the same physical Airspy and measure again if unsure.
-Then **remove `ppm:` for that
-Airspy from the stations file**, or it is corrected twice (`status` warns).
+logged residual to the stored correction. Use only a trusted local log.
+For a new measurement, configure `clock: internal` and confirm the actual
+clock before measuring. On the R2, run `sdrbox clock` or use **Clock
+reference → Probe** and finish the measurement within ten minutes.
+The receiver must have selected its own crystal. A Mini has no clock
+selector. Probe and measure under the same account so the CLI can find
+its saved reading.
+
+The latest result must be a recent physical DAB+ or carrier measurement
+for this receiver, taken after the stored correction. The log records a
+digest of the detected serial for matching. Keep the log private. If a
+reading is more than a day old, simulated, incomplete, from an external
+clock or from an earlier log format, measure again. A later failed
+reference check cannot authorise an older result. The R2 must still
+report its crystal when applying the correction. An external reference
+that appeared after startup can be present with the crystal selected.
+
+After verifying a successful correction, **remove `ppm:` for that Airspy
+from the stations file** to avoid applying the same correction twice.
 
 Writing has the same guards as `flash`: the radio must be free, you type the
 serial (or `--confirm`), `--dry-run` shows the change, and the previous value
@@ -265,7 +304,9 @@ is saved under the backups folder with the command that puts it back. Only
 sector 2 is erased; the firmware refuses sectors 0 and 1, where it lives.
 Debian and Ubuntu's airspy package (1.0.10) has no `airspy_calibrate`, so
 sdrbox makes the same libairspy calls itself; reading uses
-`airspy_spiflash -a 0x20000 -l 12`. Replug the Airspy afterwards.
+`airspy_spiflash -a 0x20000 -l 12`. Reconnect only after successful
+verification. A stored correction affects all software using that receiver.
+A raw GPSDO output must never go directly to the antenna input.
 
 ## RTL-SDR: the EEPROM
 

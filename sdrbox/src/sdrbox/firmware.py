@@ -179,7 +179,11 @@ PINS: dict[tuple[str, str, str], tuple[int, str]] = {
         8434462,
         "62cb7f579423ae64414c70548361dd239a4afc7adbd288ae41fbbbfa14be96bd",
     ),
-    ("airspy/airspyone_firmware", "v1.0.0-rc10-6", "airspy_fw_v1.0.0-rc10-6-g4008185.zip"): (
+    (
+        "airspy/airspyone_firmware",
+        firmware_airspy.STOCK_TAG,
+        "airspy_fw_v1.0.0-rc10-6-g4008185.zip",
+    ): (
         513217,
         # No GitHub digest (2020 upload): measured by the firmware-pins run.
         "72c4b9a0d7281a9f721f216341644e7de6051ec8e934bdf3d6f39800d60109b3",
@@ -350,20 +354,41 @@ def parse_airspy_info(text: str) -> list[Radio]:
     """Radios from `airspy_info` (Airspy R0/R2/Mini)."""
     radios = []
     tools = _field(text, "airspy_lib_version")
-    for b in _blocks(text, "Found AirSpy board"):
-        fw = _field(b, "Firmware Version")
-        m = re.search(r"(v\d[\w.\-]*)", fw)
-        board = "Airspy Mini" if "MINI" in fw.upper() else "Airspy R0/R2"
+    if len(text) > 128 * 1024:
+        return []
+    blocks = _blocks(text, "Found AirSpy board")
+    if len(blocks) > 32:
+        return []
+    for block in blocks:
+        fields = {}
+        for line in block.splitlines():
+            label, _, value = line.partition(":")
+            key = label.strip().lower()
+            if key in ("serial number", "firmware version", "board id number"):
+                fields[key] = value.strip() if key not in fields else ""
+        fw = fields.get("firmware version", "")
+        match = re.fullmatch(
+            r"AirSpy (NOS|MINI|R0|R2) (v[0-9][\w.\-]{0,63})(?: [0-9-]+)?", fw, re.I
+        )
+        board = "Airspy One (unverified model)"
+        if match:
+            board = "Airspy Mini" if match[1].upper() == "MINI" else "Airspy R0/R2"
+        board_id = re.fullmatch(r"(\d{1,3})(?: \([^)]+\))?", fields.get("board id number", ""))
+        serial = fields.get("serial number", "")
         radios.append(
             Radio(
                 kind="airspy",
-                serial=_field(b, "Serial Number").split()[0] if _field(b, "Serial Number") else "",
-                firmware=m.group(1) if m else fw,
+                serial=serial if re.fullmatch(r"0x[0-9a-fA-F]{16}", serial) else "",
+                firmware=match[2] if match else fw[:255] if fw.isprintable() else "",
                 board=board,
-                board_id=_board_id(b),
+                board_id=int(board_id[1]) if board_id else None,
                 tools=tools,
             )
         )
+    for r in radios:
+        if sum(x.serial.lower() == r.serial.lower() for x in radios) > 1:
+            r.board_id = None
+            r.notes.append("Duplicate Airspy serial. Check one board at a time.")
     return radios
 
 
@@ -1104,6 +1129,11 @@ def probe_clocks(radios: list[Radio], runner: Runner, *, calibration: bool = Tru
                     r.clock_state = AIRSPY_STATES.get((state.source, state.signal_now), "unknown")
             if not calibration:
                 continue
+            if not firmware_airspy.compatible(r.firmware):
+                r.notes.append(
+                    "Flash and calibration unavailable for older or unrecognised Airspy firmware."
+                )
+                continue
             cal, why = airspy_cal.read(r.serial, runner)
             if cal or "not installed" not in why:
                 r.calibration = cal.describe() if cal else f"unknown ({why})"
@@ -1234,10 +1264,14 @@ def cmd_status(
             action = "recover (sdrbox firmware recover bladerf)"
         elif r.kind == "bladerf-old":
             action = "see the bladeRF line" if any(b.kind == "bladerf" for b in radios) else ""
-        elif r.target is None or (r.kind == "airspy" and r.board_id != 0):
+        elif r.target is None or (
+            r.kind == "airspy" and (r.board_id != 0 or not firmware_airspy.compatible(r.firmware))
+        ):
             action = "report only"
         elif not new:
             action = "?" if not args.offline else ""
+        elif r.kind == "airspy" and new != firmware_airspy.STOCK_TAG:
+            action = "report only (unreviewed Airspy release)"
         elif version_key(r.firmware) and version_key(r.firmware) >= version_key(new):
             action = "up to date"
         else:
@@ -1397,8 +1431,9 @@ def _write(
     cal_before = None
     if target.family == "airspy":
         try:
-            firmware_airspy.check_radio(radio)
+            firmware_airspy.check_flash_support(radio)
             firmware_airspy.checked_image(img.path, img.sha256)
+            firmware_airspy.check_program_clock(radio, runner)
             cal_before, why = airspy_cal.read(radio.serial, runner)
             if cal_before is None:
                 raise ValueError(f"cannot verify the Airspy clock correction record ({why})")
@@ -1479,6 +1514,8 @@ def cmd_flash(
         radio = pick_radio(radios, target, args.serial, notes)
         board = args.board or radio.board_key
         warnings = guard(target, radio, args.replace_mayhem, board, args.tag, args.portapack)
+        if target.family == "airspy":
+            firmware_airspy.check_flash_support(radio)
         if target.family == "airspy" and args.member:
             raise FirmwareError("Airspy updates require the official airspy_rom_to_ram.bin member")
         if args.file:
@@ -1491,15 +1528,15 @@ def cmd_flash(
                     f"{path}: SHA-256 is {got}; a local file needs --sha256 with the value "
                     "from the vendor's release page"
                 )
-            if target.family == "airspy" and got != firmware_airspy.STOCK_DIGEST:
-                raise FirmwareError(
-                    "local Airspy files must match the pinned stock image. "
-                    "Use restore for a verified full-sector backup"
-                )
             img = Image(target, path, got, str(path), ["--sha256"])
         else:
             img = get_image(
                 target, args.tag, args.sha256, fetcher, member_re=args.member, board=board
+            )
+        if target.family == "airspy" and img.sha256 != firmware_airspy.STOCK_DIGEST:
+            raise FirmwareError(
+                "Airspy updates must match the reviewed rc10-6 stock payload. "
+                "Use restore for a verified full-sector backup"
             )
     except (FirmwareError, OSError, ValueError, KeyError) as exc:
         out.write(f"error: {exc}\n")
@@ -1549,7 +1586,7 @@ def cmd_backup_airspy(
     try:
         radios, notes = detect(runner, sysfs, proc)
         radio = pick_radio(radios, TARGETS["airspy"], args.serial, notes)
-        firmware_airspy.check_radio(radio)
+        firmware_airspy.check_flash_support(radio)
         if radio.users:
             raise FirmwareError("the Airspy is in use. Stop its station first")
         before, why = airspy_cal.read(radio.serial, runner)
@@ -1673,26 +1710,80 @@ def cmd_restore(
     return _write(args, out, runner, ask, target, radio, img, warnings, "Restore a flash backup")
 
 
-def _latest_measurement(log: Path, device: str) -> dict | None:
-    from . import calibration
+def _latest_measurement(log: Path, device: str, radio: Radio) -> dict | None:
+    from . import calibration, clockproof, clockref
 
-    rows = [
-        e for e in calibration.read(log) if e.get("kind") == "ppm" and e.get("device") == device
-    ]
-    if not rows:
-        return None
+    def unique_fields(pairs):
+        row = dict(pairs)
+        if len(row) != len(pairs):
+            raise FirmwareError("duplicate calibration fields, measure again")
+        return row
 
-    def timestamp(row: dict) -> float:
-        value = row.get("time")
-        if type(value) not in (int, float) or not 0 < value <= time.time() + 1:
+    # Unlike a history display, never silently skip a damaged or ambiguous
+    # latest row and then write an older correction.
+    try:
+        data = read_regular_bytes(log, calibration.MAX_LOG_BYTES).data
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, FileNotFoundError) or isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise
+    entry = None
+    now = time.time()
+    for line in io.BytesIO(data):
+        if len(line) > calibration.MAX_LOG_ROW_BYTES:
+            raise FirmwareError("oversized calibration log entry")
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line, object_pairs_hook=unique_fields)
+        except (ValueError, RecursionError) as exc:
+            raise FirmwareError(
+                "invalid calibration log, check the file and measure again"
+            ) from exc
+        if not isinstance(row, dict):
+            raise FirmwareError("invalid calibration log entry")
+        if row.get("device") != device or row.get("kind") not in ("ppm", clockproof.MISS):
+            continue
+        when = row.get("time")
+        # Calibration timestamps are rounded to the nearest tenth of a second.
+        if type(when) not in (int, float) or not 0 < when <= now + 0.05:
             raise FirmwareError("invalid calibration timestamp, measure again")
-        return float(value)
-
-    # Validate the newest reading itself. Skipping it could silently apply an
-    # earlier result after the named receiver was replaced or simulated.
-    entry = max(rows, key=timestamp)
-    if entry.get("simulated", False) is not False or entry.get("driver", "airspy") != "airspy":
-        raise FirmwareError("the latest reading is simulated or from a different driver")
+        if entry and when <= entry["time"]:
+            raise FirmwareError("ambiguous calibration order, measure again in a new log")
+        entry = row
+    if entry is None:
+        return None
+    if (
+        entry["kind"] != "ppm"
+        or entry.get("simulated") is not False
+        or entry.get("driver") != "airspy"
+        or entry.get("method") not in ("dab", "carrier")
+        or entry.get("expected_clock") != "internal"
+        or entry.get("airspy_id") != calibration.airspy_id(radio.serial)
+    ):
+        raise FirmwareError(
+            "need a new DAB or carrier measurement of this Airspy with clock: internal. "
+            "Check the serial and run sdrbox clock before measuring"
+        )
+    if now - entry["time"] > clockproof.MAX_AGE:
+        raise FirmwareError("the calibration is over a day old, measure again")
+    if radio.board == "Airspy Mini":
+        if "clock_state" in entry or "clock_checked" in entry:
+            raise FirmwareError(
+                "an Airspy Mini has no reference input. Check the receiver identity"
+            )
+    else:
+        checked = entry.get("clock_checked")
+        if (
+            entry.get("clock_state") not in ("crystal", "present")
+            or type(checked) not in (float, int)
+            or not 0 < checked <= entry["time"]
+            or entry["time"] - checked > clockref.AUTO_MAX_AGE
+        ):
+            raise FirmwareError(
+                "no recent observation of this Airspy on its crystal before measurement. "
+                "Use sdrbox clock or Probe, then measure again within 10 minutes"
+            )
     ppm = entry.get("ppm")
     limit = airspy_cal.MAX_PPB / 1000
     if type(ppm) not in (int, float) or not -limit <= ppm <= limit:
@@ -1716,7 +1807,7 @@ def cmd_calibrate(
     try:
         radios, notes = detect(runner, sysfs, proc)
         radio = pick_radio(radios, TARGETS["airspy"], args.serial, notes)
-        firmware_airspy.check_radio(radio)
+        firmware_airspy.check_flash_support(radio)
         if radio.users:
             raise FirmwareError(f"the Airspy is in use by {', '.join(radio.users)}; stop it first")
         current, why = airspy_cal.read(radio.serial, runner)
@@ -1745,24 +1836,46 @@ def cmd_calibrate(
             )
         return 0
 
+    def check_source(source: str, observed: float) -> None:
+        from . import clockref
+
+        if source != "crystal":
+            raise FirmwareError(
+                "cannot verify the Airspy is on its crystal now. Check the clock and airspy_si5351c"
+            )
+        if radio.usb:
+            usb = _match_usb(radio, usb_devices(sysfs))
+            key = "airspy:" + clockref.norm_serial(radio.serial)
+            if (
+                not usb
+                or any(usb[k] != radio.usb[k] for k in ("busnum", "devnum"))
+                or observed < clockref.plugged_in([usb], time.time()).get(key, 0)
+            ):
+                raise FirmwareError("Airspy replugged or unavailable. Probe and measure again")
+
     # The new value.
     try:
         if args.clear:
             new_ppb = None
             how = "erase the stored correction"
         elif args.from_log:
-            entry = _latest_measurement(Path(args.log), args.from_log)
+            entry = _latest_measurement(Path(args.log), args.from_log, radio)
             if entry is None:
                 raise FirmwareError(
-                    f"no ppm measurement of {args.from_log!r} in {args.log}: run "
-                    f"`sdrbox calibrate ppm {args.from_log} --carrier <freq>` first"
+                    f"no ppm measurement of {args.from_log!r} in {args.log}. Check the internal "
+                    f"clock with sdrbox clock, then run "
+                    f"`sdrbox calibrate ppm {args.from_log} --carrier <freq>`"
                 )
             when = float(entry.get("time", 0))
-            if current.valid and when < current.timestamp:
+            # Stored records have only whole-second timestamps. A reading
+            # from that same second could already have been applied.
+            observed = entry.get("clock_checked", when)
+            if current.valid and observed < current.timestamp + 1:
                 raise FirmwareError(
-                    f"the latest measurement of {args.from_log} ({time.ctime(when)}) is older "
-                    "than the stored correction: measure again, then retry"
+                    f"the observation for {args.from_log} may be older than the stored correction. "
+                    "Probe and measure again, then retry"
                 )
+            check_source(clock.source, observed)
             measured = airspy_cal.ppm_to_ppb(float(entry["ppm"]))
             base = current.ppb if current.valid else 0
             new_ppb = base + measured
@@ -1774,7 +1887,7 @@ def cmd_calibrate(
             new_ppb = args.ppb if args.ppb is not None else airspy_cal.ppm_to_ppb(args.ppm)
             how = "the crystal's whole error, as given"
         record = None if new_ppb is None else airspy_cal.pack(new_ppb)
-    except (FirmwareError, ValueError, KeyError) as exc:
+    except (FirmwareError, ValueError, KeyError, OSError) as exc:
         out.write(f"error: {exc}\n")
         return 1
 
@@ -1800,24 +1913,40 @@ def cmd_calibrate(
         return 3
     # Keep the old value, so it can be written back.
     folder = backup_dir(args)
-    folder.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    saved = folder / f"airspy-{radio.serial[-8:] or 'unknown'}-correction-{stamp}.json"
-    saved.write_text(
-        json.dumps(
-            {
-                "kind": "airspy-correction",
-                "serial": radio.serial,
-                "valid": current.valid,
-                "ppb": current.ppb if current.valid else None,
-                "written": current.timestamp if current.valid else None,
-                "raw": current.raw.hex(),
-                "taken": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:12]
+    saved = folder / f"airspy-{radio.serial[-8:]}-correction-{stamp}.json"
+    note = {
+        "kind": "airspy-correction",
+        "serial": radio.serial,
+        "valid": current.valid,
+        "ppb": current.ppb if current.valid else None,
+        "written": current.timestamp if current.valid else None,
+        "raw": current.raw.hex(),
+        "taken": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    try:
+        if args.from_log:
+            # Confirmation can take time. Fail closed if this is no longer
+            # the same correction or the R2 is no longer on its own crystal.
+            if _latest_measurement(Path(args.log), args.from_log, radio) != entry:
+                raise FirmwareError("latest measurement changed during confirmation")
+            latest, _ = airspy_cal.read(radio.serial, runner)
+            if latest != current:
+                raise FirmwareError("stored correction changed or could not be verified")
+            if radio.board != "Airspy Mini":
+                clock = airspy_cal.clock_state(radio.serial, runner)
+            check_source(clock.source, observed)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        firmware_airspy._persist(saved, (json.dumps(note, indent=2) + "\n").encode())
+        if os.name == "posix":
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    except (FirmwareError, OSError, ValueError) as exc:
+        out.write(f"error: {exc}\nNothing written to the Airspy.\n")
+        return 1
     try:
         got = writer(radio.serial, record)
     except (airspy_cal.AirspyError, OSError, ValueError) as exc:
@@ -1868,6 +1997,10 @@ def cmd_list(args, out, fetcher: Fetcher = fetch) -> int:
                 else "no checksum: needs --sha256"
             )
             latest = "  <- default" if i == 0 else ""
+            if t.family == "airspy":
+                latest = (
+                    "  reviewed payload" if r.tag == firmware_airspy.STOCK_TAG else "  unreviewed"
+                )
             out.write(f"  {r.tag:<24} {r.published[:10]:<10}  {r.asset}  [{check}]{latest}\n")
     bladerf.cmd_list(blade, out)
     return 0
@@ -1955,7 +2088,10 @@ def add_commands(sub) -> None:
 
     def common(p, targets):
         p.add_argument("target", choices=targets)
-        p.add_argument("--tag", help="release tag from `sdrbox firmware list` (default: newest)")
+        p.add_argument(
+            "--tag",
+            help="release tag from `sdrbox firmware list` (default: newest, Airspy requires the reviewed payload)",
+        )
         p.add_argument("--sha256", help="expected SHA-256 of the release asset (or of --file)")
         p.add_argument(
             "--board",

@@ -635,12 +635,24 @@ def test_flash_airspy_without_digest_needs_sha256(tmp_path, monkeypatch):
     )
     r, url = rel("v1.0.0-rc11", "airspy_fw_v1.0.0-rc11.zip", blob, digest=False)
     fetch = github("airspy/airspyone_firmware", [r], {url: blob})
-    run = runner_for(airspy_info=AIRSPY, airspy_spiflash="ok")
+    tools = runner_for(airspy_info=AIRSPY, airspy_spiflash="ok")
+
+    def run(argv, timeout):
+        if argv[0] == "airspy_si5351c":
+            return 0, "[  0] -> 0x10" if argv[4] == "0" else "[ 15] -> 0x00"
+        return tools(argv, timeout)
+
+    run.calls = tools.calls
     out = io.StringIO()
     assert fw.cmd_flash(args(target="airspy", confirm="AACD"), out, run, fetch) == 1
     assert "pass --sha256" in out.getvalue()
     out = io.StringIO()
     a = args(target="airspy", confirm="AACD", sha256=sha(blob))
+    assert fw.cmd_flash(a, out, run, fetch) == 1
+    assert "reviewed rc10-6 stock payload" in out.getvalue()
+    assert not any(c[0] == "airspy_spiflash" for c in run.calls)
+    _, image = fw.extract(blob, "image.zip", fw.patterns_for(fw.TARGETS["airspy"], "one"))
+    monkeypatch.setattr(fw.firmware_airspy, "STOCK_DIGEST", sha(image))
     assert fw.cmd_flash(a, out, run, fetch) == 0, out.getvalue()
     calls = [c for c in run.calls if c[0] == "airspy_spiflash"]
     # The stored clock correction (-a 0x20000) is read before and after; not part of the plan.
@@ -694,6 +706,26 @@ def test_status_reports_updates_and_hf_plus():
     fw.cmd_status(args(offline=True, json=True), out, run, fetch)
     data = json.loads(out.getvalue())
     assert {r["kind"] for r in data["radios"]} == {"hackrf", "airspy", "airspyhf"}
+
+
+def test_status_does_not_offer_unreviewed_airspy_release():
+    response, _ = rel("v1.0.0-rc11", "airspy_fw_v1.0.0-rc11.zip", b"x")
+    out = io.StringIO()
+    run = runner_for(airspy_info=AIRSPY)
+    assert fw.cmd_status(args(), out, run, lambda url: json.dumps(response).encode()) == 0
+    assert "latest v1.0.0-rc11  -> report only (unreviewed Airspy release)" in out.getvalue()
+    assert "flash airspy" not in out.getvalue()
+
+
+def test_airspy_catalogue_distinguishes_reviewed_payload_from_latest():
+    newer, _ = rel("v1.0.0-rc11", "airspy_fw_v1.0.0-rc11.zip", b"x")
+    stock, _ = rel("v1.0.0-rc10-6", "airspy_fw_v1.0.0-rc10-6-g4008185.zip", b"y")
+    fetch = github("airspy/airspyone_firmware", [newer, stock], {})
+    out = io.StringIO()
+    assert fw.cmd_list(args(target="airspy"), out, fetch) == 0
+    assert "rc11.zip  [GitHub digest]  unreviewed" in out.getvalue()
+    assert "g4008185.zip  [GitHub digest]  reviewed payload" in out.getvalue()
+    assert "<- default" not in out.getvalue()
 
 
 def test_status_survives_network_errors_and_missing_tools():

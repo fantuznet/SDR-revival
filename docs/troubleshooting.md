@@ -22,18 +22,18 @@ with a summary of every probe that failed or is missing.
 | `[R82XX] PLL not locked!` in the log when a program opens an RTL stick | the tuner is started before it gets its first frequency | Nothing to do when it comes once at the start and samples follow. If it comes on every change of frequency, the frequency is outside of the tuner's range, about 24 to 1766 MHz |
 | `rtlsdr_get_device_usb_strings(0) failed` in the log on Windows, now and then while a station runs | the dashboard looks which radios are there, and Windows lets only one program read an RTL stick | Nothing to do: the station keeps its radio, and the dashboard shows the stick as in use. If no station runs, another program has the stick open |
 | Airspy in `lsusb`, `airspy_info` fails; `dmesg` shows `airspy 1-1:1.0: Registered as swradio0` | the kernel's V4L2 Airspy driver took it | Unload it now with `sudo modprobe -r airspy` (no reboot needed), then make sure the blacklist has `blacklist airspy`: `./scripts/01-install.sh --check` (re-run `01-install.sh` or upgrade the `sdr-box` package if not). `lsmod \| grep airspy` must be empty. `sdrbox doctor` names the driver that holds each radio |
-| Airspy in `lsusb`, but no program can open it since its 10 MHz reference was switched off or unplugged | the radio runs from the 10 MHz it started on, and stands still without it | Unplug the radio's USB cable and plug it in again. The dashboard says so on the radio's card: [when the 10 MHz goes away](clock-reference.md#when-the-10-mhz-goes-away) |
+| Airspy in `lsusb`, but no program can open it since its 10 MHz reference was switched off or unplugged | the radio runs from the 10 MHz it started on, and stands still without it | Review [safe recovery after a clock interruption](#an-airspy-went-silent-and-stays-so) |
 | `dmesg` repeats `usbfs: interface 0 claimed by usbfs while 'airspy_info' sets config #1` | another program already has the Airspy open (usually OpenWebRX+ or an sdrbox job): one radio, one program | Harmless warning; `airspy_info` just cannot read it while it streams. Stop the profile or job first, or read the firmware from the dashboard/health log instead |
 | Dashboard says the HackRF is "not plugged in" while a job on it runs, or the HackRF "drops" whenever another job starts | sdrbox 0.8.0 and older: SoapySDR cannot list a HackRF another program has open | Upgrade sdrbox; a busy HackRF now shows as plugged in. If `dmesg` shows `USB disconnect` for it, the drop is real: see the USB power and hub notes below |
 | **Probe** says "open in another program" for a HackRF you just freed | sdrbox 0.19.0 and older: a station was using the radio at the last 5-minute check, and the mark stayed | Wait 5 minutes and press Probe again, or upgrade sdrbox |
 | HackRF missing, PortaPack screen on | the PortaPack runs its own apps | On the PortaPack, open the **HackRF** mode app; only then does the PC see `1d50:6089` |
-| HackRF shows as `1fc9:000c` | DFU recovery mode | `sdrbox firmware recover` ([firmware.md](firmware.md#hackrf-recovery)), then flash Mayhem again (never stock HackRF firmware) |
+| USB device shows as `1fc9:000c` | Shared NXP ROM DFU identifier | Physically identify the device. Use [HackRF recovery](firmware.md#hackrf-recovery) only for a confirmed HackRF. Contact Airspy for an Airspy. |
 | bladeRF in `lsusb`, `bladeRF-cli -p` says nothing | old FX3 firmware (`1d50:6066`) or no access | `./scripts/03-update-firmware.sh bladerf-fx3`; check the udev rule with `./scripts/01-install.sh --check` |
 | `sdrbox firmware flash` or `erase-autoload` on a bladeRF stops with `child stderr exceeded 524288 bytes` | sdrbox v0.14.0 to v0.20.0 reported an error because `bladeRF-cli` logs every flash page | Nothing was written if it stopped at a `flash_backup` step. Update sdrbox and run the command again ([firmware.md](firmware.md#bladerf-fx3-firmware-and-fpga-images)) |
 | `FPGA v0.15.3 needs FX3 firmware 2.4.0 or later` | the bladeRF's USB firmware is older than the FPGA image | Check the board, FX3 and PC image with `sdrbox firmware status` before changing anything. Review the [compatibility and recovery instructions](firmware.md#bladerf-fx3-firmware-and-fpga-images). A bladeRF 1 should not use v0.15.3 at all (next line). |
 | A bladeRF 1 (x40, x115) receives for a moment, then nothing; OpenWebRX+ or SoapySDR log thousands of overflows and then timeouts | hosted FPGA image v0.14.0 to v0.15.3 counts its samples wrong on this board | `sdrbox firmware status` names the image the PC loads. `sudo sdrbox firmware install bladerf-hosted` puts one that works in its place, then replug ([firmware.md](firmware.md#which-fpga-image-the-pc-loads)) |
 | `sdrbox firmware status` still shows FPGA 0.14.0 on a bladeRF x40 or x115 after `load bladerf-hosted` | a bladeRF 1 reports v0.15.0 and v0.15.3 as 0.14.0 too | Nothing is wrong. Look at the "PC's hosted image" line of `status`, which names the file and its version ([firmware.md](firmware.md#which-fpga-image-the-pc-loads)). sdrbox 0.21.0 and earlier asked for a `load` anyway |
-| Airspy in `lsusb`, not in `sdrbox devices`, and it ran on an external 10 MHz | it lost its 10 MHz | [Bring the clock back, then unplug and plug in the radio](#an-airspy-went-silent-and-stays-so) |
+| Airspy in `lsusb`, not in `sdrbox devices`, and it ran on an external 10 MHz | the reference may have failed | [Check the clock, USB connection and recovery options](#an-airspy-went-silent-and-stays-so) |
 | "Permission denied" opening any radio as your user | not in group `plugdev` yet | Log out and in again (or reboot) after the install; `id` must list plugdev |
 | "Permission denied" writing `/var/log/sdr-box/health.log`, or a check says it logs to `~/.local/state/sdr-box` | not in group `plugdev` yet, or a log created before this fix | Log out and in after the install; `sudo systemd-tmpfiles --create sdr-box.conf` sets the logs to 0664 group plugdev. Reading them never needs sudo |
 
@@ -159,24 +159,28 @@ electricity break this amplifier: [transmit.md](transmit.md#do-not-break-the-hac
 
 ### An Airspy went silent and stays so
 
-An Airspy R2 that started on an external 10 MHz stops when the 10 MHz goes away, for example
-because the GPS clock lost its power. It stays silent when the clock is back. `lsusb` still
-lists it. Since 0.25.0 the radio's card on the Overview, the health check and the panel
-**Clock reference** say so, and its stations wait. Before, the station restarted five times in
-some 90 seconds and was then "failed".
+**After a failed or interrupted firmware write, leave the receiver
+connected.** Contact Airspy before a power cycle or a retry. Keep the
+[backup and calibration record](firmware.md#airspy-one-backups).
 
-1. Bring the clock back first. If you have none, take its cable off the Airspy.
-2. Pull the Airspy's USB cable, wait five seconds, plug it in again.
-3. Wait half a minute: its stations start by themselves. Before 0.25.0, press **Start**.
+If USB enumeration fails at startup with the GPSDO connected, check
+the [kernel log, timing and signal level under load](clock-reference.md#checking-a-receiver-on-debian).
+The receiver may be unreachable before any software probe can run.
 
-The HackRF kept receiving in the same test. What the box does, and what it can do without
-your hands: [clock-reference.md](clock-reference.md#when-the-10-mhz-goes-away). It was built after
-that evening and still has to be tried on a real Airspy:
-[#449](https://github.com/fantuznet/sdr-revival/issues/449).
+An R2 that started on a working external reference can stop if that
+reference disappears. In one observed interruption the R2 remained in
+`lsusb` after the signal returned, while the HackRF kept receiving.
+The dashboard shows a silent receiver and holds its stations.
+First check USB power and whether another program owns the radio.
+Stop any competing recording before retrying.
 
-The same "failed" with "Unable to open AirSpy device" in the log has a harmless reason when
-another program holds the radio, for example a recording that was started by hand. End that
-one, then press **Start**.
+For a confirmed clock interruption during normal reception, stop any
+remaining jobs and power down the radio. Change cabling only while
+powered down. For internal operation leave the reference disconnected.
+For external operation verify the signal and allow it to stabilise
+before powering the R2. Check **Clock reference → Probe** once the
+receiver enumerates. The [automatic recovery policy](clock-reference.md#when-the-10-mhz-goes-away)
+still needs [physical validation](https://github.com/fantuznet/SDR-revival/issues/449).
 
 ### A steady signal near 1090 MHz
 

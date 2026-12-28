@@ -305,6 +305,11 @@ def _clock(name: str, raw: dict[str, Any], ppm: float) -> str:
         raise ConfigError(f"device {name!r}: clock must be internal or external, got {clock!r}")
     if clock == "external":
         driver = str(raw["match"].get("driver", ""))
+        if driver == "airspyhf":
+            raise ConfigError(
+                f"device {name!r}: airspyhf has no supported external clock probe. "
+                "Measure drift against a known RF carrier instead"
+            )
         if driver and driver not in EXTERNAL_CLOCK_DRIVERS:
             raise ConfigError(
                 f"device {name!r}: {driver} has no 10 MHz reference input "

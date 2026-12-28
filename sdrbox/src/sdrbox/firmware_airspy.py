@@ -23,6 +23,7 @@ from .firmware_steps import run_step
 SECTOR = 64 * 1024  # airspy_m0/airspy_usb_req.c, usb_vendor_request_erase_spiflash
 NOTE_LIMIT = 16 * 1024
 # airspy_rom_to_ram.bin inside the archive pinned in firmware.PINS.
+STOCK_TAG = "v1.0.0-rc10-6"
 STOCK_DIGEST = "0348c6ac750af7ca37d50dd21f2dc79751a4653b210ad3a648157d18313fac90"
 
 
@@ -34,6 +35,13 @@ def usb_matches(serial: str, usb_serial: str) -> bool:
     )
 
 
+def compatible(version: str) -> bool:
+    """rc8 introduced real flash reads. rc9 introduced unified calibration."""
+    return isinstance(version, str) and bool(
+        re.fullmatch(r"v1\.0\.0-rc(?:9|10)(?:-[0-9]{1,2})?(?:-g[0-9a-fA-F]{7,40})?", version)
+    )
+
+
 def check_radio(radio) -> None:
     if (
         radio.kind != "airspy"
@@ -42,8 +50,31 @@ def check_radio(radio) -> None:
         or not int(radio.serial, 16)
     ):
         raise ValueError("need Airspy One board ID 0 and a full nonzero serial")
+    if radio.board not in ("Airspy R0/R2", "Airspy Mini"):
+        raise ValueError("Airspy One model could not be identified")
     if radio.usb and not usb_matches(radio.serial, radio.usb["serial"]):
         raise ValueError("Airspy USB serial and airspy_info disagree")
+
+
+def check_flash_support(radio) -> None:
+    check_radio(radio)
+    if not compatible(radio.firmware):
+        raise ValueError(
+            "Airspy flash reads and unified calibration require a recognised rc9 or rc10 build. "
+            "Contact Airspy for older or unknown firmware"
+        )
+
+
+def check_program_clock(radio, runner) -> None:
+    """Loss of CLKIN can stall both the R2 processor and USB during an erase."""
+    if radio.board == "Airspy Mini":
+        return
+    clock = airspy_cal.clock_state(radio.serial, runner)
+    if clock.source != "crystal" or clock.signal_now is not False:
+        raise ValueError(
+            "Airspy firmware programming requires the internal crystal and no CLKIN signal. "
+            "Check airspy_si5351c and the startup clock. Never disconnect a running reference"
+        )
 
 
 def _check_header(data: bytes) -> None:
@@ -65,6 +96,8 @@ def checked_image(path: Path, digest: str) -> bytes:
 
 
 def check_restore(note: dict, radio, image: bytes, digest: str) -> None:
+    if not compatible(note.get("firmware", "")):
+        raise ValueError("unknown or incompatible Airspy backup firmware")
     if len(image) != SECTOR or note.get("size") != SECTOR:
         raise ValueError("Airspy restore requires a backup of the entire first 64 KiB sector")
     if note.get("sha256") != digest:
@@ -126,7 +159,7 @@ def _read_sector(runner, out, serial: str, path: Path) -> bytes:
 
 def save_backup(runner, out, radio, backup: Path, before, image=None) -> None:
     """Two independent sector reads, with calibration checked on both sides."""
-    check_radio(radio)
+    check_flash_support(radio)
     if before is None or len(before.raw) != airspy_cal.CALIB_SIZE:
         raise ValueError("could not read the complete Airspy calibration record")
     with tempfile.TemporaryDirectory(prefix="sdrbox-airspy-bk-") as tmp:
@@ -151,8 +184,14 @@ def program(runner, out, radio, image, backup: Path, before) -> int:
             staged = root / "airspy_rom_to_ram.bin"
             staged.write_bytes(data)
             save_backup(runner, out, radio, backup, before, image)
+            check_program_clock(radio, runner)
             checked_image(staged, image.sha256)
             cmd = ["airspy_spiflash", "-s", radio.serial, "-w", str(staged)]
+            out.write(
+                "Keep the Airspy connected until sector and correction verification finishes. "
+                "If interrupted, consult Airspy before disconnecting or retrying.\n"
+            )
+            out.flush()
             attempted = True
             code, _ = run_step(runner, cmd, 300.0, out)
             if code:

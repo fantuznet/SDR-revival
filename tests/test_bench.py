@@ -267,7 +267,7 @@ def test_sdrbox_bench_runs_real_sdrdsp_simulated(tmp_path):
     text = out.getvalue()
     assert code == 0, text
     assert "Overall: **PASS**" in text and text.count("| clock | PASS |") == 6
-    assert text.count("locked to the reference") == 2  # hackrf and airspy: clock: external
+    assert text.count("reference lock unverified") == 2  # hackrf and airspy: clock: external
     assert list(tmp_path.glob("bench-*.json"))
 
 
