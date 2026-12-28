@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.28.0] - 2026-12-28
+
+[SDR box v0.28.0](docs/releases/v0.28.0.md) compares direction finding
+setups before a trial and helps operators trace a missing observation
+from the receiver through recording and decoding.
+
 ### Added
 
 - **Spectrum & RF → Direction finding** and `sdrdsp bearing configure`
