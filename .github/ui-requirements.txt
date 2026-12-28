@@ -1,6 +1,6 @@
 # Pinned browser driver for the dashboard test (CI job "Dashboard in a browser").
 # Dependabot keeps it current.
-playwright==1.66.0
+playwright==1.66.1
 pytest==9.2.0
 # One browser per CPU core.
 pytest-xdist==3.9.0
