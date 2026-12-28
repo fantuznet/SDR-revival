@@ -26,6 +26,22 @@ def channel(work, freq=FREQ):
     return meta.name
 
 
+def test_decoders_share_the_exact_time_budget(tmp_path, monkeypatch):
+    # Two identical ticks on Windows can make (start + 900) - start exceed 900.
+    start = 1400.3
+    readings = iter((start, start, start + 1, start + satsignals.GR_S))
+    monkeypatch.setattr(satsignals, "time", SimpleNamespace(monotonic=lambda: next(readings)))
+    budgets = []
+
+    def run(argv, timeout, stdout_limit):
+        budgets.append(timeout)
+        return SimpleNamespace(returncode=0, stdout=""), ""
+
+    result = {"channels": [channel(tmp_path, FREQ + i) for i in range(3)]}
+    satsignals._telemetry(SimpleNamespace(_run=run), "gr_satellites", 67287, tmp_path, result)
+    assert budgets == [satsignals.GR_S, satsignals.GR_S - 1]
+
+
 def test_only_marked_links_use_usp():
     marked = {s.name for s in satcatalog.builtin().satellites if any(d.usp for d in s.downlinks)}
     assert marked == {"RS40S", "RS18S", "RS90S"}

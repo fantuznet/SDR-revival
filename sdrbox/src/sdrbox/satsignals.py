@@ -443,9 +443,9 @@ def _telemetry(
     """Read the corrected channels under a shared deadline and output budgets."""
     frames, said = 0, []
     remaining, text_left = MAX_PACKETS, MAX_TELEMETRY
-    deadline = time.monotonic() + GR_S
+    started = time.monotonic()
     for k, name in enumerate((result.get("channels") or [])[:8]):
-        seconds = deadline - time.monotonic()
+        seconds = GR_S - (time.monotonic() - started)
         if seconds <= 0 or not remaining or not text_left:
             break
         meta = work / Path(str(name)).name
