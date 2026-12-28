@@ -63,6 +63,8 @@ class Pending:
             "schedule": run.schedule,
             "station": run.station,
             "satellite": run.satellite,
+            "manual": run.manual,
+            "device": run.device,
             "start": run.start.isoformat(),
             "end": run.end.isoformat(),
             "northbound": run.northbound,
@@ -129,10 +131,12 @@ class Pending:
         run = Run(
             s.name,
             s.station,
-            s.device,
+            s.device if doc.get("device") == s.device else "",
             start,
             end,
             satellite=sat,
+            # Older tickets still decode but cannot establish automatic origin.
+            manual=doc.get("manual") is not False,
             northbound=doc["northbound"],
             max_elevation=doc["max_elevation"],
         )
@@ -145,20 +149,22 @@ class Pending:
         return (run, how) if how else None
 
 
-def eligible(data: Path, meta: Path, run) -> bool:
-    """A complete recording from this scheduled start. Refuse links and copies."""
+def eligible_seconds(data: Path, meta: Path, run) -> float | None:
+    """Duration of a recoverable recording. Refuse links, copies and short starts."""
     try:
         raw = fileio.read_regular_bytes_rooted(data, meta, 1 << 20)
         fields = json.loads(raw.data)["global"]
         size = satsignals.BYTES[fields["core:datatype"]]
         rate = float(fields["core:sample_rate"])
         info = meta.with_suffix(".sigmf-data").lstat()
-        return (
+        if (
             stat.S_ISREG(info.st_mode)
             and info.st_nlink == 1
             and 0 < rate <= 1e9
             and info.st_size >= satpictures.PART_S * size * rate
             and fields.get("core:description", "").split(" ", 1)[0] == run.label
-        )
+        ):
+            return info.st_size / (size * rate)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
-        return False
+        pass
+    return None

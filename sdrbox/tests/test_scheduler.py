@@ -873,3 +873,40 @@ def test_starting_a_pass_gives_only_scheduled_files_a_recovery_key(manager, monk
     ext.finished(run)
     ext.worker.do(*ext.worker.queue.popleft())
     assert not ticket.exists()
+
+
+@needs_sgp4
+def test_a_predicted_conflict_is_reported_only_when_actually_skipped(manager):
+    ended = []
+    manager.subscribe("run_unstarted", lambda run: ended.append((run.id, run.status, run.rule)))
+    sch = runner(
+        manager,
+        {
+            "passes": {"station": "meteor", "satellites": ["METEOR-M2-3"], "min_elevation": 20},
+            "net": {"station": "hf", "at": "10:30", "duration": "30m", "priority": 10},
+        },
+        Clock(T0),
+    )
+    run = next(r for r in sch.plan() if r.satellite)
+    assert run.status == "skipped" and ended == []
+    sch.tick(run.start)
+    sch.tick(run.start + timedelta(seconds=1))
+    assert ended == [(run.id, "skipped", "priority")]
+
+
+def test_satellite_start_failure_is_reported_only_after_retry_window(manager, monkeypatch):
+    ended = []
+    manager.subscribe("run_unstarted", lambda run: ended.append(run.status))
+    sch = runner(manager, {"passes": {"station": "meteor", "satellite": "METEOR-M2-3"}}, Clock(T0))
+    run = Run("passes", "meteor", "airspy", T0, T0 + timedelta(minutes=3), satellite="METEOR-M2-3")
+
+    def busy(*args, **kwargs):
+        raise RuntimeError("busy")
+
+    monkeypatch.setattr(manager, "start_station", busy)
+    monkeypatch.setattr(sch, "orbits", lambda: {})
+    monkeypatch.setattr(sch, "plan", lambda now: [])
+    sch._begin(run, T0)
+    assert run.status == "retrying" and ended == []
+    sch.tick(run.end)
+    assert ended == ["failed"]

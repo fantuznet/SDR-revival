@@ -880,7 +880,7 @@ class Scheduler:
                 return
             run.status = "failed"
             self.retrying.pop(run.id, None)
-            self.finished[run.id] = run
+            self._unstarted(run)
             self._note(f"{run.schedule}: could not start {run.station}: {exc}")
             self._put_back(run)
             return
@@ -939,6 +939,12 @@ class Scheduler:
             m.quick.pop(run.station, None)
         self._note(f"{run.schedule}: {result}")
         m.emit("run_finished", run=run)
+
+    def _unstarted(self, run: Run) -> None:
+        """A final decision, never a forecast or a start that will be retried."""
+        self.finished[run.id] = run
+        if run.satellite and not run.manual:
+            self.manager.emit("run_unstarted", run=run)
 
     def _put_back(self, run: Run) -> None:
         """Start again what a run stopped that never began itself."""
@@ -1046,14 +1052,14 @@ class Scheduler:
                 elif run.end - now <= self.start_retry:
                     del self.retrying[rid]
                     run.status = "failed"
-                    self.finished[rid] = run
+                    self._unstarted(run)
                     self._note(f"{run.schedule}: gave up starting {run.station}: {run.reason}")
                     self._put_back(run)
             ahead = []
             for run in self.plan(now):
                 if run.status == "skipped" and run.start <= now:
                     if run.id not in self.finished:
-                        self.finished[run.id] = run
+                        self._unstarted(run)
                         self._note(f"{run.schedule}: skipped, {run.reason}")
                 elif run.status in ("planned", "retrying"):
                     if (due := self._due(run)) > now:

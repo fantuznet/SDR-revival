@@ -56,7 +56,19 @@ def passes(server):  # noqa: F811
         (folder / "pass.json").write_text(json.dumps(note))
 
     add("20261224T034010Z_meteor-m2-3", "METEOR-M2-3", "done", 210, ["MSA", "MSU-MR-1"])
-    add("20261225T034010Z_meteor-m2-3", "METEOR-M2-3", "empty", 0)
+    add(
+        "20261225T034010Z_meteor-m2-3",
+        "METEOR-M2-3",
+        "empty",
+        0,
+        seconds=110,
+        capture={
+            "start": "2026-12-25T03:40:10+00:00",
+            "receiver": "airspy",
+            "planned_s": 780,
+            "recovered": True,
+        },
+    )
     add("20261226T034010Z_meteor-m2-4", "METEOR-M2-4", "done", 753, ["MCIR corrected map", "MSA"])
     return add
 
@@ -70,7 +82,14 @@ def test_pictures_of_the_last_passes(page, server, passes):  # noqa: F811
     expect(rows.nth(1)).to_contain_text("METEOR-M2-4")
     expect(rows.nth(1)).to_contain_text("29°")
     expect(rows.nth(1)).to_contain_text("2 pictures, 753 frames")
-    expect(rows.nth(2)).to_contain_text("no picture, 0 frames: the signal was probably too weak")
+    expect(rows.nth(2)).to_contain_text("no picture, 0 frames")
+    page.locator("#sp-observations summary").click()
+    report = page.locator("#sp-history")
+    expect(report.locator("tr")).to_have_count(2)
+    expect(report).to_contain_text("recovered, 110 s (780 s planned)")
+    expect(report).to_contain_text("03:40:10 UTC")
+    expect(report).to_contain_text("Unknown")
+    expect(report).to_contain_text("SatDump log")
     # The newest pass with a picture is open, in its real size.
     img = page.locator("#sp-img")
     expect(img).to_have_attribute("src", "/api/satpictures/20261226T034010Z_meteor-m2-4/0")
@@ -199,4 +218,6 @@ def test_on_a_phone(server, passes):  # noqa: F811
         go(pg, "decode")
         show(pg, "#sp-card")
         expect(pg.locator("#sp-list tr")).to_have_count(4, timeout=15000)
+        pg.locator("#sp-observations summary").click()
+        expect(pg.locator("#sp-history")).to_contain_text("SatDump log")
         no_sideways_scroll(pg)

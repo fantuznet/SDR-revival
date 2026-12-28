@@ -36,15 +36,51 @@ took 2 minutes, up to 730 MB of memory (SatDump) and, for that time, 0.8 GB of d
 Each of the two programs has 30 minutes. A decoding that a restart interrupted begins
 anew.
 
-SatDump also ends with "Done!" when it found nothing. The panel therefore counts
-the frames in its files: "no picture, 0 frames" means that the signal was too weak
-or not there. **Decode again** repeats a pass without a picture, for example after
-SatDump was installed, as long as the recording is there.
+SatDump also ends with "Done!" when it found nothing. The panel counts the
+frames in its files. Zero frames alone cannot distinguish a weak signal,
+an incorrect frequency or a decoder problem. **Decode again** repeats a pass
+without a picture, for example after SatDump was installed, as long as the
+recording is there.
 
 The files are in `$SDR_DATA/satellites/<time>_<satellite>/`: `pass.json`, the last
 lines of SatDump's log and everything it wrote. They go after
 `DECODED_RETENTION_DAYS` (180 days), the recordings after `IQ_RETENTION_DAYS`
 (14 days), both in `/etc/sdr-box.conf`.
+
+## Scheduled pass diagnostics
+
+On **Decoders → Satellite pictures**, expand **Scheduled pass diagnostics**
+to see why a scheduled weather or amateur pass produced no result. The table
+appears when observations are available. A row describes a scheduler decision
+or a single recording segment. A restart can produce several segments with
+the same scheduled start. The capture column gives the segment start time
+in UTC to the second. Compare each segment's duration with the planned
+window before judging coverage. For recovered segments the duration comes
+from the sample count and rate. Otherwise a completed decoder supplies it.
+
+| Observation | What to check |
+| --- | --- |
+| Skipped | Check the competing booking or higher-priority job in the radio plan. |
+| Start failed | The scheduler gave up starting the station. Check its log and device availability. |
+| No recording | The worker found no matching recording. Check disk space and recorder logs. |
+| Recovered | The worker picked up a recording after a restart. It may cover only part of the pass. |
+| Signal evidence, empty decode | Check the Doppler track, downlink mode and decoder support. A signal alone cannot identify a satellite. |
+| No target detected | The amateur decoder finished without detecting the expected signal. Check the frequency, orbit and antenna. |
+| Unknown | The result does not establish reception. Check the decoder state and the suggested next step. |
+
+`GET /api/satpictures` includes the same read-only `observations` list.
+Each row reports `capture`, `signal`, `decoder` and `next`. A `pass_id`
+links a segment to its entry in `passes`. The newest 40 rows come from the
+latest 100 pass entries and up to 40 decisions kept in memory since service
+startup. Recorded segments retain their diagnostics with `pass.json`.
+Forecasts, retries still in progress, manual starts and older entries without
+schedule provenance are excluded. A missing row cannot establish a missed pass.
+
+The decoder queue holds 20 jobs. **Decode again** returns HTTP 409 when
+the queue is full and leaves the previous result intact. Try again after
+a job finishes. An arriving scheduled pass can displace the oldest pass
+still awaiting indexing, while queued decodes retain their slots. Check
+the saved recordings for a pass marked **queue full**.
 
 ## Interrupted recordings
 

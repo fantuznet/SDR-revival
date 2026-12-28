@@ -10,6 +10,12 @@
       <div class="muted small" id="sp-info"></div>
       <div class="small" id="sp-now" role="status"></div>
       <div id="sp-error" role="alert" class="err small" hidden></div>
+      <details id="sp-observations" class="small" hidden>
+        <summary>Scheduled pass diagnostics</summary>
+        <p class="muted">One row per decision or recording segment. A signal on the channel does not identify its transmitter.
+          A blank result cannot establish that a satellite was silent.</p>
+        <div style="max-height:280px;overflow:auto"><table id="sp-history" aria-label="Scheduled pass diagnostics"></table></div>
+      </details>
       <div style="max-height:260px;overflow:auto;overflow-wrap:break-word"><table id="sp-list" aria-label="Decoded passes"></table></div>
       <div id="sp-view" hidden style="margin-top:12px">
         <div class="row small" style="flex-wrap:wrap;align-items:center">
@@ -61,12 +67,12 @@
       if (cadence) also += `; bursts about every ${cadence} s`;
       if (p.usp && p.heard) also += "; USP telemetry expected" + (p.usp_missing ? " (gr-satellites unavailable)" : "");
       if (got.length) return got.join(", ") + also;
-      if (!p.heard) return "no signal" + also;
+      if (!p.heard) return "no signal detected on the target channel" + also;
       const seconds = Math.round(Math.max(...p.downlinks.map((d) => d.signal_s)));
       return `${seconds ? `signal for ${seconds} s` : "bursts along its Doppler curve"}, nothing decoded${p.needs_gr ? ": only gr-satellites reads it" : ""}${also}`;
     }
     const n = p.frames == null ? "" : `, ${p.frames} frame${p.frames === 1 ? "" : "s"}`;
-    if (p.state === "empty") return `no picture${n}: the signal was probably too weak`;
+    if (p.state === "empty") return `no picture${n}`;
     return `${p.pictures.length} picture${p.pictures.length === 1 ? "" : "s"}${n}`;
   }
   function button(text, label, act) {
@@ -308,12 +314,28 @@
     $("error").textContent = e ? e.message || String(e) : "";
   }
 
+  function observations(rows) {
+    $("observations").hidden = !rows.length;
+    const signal = {unknown: "Unknown", evidence: "Signal evidence", not_detected: "No target detected"};
+    const label = (s) => s.replaceAll("_", " ");
+    sdrbox.table($("history"), ["Scheduled start", "Satellite", "Capture", "Signal", "Decoder", "Next step"], rows.map((r) => {
+      let capture = label(r.capture);
+      if (r.rule) capture += ` (${r.rule})`;
+      if (r.run_failed) capture += ", scheduler reported failure";
+      if (r.seconds != null) capture += `, ${r.seconds} s` + (r.planned_s ? ` (${r.planned_s} s planned)` : "");
+      if (r.pass_id) capture += ` · ${r.pass_id.slice(9, 15).replace(/(..)(..)(..)/, "$1:$2:$3")} UTC`;
+      return [when(r.start), [r.satellite, r.schedule, r.receiver].filter(Boolean).join(" · "),
+        capture, signal[r.signal], label(r.decoder), r.next];
+    }));
+  }
+
   function render(res) {
     state = res;
+    observations(res.observations || []);
     const said = [];
     if (!res.satdump) said.push("Weather satellites need SatDump, which is not on this computer: sudo sdrbox extras install more-decoders.");
-    said.push(res.schedules.length ? `Each pass of ${res.schedules.join(", ")} is decoded by itself when it is over.`
-      : "No schedule records a satellite yet. The example stations file has two, meteor-passes and amateur-satellites.");
+    said.push(res.schedules.length ? `Automatic decoding is enabled for ${res.schedules.join(", ")}.`
+      : "No schedule has automatic decoding enabled. See meteor-passes and amateur-satellites in the example stations file.");
     if (res.radios && res.radios.length) said.push(`What the Doppler curves say about ${res.radios.join(". ")}.`);
     $("info").textContent = said.join(" ");
     const now = res.passes.find((p) => p.id === res.active);
