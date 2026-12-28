@@ -36,3 +36,23 @@ def test_compare_trials_and_override_on_phone(server):  # noqa: F811
         held[0].fulfill(json={"plans": [], "qualification": ["stale"]})
         expect(compare).to_be_enabled()
         expect(result).to_be_empty()
+
+
+def test_diagnostics_use_cached_evidence_on_request_only(server):  # noqa: F811
+    with browser_page(server, viewport=PHONE) as pg:
+        calls = []
+        pg.on(
+            "request",
+            lambda req: calls.append(req) if req.url.endswith("/system/receivers") else None,
+        )
+        log_in(pg)
+        show(pg, "#rh-refresh")
+        assert not calls
+        pg.locator("#rh-refresh").click()
+        expect(pg.locator("#rh-time")).to_contain_text("Simulation")
+        expect(pg.locator("#rh-results")).to_contain_text("rtl-v3")
+        expect(pg.locator("#rh-results")).to_contain_text("monitor unavailable")
+        assert len(calls) == 1
+        no_sideways_scroll(pg)
+        pg.locator('#p-receiver-diagnostics a[href$="direction-finding"]').click()
+        expect(pg.locator("#df-form")).to_be_visible()

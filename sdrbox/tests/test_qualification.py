@@ -193,9 +193,10 @@ def test_simulation_and_bounds(manager):
     assert len(outputs) == 2 and outputs[0]["hz"] is None
 
 
-def test_download_slots_cover_send_failure_and_oversize(manager, monkeypatch):
+@pytest.mark.parametrize("url", [URL, "/api/system/receivers"])
+def test_download_slots_cover_send_failure_and_oversize(manager, monkeypatch, url):
     app = make_app(manager)
-    route = next(r for r in app.routes if getattr(r, "path", None) == URL)
+    route = next(r for r in app.routes if getattr(r, "path", None) == url)
 
     async def exercise():
         async def disconnect(*args):
@@ -220,3 +221,47 @@ def test_download_slots_cover_send_failure_and_oversize(manager, monkeypatch):
             await expect_failure(response)
 
     asyncio.run(exercise())
+
+
+def test_named_receiver_snapshot_is_private_and_does_not_poll(manager):
+    client = TestClient(make_app(manager))
+    url = "/api/system/receivers"
+    assert client.get(url).status_code == 401
+    client.headers["Authorization"] = "Bearer " + SECRET
+    assert client.get(url, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.get("/api/status").json()["panel_pages"]["/static/receiverhealth.js"] == "home"
+
+    def read():
+        response = client.get(url)
+        assert "no-store" in response.headers["cache-control"]
+        assert "content-disposition" not in response.headers
+        assert SERIAL not in response.text and "leak" not in response.text
+        return response.json()["radios"][0]
+
+    device = manager.resolved["private-device"].device
+    assert read()["availability"] == "idle"
+    manager.silent["private-device"] = "leak"
+    assert read()["availability"] == "unresponsive"
+    manager.silent.clear()
+    manager.leases.acquire(device.key, SECRET)
+    assert read()["availability"] == "busy"
+    job = Job(SECRET, device.key, ["leak"], state="running")
+    manager.supervisor._jobs[SECRET] = job
+    job.log.append("leak")
+    active = read()["active_job"]
+    assert active["station"] == SECRET and active["decoder"] == "sdrdsp"
+    assert active["messages"] is active["station_overflow_lines"] is None
+    counts = metrics.MetricsExtension(manager, kernel_cmd=None)
+    counts.attach(manager)
+    counts.lost(SECRET, 3)
+    manager.publish(SECRET, {"content": "leak"})
+    active = read()["active_job"]
+    assert active["messages"] == 1 and active["station_overflow_lines"] == 3
+    assert SECRET not in client.get(URL).text
+    job.state = "failed"
+    job.stall_error = True
+    manager.leases.release(device.key, SECRET)
+    assert read()["failure"] == "progress timeout"
+    manager.resolved["private-device"] = replace(manager.resolved["private-device"], device=None)
+    row = read()
+    assert row["availability"] == "unavailable" and "failure" not in row

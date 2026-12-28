@@ -183,6 +183,7 @@ def test_body_limit_has_a_small_default_and_one_larger_import_route(client):
     # create_app wires the same exception into the real middleware stack.
     ordinary = client.put("/api/stations/nope", content=b"x" * (1024 * 1024 + 1))
     assert ordinary.status_code == 413
+    assert client.post("/api/bearing/plan", content=b"x" * 2049).status_code == 413
     assert client.post("/api/rfmap/import", content=b"x" * (1024 * 1024 + 1)).status_code == 404
 
 

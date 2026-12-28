@@ -471,6 +471,7 @@ def host_report(conf, resolved: dict, simulate: bool) -> dict[str, Any]:
 class SystemExtension(Extension):
     name = "system"
     script = "system.js"
+    home_script = "receiverhealth.js"
     page = "system"
 
     def __init__(self, args, config, manager) -> None:
@@ -700,20 +701,27 @@ class SystemExtension(Extension):
 
         @app.get("/api/system/qualification.json")
         async def system_qualification():
+            return await snapshot(qualification.report, attachment=True)
+
+        @app.get("/api/system/receivers")
+        async def receiver_health():
+            return await snapshot(qualification.diagnostics, attachment=False)
+
+        async def snapshot(build, *, attachment):
             if not await downloads.acquire():
                 raise HTTPException(429, "Hardware downloads busy. Try again.")
             try:
                 try:
-                    data = qualification.report(self.manager, self.simulate or self.demo)
+                    data = build(self.manager, self.simulate or self.demo)
                 except ValueError:
                     raise HTTPException(422, "Hardware snapshot unavailable.") from None
+                headers = {"Cache-Control": "no-store"}
+                if attachment:
+                    headers["Content-Disposition"] = 'attachment; filename="sdrbox-hardware.json"'
                 return FinalizedStreamingResponse(
                     iter((data,)),
                     media_type="application/json",
-                    headers={
-                        "Content-Disposition": 'attachment; filename="sdrbox-hardware.json"',
-                        "Cache-Control": "no-store",
-                    },
+                    headers=headers,
                     finalize=downloads.release,
                 )
             except BaseException:
