@@ -28,23 +28,26 @@ BRIGHTEST = """async (png) => {
 # Says which callbacks ran when a browser reports a "ResizeObserver loop" (issue 457).
 # Only WebKit tells Playwright by itself; every browser tells the page.
 SIZE_LOOPS = """(() => {
-  const last = [], Real = window.ResizeObserver;
+  const frame = [], Real = window.ResizeObserver;
   window.ResizeObserver = class extends Real {
     constructor(work) {
       const name = (work.name || "anonymous").slice(0, 64);
       const from = (new Error().stack || "").split("\\n").slice(1, 5)
         .map((l) => l.trim().slice(0, 180)).filter(Boolean).join(" < ");
       super((entries, observer) => {
+        // A loop is reported after delivery, before the next animation frame.
+        // Callbacks from an earlier frame are no longer candidates.
+        if (!frame.length) requestAnimationFrame(() => { frame.length = 0; });
         const targets = entries.slice(0, 3).map(({target}) =>
           (target.id || target.closest("[id]")?.id || target.tagName).slice(0, 64));
-        last.push(name + " [" + targets.join(",") + "] " + from);
-        if (last.length > 6) last.shift();
+        frame.push(name + " [" + targets.join(",") + "] " + from);
+        if (frame.length > 6) frame.shift();
         work.call(observer, entries, observer);
       });
     }
   };
   addEventListener("error", (e) => {
-    if (/ResizeObserver/.test(e.message)) console.warn("size loop on", location.pathname, "after", last.join(" | "));
+    if (/ResizeObserver/.test(e.message)) console.warn("size loop on", location.pathname, "after", frame.join(" | "));
   });
 })()"""
 

@@ -86,8 +86,14 @@ def test_resize_loop_reports_page_and_callback(browser_name):
                     body="""<div id="probe"></div>
                     <script>
                     const box = document.getElementById("probe");
-                    new ResizeObserver(function resizeProbe(entries, observer) {
-                      if (!box.style.width) box.style.width = "40px";
+                    new ResizeObserver(function previousFrame(entries, observer) {
+                      observer.disconnect();
+                      requestAnimationFrame(() => {
+                        new ResizeObserver(function watchProbe() {}).observe(box);
+                        new ResizeObserver(function resizeProbe() {
+                          if (!box.style.width) box.style.width = "40px";
+                        }).observe(box);
+                      });
                     }).observe(box);
                     </script>""",
                 ),
@@ -98,6 +104,8 @@ def test_resize_loop_reports_page_and_callback(browser_name):
                 page.goto("http://127.0.0.1/resize-check")
             assert loops and "size loop on /resize-check" in loops[0]
             assert "resizeProbe [probe]" in loops[0]
+            assert "watchProbe [probe]" in loops[0]
+            assert "previousFrame [probe]" not in loops[0]
         finally:
             browser.close()
 
@@ -174,7 +182,8 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             expect(page.locator("#edit-dlg")).to_be_visible()
             red, green, blue = brightest(browser, page.screenshot())
             assert red > 150 and max(green, blue) <= 2, ("dialog", red, green, blue)
-            assert errors + loops == []
+            # WebKit also emits a generic pageerror. Keep the frame details visible in pytest -q.
+            assert not (loops or errors), "\n".join(loops + errors)
         finally:
             with contextlib.suppress(Exception):
                 page.screenshot(
