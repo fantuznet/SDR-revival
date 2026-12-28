@@ -60,6 +60,34 @@ The home-made down- and up-converters for the dish (typically for QO-100:
   yourself if your licence covers it (2300 to 2450 MHz is inside the HB9
   allocations sdrdsp accepts).
 
+### Plan a receive frequency offline
+
+`sdrdsp converter` calculates the intermediate frequency (IF) to tune. It
+opens no radio and changes no power, tone, clock or station settings.
+
+```sh
+sdrdsp converter --rf 10489.75M --preset ku-9750 --lo-ppm 1 --radio-ppm 20 --receiver 24M 1766M --json
+sdrdsp converter --rf 7.1M --preset spyverter
+sdrdsp converter --rf 145M --lo 155M
+```
+
+The first example puts a 10,489.75 MHz signal at 739.75 MHz with a 9,750 MHz
+local oscillator (LO). Allow ±24,546 Hz for the two stated clock tolerances.
+The second example gives 127.1 MHz. The third uses a high-side LO and gives
+10 MHz with inverted spectrum. A higher input frequency moves lower on the
+dial, so USB and LSB exchange places.
+
+The Ku presets `ku-9750` and `ku-10600` use the absolute difference between RF
+and LO. The `spyverter` and `ham-it-up` presets add 120 and 125 MHz respectively.
+For a custom `--lo`, use `--mix sum` for addition. Check the active oscillator
+and filter passband on your hardware. Presets describe only the mixer.
+
+Both ppm arguments are unsigned error bounds and default to zero. The planner
+checks both extremes of LO drift against opposite receiver clock errors. It
+rejects a range that reaches zero IF or exceeds the single continuous tuning
+range supplied with `--receiver`. Allow separately for signal width, Doppler
+and transmitter drift. The JSON output includes both dial limits in Hz.
+
 ## Using the oscilloscope and the logic analyzer
 
 - **Before a clock input**: the GPSDO output's shape and levels into the
