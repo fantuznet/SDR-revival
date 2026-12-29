@@ -42,6 +42,7 @@ def test_acars_on_the_map_and_in_the_log_by_place(decoder):
             assert found["total"] == 1
             [track] = trafficmap.build_tracks(found["items"])["other"]
             assert track["id"] == "acars:TEST01"
+            assert track["adsc"] == {"below_nm": 0.25}
             assert track["points"] == [[NOW, 46.5, -7.25, 9144]]
             assert found["items"][0]["data"] == data
 
@@ -103,7 +104,32 @@ def test_only_well_formed_bounded_adsc_trees_are_read():
     assert positions.position_of("acars", message({"basic_report": FIX | {"alt": "?"}})) == {
         "lat": FIX["lat"],
         "lon": FIX["lon"],
+        "adsc": {"below_nm": 0.25},
     }
+
+
+def test_imported_report_with_icao_stays_out_of_direct_coverage():
+    data = message({"basic_report": FIX}) | {"icao": "ABC123"}
+    kind, ident, _ = classify(data)
+    assert (kind, ident) == ("acars", "TEST01")
+    assert positions.position_of(kind, data)["adsc"]["below_nm"] == 0.25
+    assert not positions.heard_direct(kind, data)
+    assert reach3d.received(kind, data) is None
+
+
+def test_accuracy_belongs_only_to_the_report_that_declared_it():
+    for extra in ({}, {"pos_accuracy_nm": 0}, {"pos_accuracy_nm": 2.5}):
+        data = message({"basic_report": {"lat": 45, "lon": -7} | extra})
+        assert positions.position_of("acars", data)["adsc"] == {"below_nm": None}
+    report = {
+        "kind": "acars",
+        "ident": "TEST01",
+        "time": NOW,
+        "data": message({"basic_report": FIX}),
+    }
+    newer = report | {"time": NOW + 1, "data": {"lat": 45, "lon": -7}}
+    [track] = trafficmap.build_tracks([newer, report])["other"]
+    assert "adsc" not in track
 
 
 def test_adsc_is_not_a_direct_reception_even_when_adsb_also_heard_the_plane():

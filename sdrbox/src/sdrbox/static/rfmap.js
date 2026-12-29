@@ -1213,7 +1213,7 @@
         return;
       }
       const f = walk.fix, l = walk.last, min = +$("rm-m-move").value;
-      const moved = l ? Math.hypot((f.lat - l.lat) * 110574, (f.lon - l.lon) * 111320 * Math.cos(f.lat * Math.PI / 180)) : Infinity;
+      const moved = l ? 1000 * sdrboxPlace.distanceKm([f.lat, f.lon], [l.lat, l.lon]) : Infinity;
       if (moved < min) { $("rm-m-status").textContent = `Walking: ${units.tall(moved)} since the last reading, next after ${units.tall(min)}.`; return; }
       if (await measureAt(f) && walk === session) walk.last = f;
     };

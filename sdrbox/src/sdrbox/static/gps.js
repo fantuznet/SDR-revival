@@ -30,9 +30,25 @@
   const square = ({lat, lon}) => `<abbr title="${sdrboxPlace.locator(lat, lon, 8)}">${sdrboxPlace.locator(lat, lon)}</abbr>`;
   const ago = (t) => {
     if (!t) return "never";
-    const s = Date.now() / 1000 - t;
+    const age = Date.now() / 1000 - t;
+    if (!Number.isFinite(age) || age < -60) return "check clock";
+    const s = Math.max(0, age);
     return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
   };
+  // A snapshot can disagree with the saved station without proving motion.
+  // This comparison never writes a location, starts a capture or keeps a track.
+  function offsetNote(v) {
+    const f = v.fix, loc = v.location;
+    if (!loc || v.location_from_fix || v.simulated || f?.simulated) return "";
+    const saved = "The station stays at its saved location.";
+    if (!f || v.fix_failure) return `No current fix to compare. ${saved}`;
+    const age = Date.now() / 1000 - f.time;
+    if (!Number.isFinite(f.time) || age < -60 || age > 600)
+      return `Check the fix time or get a fresh position before comparing. ${saved}`;
+    const metres = 1000 * sdrboxPlace.distanceKm([f.lat, f.lon], [loc.lat, loc.lon]);
+    if (metres < 100) return `GPS within ${units.tall(100)} of the saved station.`;
+    return `GPS offset ${units.near(metres)}. Check the fix and antenna position. ${saved}`;
+  }
   const sign = (v, d = 3) => (v >= 0 ? "+" : "") + v.toFixed(d);
 
   // Polar plot: zenith in the middle, horizon on the rim, north up.
@@ -116,6 +132,8 @@
     if (loc) {
       const map = v.location_from_fix ? "" : ` · <a href="${sdrboxNav.href("spectrum")}#p-rf-map">Open RF map</a>`;
       fix += `<div class="muted">${v.location_from_fix ? "Clock reference only" : "Station location"}: ${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)}, ${square(loc)}${map}</div>`;
+      const note = offsetNote(v);
+      if (note) fix += `<div id="gps-offset">${esc(note)}</div>`;
     }
     sdrbox.patch($("gps-fix"), fix);
     const run = v.running;

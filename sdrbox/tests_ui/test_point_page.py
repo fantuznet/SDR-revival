@@ -94,6 +94,33 @@ def compass_on(page):
     expect(page.locator("#c-more")).to_be_visible()
 
 
+def test_phone_fix_cannot_replace_a_newer_manual_choice(point):
+    page = point()
+    page.evaluate("""() => {
+      navigator.geolocation.getCurrentPosition = (ok, fail) => {
+        window.finishFix = () => ok({coords: {latitude: 20, longitude: 30, accuracy: 3}});
+        window.denyFix = () => fail({code: 1});
+      };
+    }""")
+    phone, info = page.locator("#w-phone"), page.locator("#w-info")
+    phone.click()
+    page.fill("#w-typed", "46.5, 7.0")
+    page.press("#w-typed", "Enter")
+    expect(info).to_contain_text("Typed: JN36")
+    page.evaluate("finishFix()")
+    expect(phone).to_be_enabled()
+    expect(info).to_contain_text("Typed: JN36")
+    phone.click()
+    page.click("#w-box")
+    page.evaluate("denyFix()")
+    expect(phone).to_be_enabled()
+    expect(info).to_contain_text("At the box")
+    phone.click()
+    page.evaluate("denyFix()")
+    expect(info).to_contain_text("Location permission denied")
+    expect(info).to_contain_text("type a locator")
+
+
 def test_bearings_from_two_places_cross_on_the_map(point, server):
     page = point("?hunt=ui-point&freq=145.5&radio=rtl-3")
     no_sideways_scroll(page)

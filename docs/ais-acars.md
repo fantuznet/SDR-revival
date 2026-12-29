@@ -111,6 +111,10 @@ sdrbox reads the [basic report and its emergency and event forms](https://github
 from the first 64 tags of `arinc622.adsc.tags`. It uses the first valid current
 position, converts altitude from feet to metres, and skips predicted waypoints,
 failed checksums and reports marked with a decoding error or lost navigation.
+For the latest fix the Map marks ADS-C as potentially relayed. A value such
+as **< 0.25 NM** is the aircraft's reported accuracy class in nautical miles.
+It does not measure reception range. Earlier replay points and reports without
+a recognised accuracy class have no bound.
 The tests use synthetic JSON in the following decoder formats.
 
 | Decoder | Where the ACARS application data starts |

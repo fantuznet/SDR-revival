@@ -104,6 +104,29 @@ def test_absent_or_malformed_focus_leaves_a_usable_map(page, server):
     expect(page.locator("#focus-note")).to_be_hidden()
 
 
+def test_reported_accuracy_does_not_follow_a_track_back_in_time(page, server):
+    log_in(page)
+    now = time.time()
+    track = {
+        "id": "acars:TEST01",
+        "layer": "other",
+        "ident": "TEST01",
+        "stations": ["simulated"],
+        "count": 2,
+        "points": [[now - 2700, 42, -1, 9000], [now - 5, 43, -1, 8600]],
+        "adsc": {"below_nm": 0.25},
+    }
+    traffic = {"until": now, "since": now - 3600, "window": 3600, "layers": {"other": [track]}}
+    page.route("**/api/map/traffic?*", lambda route: route.fulfill(json=traffic))
+    page.goto(server["url"] + "/map?focus=acars%3ATEST01")
+    detail = page.locator("#detail")
+    expect(detail).to_contain_text("ADS-C aircraft report")
+    expect(detail).to_contain_text("< 0.25 NM")
+    page.locator("#time").fill("500")
+    expect(detail).to_contain_text("42.00000")
+    expect(detail).not_to_contain_text("Reported accuracy")
+
+
 def test_a_balloon_shows_where_it_will_land(page, server):
     log_in(page)
     page.evaluate(
