@@ -57,8 +57,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   compares 16, 32 and 48 KiB of staging in emulation only. The 32 KiB
   test interleaves both active cores after reset, checks a simulated receiver
   profile and follows the first block through simulated DMA and USB interrupts.
-  It tests stalled processors, late completions, interrupted recovery and
-  stale readbacks. The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
+  It tests swapped SRAM banks, stalled processors, late completions,
+  interrupted recovery collectors and stale readbacks.
+  The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with
   `sdrbox firmware backup airspy` without writing the receiver.

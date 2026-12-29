@@ -42,6 +42,20 @@ live descriptor. The readiness limit is eight polls, each peer wait allows
 handoff, including suspended slots. These limits bound simulation work.
 They give no wall-clock timing guarantee for hardware.
 
+### Which bank supplied the reset vectors?
+
+The separate [shadow test](tests/check_shadow.py) gives each simulated
+processor a read-only, non-executable alias of its first 4 KiB of SRAM at
+address zero. It reads the initial stack pointer and reset vector through
+that alias and executes at the absolute SRAM address. Subsequent M4
+interrupts can use either the alias or the absolute vector table. M0APP
+keeps using its own alias.
+
+The test swaps the backing pages and tries a byte-identical copy from a
+different bank. It checks the expected bank, trial and contents before
+dispatch. The emulator supplies the bank identity. A real receiver still
+needs an independent way to verify the ROM handoff and address mapping.
+
 ### First transfer and fault handling
 
 Before reset or interrupt dispatch, the emulator compares the mapped
@@ -86,6 +100,13 @@ interrupted collector can resume from the latest checkpoint held by a
 separate in-memory observer. The observer retains at most five events,
 including the baseline. Resuming retires the previous collector. A missing
 checkpoint or a checkpoint from another trial cannot advance recovery.
+
+The [Linux process test](tests/test_return_process.py) interrupts a child
+collector at four points in each of the five phases. It stops before the
+report, halfway through it, after the parent accepts it or after the
+collector receives confirmation. Only one child runs at a time, with one
+bounded report and a five-second deadline. The parent keeps the checkpoint.
+Loss of the parent, a host reboot and physical power loss remain untested.
 
 These observations are synthetic fixtures. Their markers check consistency
 and cannot authenticate an external report. The test cannot restore a radio,
