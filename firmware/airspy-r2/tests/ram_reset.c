@@ -102,6 +102,10 @@ int lab_active(void)
 // Only the simulated USB completion handler can report a completed block.
 void lab_completed(uint32_t count)
 {
+    // M4 may have stopped while the callback was retiring the slot. A
+    // legitimate retirement remains visible even if its receipt is too late.
+    if (!lab_active())
+        return;
     boot_record.completed = boot_record.run;
     r2_barrier();
     boot_record.usb_count = count;
@@ -260,6 +264,11 @@ __attribute__((noreturn)) void lab_reset(void)
             if (!lab_wait(run) || !lab_arm(run))
                 goto fail;
             *status = ARMED;
+            // M0 can fault between its final reply and the queue starting.
+            // Recheck before unmasking IRQs. lab_active stops DMA on failure.
+            r2_barrier();
+            if (!lab_active())
+                lab_park();
 #else
             if (!lab_pending(run))
                 goto fail;

@@ -411,25 +411,38 @@ def interrupt_faults(images, bench):
 
 
 def arming_fault(images, bench):
-    trial = Trial(images, bench, 4150)
-    trial.offer()
-    trial.accept()
-    execute(trial.m4, None, "confirm")
-    execute(trial.m0, None)
-    # Interrupt M4 immediately after it starts the queue, before it posts
-    # ARMED. An unexpected exception here must also stop simulated DMA.
-    for _ in range(8192):
-        advance(trial.m4, None, "park", 1)
-        if trial.u.mem_read(PIPE + 8, 4) == words(1):
-            break
-    else:
-        raise AssertionError("M4 never started the queue")
-    assert trial.u.mem_read(RECORD + 20, 4) == words(OFFERED)
-    fault(trial.m4, 2)
-    assert not trial.m0.call("ready")
-    trial.expect(FAILED, FAILED)
-    assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
-    return trial.interrupted_return()
+    # Inject faults on either core during the last steps of starting DMA.
+    # Neither the peer's earlier reply nor a running queue proves readiness.
+    for i, cut in enumerate(("m4-running", "peer-enable", "peer-running", "peer-armed")):
+        trial = Trial(images, bench, 4150 + i)
+        trial.offer()
+        trial.accept()
+        execute(trial.m4, None, "confirm")
+        execute(trial.m0, None)
+        dma = trial.m4.names["dma"] + 16
+        address, value = {
+            "peer-enable": (dma, 1),
+            "peer-armed": (RECORD + 20, ARMED),
+        }.get(cut, (PIPE + 8, 1))
+        for _ in range(8192):
+            advance(trial.m4, None, "park", 1)
+            if trial.u.mem_read(address, 4) == words(value):
+                break
+        else:
+            raise AssertionError(f"M4 never reached {cut}")
+        assert trial.u.reg_read(UC_ARM_REG_PRIMASK) == 1
+        if cut == "m4-running":
+            fault(trial.m4, 2)
+            assert not trial.m0.call("ready")
+        else:
+            fault(trial.m0, 2)
+            execute(trial.m4, None)
+        trial.expect(FAILED, FAILED)
+        assert trial.u.mem_read(dma, 4) == words(0)
+        assert trial.u.mem_read(PIPE, 12) == bytes(12)
+        assert not any(trial.shared[1].raw)
+        bench = trial.interrupted_return()
+    return bench
 
 
 def transfer_faults(images, bench):
@@ -541,6 +554,61 @@ def descriptor_faults(images, bench):
     return bench
 
 
+def deliver_with_pause(trial, polls):
+    m4, m0 = trial.m4, trial.m0
+    paused = False
+
+    def pause(_u, _address, _size, _data):
+        nonlocal paused
+        if paused or trial.u.mem_read(PIPE + 4, 4) != words(2):
+            return
+        paused = True
+        assert trial.u.mem_read(RECORD + 40, 8) == words(trial.run, 1)
+        for _ in range(polls):
+            assert not m4.call("progress"), "credited a partial USB receipt"
+        assert trial.u.mem_read(RECORD + 20, 4) == words(ARMED if polls == 7 else FAILED)
+
+    # A code hook runs before the next instruction after retirement.
+    # Running the other CPU here preserves the full M0 handler context.
+    hook = m0.u.hook_add(UC_HOOK_CODE, pause)
+    try:
+        m0.invoke(m0.vector(24))
+    finally:
+        m0.u.hook_del(hook)
+    assert paused
+
+
+def interrupted_receipt(images, bench):
+    # A delayed M4 has never observed the first receipt. While M0 is inside
+    # its second IRQ, that count is new to M4 but no longer matches retired.
+    for packed in (0, 1):
+        for polls in (7, 8):
+            trial = Trial(images, bench, 4270 + 2 * packed + polls)
+            interleave(trial, (17, 17), packed)
+            m4, m0 = trial.m4, trial.m0
+            trial.stage_frame(packed)
+            assert m0.call("finish", 0)
+            m0.invoke(m0.vector(24))
+            expected = trial.capture(3, packed, 2)
+            assert m0.call("poll") == STAGE + BLOCK
+            assert m0.u.mem_read(STAGE + BLOCK, len(expected)) == expected
+            assert m0.call("finish", 0, 1)
+            held = trial.shared[1].raw
+            deliver_with_pause(trial, polls)
+            if polls == 7:
+                assert m4.call("progress") and not m4.call("progress")
+                assert trial.u.mem_read(RECORD + 44, 4) == words(2)
+            else:
+                trial.expect(FAILED, FAILED)
+                assert trial.u.mem_read(RECORD + 44, 4) == words(1)
+                assert trial.u.mem_read(m4.names["dma"] + 16, 4) == words(0)
+                assert not m0.call("poll") and not m4.call("progress")
+            assert trial.u.mem_read(PIPE, 8) == words(2, 2)
+            assert trial.shared[1].raw == held
+            bench = trial.interrupted_return()
+    return bench
+
+
 def sustained_transfer(images, bench):
     for packed in (0, 1):
         trial = Trial(images, bench, 4300 + packed)
@@ -574,12 +642,6 @@ def sustained_transfer(images, bench):
             # The producer may immediately reuse a retired slot. A valid
             # completion cannot depend on that slot's old metadata.
             ring[slot] = trial.capture(n + 7, packed, n + 5)
-            if n == 1:
-                # Replay the moment after retirement but before M0 publishes
-                # the new receipt. A run marker alone must not count twice.
-                trial.u.mem_write(RECORD + 44, words(n))
-                assert not m4.call("progress")
-                trial.u.mem_write(RECORD + 44, words(n + 1))
             for core in (m4, m0):
                 if packed and core is m0 and n + 1 not in (4, 12):
                     continue  # sample after one lap, then after two more
@@ -777,6 +839,7 @@ def exercise(images):
     bench = transfer_faults(images, bench)
     bench = first_transfer(images, bench)
     bench = descriptor_faults(images, bench)
+    bench = interrupted_receipt(images, bench)
     bench = sustained_transfer(images, bench)
 
     trial = Trial(images, bench, MASK)
