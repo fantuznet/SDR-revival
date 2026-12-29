@@ -198,6 +198,12 @@ ID 0 and a full nonzero serial. Confirm the actual model on the enclosure.
   The [receiver performance plan](receiver-performance.md) explains the
   separate bench and recovery evidence needed for experimental firmware.
 
+The [Airspy R2 lab](../firmware/airspy-r2/README.md) is a separate
+source-only experiment. A lab version string identifies an unverified
+model. The CLI reports it and refuses backup, flash, calibration and
+restore. A supplied SHA-256 cannot authorise an experimental update.
+The simulated recovery exercise has no connection to a physical receiver.
+
 ## Airspy HF+ and Ranger
 
 Run `sdrbox firmware status --offline` with the receiver idle. Use `--json`

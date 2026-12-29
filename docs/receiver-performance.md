@@ -28,13 +28,19 @@ can loop indefinitely on flagged transfer errors. This source observation
 does not diagnose an R2 that fails to enumerate on a particular clock or
 host. A streaming fix runs too late to fix an initial USB enumeration failure.
 
-The source preview tests the actual M0 receive code on a simulated endpoint.
-The producer skips busy slots. A failed or partial transfer stops further
-submissions until the M0 boots again. A late completion cannot replay the
-block. The same stop applies if the producer visibly reuses an active range
-or a software flush returns a descriptor without an observed completion.
-Real DMA can overwrite samples before detection. A full ring turn can also
-escape detection. Exact loss counts require a producer sequence number.
+The [alpha.2 source preview](../firmware/airspy-r2/README.md) exercises
+the M4 capture interrupt and M0 receive queue together on simulated
+hardware. It waits for tuner setup and discards two possible startup
+blocks. Two USB staging slots keep the ADC away from an active transfer.
+In both raw and packed tests the host paused halfway through a read while
+1,024 new blocks arrived with both slots full. The original bytes survived.
+All 1,024 new blocks were dropped. A short transfer, error or unconfirmed
+flush prevents further submissions until a fresh boot.
+
+The extra copy and shorter raw transfers can reduce throughput. Interrupts
+can coalesce and the simulator cannot measure actual sample loss or the
+time available on a busy bus. Test both formats against stock before
+drawing performance conclusions.
 
 The [stock endpoint](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/airspy_m0/usb_endpoint.c#L46-L54)
 uses one bulk IN descriptor. The [producer](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/usb_queue.c#L194-L207)

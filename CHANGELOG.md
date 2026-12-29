@@ -30,9 +30,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
-- [Airspy R2 lab 0.1.0-alpha.1](firmware/airspy-r2/README.md) tests the
-  receive queue and clock selection with simulated hardware. The separate
-  source archive contains no installable firmware.
+- [Airspy R2 lab 0.1.0-alpha.2](firmware/airspy-r2/README.md) separates
+  USB staging from ADC capture and tests startup, delayed reads, clock
+  selection and interrupted recovery on simulated hardware. The CLI
+  explains why lab firmware is ineligible for stock maintenance. The
+  source archive contains no installable image.
 - Save the Airspy One sector and clock correction to disk with
   `sdrbox firmware backup airspy` without writing the receiver.
 - [Compare saved receiver reports](docs/receiver-performance.md) offline
