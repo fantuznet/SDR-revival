@@ -19,4 +19,7 @@ SECTIONS {
 }
 cm4_data_share = 0x20001c00;
 r2_adc_base = 0x20004000;
-r2_usb_base = (lab_stages == 2 ? 0x20008000 : 0x10010000);
+r2_usb_base = (lab_stages == 2 ? 0x20008000 : 0x10082000);
+ASSERT(lab_stages == 2 || lab_stages == 4 || lab_stages == 6, "unexpected stage count")
+ASSERT(r2_usb_base + lab_stages * 8192 <= (lab_stages == 2 ? 0x2000c000 : 0x10091000),
+       "staging leaves reserved SRAM")

@@ -50,9 +50,18 @@ MASK = 0xFFFFFFFF
 
 
 def usb(stages):
-    # Four slots borrow 32 KiB above the M4's first 64 KiB, only in this
-    # model. Controller access to that bank has not been established.
-    return {2: 0x20008000, 4: 0x10010000}[stages]
+    # Leave 8 KiB below staging for M4 state in the 72 KiB local SRAM.
+    # The linked preview keeps its original AHB allocation.
+    return {2: 0x20008000, 4: 0x10082000, 6: 0x10082000}[stages]
+
+
+def check_reservation(addresses, segments):
+    # The ordinary cross-link is never executed here. Check that a future
+    # full-size M4 would leave room for the SRAM candidate.
+    start = usb(4)
+    assert addresses["_ebss"] <= start
+    assert all(seg.vma + seg.memory <= start for seg in segments)
+    assert addresses["_stack"] - (start + 6 * BLOCK) >= 0x3000
 
 
 def validate(base, entry, segments, names, stages):
@@ -228,6 +237,10 @@ def exercise(images, stages, packed, carrier):
     ticket = MASK - 1
     m4.u.mem_write(PIPE, struct.pack("<II", ticket, ticket))
 
+    if stages == 6:
+        # Position the independent cursors at the matching pre-wrap state.
+        m4.u.mem_write(PIPE + 120, struct.pack("<II", ticket % 6, ticket % 6))
+
     def capture(accept=True):
         nonlocal first
         half = first // 4096 % 2
@@ -258,8 +271,8 @@ def exercise(images, stages, packed, carrier):
         assert epoch == 1 and size == len(data)
         trace.append(dict(t_ns=first * 50, epoch=epoch, sequence=sequence, first_sample=marker))
         assert m0.call("finish") == 0
-        ticket = (ticket + 1) & MASK
-        assert struct.unpack("<I", m4.u.mem_read(PIPE + 4, 4))[0] == ticket
+        ticket += 1  # independent unbounded oracle across the 32-bit wrap
+        assert struct.unpack("<I", m4.u.mem_read(PIPE + 4, 4))[0] == ticket & MASK
 
     capture(False)
     capture(False)
@@ -296,7 +309,7 @@ def exercise(images, stages, packed, carrier):
     m4.call("restart")
     m0.call("init")
     assert m0.call("poll") == 0
-    ticket = (ticket + stages) & MASK
+    ticket += stages
     expected.clear()
     capture(False)
     capture(False)
@@ -304,7 +317,7 @@ def exercise(images, stages, packed, carrier):
     assert m0.call("poll") == usb(stages) + BLOCK * (ticket % stages)
     assert m0.call("finish", 1 << 16) == 3
     assert m0.call("finish") == 3 and m0.call("poll") == 0
-    assert struct.unpack("<I", m4.u.mem_read(PIPE + 4, 4))[0] == ticket
+    assert struct.unpack("<I", m4.u.mem_read(PIPE + 4, 4))[0] == ticket & MASK
 
 
 def main():
@@ -312,10 +325,13 @@ def main():
         raise SystemExit("RAM probe needs assertions")
     if len(sys.argv) != 2:
         raise SystemExit("usage: check_ram.py ARM_SOURCE")
-    core = (Path(sys.argv[1]) / "common/airspy_core.c").read_text()
+    root = Path(sys.argv[1])
+    addresses, segments, _ = build.inspect_elf(root, "airspy_rom_to_ram")
+    check_reservation(addresses, segments)
+    core = (root / "common/airspy_core.c").read_text()
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "clock.inc").write_text(clock_source(core))
-        for stages in (2, 4):
+        for stages in (2, 4, 6):
             images = {base: link(Path(tmp), base, stages) for base in (M4, M0)}
             for packed in (False, True):
                 for carrier in (False, True):

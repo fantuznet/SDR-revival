@@ -34,6 +34,15 @@ bool r2_idle(void)
            r2_diag.submitted == r2_diag.completed && !cm4_data_share.dma_fault;
 }
 
+// Both normal completion and a stale discard release exactly one stage.
+static inline void r2_advance_stage(void)
+{
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+    const unsigned stage = cm4_data_share.read_stage;
+    cm4_data_share.read_stage = stage + 1u == R2_STAGES ? 0 : stage + 1u;
+#endif
+}
+
 static void r2_complete(usb_endpoint_t *endpoint)
 {
     usb_queue_t *q = &usb_endpoint_bulk_in_queue;
@@ -59,9 +68,18 @@ static void r2_complete(usb_endpoint_t *endpoint)
         r2_diag.fault = (token & errors) ? R2_USB_ERROR : R2_SHORT_TRANSFER;
         return;
     }
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+    const unsigned stage = cm4_data_share.read_stage;
+    if (stage >= R2_STAGES ||
+        t->td.buffer_pointer_page[0] != (uint32_t)(uintptr_t)&r2_usb_base[stage * R2_WORDS]) {
+        r2_diag.fault = R2_BAD_QUEUE;
+        return;
+    }
+#endif
     q->active = NULL;
     q->free_transfers = t;
     r2_diag.completed++;
+    r2_advance_stage();
     r2_barrier();
     cm4_data_share.retired = r2_diag.pending + 1u;
     r2_signal(); // another stage may already be queued
@@ -102,7 +120,16 @@ void r2_service(void)
         r2_barrier();
         if (!count || !p->running || p->dma_fault)
             return;
-        const volatile struct r2_slot *slot = &p->slots[retired & (R2_STAGES - 1u)];
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+        const unsigned stage = p->read_stage;
+        if (stage >= R2_STAGES) {
+            r2_diag.fault = R2_INVALID_BLOCK;
+            return;
+        }
+#else
+        const unsigned stage = retired & (R2_STAGES - 1u);
+#endif
+        const volatile struct r2_slot *slot = &p->slots[stage];
         const uint32_t length = slot->length;
         if (count > R2_STAGES || (length != R2_BYTES && length != R2_PACKED)) {
             r2_diag.fault = R2_INVALID_BLOCK;
@@ -110,11 +137,12 @@ void r2_service(void)
         }
         if (slot->epoch != p->epoch) {
             r2_diag.stale++;
+            r2_advance_stage();
             r2_barrier();
             p->retired = retired + 1u;
             continue;
         }
-        const uint32_t address = (uint32_t)(uintptr_t)&r2_usb_base[(retired & (R2_STAGES - 1u)) * R2_WORDS];
+        const uint32_t address = (uint32_t)(uintptr_t)&r2_usb_base[stage * R2_WORDS];
         q->free_transfers = NULL;
         t->maximum_length = length;
         t->td.next_dtd_pointer = USB_TD_NEXT_DTD_POINTER_TERMINATE;
