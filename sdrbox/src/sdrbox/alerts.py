@@ -26,6 +26,7 @@ sends a test message to every target.
 from __future__ import annotations
 
 import json
+import logging
 import platform
 import smtplib
 import ssl
@@ -35,6 +36,7 @@ import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
@@ -59,6 +61,7 @@ class Settings:
     level: str = "FAIL"
     repeat_s: float = 6 * 3600
     ignore: list[str] = field(default_factory=list)
+    schedule_conflicts: bool = False
 
     @property
     def targets(self) -> list[str]:
@@ -89,6 +92,11 @@ def parse(raw: Any) -> Settings | None:
     if level not in ("WARN", "FAIL"):
         raise AlertError("alerts.level: WARN or FAIL")
     s.level = level
+    s.schedule_conflicts = raw.get("schedule_conflicts", False)
+    if type(s.schedule_conflicts) is not bool:
+        raise AlertError("alerts.schedule_conflicts: true or false")
+    if s.schedule_conflicts and s.level != "WARN":
+        raise AlertError("alerts.schedule_conflicts needs alerts.level: WARN")
     try:
         s.repeat_s = float(raw.get("repeat_hours", 6)) * 3600
     except (TypeError, ValueError) as exc:
@@ -197,7 +205,7 @@ class Alerter:
     def _ignored(self, r: dict) -> bool:
         return r["device"] in self.s.ignore or r["check"] in self.s.ignore
 
-    def evaluate(self, results: list[dict]) -> list[tuple[str, str]]:
+    def evaluate(self, results: list[dict], *, plan_known: bool = True) -> list[tuple[str, str]]:
         """Messages (title, text) for these results; sends them. Thread-safe."""
         with self._lock:
             now = self.clock()
@@ -219,6 +227,8 @@ class Alerter:
                     hours = (now - cur.since) / 3600
                     remind.append(f"{line} (for {hours:.0f} h)")
             for key in [k for k in self.open if k not in seen]:
+                if not plan_known and key[1] == "schedule_conflict":
+                    continue
                 cur = self.open.pop(key)
                 mins = (now - cur.since) / 60
                 resolved.append(f"OK {key[0]} {key[1]} (was {cur.status} for {mins:.0f} min)")
@@ -253,6 +263,31 @@ class Alerter:
 # -- the extension and CLI -------------------------------------------------------
 
 
+def upcoming_conflicts(scheduler) -> list[dict]:
+    """First likely missed run per radio in 15 minutes. No orbital downloads."""
+    now = scheduler.now()
+    until = now + timedelta(minutes=15)
+    rows = {}
+    # Keep the ordinary planner horizon. A higher priority run can begin
+    # outside the alert window and still displace one that begins inside it.
+    for run in scheduler.plan(now, wait=False, everything=True):
+        if run.start > until or len(rows) == 16:
+            break
+        if run.start <= now or run.status != "skipped" or not run.lost_to or run.booking:
+            continue
+        if run.device in rows:
+            continue
+        # A booking's free-text note can be private. Never forward run.reason.
+        rows[run.device] = {
+            "device": run.device,
+            "check": "schedule_conflict",
+            "status": "WARN",
+            "detail": f"{run.schedule[:80]} at {run.start.isoformat(timespec='minutes')} "
+            f"may be skipped ({run.rule}). Check the Radio plan.",
+        }
+    return list(rows.values())
+
+
 def make_extension(args, config, manager):
     from .extensions import Extension
 
@@ -261,6 +296,7 @@ def make_extension(args, config, manager):
     if s is None or getattr(getattr(manager, "settings", None), "demo", False):
         return None
     alerter = Alerter(s)
+    forecasting = threading.Lock()
 
     class Alerts(Extension):
         name = "alerts"
@@ -271,8 +307,30 @@ def make_extension(args, config, manager):
         def on_health(self, results: list[dict]) -> None:
             # Sending can take seconds (SMTP): never hold up the health loop.
             threading.Thread(
-                target=alerter.evaluate, args=(results,), name="alerts", daemon=True
+                target=self._evaluate, args=(results,), name="alerts", daemon=True
             ).start()
+
+        def _evaluate(self, results: list[dict]) -> None:
+            if not s.schedule_conflicts:
+                alerter.evaluate(results)
+                return
+            planner = getattr(manager, "scheduler", None)
+            # An unavailable or busy planner must neither suppress normal health
+            # alerts nor report that an earlier scheduling conflict has cleared.
+            if planner is None or not forecasting.acquire(blocking=False):
+                alerter.evaluate(results, plan_known=False)
+                return
+            try:
+                forecast = upcoming_conflicts(planner)
+            except Exception:
+                logging.getLogger(__name__).exception("cannot forecast radio conflicts")
+                forecast = None
+            finally:
+                forecasting.release()
+            if forecast is None:
+                alerter.evaluate(results, plan_known=False)
+            else:
+                alerter.evaluate([*results, *forecast])
 
         def status(self) -> dict | None:
             return {**alerter.status(), "can_test": bool(getattr(args, "allow_edit", False))}

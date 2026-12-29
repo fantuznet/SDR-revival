@@ -960,3 +960,24 @@ def test_satellite_overflow_counter_availability(manager, monkeypatch, before, a
         manager.metrics.overflows["meteor"] = after
     sch._finish(run, run.end)
     assert run.run_overflows == expected
+
+
+def test_radio_conflict_forecast_uses_normal_horizon_and_never_borrows(manager):
+    from sdrbox.alerts import upcoming_conflicts
+
+    clock = Clock(T0)
+    sch = runner(
+        manager,
+        {
+            "low": {"station": "pagers", "at": "06:14", "duration": "30m"},
+            "high": {"station": "aprs", "at": "06:20", "duration": "10m", "priority": 1},
+        },
+        clock,
+    )
+    [warning] = upcoming_conflicts(sch)
+    assert warning["status"] == "WARN" and warning["device"] == "rtl"
+    assert "low at" in warning["detail"] and "priority" in warning["detail"]
+    assert active(manager, "rtl") == "watch" and not sch.finished
+    assert upcoming_conflicts(sch) == [warning]
+    clock.advance(minutes=15)
+    assert not upcoming_conflicts(sch)

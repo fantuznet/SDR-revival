@@ -81,6 +81,15 @@ alerts:
   ignore: [usb]        # device or check names never to alert on
 ```
 
+To forecast radio conflicts, set `schedule_conflicts: true` and `level: WARN`
+under `alerts:`. This opt-in check uses the normal health interval and the
+already loaded schedule. It reports the first conflicting run per radio
+in the next 15 minutes, up to 16 radios. Alerts include the scheduled
+name, time, radio and rule. Private booking notes stay on the box.
+A forecast can change. A resolved notice means the conflict has left
+the forecast window. Check the Radio plan for the actual result. No
+station changes hands because of an alert.
+
 Any one target is enough. The alerts follow the health check (every 5
 minutes; `--health-interval`): one message per new problem, a reminder every
 `repeat_hours` while it lasts, one "resolved" message when it clears. With
