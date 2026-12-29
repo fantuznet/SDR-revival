@@ -589,3 +589,28 @@ def test_no_store_forgets_the_rest_when_its_file_could_not_be_read(monkeypatch, 
     assert names() == {"first"}
     add("second")
     assert names() == {"first", "second"}
+
+
+def test_retry_rooted_metadata_reopens_after_windows_sharing_failure(tmp_path, monkeypatch):
+    path = tmp_path / "recording.sigmf-meta"
+    real = fileio.read_regular_bytes_rooted
+    attempts = []
+
+    def read(*args):
+        attempts.append(args)
+        if len(attempts) == 1:
+            raise fileio.FileBoundaryError("busy") from PermissionError()
+        return real(*args)
+
+    path.write_bytes(b"{}")
+    with monkeypatch.context() as patch:
+        patch.setattr(fileio, "_IS_WINDOWS", True)
+        patch.setattr(fileio, "read_regular_bytes_rooted", read)
+
+        # Restore the native opener on the second attempt on non-Windows hosts.
+        def retry(_seconds):
+            patch.setattr(fileio, "_IS_WINDOWS", os.name == "nt")
+
+        patch.setattr(fileio.time, "sleep", retry)
+        assert fileio.read_shared_rooted(tmp_path, path, 2).data == b"{}"
+    assert attempts == [(tmp_path, path, 2)] * 2

@@ -275,7 +275,7 @@ def find_recordings(
     for folder in folders:
         if recovery and any(fileio.is_link_or_junction(p) for p in (folder.parent, folder)):
             continue
-        with contextlib.suppress(OSError):
+        try:
             with os.scandir(folder) as entries:
                 paths = [
                     Path(e.path)
@@ -294,12 +294,21 @@ def find_recordings(
                     continue
                 try:
                     size = path.with_suffix(".sigmf-data").lstat().st_size
+                except PermissionError:
+                    if recovery:
+                        raise
+                    continue
                 except OSError:
                     continue
                 if size:
                     found.append((size, path))
                     if recovery and len(found) >= MAX_WAITING:
                         return [m for _, m in found]
+        except PermissionError:
+            if recovery:
+                raise  # an inaccessible folder is not an empty one
+        except OSError:
+            continue
     return [path for _, path in sorted(found, key=lambda one: -one[0])]
 
 
