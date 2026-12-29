@@ -9,7 +9,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
 MISSING = SITE / "404.html"  # what GitHub Pages shows for an address that is not there
-PAGES = sorted(set(SITE.glob("*.html")) - {MISSING})
+VERIFICATION = SITE / "googlec1debb472ff377e9.html"  # machine-readable site ownership token
+PAGES = sorted(set(SITE.glob("*.html")) - {MISSING, VERIFICATION})
 MEASURED = json.loads((SITE / "assets" / "measured.json").read_text(encoding="utf-8"))
 
 
