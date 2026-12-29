@@ -92,14 +92,33 @@ class Maintenance(unittest.TestCase):
             radio = m.Rehearsal()
             setattr(radio, key, value)
             self.refused(radio)
-        for fault in ("clock", "backup"):
-            radio = m.Rehearsal()
-            with self.assertRaises(ValueError):
-                radio.run(m.LAB, m.IMAGES[m.LAB], approve=True, damage=fault)
-            self.assertEqual(radio.attempts, 0)
-            self.assertEqual(radio.sector, m.IMAGES[m.STOCK])
-            if fault == "backup":
-                self.assertIsNone(radio.backup)
+        radio = m.Rehearsal()
+        with self.assertRaises(ValueError):
+            radio.run(m.LAB, m.IMAGES[m.LAB], approve=True, damage="clock")
+        self.assertEqual(radio.attempts, 0)
+        self.assertEqual(radio.sector, m.IMAGES[m.STOCK])
+
+    def test_two_distinct_backup_reads(self):
+        radio = m.Rehearsal()
+        with self.assertRaisesRegex(ValueError, "sector reads disagree"):
+            radio.run(m.LAB, m.IMAGES[m.LAB], approve=True, damage="backup")
+        self.assertIsNone(radio.backup)
+        self.assertEqual(radio.attempts, 0)
+        self.assertEqual(radio.sector, m.IMAGES[m.STOCK])
+        snapshots = []
+
+        def read():
+            snapshot = m.Rehearsal._read_sector(radio)
+            snapshots.append(snapshot)
+            return snapshot
+
+        radio._read_sector = read
+        radio.run(m.LAB, m.IMAGES[m.LAB], approve=True)
+        first, second = snapshots
+        self.assertEqual(first, second)
+        self.assertIsNot(first, second)
+        self.assertIsNot(first, m.IMAGES[m.STOCK])
+        self.assertEqual(radio.backup.sector, first)
 
     def test_bad_backup(self):
         radio = transitioned(m.LAB)
@@ -126,6 +145,52 @@ class Maintenance(unittest.TestCase):
             self.refused(radio)
             if fault in ("calibration", "swap"):
                 self.refused(radio, m.STOCK, m.IMAGES[m.STOCK], offline=True)
+
+    def test_swapped_non_header_pages(self):
+        for image in m.IMAGES:
+            self.assertEqual(image[m.PAGE - 1 :: m.PAGE], bytes(range(256)))
+        radio = m.Rehearsal()
+        with self.assertRaisesRegex(ValueError, "independent pin"):
+            radio.run(m.LAB, m.IMAGES[m.LAB], approve=True, damage="pages")
+        self.assertTrue(radio.pending)
+        self.assertEqual(radio.sector[: m.PAGE], m.IMAGES[m.LAB][: m.PAGE])
+        self.refused(radio)
+
+    def test_stale_boot_with_verified_new_sector(self):
+        radio = transitioned(m.LAB)
+        with self.assertRaisesRegex(ValueError, "running release"):
+            radio.run(m.NEWER, m.IMAGES[m.NEWER], approve=True, damage="stale")
+        self.assertEqual(radio.sector, m.IMAGES[m.NEWER])
+        self.assertEqual(radio.running, m.LAB)
+        self.assertTrue(radio.pending)
+        self.refused(radio, m.NEWER, m.IMAGES[m.NEWER])
+
+    def test_offline_readback_needs_independent_usb_confirmation(self):
+        radio = m.Rehearsal()
+        with self.assertRaises(m.Interrupted):
+            radio.run(m.LAB, m.IMAGES[m.LAB], approve=True, cut=("usb", "erase-half"))
+        with self.assertRaises(ValueError):
+            radio.confirm_recovery()
+        radio.run(m.STOCK, m.IMAGES[m.STOCK], approve=True, offline=True)
+        self.assertIsNone(radio.running)
+        self.assertFalse(radio.usb)
+        for usb, serial, running in (
+            (False, m.BENCH.serial, None),
+            (True, "OTHER", m.STOCK),
+            (True, m.BENCH.serial, m.LAB),
+            (True, m.BENCH.serial, None),
+        ):
+            radio.usb, radio.running = usb, running
+            radio.identity = replace(m.BENCH, serial=serial)
+            with self.assertRaises(ValueError):
+                radio.confirm_recovery()
+            self.assertTrue(radio.pending)
+            self.refused(radio, m.STOCK, m.IMAGES[m.STOCK], offline=True)
+            self.refused(radio, m.NEWER, m.IMAGES[m.NEWER])
+        radio.running = m.STOCK
+        radio.confirm_recovery()
+        self.assertFalse(radio.pending)
+        self.assertEqual(radio.attempts, 2)
 
     def test_cuts(self):
         self.assertEqual(len(set(m.STAGES)), 521)
@@ -159,8 +224,11 @@ class Maintenance(unittest.TestCase):
                         self.refused(radio, version, m.IMAGES[version])
                         radio.usb = False
                         radio.run(m.STOCK, m.IMAGES[m.STOCK], approve=True, offline=True)
-                        self.assertFalse(radio.pending or radio.usb)
-                        self.assertEqual(radio.running, m.STOCK)
+                        self.assertTrue(radio.pending)
+                        self.assertFalse(radio.usb)
+                        radio.usb, radio.running = True, m.STOCK
+                        radio.confirm_recovery()
+                        self.assertFalse(radio.pending)
                         self.assertEqual(radio.sector, m.IMAGES[m.STOCK])
                         self.assertEqual(radio.attempts, len(sequence) + 1)
 

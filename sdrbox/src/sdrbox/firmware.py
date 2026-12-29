@@ -1536,7 +1536,8 @@ def cmd_flash(
         if target.family == "airspy" and img.sha256 != firmware_airspy.STOCK_DIGEST:
             raise FirmwareError(
                 "Airspy updates must match the reviewed rc10-6 stock payload. "
-                "Use restore for a verified full-sector backup"
+                "A matching --sha256 cannot authorize a lab image. Restore requires a "
+                "verified full-sector backup from this radio and compatible running firmware"
             )
     except (FirmwareError, OSError, ValueError, KeyError) as exc:
         out.write(f"error: {exc}\n")
