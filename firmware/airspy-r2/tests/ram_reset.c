@@ -8,16 +8,18 @@ extern volatile uint8_t data_begin[], data_end[], data_seed[];
 extern volatile uint8_t lab_bss[], lab_bss_end[];
 extern uint32_t lab_init(uint32_t run), lab_arm(uint32_t run);
 
-// Two test CPUs, no active interrupts. A vector other than reset parks in
-// a separate trap. The harness never maps address zero or installs a VTOR.
+// Synthetic dispatch only. The harness never maps address zero, sets VTOR
+// or enables a physical interrupt source. Slots match the linked preview.
 __asm__(".section .lab_vectors,\"a\"\n"
         ".word initial_sp, lab_reset\n"
 #ifdef LAB_M4
-        ".rept 67\n"
+        ".rept 16\n.word lab_fault\n.endr\n"
+        ".word lab_irq\n.rept 50\n"  // DMA IRQ2
 #else
-        ".rept 46\n"
+        ".rept 22\n.word lab_fault\n.endr\n"
+        ".word lab_irq\n.rept 23\n"  // USB0 IRQ8
 #endif
-        ".word lab_trap\n.endr\n.previous\n");
+        ".word lab_fault\n.endr\n.previous\n");
 
 enum { ENTERED = 1, OFFERED, ACCEPTED, ARMED, ANSWERED, FAILED = 255 };
 enum { CLOCK_READY = 1, USB_READY = 2, BOTH = 3, MAX_POLLS = 8, PEER_POLLS = 4096 };
@@ -26,7 +28,7 @@ enum { M0_HELD = 1, SUB_HELD = 2, DMA_IDLE = 4, USB_IDLE = 8, BIAS_OFF = 16 };
 // A test fixture, not a device configuration or a way to query the board.
 // idle records the coordinator's observations *before* releasing either core.
 extern volatile struct {
-    uint32_t run, inverse, idle, profile, ready, m4, m0, reply, request, response;
+    uint32_t run, inverse, idle, profile, ready, m4, m0, reply, request, response, completed;
 } boot_record;
 
 __attribute__((noreturn, noinline)) void lab_trap(void)
@@ -60,6 +62,74 @@ static uint32_t ticket(uint32_t run)
     return run == UINT32_MAX ? 1 : run + 1;
 }
 
+// Stop using the shared queue. Never manufacture a completion, free the
+// transfer or overwrite its payload. Only M4 owns the simulated DMA.
+void lab_fail(void)
+{
+#ifdef LAB_M4
+    extern int lab_disable(void);
+    if (lab_disable() || boot_record.m4 == ARMED || boot_record.m4 == OFFERED)
+        r2_stop();
+    boot_record.m4 = FAILED;
+#else
+    boot_record.m0 = FAILED;
+#endif
+    r2_barrier();
+}
+
+__attribute__((noreturn)) void lab_fault(void)
+{
+    __asm__ volatile ("cpsid i" ::: "memory");
+    lab_fail();
+    lab_trap();
+}
+
+// Recheck at the next simulated event on the surviving core. Silence
+// alone cannot signal a fault. The coordinator bounds the first transfer.
+int lab_active(void)
+{
+    const uint32_t run = boot_record.run;
+    if (boot_record.m4 == ARMED && boot_record.m0 == ANSWERED &&
+        boot_record.ready == BOTH && valid(run) && boot_record.reply == run &&
+        boot_record.request == ticket(run) && boot_record.response == ticket(run))
+        return 1;
+    lab_fail();
+    return 0;
+}
+
+#ifndef LAB_M4
+// Only the simulated USB completion handler can report a completed block.
+void lab_completed(void)
+{
+    r2_barrier();
+    boot_record.completed = boot_record.run;
+}
+#endif
+
+// The harness submits exactly one block in this test. Either surviving
+// core can time out the trial. Count coordinator observations, not cycles.
+uint32_t lab_progress(void)
+{
+    enum { FIRST_BLOCK_POLLS = 8 };
+    static unsigned polls;
+    if (!lab_active())
+        return 0;
+    if (boot_record.completed == boot_record.run) {
+        r2_barrier();
+        uint32_t bytes = cm4_data_share.slots[0].length;
+        if (cm4_data_share.running && !cm4_data_share.dma_fault &&
+            cm4_data_share.epoch == 1 && cm4_data_share.slots[0].epoch == 1 &&
+            cm4_data_share.retired == 1 && cm4_data_share.published == 1 &&
+            cm4_data_share.slots[0].sequence == 1 &&
+            (bytes == R2_BYTES || bytes == R2_PACKED))
+            return 1;
+        lab_fail();
+    } else if (++polls == FIRST_BLOCK_POLLS) {
+        lab_fail();
+    }
+    return 0;
+}
+
 static int offered(uint32_t run)
 {
     return valid(run) && boot_record.ready == BOTH && boot_record.m4 == OFFERED;
@@ -69,7 +139,8 @@ static int offered(uint32_t run)
 // Cheap final recheck after slower profile and mailbox validation.
 int lab_live(uint32_t run)
 {
-    return session(run) && boot_record.ready == BOTH && boot_record.m4 == OFFERED &&
+    return session(run) && !boot_record.completed &&
+           boot_record.ready == BOTH && boot_record.m4 == OFFERED &&
            boot_record.reply == run && boot_record.request == ticket(run) &&
            boot_record.response == ticket(run) && boot_record.m0 == ANSWERED;
 }
@@ -157,7 +228,7 @@ __attribute__((noreturn)) void lab_reset(void)
     r2_barrier();
 #endif
     *status = ENTERED;
-    if (!valid(run) || boot_record.request || boot_record.response)
+    if (!valid(run) || boot_record.request || boot_record.response || boot_record.completed)
         goto fail;
 
     // No C runtime and no flash-backed copy. Both source and destination
@@ -192,10 +263,8 @@ __attribute__((noreturn)) void lab_reset(void)
     }
     goto fail;
 stale:
-    *status = FAILED;
-    r2_barrier();
-    lab_trap();
+    lab_fault();
 fail:
-    *status = FAILED;
+    lab_fail();
     lab_park();
 }

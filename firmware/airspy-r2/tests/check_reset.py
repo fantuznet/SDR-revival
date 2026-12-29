@@ -8,7 +8,21 @@ import tempfile
 from pathlib import Path
 
 import check_profile
-from check_ram import ADC, BLOCK, M0, M4, MASK, PIPE, Core, clock_source, link, reference, tone, usb
+from check_ram import (
+    ADC,
+    BLOCK,
+    M0,
+    M4,
+    MASK,
+    PIPE,
+    VECTORS,
+    Core,
+    clock_source,
+    link,
+    reference,
+    tone,
+    usb,
+)
 from return_check import Rehearsal, simulated_return
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
@@ -49,7 +63,7 @@ def cpu(base, image, shared):
                 (PIPE + 16, PIPE + 20),  # ready_epoch
                 (PIPE + 144, PIPE + 152),  # accepted and drained
                 (RECORD + 24, RECORD + 32),
-                (RECORD + 36, RECORD + 40),
+                (RECORD + 36, RECORD + 44),
             ]
         )
 
@@ -78,8 +92,9 @@ def advance(core, base, until, instructions):
         pc = u.reg_read(UC_ARM_REG_PC) | 1  # resume M4, preserving registers and stack
     else:
         # Model vector fetch only, without the function-call helper's LR or arguments.
-        sp, pc = struct.unpack("<2I", u.mem_read(base, 8))
-        assert sp == core.sp and pc == core.names["lab_reset"] | 1
+        pc = core.vector(1)
+        sp = int.from_bytes(u.mem_read(base, 4), "little")
+        assert sp == core.sp
         u.reg_write(UC_ARM_REG_SP, sp)
     stop = core.names["lab_" + until]
     u.emu_start(pc, stop, count=instructions)
@@ -102,12 +117,12 @@ class Trial:
         self.m4, self.m0 = (cpu(base, images[base], self.shared) for base in (M4, M0))
         self.u = self.m4.u
         self.u.mem_write(check_profile.ADDRESS, check_profile.profile(run))
-        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3, 0, 0, 0, 0, 0))
+        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3, 0, 0, 0, 0, 0, 0))
 
-    def expect(self, m4, m0):
+    def expect(self, m4, m0, *, published=0):
         assert self.u.mem_read(RECORD + 20, 8) == words(m4, m0)
         if m4 == ARMED:
-            assert self.u.mem_read(PIPE, 16) == words(0, 0, 1, 1)
+            assert self.u.mem_read(PIPE, 16) == words(published, 0, 1, 1)
         else:
             # The old mailbox may still contain arbitrary data before init.
             assert self.u.mem_read(PIPE + 8, 4) != words(1)
@@ -129,7 +144,7 @@ class Trial:
         execute(self.m4, None)
         self.check_frame(packed)
 
-    def check_frame(self, packed):
+    def stage_frame(self, packed):
         self.expect(ARMED, ANSWERED)
         assert self.u.mem_read(RECORD + 32, 8) == words(self.ticket, self.ticket)
         assert self.m0.call("ready")
@@ -139,7 +154,13 @@ class Trial:
             prefix = struct.pack("<5H", *self.run.to_bytes(4, "little"), i)
             source = prefix + tone(i * 4096)[len(prefix) :]
             self.u.mem_write(ADC + (i % 2) * BLOCK, source)
-            assert self.m4.call("capture", i % 2, packed) == int(i == 2)
+            # Stage a terminal count and enter the handler through DMA IRQ2.
+            assert self.m4.call("capture", i % 2, packed)
+            assert not self.m4.call("capture", i % 2, packed)
+            assert self.u.mem_read(PIPE, 4) == words(0)
+            for _ in range(2):  # a repeated interrupt has no new count
+                self.m4.invoke(self.m4.vector(18))
+                assert self.u.mem_read(PIPE, 4) == words(int(i == 2))
         assert self.m0.call("poll") == STAGE
         expected = reference(source, packed)
         length = len(expected) << 16 | 0x8080
@@ -148,6 +169,10 @@ class Trial:
         desc = self.m0.call("descriptor")
         assert self.m0.u.mem_read(desc, 32) == words(1, length, STAGE, STAGE + 4096, 0, 0, 0, 0)
         assert self.m0.u.mem_read(STAGE, len(expected)) == expected
+        return desc
+
+    def check_frame(self, packed):
+        self.stage_frame(packed)
         # Keep the descriptor active to test a reset with a live transfer.
         self.reenter(self.m0, M0)
         self.reenter(self.m4, M4)
@@ -158,16 +183,26 @@ class Trial:
         assert self.u.mem_read(STAGE, BLOCK) == bytes(BLOCK)
 
     def reenter(self, core, base):
-        # A detected core restart poisons its own status only. In particular
-        # it cannot erase a pending descriptor or give its stage back to DMA.
+        # A detected restart can invalidate its status and stop capture.
+        # It cannot erase a pending descriptor or give its stage back to DMA.
         frozen = bytearray(self.shared[0].raw)
         offset = RECORD % 4096 + (20 if base == M4 else 24)
+        if base == M4 and frozen[offset : offset + 4] == words(ARMED):
+            frozen[PIPE % 4096 + 8 : PIPE % 4096 + 12] = words(0)
         frozen[offset : offset + 4] = words(FAILED)
         payload = self.shared[1].raw
         desc = bytes(self.m0.u.mem_read(self.m0.names["slot"] + 64, 32))
         execute(core, base, "trap")
         assert self.shared[0].raw == frozen and self.shared[1].raw == payload
         assert self.m0.u.mem_read(self.m0.names["slot"] + 64, 32) == desc
+
+    def interrupted_return(self):
+        # The coordinator can lose its collector between any two events.
+        # Preserve only the in-memory observer outside the two ARM guests.
+        for event in simulated_return(self.run)[1:]:
+            self.bench = self.bench.reopen(self.bench.checkpoint)
+            self.bench.observe(event)
+        return self.bench
 
     def cold_return(self):
         # This is an independent synthetic recovery fixture, never a retry of
@@ -272,6 +307,209 @@ def profile_faults(images, bench):
         trial.cold_return()
 
 
+def mapping_faults(images, bench):
+    # The loaded SRAM can differ from the validated ELF. Change one word
+    # at a time, including a valid Thumb handler installed in a wrong slot.
+    trial = Trial(images, bench, 4000)
+    for core in (trial.m4, trial.m0):
+        base, u = core.base, core.u
+        count, irq = VECTORS[base]
+        for index in (0, -1, True, count):
+            try:
+                core.vector(index)
+            except ValueError:
+                continue
+            raise AssertionError("invalid vector index accepted")
+        targets = [base + 4 * i for i in range(count)]
+        targets.extend([core.names["code_begin"], core.names["data_seed"]])
+        for addr in targets:
+            initial = bytes(u.mem_read(addr, 2))
+            u.mem_write(addr, bytes([initial[0] ^ 1]))
+            try:
+                core.vector(irq)
+            except ValueError:
+                u.mem_write(addr, initial)
+            else:
+                raise AssertionError(f"changed SRAM accepted at {addr:#x}")
+        for addr in (base, core.names["code_end"], core.names["data_seed"], core.stop - 2):
+            # Enter directly to exercise the instruction hooks independently
+            # of invoke()'s entry validation.
+            try:
+                u.emu_start(addr | 1, core.stop, count=1)
+            except ValueError:
+                continue
+            raise AssertionError(f"executed data at {addr:#x}")
+        u.mem_write(base + irq * 4, words(core.vector(1)))
+        try:
+            core.vector(irq)
+        except ValueError:
+            continue
+        raise AssertionError("reset substituted for the interrupt handler")
+    trial.expect(0, 0)
+    trial.cold_return()
+
+
+def fault(core, slot):
+    # Jump to the mapped handler with the current SP. No NVIC, architectural
+    # exception frame, automatic stacking or return is modelled here.
+    u = core.u
+    u.emu_start(core.vector(slot), core.names["lab_trap"], count=512)
+    assert u.reg_read(UC_ARM_REG_PC) == core.names["lab_trap"]
+    assert u.reg_read(UC_ARM_REG_PRIMASK) == 1
+    assert (core.sp & ~4095) + 128 <= u.reg_read(UC_ARM_REG_SP) <= core.sp
+
+
+def interrupt_faults(images, bench):
+    run = 4100
+    for base in (M4, M0):
+        # An unexpected exception during the handshake must cancel the offer.
+        trial = Trial(images, bench, run)
+        trial.offer()
+        trial.accept()
+        if base == M4:
+            fault(trial.m4, 3)
+            execute(trial.m0, None)
+        else:
+            fault(trial.m0, 3)
+            execute(trial.m4, None)
+        trial.expect(FAILED, FAILED)
+        trial.inactive()
+        bench = trial.interrupted_return()
+        run += 1
+
+        # Lose either core with a live descriptor and a queued completion.
+        # Only the surviving core runs again. It cannot recycle the stage.
+        for slot in (2, 3, VECTORS[base][0] - 1):
+            for packed in (0, 1):
+                trial = Trial(images, bench, run)
+                interleave(trial, (17, 17), packed)
+                desc = trial.stage_frame(packed)
+                before = trial.m0.u.mem_read(desc, 32)
+                payload = trial.shared[1].raw
+                assert trial.m0.call("finish", 0)
+                assert trial.m4.call("capture", 1, packed)
+                if base == M4:
+                    fault(trial.m4, slot)
+                    trial.m0.invoke(trial.m0.vector(24))
+                    assert not trial.m0.call("poll") and not trial.m0.call("drain")
+                else:
+                    fault(trial.m0, slot)
+                    trial.m4.invoke(trial.m4.vector(18))
+                    assert not trial.m4.call("restart", run)
+                trial.expect(FAILED, FAILED)
+                assert trial.u.mem_read(PIPE, 12) == words(1, 0, 0)
+                assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
+                assert trial.m0.u.mem_read(desc, 32) == before
+                assert trial.shared[1].raw == payload
+                bench = trial.interrupted_return()
+                run += 1
+    return bench
+
+
+def arming_fault(images, bench):
+    trial = Trial(images, bench, 4150)
+    trial.offer()
+    trial.accept()
+    execute(trial.m4, None, "confirm")
+    execute(trial.m0, None)
+    # Interrupt M4 immediately after it starts the queue, before it posts
+    # ARMED. An unexpected exception here must also stop simulated DMA.
+    for _ in range(8192):
+        advance(trial.m4, None, "park", 1)
+        if trial.u.mem_read(PIPE + 8, 4) == words(1):
+            break
+    else:
+        raise AssertionError("M4 never started the queue")
+    assert trial.u.mem_read(RECORD + 20, 4) == words(OFFERED)
+    fault(trial.m4, 2)
+    assert not trial.m0.call("ready")
+    trial.expect(FAILED, FAILED)
+    assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
+    return trial.interrupted_return()
+
+
+def transfer_faults(images, bench):
+    for i, cause in enumerate(("dma", "disabled", "retired", "silent-m4", "status")):
+        trial = Trial(images, bench, 4160 + i)
+        interleave(trial, (17, 17), 0)
+        m4, m0 = trial.m4, trial.m0
+        desc = trial.stage_frame(i % 2)
+        before = m0.u.mem_read(desc, 32)
+        payload = trial.shared[1].raw
+        if cause == "silent-m4":
+            # Only M0 can observe the missing transfer. M4 notices on resume.
+            for _ in range(8):
+                assert not m0.call("progress")
+            assert not m4.call("capture", 1)
+        else:
+            assert m0.call("finish", 0)
+            if cause == "retired":
+                trial.u.mem_write(PIPE + 4, words(1))
+                for _ in range(8):
+                    assert not m4.call("progress")
+            else:
+                assert m4.call("capture", 1)
+                if cause == "status":
+                    trial.u.mem_write(RECORD + 20, words(0))
+                else:
+                    dma = m4.names["dma"]
+                    if cause == "dma":
+                        trial.u.mem_write(dma + 12, words(1))
+                    else:
+                        trial.u.mem_write(dma + 16, words(0))
+                m4.invoke(m4.vector(18))
+            m0.invoke(m0.vector(24))
+        trial.expect(FAILED, FAILED)
+        assert trial.u.mem_read(RECORD + 40, 4) == words(0)
+        assert trial.u.mem_read(m4.names["dma"] + 16, 4) == words(0)
+        assert trial.u.mem_read(PIPE, 12) == words(1, int(cause == "retired"), 0)
+        assert m0.u.mem_read(desc, 32) == before and trial.shared[1].raw == payload
+        bench = trial.interrupted_return()
+    return bench
+
+
+def first_transfer(images, bench):
+    # One bounded first-block test. Even a valid peer reply and a primed
+    # descriptor are insufficient without an actual retirement on USB0 IRQ8.
+    for packed in (0, 1):
+        for i, outcome in enumerate(("silent", "late", "short", "error", "ok")):
+            trial = Trial(images, bench, 4200 + packed * 10 + i)
+            interleave(trial, (17, 17), packed)
+            m4, m0 = trial.m4, trial.m0
+            if outcome != "silent":
+                desc = trial.stage_frame(packed)
+                before = m0.u.mem_read(desc, 32)
+                token = {"short": 1 << 16, "error": 0x40}.get(outcome, 0)
+                assert m0.call("finish", token)
+                assert not m0.call("finish", 0)
+            for _ in range(7):
+                assert not m4.call("progress")
+                trial.expect(ARMED, ANSWERED, published=int(outcome != "silent"))
+            if outcome in ("silent", "late"):
+                assert not m4.call("progress")
+                trial.expect(FAILED, ANSWERED)
+                if outcome == "silent":
+                    assert not m0.call("ready")
+                else:
+                    m0.invoke(m0.vector(24))
+                    assert m0.u.mem_read(desc, 32) == before
+            else:
+                for _ in range(2):
+                    m0.invoke(m0.vector(24))
+                    assert trial.u.mem_read(PIPE + 4, 4) == words(int(outcome == "ok"))
+                assert m4.call("progress") == int(outcome == "ok")
+                assert m0.call("progress") == int(outcome == "ok")
+                assert trial.u.mem_read(RECORD + 40, 4) == words(
+                    trial.run if outcome == "ok" else 0
+                )
+            if outcome != "ok":
+                trial.expect(FAILED, FAILED)
+                assert trial.u.mem_read(PIPE + 4, 8) == words(0, 0)
+                assert trial.u.mem_read(m4.names["dma"] + 16, 4) == words(0)
+            bench = trial.interrupted_return()
+    return bench
+
+
 def exercise(images):
     bench = Rehearsal()
     for packed in (0, 1):
@@ -308,7 +546,7 @@ def exercise(images):
         trial.cold_return()
 
     # Invalid session, wrong profile, unsafe initial state, missing clock or USB.
-    failures = [(0, 0), (4, 0), (12, 0), (16, 1), (16, 2), (16, 0)]
+    failures = [(0, 0), (4, 0), (12, 0), (16, 1), (16, 2), (16, 0), (40, 1)]
     failures.extend((8, 31 ^ (1 << bit)) for bit in range(5))
     for run, (offset, bad) in enumerate(failures, 200):
         trial = Trial(images, bench, run)
@@ -436,6 +674,11 @@ def exercise(images):
 
     schedules(images, bench)
     profile_faults(images, bench)
+    mapping_faults(images, bench)
+    bench = interrupt_faults(images, bench)
+    bench = arming_fault(images, bench)
+    bench = transfer_faults(images, bench)
+    bench = first_transfer(images, bench)
 
     trial = Trial(images, bench, MASK)
     interleave(trial, (17, 17), 1)
@@ -453,8 +696,8 @@ def main():
         images = {base: link(work, root, base, 4, reset=True) for base in (M4, M0)}
         exercise(images)
     print(
-        "32 KiB reset: interleaved raw and packed startup, profile faults, "
-        "stalled peers and simulated cold return passed."
+        "32 KiB reset: interleaved raw and packed startup, mapped vectors, "
+        "faults, USB completion and interrupted simulated cold return passed."
     )
 
 

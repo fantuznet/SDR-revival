@@ -8,7 +8,10 @@ PHDRS {
 SECTIONS {
     .text lab_base : {
         KEEP(*(.lab_vectors))
-        *(.text*) *(.rodata*)
+        code_begin = .;
+        *(.text*)
+        code_end = .;
+        *(.rodata*)
     } :code
     /* M4 local data bank, M0APP final SRAM page. */
     state_base = (lab_base == 0x10000000 ? 0x10080000 : lab_base + 0x3000);
@@ -24,6 +27,9 @@ SECTIONS {
         lab_bss_end = .;
     } :state
     .forbidden : { *(.init*) *(.fini*) *(.vectors*) }
+    ASSERT(code_begin == lab_base + (DEFINED(lab_reset) ? (lab_base == 0x10000000 ? 69 : 48) * 4 : 0),
+           "unexpected vector table size")
+    ASSERT(code_begin < code_end, "missing lab instructions")
     ASSERT(SIZEOF(.text) <= 0x2c00, "lab code overlaps initializer")
     ASSERT(SIZEOF(.data) <= 0x200, "lab initializer too large")
     ASSERT(lab_bss_end <= state_base + 0x1000, "lab state exceeds 4 KiB")

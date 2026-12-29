@@ -6,10 +6,20 @@ assumptions of the simulator. They have no counterparts here on real hardware.
 Only the deliberately nonbootable maintenance fixture can pass this check.
 """
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from struct import pack
 
 import maintenance as m
+
+PHASES = ("before", "independent", "off", "cold", "receive")
+
+
+@dataclass(frozen=True)
+class Readback(m.Backup):
+    """A pinned fixture read with the simulated reader's independent receipt."""
+
+    reader: str
+    receipt: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,8 +29,9 @@ class Observation:
     powered: bool
     usb: bool
     running: int | None
-    snapshot: m.Backup | None
-    samples: bytes = b""
+    receipt: int
+    snapshot: Readback | None = field(repr=False)
+    samples: bytes = field(default=b"", repr=False)
 
 
 def _check_id(run_id):
@@ -28,33 +39,51 @@ def _check_id(run_id):
         raise ValueError("expected a fresh, nonzero ARM run ID")
 
 
+# Repeated markers cover the payload as well as the two block headers.
+# Each pair of counter samples identifies its position inside a block.
+_PAIRS = tuple(pack("<2H", i, 4095 - i) for i in range(512))
+
+
 def _capture(run_id, boot):
-    # Two 4096-sample blocks from a synthetic 12-bit source. Put the run,
-    # boot and block number in the signal so a queued old block fails.
-    ramp = pack("<4090H", *range(4090))
-    return b"".join(pack("<6H", *run_id.to_bytes(4, "little"), boot, n) + ramp for n in (0, 1))
+    def block(n):
+        tag = pack("<6H", *run_id.to_bytes(4, "little"), boot, n)
+        return b"".join(tag + pair for pair in _PAIRS)
+
+    return block(0) + block(1)
 
 
 def simulated_return(run_id):
-    """Build a positive test fixture. No receiver, operator or filesystem actions."""
+    """Generate five test observations. Receipts model order, not authentication."""
     _check_id(run_id)
-    stock = m.Backup(m.BENCH, m.IMAGES[m.STOCK], m.CALIBRATION)
+    first = run_id << 3
+
+    def read(index, reader="usb"):
+        return Readback(m.BENCH, m.IMAGES[m.STOCK], m.CALIBRATION, reader, first + index)
+
     return (
-        Observation(run_id, "before", True, True, m.STOCK, stock, _capture(run_id, 0)),
-        Observation(run_id, "independent", True, False, None, stock),
-        Observation(run_id, "off", False, False, None, None),
-        Observation(run_id, "cold", True, True, m.STOCK, stock),
-        Observation(run_id, "receive", True, True, m.STOCK, stock, _capture(run_id, 1)),
+        Observation(run_id, "before", True, True, m.STOCK, first, read(0), _capture(run_id, 0)),
+        Observation(run_id, "independent", True, False, None, first + 1, read(1, "external")),
+        Observation(run_id, "off", False, False, None, first + 2, None),
+        Observation(run_id, "cold", True, True, m.STOCK, first + 3, read(3)),
+        Observation(
+            run_id, "receive", True, True, m.STOCK, first + 4, read(4), _capture(run_id, 1)
+        ),
     )
 
 
-def _check_stock(snapshot):
-    # Never take two agreeing observations as a substitute for the independent pin.
-    if type(snapshot) is not m.Backup or type(snapshot.identity) is not m.Identity:
-        raise ValueError("missing independent board identity")
-    for field in fields(m.Identity):
-        value = getattr(snapshot.identity, field.name)
-        if type(value) is not str or value != getattr(m.BENCH, field.name):
+def _check_stock(snapshot, reader, receipt):
+    if (
+        type(snapshot) is not Readback
+        or type(snapshot.identity) is not m.Identity
+        or type(snapshot.reader) is not str
+        or snapshot.reader != reader
+        or type(snapshot.receipt) is not int
+        or snapshot.receipt != receipt
+    ):
+        raise ValueError("missing or stale independent readback")
+    for item in fields(m.Identity):
+        value = getattr(snapshot.identity, item.name)
+        if type(value) is not str or value != getattr(m.BENCH, item.name):
             raise ValueError("receiver identity differs from the simulated spare")
     m.check_sector(snapshot.sector, m.STOCK)
     if type(snapshot.calibration) is not bytes or snapshot.calibration != m.CALIBRATION:
@@ -70,19 +99,20 @@ def verify_return(run_id, observations):
     _check_id(run_id)
     if type(observations) is not tuple or len(observations) != 5:
         raise ValueError("expected exactly one complete rehearsal")
-    for event, phase in zip(
-        observations, ("before", "independent", "off", "cold", "receive"), strict=True
-    ):
+    for event, phase in zip(observations, PHASES, strict=True):
         _validate(run_id, event, phase)
 
 
 def _validate(run_id, event, phase):
+    receipt = (run_id << 3) + PHASES.index(phase)
     if (
         type(event) is not Observation
         or type(event.run_id) is not int
         or event.run_id != run_id
         or type(event.phase) is not str
         or event.phase != phase
+        or type(event.receipt) is not int
+        or event.receipt != receipt
     ):
         raise ValueError("stale or out-of-order return evidence")
     online = phase in ("before", "cold", "receive")
@@ -97,28 +127,82 @@ def _validate(run_id, event, phase):
         if event.snapshot is not None:
             raise ValueError("unexpected readback while unpowered")
     else:
-        _check_stock(event.snapshot)
+        _check_stock(event.snapshot, "usb" if online else "external", receipt)
     data = _capture(run_id, int(phase == "receive")) if phase in ("before", "receive") else b""
     if type(event.samples) is not bytes or event.samples != data:
         raise ValueError("missing, stale or damaged sample blocks")
 
 
+@dataclass(frozen=True, slots=True)
+class Checkpoint:
+    run_id: int
+    events: tuple[Observation, ...]
+    # The independent in-memory witness issues a fresh handle on every
+    # transition. It cannot be recovered from a disk file or a guest.
+    handle: object = field(default_factory=object, repr=False)
+
+
 class Rehearsal:
-    """In-memory coordinator. A reset of either guest cannot clear its pending trial."""
+    """One operator at a time. A reset of either guest leaves the witness intact."""
 
     def __init__(self):
-        self._last = 0
-        self._before = None
+        self._latest = None
+        self._retired = False
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("the in-memory recovery observer cannot be copied or saved")
+
+    @property
+    def checkpoint(self):
+        if self._retired:
+            raise ValueError("operator superseded")
+        return self._latest
 
     def begin(self, run_id, before):
         _check_id(run_id)
-        if self._before is not None or run_id <= self._last:
+        last = self.checkpoint
+        if last and (len(last.events) != len(PHASES) or run_id <= last.run_id):
             raise ValueError("unresolved or reused simulated trial")
         _validate(run_id, before, "before")
-        self._last, self._before = run_id, before
+        self._latest = Checkpoint(run_id, (before,))
+
+    def observe(self, event):
+        """Record one return phase. An interrupted collector cannot skip a phase."""
+        last = self.checkpoint
+        if not last or len(last.events) >= len(PHASES):
+            raise ValueError("no pending trial")
+        _validate(last.run_id, event, PHASES[len(last.events)])
+        self._latest = Checkpoint(last.run_id, (*last.events, event))
 
     def complete(self, after):
-        if self._before is None or type(after) is not tuple or len(after) != 4:
+        """Atomic alternative to observing each of the four phases separately."""
+        last = self.checkpoint
+        if not last or len(last.events) != 1 or type(after) is not tuple or len(after) != 4:
             raise ValueError("expected the four return observations for one pending trial")
-        verify_return(self._last, (self._before, *after))
-        self._before = None
+        events = last.events + after
+        verify_return(last.run_id, events)
+        self._latest = Checkpoint(last.run_id, events)
+
+    def reopen(self, record):
+        """Replace an interrupted operator only while its independent witness survives."""
+        last = self.checkpoint
+        if (
+            not last
+            or type(record) is not Checkpoint
+            or record.handle is not last.handle
+            or type(record.run_id) is not int
+            or record.run_id != last.run_id
+            or type(record.events) is not tuple
+            or len(record.events) != len(last.events)
+        ):
+            raise ValueError("missing, stale or unrelated checkpoint")
+        # Validate each field before comparing. For example, False == STOCK.
+        for i, event in enumerate(record.events):
+            _validate(record.run_id, event, PHASES[i])
+        if record.events != last.events:
+            raise ValueError("checkpoint disagrees with the independent witness")
+        other = Rehearsal()
+        other._latest = Checkpoint(last.run_id, last.events)
+        self._retired = True
+        self._latest = None
+        return other

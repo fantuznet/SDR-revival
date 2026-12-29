@@ -17,6 +17,7 @@ from check_m4 import BLOCK, reference
 from check_source import clock_source
 from unicorn import (
     UC_ARCH_ARM,
+    UC_HOOK_CODE,
     UC_HOOK_MEM_READ,
     UC_MODE_MCLASS,
     UC_MODE_THUMB,
@@ -43,6 +44,7 @@ import observations
 
 HERE = Path(__file__).resolve().parent
 M4, M0 = 0x10000000, 0x2000C000
+VECTORS = {M4: (69, 18), M0: (48, 24)}  # total entries, DMA / USB0 index
 ADC, PIPE = 0x20004000, 0x20001C00
 RW = UC_PROT_READ | UC_PROT_WRITE
 RX = UC_PROT_READ | UC_PROT_EXEC
@@ -82,18 +84,23 @@ def validate(base, entry, segments, names, stages, reset=False):
     assert names["lab_offer"] == PIPE + 128
     assert reset == ("lab_reset" in names)
     assert entry == (names["lab_reset" if reset else "lab_init"] | 1)
+    begin, end = names["code_begin"], names["code_end"]
+    count, irq = VECTORS[base]
+    assert begin == base + (4 * count if reset else 0)
+    assert begin < end <= base + text.memory and not end & 1
     if reset:
         assert stages == 4 and names["boot_record"] == PIPE + 160
-        count = 69 if base == M4 else 48
         sp = build.STACKS["airspy_rom_to_ram" if base == M4 else "airspy_m0"]
-        trap = names["lab_trap"] | 1
-        assert struct.unpack_from(f"<{count}I", text.data) == (sp, entry) + (trap,) * (count - 2)
-        assert min(entry, trap) >= base + 4 * count and entry != trap
+        fault, handler = names["lab_fault"] | 1, names["lab_irq"] | 1
+        assert sp == names["initial_sp"] and len({entry, fault, handler}) == 3
+        expected = [sp, entry] + [fault] * (count - 2)
+        expected[irq] = handler
+        assert text.data[: 4 * count] == struct.pack(f"<{count}I", *expected)
     assert names["r2_usb_base"] == usb(stages)
     assert names["r2_adc_base"] == ADC and names["cm4_data_share"] == PIPE
     for name, address in names.items():
         if name.startswith("lab_") and name not in ("lab_bss", "lab_bss_end", "lab_offer"):
-            assert base <= address < base + text.memory
+            assert begin <= address < end and not address & 1
     return text.data, state.data
 
 
@@ -148,9 +155,15 @@ def link(work, root, base, stages, *, reset=False):
     ]
     if reset:
         invalid.append((entry, text, state._replace(lma=0x80020000)))
-        for offset in (0, 4, 8, (68 if base == M4 else 47) * 4):
+        count, irq = VECTORS[base]
+        for index in range(count):
             damaged = bytearray(text.data)
-            damaged[offset] ^= 1
+            damaged[index * 4] ^= 1
+            invalid.append((entry, text._replace(data=bytes(damaged)), state))
+        # Valid Thumb addresses routed to the wrong slot must also fail.
+        for index, wrong in ((1, "lab_irq"), (2, "lab_reset"), (irq, "lab_fault")):
+            damaged = bytearray(text.data)
+            struct.pack_into("<I", damaged, index * 4, names[wrong] | 1)
             invalid.append((entry, text._replace(data=bytes(damaged)), state))
     for start, first, second in invalid:
         try:
@@ -164,6 +177,7 @@ def link(work, root, base, stages, *, reset=False):
 class Core:
     def __init__(self, base, image, shared, stages):
         self.names, code, initial = image
+        self.base, self.code, self.seed = base, code, initial
         self.shared = shared  # keep both backing buffers alive until CPU destruction
         self.sp = build.STACKS["airspy_rom_to_ram" if base == M4 else "airspy_m0"]
         self.stop = base + 0x2FFE
@@ -174,6 +188,17 @@ class Core:
         u.mem_map(state_base(base), 0x1000, RW)
         u.mem_write(state_base(base), b"\xa5" * 4096)
         u.mem_write(self.names["data_seed"], initial)
+        # The emulator maps pages. Keep vectors, constants, padding and the
+        # SRAM initializer out of the executable range even on shared pages.
+        begin, end = self.names["code_begin"], self.names["code_end"]
+
+        def guard(_u, address, size, _data):
+            if address != self.stop and not (begin <= address and address + size <= end):
+                raise ValueError(f"execution outside lab instructions at {address:#x}")
+
+        if begin > base:
+            u.hook_add(UC_HOOK_CODE, guard, begin=base, end=begin - 1)
+        u.hook_add(UC_HOOK_CODE, guard, begin=end - 2, end=base + 0x2FFF)
         u.mem_map(self.sp & ~4095, 0x1000, RW)
         u.mem_write(self.sp & ~4095, b"\xa5" * 4096)
         u.mem_map_ptr(PIPE & ~4095, 4096, RW, ctypes.addressof(shared[0]))
@@ -194,14 +219,38 @@ class Core:
                 continue
             raise AssertionError("unexpected mapping")
 
+    def vector(self, index):
+        """Check the whole live reset image before any synthetic dispatch."""
+        if (
+            "lab_reset" not in self.names
+            or type(index) is not int
+            or not 1 <= index < VECTORS[self.base][0]
+        ):
+            raise ValueError("invalid lab vector index")
+        if (
+            self.u.mem_read(self.base, len(self.code)) != self.code
+            or self.u.mem_read(self.names["data_seed"], len(self.seed)) != self.seed
+        ):
+            raise ValueError("lab vectors, code or SRAM initializer changed")
+        return struct.unpack_from("<I", self.code, 4 * index)[0]
+
     def call(self, name, arg=0, second=0):
+        return self.invoke(self.names["lab_" + name] | 1, arg, second)
+
+    def invoke(self, address, arg=0, second=0):
+        if (
+            type(address) is not int
+            or not address & 1
+            or not self.names["code_begin"] <= address < self.names["code_end"]
+        ):
+            raise ValueError("expected a Thumb address in the lab code")
         u = self.u
         u.reg_write(UC_ARM_REG_SP, self.sp)
         u.reg_write(UC_ARM_REG_LR, self.stop | 1)
         u.reg_write(UC_ARM_REG_R0, arg)
         u.reg_write(UC_ARM_REG_R1, second)
         u.emu_start(
-            self.names["lab_" + name] | 1, self.stop, count=150000 if name == "init" else 32000
+            address, self.stop, count=150000 if address == self.names["lab_init"] | 1 else 32000
         )
         assert u.reg_read(UC_ARM_REG_PC) == self.stop and u.reg_read(UC_ARM_REG_SP) == self.sp
         assert not u.reg_read(UC_ARM_REG_PRIMASK)

@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Freestanding functions called from check_ram.py in two isolated ARM CPUs.
-// No vector table, peripheral addresses, vendor startup or persistent storage.
+// Only the reset test adds synthetic vectors. No peripheral addresses,
+// vendor startup or persistent storage.
 #include "../rx_shared.h"
+
+#ifdef LAB_RESET
+extern int lab_active(void);
+extern void lab_fail(void);
+#else
+static inline int lab_active(void) { return 1; }
+#endif
 
 // One cold start per CPU. Neither the stack nor shared SRAM is presumed zero.
 // The offer lives outside the production mailbox. Its run ID distinguishes
@@ -96,7 +104,7 @@ uint32_t lab_arm(uint32_t run)
 
 uint32_t lab_restart(uint32_t run)
 {
-    if (!matches(run) || !cm4_data_share.running ||
+    if (!lab_active() || !matches(run) || !cm4_data_share.running ||
         lab_offer.drained != cm4_data_share.epoch)
         return 0;
     lab_offer.drained = 0;
@@ -107,15 +115,45 @@ uint32_t lab_restart(uint32_t run)
 
 uint32_t lab_capture(unsigned half, unsigned packed)
 {
-    if (half > 1 || packed > 1)
+    if (!lab_active() || half > 1 || packed > 1)
         return 0;
+#ifdef LAB_RESET
+    if (dma.INTTCSTAT)
+        return 0;
+#endif
     use_packing = (int)packed;
     dma.C0DESTADDR = (uint32_t)(uintptr_t)&r2_adc_base[(1u - half) * R2_WORDS];
     dma.C0LLI = (uint32_t)(uintptr_t)&adchs_dma_lli[half];
     dma.INTTCSTAT = 1;
+#ifdef LAB_RESET
+    return 1; // The coordinator dispatches the mapped DMA vector separately.
+#else
     dma_isr();
     return cm4_data_share.published;
+#endif
 }
+
+#ifdef LAB_RESET
+int lab_disable(void)
+{
+    const int enabled = dma.ENBLDCHNS == 1;
+    dma.ENBLDCHNS = 0;
+    return enabled;
+}
+
+void lab_irq(void)
+{
+    if (!lab_active())
+        return;
+    if (!(dma.ENBLDCHNS & 1u)) {
+        lab_fail();
+        return;
+    }
+    dma_isr();
+    if (cm4_data_share.dma_fault)
+        lab_fail();
+}
+#endif
 #else
 // Use the staged Airspy queue and libopencm3 descriptor ABI, replacing only
 // hardware register access, busy detection and priming with volatile state.
@@ -175,7 +213,7 @@ uint32_t lab_init(uint32_t run)
 
 uint32_t lab_ready(void)
 {
-    if (!cm4_data_share.running || !r2_idle())
+    if (!lab_active() || !cm4_data_share.running || !r2_idle())
         return 0;
     r2_tuner_ready();
     return 1;
@@ -183,7 +221,8 @@ uint32_t lab_ready(void)
 
 uint32_t lab_drain(void)
 {
-    if (!cm4_data_share.running || ready || !r2_idle() || q->free_transfers != &slot)
+    if (!lab_active() || !cm4_data_share.running || ready || !r2_idle() ||
+        q->free_transfers != &slot)
         return 0;
     r2_barrier();
     lab_offer.drained = cm4_data_share.epoch;
@@ -194,7 +233,7 @@ uint32_t lab_descriptor(void) { return (uint32_t)(uintptr_t)&slot.td; }
 
 uint32_t lab_poll(void)
 {
-    if (lab_offer.drained)
+    if (!lab_active() || lab_offer.drained)
         return 0;
     r2_service();
     return ready && !r2_diag.fault && primes == r2_diag.submitted
@@ -208,6 +247,36 @@ uint32_t lab_page(unsigned index)
     return index < 5 ? slot.td.buffer_pointer_page[index] : 0;
 }
 
+#ifdef LAB_RESET
+static uint32_t completion;
+static bool pending;
+
+uint32_t lab_finish(uint32_t token)
+{
+    if (!lab_active() || !ready || pending || q->active != &slot)
+        return 0;
+    completion = token;
+    pending = true;
+    return 1;
+}
+
+void lab_irq(void)
+{
+    if (!lab_active() || !pending)
+        return;
+    pending = false;
+    ready = false;
+    slot.td.total_bytes = completion;
+    rx.transfer_complete(&rx);
+    if (!r2_diag.fault && r2_diag.completed == 1 && !q->active &&
+        q->free_transfers == &slot && cm4_data_share.retired == 1) {
+        extern void lab_completed(void);
+        lab_completed();
+    } else {
+        lab_fail();
+    }
+}
+#else
 uint32_t lab_finish(uint32_t token)
 {
     ready = false;
@@ -215,4 +284,5 @@ uint32_t lab_finish(uint32_t token)
     rx.transfer_complete(&rx);
     return r2_diag.fault;
 }
+#endif
 #endif
