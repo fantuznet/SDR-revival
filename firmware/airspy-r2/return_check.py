@@ -149,6 +149,9 @@ class Rehearsal:
         self._latest = None
         self._retired = False
 
+    def __reduce_ex__(self, protocol):
+        raise TypeError("the in-memory recovery observer cannot be copied or saved")
+
     @property
     def checkpoint(self):
         if self._retired:

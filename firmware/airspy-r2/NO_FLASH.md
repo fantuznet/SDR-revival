@@ -29,8 +29,7 @@ checks the empty mailbox and requests a second reply for this run. A peer
 that stopped after its first reply cannot complete that exchange. Before
 enabling simulated DMA, M4 checks the whole mailbox again and requires the
 same session, peer state and readiness flags. The request marker distinguishes
-runs in this model. It does not authenticate the other core or detect a
-failure after its last reply.
+runs in this model. It cannot authenticate the other core.
 
 The test interleaves M4 and M0APP from the offer onward. It runs paired
 instruction slices of 1/1, 17/17, 64/16 and 16/64 with either CPU first.
@@ -42,6 +41,32 @@ live descriptor. The readiness limit is eight polls, each peer wait allows
 4,096 polls and the coordinator budgets 262,144 scheduled instructions per
 handoff, including suspended slots. These limits bound simulation work.
 They give no wall-clock timing guarantee for hardware.
+
+### First transfer and fault handling
+
+Before reset or interrupt dispatch, the emulator compares the mapped
+vector table, code and initial data against the linked image. It rejects
+instruction fetches in the vector table, after the linked code or inside
+the initial data. Tests change all 69 M4 and 48 M0APP vector entries in
+turn, including a correct Thumb address assigned to the wrong interrupt.
+
+The test stages synthetic DMA and USB events separately and dispatches
+them through M4 IRQ2 and M0APP IRQ8. It requires both a retired queue
+slot and a separate M0APP completion marker for the current run. Either
+core can flag a missing first transfer after eight observations by the
+coordinator. A short, failed, duplicate or late USB event cannot retire
+an extra slot. After a fault, the surviving processor checks the failed
+state on its next event. The tests verify that a pending descriptor and
+its sample bytes stay intact while capture stops.
+
+The emulator enters fault handlers with the current stack pointer.
+It does not simulate the interrupt controller, exception stacking,
+preemption priorities or exception return. The first-transfer deadline
+applies only while the coordinator schedules observations. It cannot
+detect a later stall during sustained reception or prove that physical
+DMA would stop when a processor stalls.
+
+### Returning to stock in simulation
 
 The [return check](return_check.py) retains a simulated stock baseline
 outside both guests before starting. It blocks another trial until it sees
@@ -64,8 +89,8 @@ checkpoint or a checkpoint from another trial cannot advance recovery.
 
 These observations are synthetic fixtures. Their markers check consistency
 and cannot authenticate an external report. The test cannot restore a radio,
-demonstrate power loss or recover a lost observer record. Missing evidence leaves the
-trial unresolved. See the [negative cases](tests/test_return_check.py).
+demonstrate power loss or recover a lost observer record. Missing evidence
+leaves the trial unresolved. See the [negative cases](tests/test_return_check.py).
 
 ## Why loading bytes into RAM is insufficient
 

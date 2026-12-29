@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Faults in a simulated return after normal USB becomes unavailable."""
 
+import copy
+import pickle
 import sys
 import unittest
 from dataclasses import fields, replace
@@ -68,6 +70,15 @@ class ReturnCheck(unittest.TestCase):
             bench.begin(RUN, before)
         bench.begin(RUN + 1, other[0])
         bench.complete(other[1:])
+
+    def test_observer_cannot_be_forked_or_serialized(self):
+        bench = Rehearsal()
+        bench.begin(RUN, self.events[0])
+        for duplicate in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaises(TypeError):
+                duplicate(bench)
+        resumed = bench.reopen(replace(bench.checkpoint))
+        resumed.complete(self.events[1:])
 
     def test_interrupted_operator_resumes_only_at_its_last_checkpoint(self):
         bench = Rehearsal()
