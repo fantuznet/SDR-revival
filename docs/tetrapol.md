@@ -179,9 +179,9 @@ reach.
 
 * The [TETRAPOL specifications](https://criticalcommunications.airbus.com/en/tetrapol-publicly-available-specifications)
   that Airbus publishes: PAS 0001-2 (radio air interface) and PAS 0001-3-1 to 0001-3-3 (messages).
-* The Swiss Federal Office of Communications on
-  [TETRAPOL and Polycom](https://www.bakom.admin.ch/dam/bakom/de/dokumente/faktenblatt_tetrapol.pdf.download.pdf/faktenblatt.pdf)
-  (2015, in German): bands, spacing, channels per base station.
-* The Swiss Federal Office for Civil Protection on
+* The Swiss Federal Office of Communications' 2015 TETRAPOL fact sheet
+  (in German) gives the bands, channel spacing and channels per base station.
+* The Swiss Federal Office for Civil Protection describes the
+  [Polycom network](https://www.babs.admin.ch/de/kommsysteme) and
   [keeping Polycom running until 2035](https://www.babs.admin.ch/dam/de/sd-web/yLGieVNYA106/2026-03-31-Faktenblatt%20Werterhalt%20Polycom%20(WEP2030).pdf)
   (2026, in German).

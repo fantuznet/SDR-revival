@@ -62,7 +62,7 @@ to start searching in AM. They make no assertion about a station's schedule.
 - **FT8** and **WSPR** use dial frequencies in USB, before adding the audio
   tone. Check the computer's UTC clock. FT8 uses 15-second slots. A two-minute
   WSPR interval begins on an even minute. Check the local frequency plan and
-  the mode settings in [WSJT-X](https://wsjt.sourceforge.io/wsjtx-doc/wsjtx-main.html).
+  the mode settings in the [WSJT-X User Guide](https://wsjtx.github.io/wsjtx/guide-full.html#WSPR).
 - **Time signals** include CHU, WWV and WWVH. A missing signal at one
   frequency may simply indicate poor propagation. See [calibration](calibration.md)
   before using a signal for a clock check.
@@ -392,7 +392,7 @@ Every link was checked in December 2026.
 
 - [NOAA SWPC real-time solar wind](https://www.spaceweather.gov/products/solar-wind)
 - [GFZ Potsdam: Hp30 and Hp60 indices](https://kp.gfz.de/en/hp30-hp60)
-- [INTERMAGNET data portal (magnetic observatories)](https://intermagnet.org/data_portal)
+- [INTERMAGNET data portal (magnetic observatories)](https://intermagnet.org/data_download.html#intermagnet-data-portal)
 - [NOAA NCEI: World Magnetic Model](https://www.ncei.noaa.gov/products/world-magnetic-model)
 - [Open-Meteo: weather forecast data](https://open-meteo.com/)
 

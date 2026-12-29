@@ -830,10 +830,10 @@ weeks, for each sender and radio.
 
 ### How the messages are counted
 
-The rates are in the standards. An aircraft in the air sends its position every 0.4 to 0.6 s and its
-velocity every 0.4 to 0.6 s (DO-260B, table 2-79, [as shown by
-ICAO](https://www2023.icao.int/NACC/Documents/Meetings/2021/ADSB/P01-OverviewADSBOut-ENG.pdf), and
-[Annex 10](https://antena.fe.uni-lj.si/literatura/Razno/Avionika/modes/an.2002.wp.7702.dcwp.appC.en.pdf)).
+An airborne aircraft normally sends its position every 0.4 to 0.6 s and
+its velocity every 0.4 to 0.6 s. See DO-260B, table 2-79, and the
+[ICAO Annex 10 text](https://antena.fe.uni-lj.si/literatura/Razno/Avionika/modes/an.2002.wp.7702.dcwp.appC.en.pdf),
+sections 3.1.2.8.6.4.2 and 3.1.2.8.6.4.5. Section 3.1.2.8.6.4.7 lists the exceptions.
 The own decoder adds to every aircraft in `aircraft.json` how many of each it has read, as `es`:
 positions in the air, positions on the ground, velocities, identities, and a mark that changes when it
 follows the aircraft anew. That passes into the message store with the row of each minute, some 30 bytes.
