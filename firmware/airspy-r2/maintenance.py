@@ -57,6 +57,18 @@ class Backup:
     calibration: bytes
 
 
+@dataclass(frozen=True)
+class RecoveryRecord:
+    """One bounded operator record, stored separately from the simulated receiver."""
+
+    backup: Backup
+    attempts: int
+    highest: int
+    pending: bool
+    awaiting_usb: bool
+    verified_boot: int | None
+
+
 def check_sector(data, version):
     if type(version) is not int or not 0 <= version < len(PINS):
         raise ValueError("unknown release")
@@ -85,6 +97,75 @@ class Rehearsal:
         self.pending = False
         self.awaiting_usb = False
         self.attempts = 0
+        self.journal = None
+
+    def _record(self):
+        return RecoveryRecord(
+            self.backup,
+            self.attempts,
+            self.highest,
+            self.pending,
+            self.awaiting_usb,
+            None if self.pending else self.running,
+        )
+
+    def _validate_record(self, record):
+        if (
+            type(record) is not RecoveryRecord
+            or type(record.attempts) is not int
+            or record.attempts < 1
+            or type(record.highest) is not int
+            or record.highest not in (LAB, NEWER)
+            or type(record.pending) is not bool
+            or type(record.awaiting_usb) is not bool
+            or (record.awaiting_usb and not record.pending)
+            or (record.pending and record.verified_boot is not None)
+            or (not record.pending and type(record.verified_boot) is not int)
+        ):
+            raise ValueError("missing, inconsistent or stale recovery record")
+        self._check_backup(record.backup)
+
+    def _check_record(self, record):
+        # This assumes an independently retained, atomically committed latest
+        # record. Validate both sides before comparing (True == 1 in Python).
+        self._validate_record(self.journal)
+        self._validate_record(record)
+        if record != self.journal:
+            raise ValueError("inconsistent or stale recovery record")
+
+    def reopen(self, record):
+        """Recreate the operator after a crash, without touching the receiver."""
+        self._check_record(record)
+        session = Rehearsal()
+        # Simulated observations survive independently of the lost process.
+        # Never substitute the defaults of a fresh, healthy bench receiver.
+        session.identity, session.sector = self.identity, self.sector
+        session.calibration, session.running = self.calibration, self.running
+        session.source, session.clkin = self.source, self.clkin
+        session.powered, session.usb = self.powered, self.usb
+        session.journal = record
+        session.backup = record.backup
+        session.attempts, session.highest = record.attempts, record.highest
+        session.pending, session.awaiting_usb = record.pending, record.awaiting_usb
+        if not session.pending:
+            session._verify_boot(record.verified_boot)
+        return session
+
+    def _check_backup(self, saved):
+        if type(saved) is not Backup:
+            raise ValueError("invalid backup record")
+        check_sector(saved.sector, STOCK)
+        if (
+            type(saved.identity) is not Identity
+            or saved.identity != BENCH
+            or type(self.identity) is not Identity
+            or saved.identity != self.identity
+            or type(saved.calibration) is not bytes
+            or saved.calibration != CALIBRATION
+            or type(self.calibration) is not bytes
+            or saved.calibration != self.calibration
+        ):
+            raise ValueError("backup is for a different radio or calibration")
 
     def _check_board(self, offline):
         if self.identity != BENCH:
@@ -93,7 +174,7 @@ class Rehearsal:
             raise ValueError("internal crystal and absent CLKIN required")
         if type(self.calibration) is not bytes or self.calibration != CALIBRATION:
             raise ValueError("separate calibration changed")
-        if not self.powered or (not offline and not self.usb):
+        if self.powered is not True or (not offline and self.usb is not True):
             raise ValueError("receiver unavailable")
 
     def _read_sector(self):
@@ -109,8 +190,10 @@ class Rehearsal:
         """Only observe the re-enumerated receiver. Never repeat a write."""
         if not self.awaiting_usb:
             raise ValueError("no verified offline recovery to confirm")
+        self._check_record(self._record())
         self._verify_boot(STOCK)
         self.pending = self.awaiting_usb = False
+        self.journal = self._record()
 
     def inspect(self, version, image, *, offline=False):
         """Read-only eligibility check. A return to stock always uses the original backup."""
@@ -124,20 +207,12 @@ class Rehearsal:
             raise ValueError("unknown flash geometry")
         if not offline:
             check_sector(self.sector, self.running)
-        if self.backup is None:
-            if offline or self.running != STOCK:
-                raise ValueError("original stock backup missing")
-        else:
-            saved = self.backup
-            if type(saved) is not Backup:
-                raise ValueError("invalid backup record")
-            check_sector(saved.sector, STOCK)
-            if (
-                saved.identity != self.identity
-                or type(saved.calibration) is not bytes
-                or saved.calibration != self.calibration
-            ):
-                raise ValueError("backup is for a different radio or calibration")
+        if self.journal is not None or self.pending or self.attempts:
+            self._check_record(self._record())
+        elif offline or self.running != STOCK or self.highest != STOCK:
+            raise ValueError("only a fresh stock session can start without a recovery record")
+        elif self.backup is not None:
+            self._check_backup(self.backup)
         if version == STOCK:
             if not offline and self.running == STOCK:
                 raise ValueError("already on stock")
@@ -192,6 +267,7 @@ class Rehearsal:
         self.pending = True
         self.attempts += 1
         self.highest = max(self.highest, version)
+        self.journal = self._record()  # Commit uncertainty before the first erase.
         flash = bytearray(self.sector)
         try:
             flash[: SECTOR // 2] = b"\xff" * (SECTOR // 2)
@@ -228,8 +304,10 @@ class Rehearsal:
             # Remember verified stock before the final acknowledgement.
             # Losing that acknowledgement must not force another erase.
             self.awaiting_usb = True
+            self.journal = self._record()
         else:
             self._verify_boot(version)
         checkpoint("ack")
         # An offline readback cannot establish that normal USB recovered.
         self.pending = offline
+        self.journal = self._record()
