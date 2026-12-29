@@ -153,7 +153,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
-          git fetch --force --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          source scripts/lib.sh
+          git_download "Fetching release tag $RELEASE_TAG" fetch --force --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
           tag_sha=$(git rev-parse "${RELEASE_TAG}^{commit}")
           head_sha=$(git rev-parse 'HEAD^{commit}')
           [[ "$tag_sha" == "$head_sha" ]] || { echo "::error::Choose the release tag as the build ref"; exit 1; }

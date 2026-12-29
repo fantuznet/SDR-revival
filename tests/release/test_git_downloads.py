@@ -86,6 +86,33 @@ class GitDownloads(unittest.TestCase):
             self.assertEqual(result.returncode, code)
             self.assertEqual(result.stderr.count("(attempt"), 1)
 
+    def test_release_tag_fetch_is_bounded_and_failure_stops_publication(self):
+        for name in ("live-image", "pi-image", "release-notes"):
+            workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
+            start = workflow.index("source scripts/lib.sh")
+            fetch = workflow[start:].splitlines()[1]
+            with self.subTest(workflow=name):
+                result = self.shell(
+                    """
+                    RELEASE_TAG=v0.28.0
+                    git() { echo "unexpected unbounded call"; return 1; }
+                    sleep() { :; }
+                    timeout() { echo "$*"; return 124; }
+                    """
+                    + fetch
+                    + "\necho publishing"
+                )
+                self.assertEqual(result.returncode, 124, result.stderr)
+                self.assertEqual(
+                    result.stdout.splitlines(),
+                    [
+                        "--kill-after=10s 300s git fetch --force --no-tags origin "
+                        "refs/tags/v0.28.0:refs/tags/v0.28.0"
+                    ]
+                    * 3,
+                )
+                self.assertIn("Fetching release tag v0.28.0 (attempt 3/3)", result.stderr)
+
     def test_update_fast_forwards_once_and_leaves_a_detached_checkout_alone(self):
         build = (ROOT / "scripts/build-from-source.sh").read_text()
         checkout = build[build.index('if [[ -d "$SRC/') : build.index('if [[ -z "$kind"')]

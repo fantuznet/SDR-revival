@@ -243,8 +243,11 @@ class LiveSafety(unittest.TestCase):
             }
             vm() {
                 {
-                    echo '  sdrbox: status'
+                    printf '\\033[0m[  12.125] sdrbox-live[878]:   sdrbox: status\\r\\n'
                     echo '  ssh: status'
+                    echo '[  12.125] sdrbox-live[878]:   unit result: Result=exit-code'
+                    echo '[  12.125] other[878]:   ssh: UNSAFE'
+                    printf '  unit result: %02000dUNSAFE\\n' 0
                     if selftest_units; then echo UNSAFE; fi
                     echo 'SDRBOX-SELFTEST boot: FAIL'
                     for n in {1..80}; do echo 'shutdown'; done
@@ -258,10 +261,12 @@ class LiveSafety(unittest.TestCase):
             ok=True,
         )
         self.assertEqual(logs.count("failed unit: other-"), 16)
+        self.assertIn("  unit result: " + "0" * 1009 + "\n", logs)
         for line in (
             "failed unit: sdr-firstboot.service",
             "failed unit: ssh.socket",
             "unit result: Result=timeout",
+            "unit result: Result=exit-code",
             "sdrbox: status",
             "ssh: status",
             "failed boot",

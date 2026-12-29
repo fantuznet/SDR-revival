@@ -352,8 +352,9 @@ image as well, so the test gives that step 10 minutes. The image itself is
 unchanged.
 
 The boot test checks up to 16 failed SDR box and SSH units. After the
-dashboard checks, it lists up to 32 failed units and prints up to 16 KiB
-of diagnostics per unexpected failure. The test fails if it cannot read
+dashboard checks, it lists up to 32 failed units. For each unexpected
+failure it reserves 4 KiB for unit properties, 4 KiB for status and 8 KiB
+for up to 25 journal entries. The test fails if it cannot read
 either list in full. The emulator has no board revision or radios, so
 `rpi-eeprom-update.service` and `sdr-healthcheck.service` appear in the
 list without their journals.
