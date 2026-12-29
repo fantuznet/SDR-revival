@@ -108,6 +108,7 @@ python3 -B tests/check_build.py
 python3 -B tests/test_maintenance.py
 python3 -B tests/test_rescue.py
 python3 -B tests/test_return_check.py
+python3 -B tests/test_return_process.py
 python3 -B tests/test_journal.py
 python3 -B tests/test_observations.py
 for target in rx pipeline service restart buffers host
@@ -134,6 +135,7 @@ python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
   --target "$work/emulator" -r tests/arm-requirements.txt
 PYTHONPATH="$work/emulator" python3 -B tests/check_ram.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_reset.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_shadow.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
 ```
@@ -193,8 +195,10 @@ or peripheral registers. The M0 uses the upstream endpoint, queue and
 transfer descriptor types with stubbed controller operations. The function probe
 calls `lab_init` directly. The separate [32 KiB reset
 test](tests/check_reset.py) starts at emulated M4 and M0APP vectors and
-copies initial data between SRAM regions. Both tests exclude physical
-USB enumeration and device loading. The [trial criteria](NO_FLASH.md)
+copies initial data between SRAM regions. A separate [shadow test](tests/check_shadow.py)
+maps the first page of each simulated SRAM bank at zero for reset vector
+reads. All tests exclude physical USB enumeration and device loading.
+The [trial criteria](NO_FLASH.md)
 describe how to interpret a successful run.
 
 The M4 clears the queue and announces its test run, stage count,
@@ -203,7 +207,8 @@ capture starts. In the reset test, the cores also check a pinned synthetic
 receiver profile in shared SRAM and exchange a second request and reply.
 The emulator interleaves the CPUs at different instruction ratios,
 dispatches simulated DMA and USB events through the linked vectors and
-checks the first block through completion. [Fault and recovery tests](NO_FLASH.md)
+checks repeated USB completions while DMA reuses retired slots.
+[Fault and recovery tests](NO_FLASH.md)
 cover stalled cores, unexpected interrupts, pending descriptors and
 interrupted observation of a simulated return to stock. Tests also reject
 old offers, mixed four/six-slot builds, changed fields, repeated

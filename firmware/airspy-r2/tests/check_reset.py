@@ -63,7 +63,7 @@ def cpu(base, image, shared):
                 (PIPE + 16, PIPE + 20),  # ready_epoch
                 (PIPE + 144, PIPE + 152),  # accepted and drained
                 (RECORD + 24, RECORD + 32),
-                (RECORD + 36, RECORD + 44),
+                (RECORD + 36, RECORD + 48),
             ]
         )
 
@@ -117,7 +117,7 @@ class Trial:
         self.m4, self.m0 = (cpu(base, images[base], self.shared) for base in (M4, M0))
         self.u = self.m4.u
         self.u.mem_write(check_profile.ADDRESS, check_profile.profile(run))
-        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3, 0, 0, 0, 0, 0, 0))
+        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3) + bytes(28))
 
     def expect(self, m4, m0, *, published=0):
         assert self.u.mem_read(RECORD + 20, 8) == words(m4, m0)
@@ -144,25 +144,29 @@ class Trial:
         execute(self.m4, None)
         self.check_frame(packed)
 
+    def capture(self, i, packed, published):
+        # Unique even when the tone's phase repeats. Keep markers within
+        # 12 bits per ADC sample so they survive packed and raw transfers.
+        prefix = struct.pack("<5H", *self.run.to_bytes(4, "little"), i)
+        source = prefix + tone(i * 4096)[len(prefix) :]
+        self.u.mem_write(ADC + (i % 2) * BLOCK, source)
+        # Stage a terminal count and enter the handler through DMA IRQ2.
+        previous = self.u.mem_read(PIPE, 4)
+        assert self.m4.call("capture", i % 2, packed)
+        assert not self.m4.call("capture", i % 2, packed)
+        assert self.u.mem_read(PIPE, 4) == previous
+        for _ in range(2):  # a repeated interrupt has no new count
+            self.m4.invoke(self.m4.vector(18))
+            assert self.u.mem_read(PIPE, 4) == words(published)
+        return reference(source, packed)
+
     def stage_frame(self, packed):
         self.expect(ARMED, ANSWERED)
         assert self.u.mem_read(RECORD + 32, 8) == words(self.ticket, self.ticket)
         assert self.m0.call("ready")
         for i in range(3):
-            # Unique even when the tone's phase repeats. Keep markers within
-            # 12 bits per ADC sample so they survive packed and raw transfers.
-            prefix = struct.pack("<5H", *self.run.to_bytes(4, "little"), i)
-            source = prefix + tone(i * 4096)[len(prefix) :]
-            self.u.mem_write(ADC + (i % 2) * BLOCK, source)
-            # Stage a terminal count and enter the handler through DMA IRQ2.
-            assert self.m4.call("capture", i % 2, packed)
-            assert not self.m4.call("capture", i % 2, packed)
-            assert self.u.mem_read(PIPE, 4) == words(0)
-            for _ in range(2):  # a repeated interrupt has no new count
-                self.m4.invoke(self.m4.vector(18))
-                assert self.u.mem_read(PIPE, 4) == words(int(i == 2))
+            expected = self.capture(i, packed, int(i == 2))
         assert self.m0.call("poll") == STAGE
-        expected = reference(source, packed)
         length = len(expected) << 16 | 0x8080
         assert self.m0.call("length") == length
         assert self.u.mem_read(PIPE + 28, 12) == words(1, len(expected), 1)
@@ -510,6 +514,99 @@ def first_transfer(images, bench):
     return bench
 
 
+def descriptor_faults(images, bench):
+    # The queue can change after the synthetic completion is staged but
+    # before the handler runs. Do not retire an unowned or altered stage.
+    for i, (target, offset) in enumerate(
+        [("descriptor", n) for n in range(0, 28, 4)] + [("queue", n) for n in (0, 4, 28, 32, 36)]
+    ):
+        trial = Trial(images, bench, 4250 + i)
+        interleave(trial, (17, 17), i % 2)
+        m0 = trial.m0
+        desc = trial.stage_frame(i % 2)
+        assert m0.call("finish")
+        addr = (desc if target == "descriptor" else PIPE) + offset
+        original = int.from_bytes(m0.u.mem_read(addr, 4), "little")
+        m0.u.mem_write(addr, words(original ^ 1))
+        before = m0.u.mem_read(desc, 32)
+        payload = trial.shared[1].raw
+        counters = trial.u.mem_read(PIPE, 8)
+        m0.invoke(m0.vector(24))
+        assert not trial.m4.call("progress")
+        trial.expect(FAILED, FAILED)
+        assert trial.u.mem_read(PIPE, 8) == counters
+        assert trial.u.mem_read(RECORD + 40, 8) == bytes(8)
+        assert m0.u.mem_read(desc, 32) == before and trial.shared[1].raw == payload
+        bench = trial.interrupted_return()
+    return bench
+
+
+def sustained_transfer(images, bench):
+    for packed in (0, 1):
+        trial = Trial(images, bench, 4300 + packed)
+        interleave(trial, (16, 64), packed)
+        m4, m0 = trial.m4, trial.m0
+        desc = trial.stage_frame(packed)
+        size = 6144 if packed else BLOCK
+        # Hold USB while DMA fills the other three slots. A fifth count
+        # must leave the outstanding transfer and all queued bytes alone.
+        ring = [bytes(m0.u.mem_read(STAGE, size))]
+        for i in range(3, 6):
+            ring.append(trial.capture(i, packed, i - 1))
+        full = trial.shared[1].raw
+        trial.capture(6, packed, 4)
+        assert trial.shared[1].raw == full
+        assert trial.u.mem_read(PIPE + 80, 4) == words(1)  # one full-ring drop
+
+        for n in range(12):
+            slot = n % 4
+            address = STAGE + slot * BLOCK
+            assert m0.call("poll") == address
+            assert m0.u.mem_read(address, size) == ring[slot]
+            if n:
+                assert not m0.call("finish", 0, n - 1)
+                m0.invoke(m0.vector(24))
+                assert trial.u.mem_read(PIPE + 4, 4) == words(n)
+            assert m0.call("finish", 0, n)
+            for _ in range(2):
+                m0.invoke(m0.vector(24))
+                assert trial.u.mem_read(PIPE, 8) == words(4 + n, n + 1)
+            # The producer may immediately reuse a retired slot. A valid
+            # completion cannot depend on that slot's old metadata.
+            ring[slot] = trial.capture(n + 7, packed, n + 5)
+            if n == 1:
+                # Replay the moment after retirement but before M0 publishes
+                # the new receipt. A run marker alone must not count twice.
+                trial.u.mem_write(RECORD + 44, words(n))
+                assert not m4.call("progress")
+                trial.u.mem_write(RECORD + 44, words(n + 1))
+            for core in (m4, m0):
+                if packed and core is m0 and n + 1 not in (4, 12):
+                    continue  # sample after one lap, then after two more
+                assert core.call("progress"), "missed USB progress with queued data"
+                assert not core.call("progress"), "counted the same completion twice"
+
+        # Stall with a thirteenth transfer primed. The previous completion
+        # must not keep either watchdog alive. Ignore the late USB interrupt.
+        assert m0.call("poll") == STAGE and m0.call("finish", 0, 12)
+        pending = bytes(m0.u.mem_read(desc, 32))
+        full = trial.shared[1].raw
+        observer = m0 if packed else m4
+        for _ in range(6):
+            assert not observer.call("progress")
+            assert trial.u.mem_read(RECORD + 20, 8) == words(ARMED, ANSWERED)
+        assert not observer.call("progress")
+        states = (ARMED, FAILED) if packed else (FAILED, ANSWERED)
+        assert trial.u.mem_read(RECORD + 20, 8) == words(*states)
+        m0.invoke(m0.vector(24))
+        assert not m4.call("progress")
+        trial.expect(FAILED, FAILED)
+        assert trial.u.mem_read(PIPE, 12) == words(16, 12, 0)
+        assert m0.u.mem_read(desc, 32) == pending and trial.shared[1].raw == full
+        bench = trial.interrupted_return()
+    return bench
+
+
 def exercise(images):
     bench = Rehearsal()
     for packed in (0, 1):
@@ -546,7 +643,7 @@ def exercise(images):
         trial.cold_return()
 
     # Invalid session, wrong profile, unsafe initial state, missing clock or USB.
-    failures = [(0, 0), (4, 0), (12, 0), (16, 1), (16, 2), (16, 0), (40, 1)]
+    failures = [(0, 0), (4, 0), (12, 0), (16, 1), (16, 2), (16, 0), (40, 1), (44, 1)]
     failures.extend((8, 31 ^ (1 << bit)) for bit in range(5))
     for run, (offset, bad) in enumerate(failures, 200):
         trial = Trial(images, bench, run)
@@ -679,6 +776,8 @@ def exercise(images):
     bench = arming_fault(images, bench)
     bench = transfer_faults(images, bench)
     bench = first_transfer(images, bench)
+    bench = descriptor_faults(images, bench)
+    bench = sustained_transfer(images, bench)
 
     trial = Trial(images, bench, MASK)
     interleave(trial, (17, 17), 1)
@@ -697,7 +796,7 @@ def main():
         exercise(images)
     print(
         "32 KiB reset: interleaved raw and packed startup, mapped vectors, "
-        "faults, USB completion and interrupted simulated cold return passed."
+        "faults, sustained USB progress and interrupted simulated cold return passed."
     )
 
 

@@ -42,7 +42,21 @@ live descriptor. The readiness limit is eight polls, each peer wait allows
 handoff, including suspended slots. These limits bound simulation work.
 They give no wall-clock timing guarantee for hardware.
 
-### First transfer and fault handling
+### Which bank supplied the reset vectors?
+
+The separate [shadow test](tests/check_shadow.py) gives each simulated
+processor a read-only, non-executable alias of its first 4 KiB of SRAM at
+address zero. It reads the initial stack pointer and reset vector through
+that alias and executes at the absolute SRAM address. Subsequent M4
+interrupts can use either the alias or the absolute vector table. M0APP
+keeps using its own alias.
+
+The test swaps the backing pages and tries a byte-identical copy from a
+different bank. It checks the expected bank, trial and contents before
+dispatch. The emulator supplies the bank identity. A real receiver still
+needs an independent way to verify the ROM handoff and address mapping.
+
+### Repeated transfers and fault handling
 
 Before reset or interrupt dispatch, the emulator compares the mapped
 vector table, code and initial data against the linked image. It rejects
@@ -51,20 +65,25 @@ the initial data. Tests change all 69 M4 and 48 M0APP vector entries in
 turn, including a correct Thumb address assigned to the wrong interrupt.
 
 The test stages synthetic DMA and USB events separately and dispatches
-them through M4 IRQ2 and M0APP IRQ8. It requires both a retired queue
-slot and a separate M0APP completion marker for the current run. Either
-core can flag a missing first transfer after eight observations by the
-coordinator. A short, failed, duplicate or late USB event cannot retire
-an extra slot. After a fault, the surviving processor checks the failed
-state on its next event. The tests verify that a pending descriptor and
-its sample bytes stay intact while capture stops.
+them through M4 IRQ2 and M0APP IRQ8. M0APP checks the descriptor and held
+slot before retirement. M4 may reuse that slot immediately. Each processor
+checks for a new M0APP completion count matching the retired count and the
+current run. A repeated observation cannot keep the transfer alive.
+
+In each format the test fills all four slots, checks that the next block
+is dropped without overwriting queued samples, then completes twelve
+transfers. It refills each slot before polling for progress. One observer
+waits through two full laps. A stall on the thirteenth transfer must leave
+the descriptor and payload intact, even after a late event. The coordinator
+labels synthetic completions by submission within one run and discards old
+events on cold return. A real USB completion does not supply that label.
 
 The emulator enters fault handlers with the current stack pointer.
 It does not simulate the interrupt controller, exception stacking,
-preemption priorities or exception return. The first-transfer deadline
-applies only while the coordinator schedules observations. It cannot
-detect a later stall during sustained reception or prove that physical
-DMA would stop when a processor stalls.
+preemption priorities or exception return. Either core can signal a stall
+after eight scheduled observations without progress. This budget has no
+wall-clock interpretation and cannot prove that physical DMA would stop
+when a processor stalls.
 
 ### Returning to stock in simulation
 
@@ -86,6 +105,13 @@ interrupted collector can resume from the latest checkpoint held by a
 separate in-memory observer. The observer retains at most five events,
 including the baseline. Resuming retires the previous collector. A missing
 checkpoint or a checkpoint from another trial cannot advance recovery.
+
+The [Linux process test](tests/test_return_process.py) interrupts a child
+collector at four points in each of the five phases. It stops before the
+report, halfway through it, after the parent accepts it or after the
+collector receives confirmation. Only one child runs at a time, with one
+bounded report and a five-second deadline. The parent keeps the checkpoint.
+Loss of the parent, a host reboot and physical power loss remain untested.
 
 These observations are synthetic fixtures. Their markers check consistency
 and cannot authenticate an external report. The test cannot restore a radio,

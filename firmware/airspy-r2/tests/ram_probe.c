@@ -231,11 +231,22 @@ uint32_t lab_drain(void)
 
 uint32_t lab_descriptor(void) { return (uint32_t)(uintptr_t)&slot.td; }
 
+#ifdef LAB_RESET
+static uint32_t held_sequence;
+#endif
+
 uint32_t lab_poll(void)
 {
     if (!lab_active() || lab_offer.drained)
         return 0;
+#ifdef LAB_RESET
+    const uint32_t previous = r2_diag.submitted;
+#endif
     r2_service();
+#ifdef LAB_RESET
+    if (previous != r2_diag.submitted)
+        held_sequence = cm4_data_share.slots[r2_diag.pending % R2_STAGES].sequence;
+#endif
     return ready && !r2_diag.fault && primes == r2_diag.submitted
            ? slot.td.buffer_pointer_page[0] : 0;
 }
@@ -251,9 +262,12 @@ uint32_t lab_page(unsigned index)
 static uint32_t completion;
 static bool pending;
 
-uint32_t lab_finish(uint32_t token)
+// The simulated event source identifies which submission it observed.
+// This ticket is external to the dTD. Real USB hardware does not supply it.
+uint32_t lab_finish(uint32_t token, uint32_t ticket)
 {
-    if (!lab_active() || !ready || pending || q->active != &slot)
+    if (!lab_active() || !ready || pending || q->active != &slot ||
+        ticket != r2_diag.pending)
         return 0;
     completion = token;
     pending = true;
@@ -264,14 +278,36 @@ void lab_irq(void)
 {
     if (!lab_active() || !pending)
         return;
+    // Validate the descriptor while M0 still owns the stage. DMA can
+    // overwrite it as soon as the completion callback retires this block.
+    const uint32_t index = r2_diag.pending % R2_STAGES;
+    const volatile struct r2_slot *held = &cm4_data_share.slots[index];
+    const uint32_t bytes = held->length;
+    const uint32_t address = (uint32_t)(uintptr_t)&r2_usb_base[index * R2_WORDS];
+    const uint32_t used = cm4_data_share.published - r2_diag.pending;
+    if (!used || used > R2_STAGES || cm4_data_share.retired != r2_diag.pending ||
+        held->epoch != 1 || cm4_data_share.epoch != 1 || held->sequence != held_sequence ||
+        (bytes != R2_BYTES && bytes != R2_PACKED) || bytes != slot.maximum_length ||
+        slot.td.next_dtd_pointer != USB_TD_NEXT_DTD_POINTER_TERMINATE ||
+        slot.td.total_bytes != (USB_TD_DTD_TOKEN_TOTAL_BYTES(bytes) |
+            USB_TD_DTD_TOKEN_IOC | USB_TD_DTD_TOKEN_STATUS_ACTIVE) ||
+        slot.td.buffer_pointer_page[0] != address ||
+        slot.td.buffer_pointer_page[1] != address + 4096u ||
+        slot.td.buffer_pointer_page[2] || slot.td.buffer_pointer_page[3] ||
+        slot.td.buffer_pointer_page[4] ||
+        r2_diag.pending != r2_diag.completed || !cm4_data_share.running ||
+        cm4_data_share.dma_fault) {
+        lab_fail();
+        return;
+    }
     pending = false;
     ready = false;
     slot.td.total_bytes = completion;
     rx.transfer_complete(&rx);
-    if (!r2_diag.fault && r2_diag.completed == 1 && !q->active &&
-        q->free_transfers == &slot && cm4_data_share.retired == 1) {
-        extern void lab_completed(void);
-        lab_completed();
+    if (!r2_diag.fault && r2_diag.completed == r2_diag.submitted && !q->active &&
+        q->free_transfers == &slot && cm4_data_share.retired == r2_diag.completed) {
+        extern void lab_completed(uint32_t);
+        lab_completed(r2_diag.completed);
     } else {
         lab_fail();
     }
