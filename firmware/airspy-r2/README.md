@@ -89,6 +89,13 @@ USB. Tests also change individual backup pages, identities, calibration
 and readback results. Physical recovery remains a prerequisite for a
 trial on a spare. There is no automatic erase or automatic rollback.
 
+A separate Linux test terminates a child process at 12 points while
+writing **synthetic** backup and recovery records in temporary directories.
+The previous entry can remain intact yet stale after an interrupted
+replacement. A parent process holds the independently expected state.
+This tests file visibility after process death. It assumes a trustworthy
+external record and cannot establish power-loss durability.
+
 ## Reproduce on Linux
 
 Install a host C compiler, make, python3-yaml, gcc-arm-none-eabi,
@@ -100,8 +107,9 @@ work=$(mktemp -d)
 python3 -B tests/check_build.py
 python3 -B tests/test_maintenance.py
 python3 -B tests/test_rescue.py
+python3 -B tests/test_journal.py
 python3 -B tests/test_observations.py
-for target in rx pipeline service restart buffers
+for target in rx pipeline service restart buffers host
 do
   cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic "tests/test_$target.c" -o "$work/$target"
   "$work/$target"
@@ -117,7 +125,7 @@ cross-link output. The emulator needs no connected devices.
 ```sh
 python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
   --target "$work/emulator" -r tests/arm-requirements.txt
-PYTHONPATH="$work/emulator" python3 -B tests/check_ram.py
+PYTHONPATH="$work/emulator" python3 -B tests/check_ram.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
 ```
@@ -178,6 +186,18 @@ USB staging to `0x10010000–0x10017fff` in the lab. This assumes access by
 both cores. USB controller access, contention and the full memory map
 still need verification. The probe has no boot vector or hardware loader.
 The ordinary linked preview keeps two slots.
+
+The emulated M4 also exercises the
+[original correction](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L342-L347)
+and clock choice with synthetic SRAM inputs. At the R2 tuner reference of
+25 MHz, −1,000 ppb should subtract 25 Hz. Adding half the divisor before
+signed division and truncating toward zero subtracts only 24 Hz. A
+lab-only comparison rounds to the nearest Hz, ties away from zero.
+Across 416 combinations it keeps the arithmetic error within half a Hz
+(20 ppb) when calibration applies. Missing calibration and an external
+reference leave the nominal value intact. A late CLKIN loss cannot switch
+the selected plan. This calculation neither measures oscillator error
+nor changes the receiver's tuning, stored calibration or GPSDO.
 
 Eight fresh runs cover both depths, both formats and two inputs. The
 test follows the descriptor page pointers, checks bytes and ticket wrap,
@@ -257,6 +277,16 @@ a verified queue. Tests cover 81 delay pairs, seven interrupted transfers,
 256 EP0 pool combinations, late events, overlapping stops and corruption
 after verification. The producer acknowledgement and controller behaviour
 are simulated. No automatic restart is enabled in the linked preview.
+
+A second model follows the
+[host library stop order](https://github.com/airspy/airspyone_host/blob/229d5a5045b890621cd9cc200a19b1541c6021ae/libairspy/src/airspy.c#L1115-L1155)
+and waits for all 16 callbacks before reusing host slots. It tries every
+device block offset in a 32-block raw or 24-block packed host buffer.
+Of 168 scenarios, 56 with a natural completion permit a new request.
+The 112 short or missing completions keep the device transfer quarantined.
+A client requiring the unsupported GPIO bias command must stop. The
+test simulates that refusal and callback ordering. It does not run
+libusb or change the host library.
 
 A permanently active transfer can prevent progress. Some stock reset,
 flush and control paths still wait. Even an ordinary stop with a transfer

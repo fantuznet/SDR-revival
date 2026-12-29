@@ -49,7 +49,7 @@ invalid input. Exit 0 means the trace was parsed.
   (2500000 or 10000000). Optional `si5351c_read` holds four startup bytes.
   The second byte retains only CLKIN loss, 0 for external or 16 for crystal.
 - Each row represents 4,096 delivered real samples. Supply nondecreasing
-  host time `t_ns` and a positive stream `epoch` that changes on restart.
+  host time `t_ns` and a positive stream `epoch` that increases on restart.
   Optional `sequence` counts observed DMA completions modulo 2³². Optional
   `first_sample` is an independent, unwrapped ADC sample index. Never
   manufacture it from arrival times, row numbers or the DMA counter.
@@ -60,6 +60,9 @@ invalid input. Exit 0 means the trace was parsed.
   measured input frequency (`measured_hz`) and `loss_count` only when
   available. Snapshots expire after two seconds or a stream change.
   Receiver selection and GPSDO evidence are reported separately.
+  The independent frequency check accepts 10 MHz ±2 Hz as the lab
+  tolerance. An in-range reading cannot prove continuous phase lock.
+  Keep measurement uncertainty alongside the trace.
 
 A null loss total means insufficient or conflicting evidence. Zero covers
 only the intervals between supplied markers. It cannot exclude corruption

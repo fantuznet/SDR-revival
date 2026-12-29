@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from check_m4 import BLOCK, reference
+from check_source import clock_source
 from unicorn import (
     UC_ARCH_ARM,
     UC_HOOK_MEM_READ,
@@ -89,7 +90,7 @@ def link(work, base, stages):
         "-Wl,--build-id=none,-z,max-page-size=4096,-T,ram_probe.ld",
     ]
     if base == M4:
-        flags.append("-DLAB_M4")
+        flags.extend(["-DLAB_M4", "-I", work, "test_clock.c", "-lgcc"])
     subprocess.run(
         ["arm-none-eabi-gcc", *flags, "ram_probe.c", "-o", path], cwd=HERE, check=True, timeout=30
     )
@@ -151,6 +152,8 @@ class Core:
             except UcError:
                 continue
             raise AssertionError("unexpected mapping")
+        if base == M4:
+            corrections(self)
         self.call("init")
 
     def call(self, name, arg=0, second=0):
@@ -190,6 +193,25 @@ def phase(data, packed, start):
             for i, sample in enumerate(samples)
         )
     )
+
+
+def corrections(core):
+    # Independent integer oracle for 25 MHz, exactly 40 ppb per Hz. Include
+    # half-Hz ties, absent calibration and CLKIN loss before/after selection.
+    for ppb in (-1000, -60, -40, -21, -20, -19, 0, 19, 20, 21, 40, 60, 1000):
+        for flags in range(32):
+            inherited = core.call("clock", flags, ppb & MASK)
+            nearest = core.call("nearest")
+            applied = ppb if flags & 16 and flags & 1 else 0
+            delta = (abs(applied) + 20) // 40
+            assert nearest == 25_000_000 + (-delta if applied < 0 else delta)
+            assert abs((nearest - 25_000_000) * 40 - applied) <= 20
+            # C integer division truncates toward zero, even below a negative tie.
+            biased = applied + 20
+            magnitude = abs(biased) // 40
+            assert inherited == 25_000_000 + (-magnitude if biased < 0 else magnitude)
+            if applied == -1000:
+                assert inherited == 24_999_976 and nearest == 24_999_975
 
 
 def exercise(images, stages, packed, carrier):
@@ -288,13 +310,19 @@ def exercise(images, stages, packed, carrier):
 def main():
     if not __debug__:
         raise SystemExit("RAM probe needs assertions")
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: check_ram.py ARM_SOURCE")
+    core = (Path(sys.argv[1]) / "common/airspy_core.c").read_text()
     with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "clock.inc").write_text(clock_source(core))
         for stages in (2, 4):
             images = {base: link(Path(tmp), base, stages) for base in (M4, M0)}
             for packed in (False, True):
                 for carrier in (False, True):
                     exercise(images, stages, packed, carrier)
             print(f"SRAM probe: {stages} stages, raw and packed, 4 isolated cold runs passed.")
+        print("416 clock cases per run. At -1000 ppb, inherited -24 Hz and nearest -25 Hz.")
+        print("Carrier fixture: gap of 16384 samples, phase error below 0.002 rad with markers.")
 
 
 if __name__ == "__main__":
