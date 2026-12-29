@@ -242,5 +242,5 @@ A second pass of the same day, highest 88°, gave 2483, 2359 and 2622 frames at 
   `sdrbox satpictures decode` or before the box could do this.
 - The pictures show the region around the box. Think of that before you publish them.
 - SatDump can also decode during the pass, with its own
-  [autotrack](https://docs.satdump.org/autotrack.html). sdrbox records first, so a
+  [autotrack](https://github.com/SatDump/SatDump/tree/9fee0793c7d42bea2d401d330422e18c33c126fa/src-cli/legacy/autotrack). sdrbox records first, so a
   pass can be decoded again with other settings, and other programs can use the file.

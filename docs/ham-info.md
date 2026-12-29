@@ -392,7 +392,7 @@ Every link was checked in December 2026.
 
 - [NOAA SWPC real-time solar wind](https://www.spaceweather.gov/products/solar-wind)
 - [GFZ Potsdam: Hp30 and Hp60 indices](https://kp.gfz.de/en/hp30-hp60)
-- [INTERMAGNET data portal (magnetic observatories)](https://intermagnet.org/data_portal)
+- [INTERMAGNET data portal (magnetic observatories)](https://intermagnet.org/data_download.html#intermagnet-data-portal)
 - [NOAA NCEI: World Magnetic Model](https://www.ncei.noaa.gov/products/world-magnetic-model)
 - [Open-Meteo: weather forecast data](https://open-meteo.com/)
 

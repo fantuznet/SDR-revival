@@ -13,6 +13,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Update references for RF mapping, aircraft messages, satellite tracking
+  and radio networks. Clarify local dashboard access and CodeQL coverage.
 - Keep scheduled satellite recovery pending when another process briefly
   blocks access. Bound tag downloads and retain unit failures from Live and
   Pi boot tests.

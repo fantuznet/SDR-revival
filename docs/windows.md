@@ -28,7 +28,8 @@ both, each with a `.sha256` file:
 2. **Radio drivers.** Plug the radios in and leave **Set up the radio drivers**
    ticked on the last page. Windows asks once for administrator rights.
    See [below](#radio-drivers).
-3. **Dashboard.** It opens in the browser on <http://127.0.0.1:8080>. Press
+3. **Dashboard.** On the Windows PC, open `http://127.0.0.1:8080` if the browser
+   does not open automatically. Press
    **Find radios**: it writes a first station for each radio and starts them.
 
 With the zip, double-click `radio-drivers.cmd`, then `sdrbox-dashboard.cmd`. The

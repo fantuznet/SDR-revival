@@ -137,7 +137,7 @@ cannot update the DSP helper.
 | [AGCOM frequency register](https://catastofrequenze.agcom.it/) (`rfmap import agcom`) | Italy: FM, DAB+ and TV transmitters with frequency or channel, power and station names ([details](#italy)) | Public register without a stated licence, which Italian law counts as open (Codice dell'amministrazione digitale, art. 52). Milan's extract is CC BY 4.0 |
 | [FCC FM Query](https://www.fcc.gov/media/radio/fm-query) and [TV Query](https://www.fcc.gov/media/television/tv-query) (`rfmap register us-broadcast`) | United States: licensed FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Work of the US government, public domain |
 | [ISED spectrum licences, broadcast](https://open.canada.ca/data/en/dataset/508040d7-6fa9-46e4-afbc-aa61f3ca317e) (`rfmap register ca-broadcast`) | Canada: FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Open Government Licence - Canada |
-| [ACMA list of transmitters that broadcast](https://www.acma.gov.au/list-transmitters-licence-broadcast) (`rfmap register au-broadcast`) | Australia: FM, DAB+ and TV transmitters with frequency or channel, power and call sign ([details](#australia)) | CC BY, credit "© Commonwealth of Australia (ACMA)" |
+| [ACMA broadcast transmitters](https://data.gov.au/data/dataset/d8c576fa-47b3-470a-9e83-672bf54e8a80) (`rfmap register au-broadcast`) | Australia: FM, DAB+ and TV transmitters with frequency or channel, power and call sign ([details](#australia)) | CC BY, credit "© Commonwealth of Australia (ACMA)" |
 | Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`, and for FM also `station,pi`: [your own list](#your-own-list), or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
@@ -335,12 +335,12 @@ the stations of the CBC send the code of their network, which tells the country 
 #### Australia
 
 `au-broadcast` is the regulator's file of all transmitters that broadcast. Its
-address changes with every edition, so the box looks it up on [ACMA's
-page](https://www.acma.gov.au/list-transmitters-licence-broadcast), or on
-`data.gov.au` if that page does not answer. FM, DAB+ and TV are read, AM is not.
-Neither page answered our check on GitHub within a minute on 26 December 2026. If
-yours does not get an answer, get **Broadcast Transmitter Excel** with a browser and
-import it as it is:
+address changes with every edition, so the box checks ACMA's **List of
+transmitters licensed to broadcast** first. It then tries the
+[Australian Government data catalogue](https://data.gov.au/data/dataset/d8c576fa-47b3-470a-9e83-672bf54e8a80),
+which can lag behind ACMA. The import covers FM, DAB+ and TV and skips AM.
+If automatic download fails, get **Broadcast Transmitter Excel** from ACMA
+in a browser and import the ZIP file directly.
 
 ```sh
 sdrdsp rfmap import acma BroadcastTransmitterExcel.zip
@@ -698,7 +698,7 @@ assumption. **Guess** means that nothing usable was found.
 | Railways, trams, trolleybuses | [NBSIR 82-1669](https://www.govinfo.gov/content/pkg/GOVPUB-C13-aa16907301110bf3aa3f93b502ece457/pdf/GOVPUB-C13-aa16907301110bf3aa3f93b502ece457.pdf): metro cars at full power, 16 m, 10 kHz: 10 dB above the ambient from 1 to 3 MHz, 5 dB from 4 to 7 MHz, only short impulses above 8 MHz | [EN 50121-2](https://cdn.standards.iteh.ai/samples/61981/9a26d7f065ec44e19db3d2c2d880ad29/SIST-EN-50121-2-2017.pdf): 36, 33, 24 and 20 dB per decade, changing at 0.4, 1.6 and 110 MHz |
 | Substations from 76 kV | Limit: [ICES-004](https://ised-isde.canada.ca/site/spectrum-management-telecommunications/sites/default/files/attachments/2022/ICES-004i5-EN.pdf), table 2, by voltage, quasi-peak in 9 kHz, 15 m from the fence, 0.15 to 30 MHz, fair weather | Its table 3: 30 dB per decade |
 | Smaller substations, and transformer kiosks mapped without a voltage (`substation=minor_distribution`) | Guess: 30 dB at 30 m and 1 MHz | Guess: 16 dB per decade |
-| Wind turbines, solar plants | Limit: CISPR 11, table 20, class A on site, over 20 kVA, quasi-peak, 30 m away: 13.5, 3.5, -11.5 and -21.5 dBµA/m in 9 kHz, changing at 0.49, 3.95 and 20 MHz, then 30 dBµV/m in 120 kHz up to 230 MHz and 37 up to 1 GHz ([Chinese draft with the text of the 2024 edition](https://www.ylzbzz.org.cn/uploadfile/2024/0719/20240719051135158.pdf)) | 20 dB per decade, as the standard says, and 40 from five wavelengths or 100 m on. That agrees within 2 dB with [table 1 of a TNO paper](https://publications.tno.nl/publication/34643455/ZJvB5KWY/hoefsloot-2023-radio.pdf) for 160 MHz |
+| Wind turbines, solar plants | Limit: CISPR 11, table 20, class A on site, over 20 kVA, quasi-peak, 30 m away: 13.5, 3.5, -11.5 and -21.5 dBµA/m in 9 kHz, changing at 0.49, 3.95 and 20 MHz, then 30 dBµV/m in 120 kHz up to 230 MHz and 37 up to 1 GHz ([Chinese draft with the text of the 2024 edition](https://www.ylzbzz.org.cn/uploadfile/2024/0719/20240719051135158.pdf)) | 20 dB per decade, as the standard says, and 40 from five wavelengths or 100 m on. That agrees within 2 dB with [table 1 of Hoefsloot’s TNO white paper (2023)](https://repository.tno.nl/SingleDoc?docId=65476) for 160 MHz |
 | Wind turbines from 600 MHz | [ECC Report 321](https://docdb.cept.org/download/0ccdddf8-5803/ECC%20Report%20321.pdf): the strongest of 14 turbines, rms from about 150 m: -147 dBW/Hz at 610 MHz, -150 at 1413 MHz. That is below thermal noise at 30 m | As above |
 
 The conversions, all in `sdrdsp/rfmap/linenoise.py`:
@@ -787,7 +787,7 @@ The map has no layer for solar roofs, for two reasons:
   would look noisy and its neighbour quiet.
 - One roof is not like the next, nor like itself a year later. A Swiss amateur measured one
   with optimisers from 75 m away
-  ([HBradio 5/2017](https://www.uska.ch/wp-content/uploads/hbradio/HBradio_17-05.pdf), page 11,
+  ([HBradio 5/2017](https://uska.ch/de/download/hbradio-5-2017/), page 11,
   peak readings in 1.8 kHz, field strength from a beam with a known antenna factor):
 
 | At 21 MHz, 75 m from the roof | Field in 1.8 kHz | Above thermal noise |

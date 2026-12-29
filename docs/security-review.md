@@ -67,9 +67,12 @@ Two more came up on 2026-12-27, before 0.25.0
 From 300 changed files on, GitHub seems unable to tell old alerts from new ones,
 and an open alert on `main` then stops the pull request.
 
-CodeQL leaves out a file it cannot read, and its check stays green. The
-[status page](https://github.com/fantuznet/SDR-revival/security/code-scanning/tools/CodeQL/status)
-says so; `tests/test_code_scanning.py` guards against the two causes found so far.
+A successful CodeQL check can omit files it could not read. Maintainers
+with access to code scanning can review coverage on GitHub's
+[tool status page](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/manage-your-configuration/use-the-tools-status-page-for-code-scanning).
+In this repository, open **Security and quality → Code scanning → Tool status** and
+select **CodeQL**. `tests/test_code_scanning.py` guards against the two
+causes found so far.
 
 ## Follow-up register
 
