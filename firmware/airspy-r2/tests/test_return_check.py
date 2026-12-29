@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import maintenance as m
-from return_check import Rehearsal, simulated_return, verify_return
+from return_check import RecoveryHold, Rehearsal, simulated_after, simulated_return, verify_return
 
 RUN = 1
 
@@ -163,6 +163,58 @@ class ReturnCheck(unittest.TestCase):
         for old in (self.events[0].samples, simulated_return(RUN + 1)[-1].samples):
             self.reject(4, samples=new[:12] + old[12:8192] + new[8192:8204] + old[8204:])
             self.reject(4, samples=new[:1024] + old[1024:1040] + new[1040:])
+
+    def test_lost_observer_needs_independent_original_inventory(self):
+        before = self.events[0]
+        for old in (None, self.events[1], simulated_return(2)[0], replace(before, samples=b"")):
+            with self.assertRaises(ValueError):
+                RecoveryHold(RUN, trusted_before=old, trusted_high_water=RUN)
+        for invalid in (None, True, 1.0, 0, 1 << 32):
+            with self.assertRaises(ValueError):
+                RecoveryHold(RUN, trusted_before=before, trusted_high_water=invalid)
+        with self.assertRaises(ValueError):
+            RecoveryHold(2, trusted_before=simulated_return(2)[0], trusted_high_water=1)
+        hold = RecoveryHold(RUN, trusted_before=before, trusted_high_water=0xFFFFFFFE)
+        for duplicate in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaises(TypeError):
+                duplicate(hold)
+        self.assertEqual(hold.reserve(), 0xFFFFFFFF)
+        with self.assertRaises(ValueError):
+            hold.finish(0xFFFFFFFF, None)
+        with self.assertRaises(ValueError):
+            hold.reserve()  # never wrap to an old ID
+        self.assertTrue(hold.pending)
+
+    def test_only_a_whole_fresh_return_can_resolve_an_observer_loss(self):
+        hold = RecoveryHold(RUN, trusted_before=self.events[0], trusted_high_water=45)
+        previous = simulated_after(45)
+        epoch = hold.reserve()
+        self.assertEqual(epoch, 46)
+        with self.assertRaises(ValueError):
+            hold.reserve()
+        for corrupt in (
+            lambda rows: rows[:-1],
+            lambda rows: rows * 2,
+            iter,
+            lambda rows: previous,
+            lambda rows: (rows[0], previous[1], *rows[2:]),
+            lambda rows: (replace(rows[0], snapshot=previous[0].snapshot), *rows[1:]),
+            lambda rows: (*rows[:-1], replace(rows[-1], samples=previous[-1].samples)),
+            lambda rows: (rows[1], rows[0], *rows[2:]),
+        ):
+            current = simulated_after(epoch)
+            with self.assertRaises(ValueError):
+                hold.finish(epoch, corrupt(current))
+            with self.assertRaises(ValueError):
+                hold.finish(epoch, current)  # even valid late evidence cannot reuse an ID
+            self.assertTrue(hold.pending)
+            epoch = hold.reserve()
+        hold.finish(epoch, simulated_after(epoch))
+        self.assertFalse(hold.pending)
+        with self.assertRaises(ValueError):
+            hold.finish(epoch, simulated_after(epoch))
+        with self.assertRaises(ValueError):
+            hold.reserve()
 
     def test_each_readback_is_pinned_to_the_spare(self):
         for i in (0, 1, 3, 4):

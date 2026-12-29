@@ -42,6 +42,13 @@ live descriptor. The readiness limit is eight polls, each peer wait allows
 handoff, including suspended slots. These limits bound simulation work.
 They give no wall-clock timing guarantee for hardware.
 
+The last reply can become stale while M4 starts the queue. The test stops
+M0APP just after M4 enables simulated DMA, starts the queue or publishes
+the armed state, and during the final profile scan. M4 checks the peer
+after reading the profile and before unmasking interrupts. Each fault must
+leave DMA stopped, M4 interrupts masked, both cores in the failed state
+and no samples published.
+
 ### Which bank supplied the reset vectors?
 
 The separate [shadow test](tests/check_shadow.py) gives each simulated
@@ -78,6 +85,16 @@ the descriptor and payload intact, even after a late event. The coordinator
 labels synthetic completions by submission within one run and discards old
 events on cold return. A real USB completion does not supply that label.
 
+Another test pauses M0APP inside its second USB interrupt, just after it
+retires the slot or during the next profile read. M4 has yet to see the
+first receipt. That count is new to M4 but already behind the queue,
+so it cannot reset the watchdog.
+After seven unsuccessful polls the handler can resume and report progress
+once. On poll eight M4 stops DMA. M0APP then rechecks the peer and leaves
+the previous receipt intact. The retired slot stays retired in both cases.
+This test runs with raw and packed samples. It checks specific instruction
+boundaries and makes no assumption that the two CPUs stop atomically.
+
 The emulator enters fault handlers with the current stack pointer.
 It does not simulate the interrupt controller, exception stacking,
 preemption priorities or exception return. Either core can signal a stall
@@ -111,11 +128,31 @@ collector at four points in each of the five phases. It stops before the
 report, halfway through it, after the parent accepts it or after the
 collector receives confirmation. Only one child runs at a time, with one
 bounded report and a five-second deadline. The parent keeps the checkpoint.
-Loss of the parent, a host reboot and physical power loss remain untested.
+
+### If the observer itself stops
+
+A separate Linux drill terminates the process holding the checkpoint
+after each of the five phases. The test parent models a separate inventory
+that retained only the original stock observation, the unresolved run ID
+and the highest observation ID issued. If any of these is missing, recovery
+stays unresolved. A replacement cannot invent a new baseline.
+
+The inventory reserves a fresh ID before starting a replacement. The
+replacement must supply all four observations again under that ID. The
+test loses the first replacement after zero through four observations,
+including a crash after a complete report reached the parent. A later
+replacement starts from the independent read every time. Only a clean exit
+with all four matching observations can clear the simulated hold.
+
+Each attempt uses one process, a five-second deadline and one fixed-size
+batch of at most 213,322 bytes. A timeout, extra byte, short read or invalid
+report spends that ID. A delayed result cannot satisfy the next attempt.
+The ID cannot wrap. These checks assume one trusted inventory survives.
+They do not test storage durability, a host reboot or physical power loss.
 
 These observations are synthetic fixtures. Their markers check consistency
 and cannot authenticate an external report. The test cannot restore a radio,
-demonstrate power loss or recover a lost observer record. Missing evidence
+demonstrate power loss or recover a lost inventory. Missing evidence
 leaves the trial unresolved. See the [negative cases](tests/test_return_check.py).
 
 ## Why loading bytes into RAM is insufficient
