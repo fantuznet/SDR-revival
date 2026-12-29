@@ -247,6 +247,20 @@ class Maintenance(unittest.TestCase):
                 self.assertFalse(radio.powered or radio.usb)
                 self.assertEqual(radio.backup.sector, m.IMAGES[m.STOCK])
                 self.assertEqual(radio.attempts, 1 + int(stage not in m.BEFORE))
+                self.assertEqual(radio.awaiting_usb, stage == "ack")
+                radio.powered = radio.usb = True
+                radio.running = m.STOCK
+                if stage != "ack":
+                    with self.assertRaises(ValueError):
+                        radio.confirm_recovery()
+                    self.assertTrue(radio.pending)
+                    continue
+                # If the final acknowledgement was lost, use independent
+                # read-only evidence. Never repeat the verified restore.
+                self.refused(radio, m.STOCK, m.IMAGES[m.STOCK], offline=True)
+                radio.confirm_recovery()
+                self.assertFalse(radio.pending)
+                self.assertEqual(radio.attempts, 2)
 
 
 if __name__ == "__main__":

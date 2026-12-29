@@ -256,6 +256,30 @@ _Static_assert(ADCHS_DMA_NUM_LLI == 2, "expected alternating DMA halves");
     sources[USB] = sources[USB].replace(
         marker, marker + '\n  __asm__ volatile ("dmb" ::: "memory");', 1
     )
+    # A bus reset invalidates the setup and completion bits in the same
+    # status snapshot. Dispatching UI first can start a stale RX request.
+    reset = """  if( status & USB0_USBSTS_D_URI ) {
+    // USB reset received.
+    usb_bus_reset(usb_device_usb0);
+  }
+"""
+    ui = "  if( status & USB0_USBSTS_D_UI ) {"
+    if sources[USB].count(reset) != 1 or sources[USB].count(ui) != 1:
+        raise ValueError("unexpected USB interrupt dispatch")
+    sources[USB] = (
+        sources[USB]
+        .replace(reset, "")
+        .replace(
+            ui,
+            """  if (status & USB0_USBSTS_D_URI) {
+    usb_bus_reset(usb_device_usb0);
+    return;
+  }
+
+"""
+            + ui,
+        )
+    )
     # Keep the four existing M4 status observations visible to a debugger.
     # Do not introduce I2C traffic, change clock selection or export a USB command.
     sources[CORE] = sources[CORE].replace(

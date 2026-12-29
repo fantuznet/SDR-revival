@@ -30,6 +30,9 @@ def check(root):
     for name in ("set_rf_bias_command", "set_receiver_mode"):
         start = requests.index("usb_request_status_t usb_vendor_request_" + name + "(")
         controls.append(requests[start : requests.index("\n}", start) + 2])
+    usb = (root / "common/usb.c").read_text()
+    start = usb.index("void usb0_isr(void)")
+    controls.append(usb[start : usb.index("\n}", start) + 2])
     m0 = (root / "airspy_m0/airspy_m0.c").read_text()
     start = m0.index("void usb_configuration_changed(")
     controls.append(m0[start : m0.index("\n}", start) + 2])

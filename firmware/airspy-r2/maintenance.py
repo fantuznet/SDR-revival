@@ -225,8 +225,11 @@ class Rehearsal:
         checkpoint("identify")
         if offline:
             self._check_board(offline=True)
+            # Remember verified stock before the final acknowledgement.
+            # Losing that acknowledgement must not force another erase.
+            self.awaiting_usb = True
         else:
             self._verify_boot(version)
         checkpoint("ack")
         # An offline readback cannot establish that normal USB recovered.
-        self.awaiting_usb = self.pending = offline
+        self.pending = offline

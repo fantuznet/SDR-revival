@@ -23,6 +23,21 @@ static void disable_biast_power(void) { power_off++; }
 static void usb_transfer_schedule_ack(unsigned in) { assert(in == 1); acks++; }
 static void set_receiver_mode(unsigned value) { mode = value; }
 
+// Replay the actual top-level IRQ handler with an event trace. A reset
+// invalidates both SETUP and completion callbacks in the same snapshot.
+enum { USB0_USBSTS_D_UI = 1, USB0_USBSTS_D_UEI = 2, USB0_USBSTS_D_URI = 64 };
+static usb_device_t *usb_device_usb0;
+static uint32_t events;
+static unsigned trace;
+static uint32_t usb_get_status(void) { return events; }
+static void usb_check_for_setup_events(void) { trace = 10 * trace + 1; }
+static void usb_check_for_transfer_events(void) { trace = 10 * trace + 2; }
+static void usb_bus_reset(usb_device_t *device)
+{
+    assert(device == usb_device_usb0);
+    trace = 10 * trace + 3;
+}
+
 #include "control.inc"
 
 int main(void)
@@ -63,6 +78,15 @@ int main(void)
         usb_configuration_changed(&device);
         assert(mode == RECEIVER_MODE_OFF);
     }
-    puts("65536 bias and 327680 receiver-mode setup requests passed.");
+    usb_device_usb0 = &device;
+    for (events = 0; events < 128; events++) {
+        trace = 0;
+        usb0_isr();
+        if (events & USB0_USBSTS_D_URI)
+            assert(trace == 3);
+        else
+            assert(trace == ((events & USB0_USBSTS_D_UI) ? 12u : 0u));
+    }
+    puts("65536 bias and 327680 receiver-mode setup requests and 128 IRQ snapshots passed.");
     return 0;
 }

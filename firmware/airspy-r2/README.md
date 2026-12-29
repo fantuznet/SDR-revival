@@ -33,6 +33,8 @@ uses one bulk IN descriptor. The preview keeps that descriptor on endpoint
    boot. A host may already have received a prefix, so there is no replay.
    A restart discards stale, unsubmitted slots. Rate or format changes
    require an idle, stopped stream. USB configuration does not start RX.
+   A bus reset takes priority over setup and completion events in the
+   same interrupt snapshot.
 
 The debugger can inspect `cm4_data_share` for observed, warm-up, full and
 unstable counts, stream generations and DMA faults. `r2_diag` records USB
@@ -65,7 +67,9 @@ correction. It checks the internal reference and absent CLKIN before erase.
 An ambiguous write blocks retries. After explicit offline recovery, the
 model still requires a separate USB observation of the expected board,
 serial, protocol, stock version, sector bytes, calibration and clock state.
-A successful readback alone leaves recovery pending.
+A successful readback alone leaves recovery pending. If the last offline
+acknowledgement is lost after verification, the model accepts a subsequent
+read-only confirmation without repeating the erase.
 
 The tests cover 3,126 power and USB cuts across three transitions and 521
 power cuts during the recovery drill. They exercise half-page and whole-page
@@ -108,7 +112,7 @@ not authenticate the archive.
 | Sample integrity | Split USB reads across 1,024 more ADC completions in each format, pending interrupt at startup, mid-copy changes, reset while busy and exhaustive 12-bit packing lanes |
 | ARM cross-link | Two clean builds from one download with matching loadable segments, vector addresses, reset handlers, image size budgets, required and forbidden symbols, labelled M0 embedded in M4. The separate M0s links but stays halted by upstream design |
 | M4 clock replay | 4,096 combinations of status, reference changes and calibration validity using the staged selection code with simulated reads |
-| M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs using the staged handlers |
+| M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs, plus 128 USB interrupt snapshots using the staged handlers |
 
 ## Limits and next tests
 
@@ -127,7 +131,8 @@ memory visibility or interrupt flag behaviour on the controller.
 A permanently active transfer can prevent progress. Some stock reset,
 flush and control paths still wait. Even an ordinary stop with a transfer
 in flight may require a fresh boot. Automatic restart needs a verified
-controller flush. The preview cannot fix a receiver that fails to enumerate
+controller flush. Control endpoint queue ownership after repeated resets
+still needs a separate test. The preview cannot fix a receiver that fails to enumerate
 with an external clock.
 
 [Issue 536](https://github.com/fantuznet/SDR-revival/issues/536) tracks the
