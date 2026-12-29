@@ -34,6 +34,22 @@ struct r2_pipe {
 #endif
 };
 
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+// Keep a redundant nibble and the low 24 ticket bits. Detect a changed
+// index or a stale cursor before it selects a live buffer. A zeroed pipe
+// represents ticket zero, slot zero. This is a consistency check only.
+static inline uint32_t r2_cursor(uint32_t ticket, unsigned stage)
+{
+    return (ticket << 8) | (stage << 4) | stage;
+}
+
+static inline unsigned r2_index(uint32_t ticket, uint32_t tag)
+{
+    const unsigned stage = tag & 15u;
+    return tag == r2_cursor(ticket, stage) ? stage : R2_STAGES;
+}
+#endif
+
 _Static_assert(sizeof(struct r2_pipe) <= 128, "M4 mailbox budget exceeded");
 extern volatile struct r2_pipe cm4_data_share;
 extern uint32_t r2_adc_base[2 * R2_WORDS], r2_usb_base[R2_STAGES * R2_WORDS];

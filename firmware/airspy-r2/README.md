@@ -114,6 +114,12 @@ do
   cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic "tests/test_$target.c" -o "$work/$target"
   "$work/$target"
 done
+for depth in 4 6
+do
+  cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -DR2_SRAM_LAB="$depth" \
+    tests/test_sram32.c -o "$work/stress"
+  "$work/stress"
+done
 python3 -B build.py --repeat "$work/arm"
 python3 -B tests/check_source.py "$work/arm/source"
 ```
@@ -178,14 +184,35 @@ can also access the flash chip. A RAM linker script alone cannot isolate
 this code. The existing ROM-to-RAM build still has those dependencies.
 
 `tests/check_ram.py` separately links the capture and queue code as two
-freestanding Thumb programs. It calls test functions with zeroed SRAM,
-read-only code, private stacks, shared data and software peripherals.
-The emulator maps no boot alias, flash, ROM or hardware registers.
-The normal two-slot layout uses the original addresses. Four slots move
-USB staging to `0x10010000–0x10017fff` in the lab. This assumes access by
-both cores. USB controller access, contention and the full memory map
-still need verification. The probe has no boot vector or hardware loader.
-The ordinary linked preview keeps two slots.
+freestanding Thumb programs. The emulator seeds private and shared
+memory with nonzero patterns, checks stack guards and loads initialised
+data directly into SRAM. Neither core maps flash, boot ROM, address zero
+or peripheral registers. The M0 uses the upstream endpoint, queue and
+transfer descriptor types with stubbed controller operations. The probe
+has no boot vector, real USB enumeration or device loader. See
+[what still prevents a no-flash trial](NO_FLASH.md).
+
+The M4 clears the queue and announces its test run, stage count,
+address and mailbox size. The M0 must confirm the same layout before
+capture starts. Tests reject old offers, mixed four/six-slot builds,
+changed fields, repeated initialisation and restart without an idle
+queue. This handshake assumes a trusted coordinator and quiescent cores
+at cold start. It cannot verify physical board identity.
+
+| Staging | Range in the model | Mailbox | Purpose |
+| --- | --- | ---: | --- |
+| 16 KiB | `0x20008000–0x2000bfff` | 72 bytes | Two slots, original preview |
+| 32 KiB | `0x10082000–0x10089fff` | 96 bytes | Four slots, preferred candidate |
+| 48 KiB | `0x10082000–0x1008dfff` | 128 bytes | Six slots, comparative test |
+
+[NXP's bus matrix and memory map](https://www.nxp.com/docs/en/data-sheet/LPC4370.pdf#page=60)
+show the 72 KiB local bank on the USB0 DMA path. Both candidates leave
+8 KiB below staging for M4 data and separate staging from the 128 KiB
+instruction bank. The distance to the initial M4 stack pointer is
+32,736 or 16,352 bytes, respectively. The test checks static occupancy
+against the ordinary preview. The 24-byte lab handshake follows the
+mailbox. Stack usage, bus contention and actual USB service still need
+measurement. Neither candidate adds a copy or changes the USB rate.
 
 The emulated M4 also exercises the
 [original correction](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L342-L347)
@@ -199,7 +226,7 @@ reference leave the nominal value intact. A late CLKIN loss cannot switch
 the selected plan. This calculation neither measures oscillator error
 nor changes the receiver's tuning, stored calibration or GPSDO.
 
-Eight fresh runs cover both depths, both formats and two inputs. The
+Twelve fresh runs cover all three depths, both formats and two inputs. The
 test follows the descriptor page pointers, checks bytes and ticket wrap,
 holds the first transfer, interrupts a copy and quarantines a short
 transfer. It treats a batch of completions as simultaneous. The cores
@@ -256,8 +283,12 @@ are excluded. Dropping older blocks can make this number look better.
 | 48 KiB | 6 | 0 | 15 | 1,266.0 µs |
 | 64 KiB | 8 | 0 | 13 | 1,266.0 µs |
 
-Six and eight slots are arithmetic projections. Six would need different
-wrap logic and eight would exceed the 128-byte mailbox. All sizes retain
+The table is a timing model. Separate ARM tests exercise two, four and
+six slots. The six-slot variant keeps independent tagged cursors because
+a 32-bit ticket wraps before a multiple of six. Eight slots would exceed
+the 128-byte mailbox. A separate native test runs 300,000 deterministic
+events per larger size with stalls, format changes and delayed interrupts.
+Independent sample markers reveal gaps missed by interrupt counts. All sizes retain
 two 8 KiB ADC halves. Bigger USB queues cannot extend the ADC copy deadline.
 
 With repeated pauses, varying packet availability, copy time and interrupt

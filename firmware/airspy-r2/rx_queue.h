@@ -15,6 +15,9 @@ bool r2_idle(void);
 struct r2_diagnostics {
     uint32_t submitted, completed, busy, stale;
     uint32_t pending, fault_token, fault;
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+    uint32_t pending_stage;
+#endif
 };
 
 static volatile struct r2_diagnostics r2_diag;
@@ -38,8 +41,9 @@ bool r2_idle(void)
 static inline void r2_advance_stage(void)
 {
 #if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
-    const unsigned stage = cm4_data_share.read_stage;
-    cm4_data_share.read_stage = stage + 1u == R2_STAGES ? 0 : stage + 1u;
+    const unsigned stage = cm4_data_share.read_stage & 15u;
+    cm4_data_share.read_stage = r2_cursor(cm4_data_share.retired + 1u,
+                                         stage + 1u == R2_STAGES ? 0 : stage + 1u);
 #endif
 }
 
@@ -69,9 +73,8 @@ static void r2_complete(usb_endpoint_t *endpoint)
         return;
     }
 #if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
-    const unsigned stage = cm4_data_share.read_stage;
-    if (stage >= R2_STAGES ||
-        t->td.buffer_pointer_page[0] != (uint32_t)(uintptr_t)&r2_usb_base[stage * R2_WORDS]) {
+    const unsigned stage = r2_index(r2_diag.pending, cm4_data_share.read_stage);
+    if (stage >= R2_STAGES || stage != r2_diag.pending_stage) {
         r2_diag.fault = R2_BAD_QUEUE;
         return;
     }
@@ -121,7 +124,7 @@ void r2_service(void)
         if (!count || !p->running || p->dma_fault)
             return;
 #if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
-        const unsigned stage = p->read_stage;
+        const unsigned stage = r2_index(retired, p->read_stage);
         if (stage >= R2_STAGES) {
             r2_diag.fault = R2_INVALID_BLOCK;
             return;
@@ -154,6 +157,9 @@ void r2_service(void)
             t->td.buffer_pointer_page[j] = 0;
         q->active = t;
         r2_diag.pending = retired;
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+        r2_diag.pending_stage = stage;
+#endif
         r2_diag.submitted++;
         usb_endpoint_prime(q->endpoint, &t->td);
         return;

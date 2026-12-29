@@ -37,9 +37,9 @@ jobs:
           mkdir "$RUNNER_TEMP/dist"
           git archive --format=tar.gz --prefix="$name/" --mtime=2020-05-08T00:00:00Z \
             --output="$RUNNER_TEMP/dist/$name.tar.gz" HEAD:firmware/airspy-r2 -- \
-            VERSION README.md QUALIFICATION.md COPYING build.py overlay.py rx_queue.h rx_capture.h rx_shared.h \
+            VERSION README.md QUALIFICATION.md NO_FLASH.md COPYING build.py overlay.py rx_queue.h rx_capture.h rx_shared.h \
             tests/check_m4.py tests/check_m0.py tests/arm-requirements.txt tests/test_service.c tests/test_restart.c tests/test_host.c \
-            tests/check_ram.py tests/ram_probe.c tests/ram_probe.ld tests/usb_fixture.h tests/test_buffers.c \
+            tests/check_ram.py tests/ram_probe.c tests/ram_probe.ld tests/usb_fixture.h tests/test_buffers.c tests/test_sram32.c \
             observations.py tests/test_observations.py maintenance.py tests/test_maintenance.py tests/test_rescue.py tests/test_journal.py \
             tests/test_rx.c tests/test_pipeline.c tests/check_build.py tests/check_source.py tests/test_clock.c tests/test_control.c
           cd "$RUNNER_TEMP/dist"
@@ -62,6 +62,12 @@ jobs:
                 -fsanitize=address,undefined -fno-sanitize-recover=all \
                 "tests/test_$target.c" -o "$RUNNER_TEMP/$target"
               "$RUNNER_TEMP/$target"
+            done
+            for depth in 4 6; do
+              "$compiler" -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -no-pie \
+                -fsanitize=address,undefined -fno-sanitize-recover=all -DR2_SRAM_LAB="$depth" \
+                tests/test_sram32.c -o "$RUNNER_TEMP/stress"
+              "$RUNNER_TEMP/stress"
             done
           done
       - name: Install the ARM toolchain
