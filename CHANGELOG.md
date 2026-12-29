@@ -13,6 +13,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Keep scheduled satellite recovery pending when another process briefly
+  blocks access. Bound tag downloads and retain unit failures from Live and
+  Pi boot tests.
+- Refresh replaced scripts even when their size and modification time match.
+  Defer table updates on resize, preserve a manual position after a late
+  phone fix and distinguish ADS-C reports from direct reception.
+- Reject stale or contradictory clock evidence, invalid amplifier readings,
+  bladeRF calibration errors and incomplete multi-receiver captures.
+  Use the RTL tuner gain ladder in the standalone search.
+
 - Require a recent internal-clock measurement from the same receiver for
   `sdrbox firmware calibrate airspy --from-log`. Older logs remain readable.
 - Distinguish an external signal from the selected clock source. Compare
@@ -30,14 +40,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- [Optional ADS-B interference suppression](docs/adsb.md) for the
+  standalone decoder, with a synthetic comparison and CPU costs.
+- [Optional schedule conflict alerts](docs/maintenance.md) for the next
+  15 minutes and a [station offset warning](docs/gps.md) for fresh GPS fixes.
+
 - [Airspy R2 lab 0.1.0-alpha.2](firmware/airspy-r2/README.md) separates
   USB staging from ADC capture and tests startup, delayed reads, clock
   selection and interrupted recovery on simulated hardware. The CLI
   explains why lab firmware is ineligible for stock maintenance. The
   source archive contains no installable image. Preflight tests now execute
   linked ARM routines, simulate USB scheduling and reconstruct interrupted
-  maintenance sessions in memory. An SRAM-only emulator compares two
-  and four staging slots. The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
+  maintenance sessions in memory. The [SRAM experiment](firmware/airspy-r2/NO_FLASH.md)
+  compares 16, 32 and 48 KiB of staging in emulation only. The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with
   `sdrbox firmware backup airspy` without writing the receiver.
