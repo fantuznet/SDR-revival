@@ -57,7 +57,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   compares 16, 32 and 48 KiB of staging in emulation only. The 32 KiB
   test interleaves both active cores after reset, checks a simulated receiver
   profile and stops startup when the peer stalls during handoff. It also
-  checks a simulated return to stock after interrupted startup. The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
+  checks a simulated return to stock after interrupted startup, including
+  interrupted observation and stale readbacks. The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with
   `sdrbox firmware backup airspy` without writing the receiver.

@@ -51,11 +51,20 @@ all four subsequent observations in order.
    serial, full firmware sector and separate calibration record.
 2. A power-off observation separates that read from the next startup.
 3. A cold start identifies the original stock image and receiver.
-4. Two new 4,096-sample blocks match their run, boot and sequence markers.
+4. Two new 4,096-sample blocks match their run, boot, block and position
+   markers. They repeat every eight samples so an old payload with new
+   headers cannot pass.
 
-These observations are synthetic fixtures. The test exercises the decision
-to accept or reject evidence. It cannot restore a radio, demonstrate power
-loss or recover a lost coordinator record. Missing evidence leaves the
+Each simulated read carries its own phase number and reader identity.
+An earlier USB read cannot stand in for the separate offline check. An
+interrupted collector can resume from the latest checkpoint held by a
+separate in-memory observer. The observer retains at most five events,
+including the baseline. Resuming retires the previous collector. A missing
+checkpoint or a checkpoint from another trial cannot advance recovery.
+
+These observations are synthetic fixtures. Their markers check consistency
+and cannot authenticate an external report. The test cannot restore a radio,
+demonstrate power loss or recover a lost observer record. Missing evidence leaves the
 trial unresolved. See the [negative cases](tests/test_return_check.py).
 
 ## Why loading bytes into RAM is insufficient

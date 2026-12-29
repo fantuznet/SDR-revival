@@ -69,6 +69,90 @@ class ReturnCheck(unittest.TestCase):
         bench.begin(RUN + 1, other[0])
         bench.complete(other[1:])
 
+    def test_interrupted_operator_resumes_only_at_its_last_checkpoint(self):
+        bench = Rehearsal()
+        new = simulated_return(RUN + 1)
+        for i, event in enumerate(self.events):
+            if i == 0:
+                bench.begin(RUN, event)
+            else:
+                bench.observe(event)
+            old, saved = bench, bench.checkpoint
+            self.assertEqual(saved.events, self.events[: i + 1])
+            bench = old.reopen(replace(saved))
+            with self.assertRaises(ValueError):
+                old.reopen(saved)
+            with self.assertRaises(ValueError):
+                old.observe(event)
+            with self.assertRaises(ValueError):
+                bench.reopen(saved)
+            with self.assertRaises(ValueError):
+                bench.observe(event)
+            if i < 4:
+                with self.assertRaises(ValueError):
+                    bench.begin(RUN + 1, new[0])
+                with self.assertRaises(ValueError):
+                    bench.observe(new[i + 1])
+            if i:
+                with self.assertRaises(ValueError):
+                    bench.complete(self.events[1:])
+        with self.assertRaises(ValueError):
+            bench.begin(RUN, self.events[0])
+        bench.begin(RUN + 1, new[0])
+        bench.complete(new[1:])
+
+    def test_wrong_checkpoint_never_advances_an_offline_return(self):
+        bench, foreign = Rehearsal(), Rehearsal()
+        for coordinator in (bench, foreign):
+            coordinator.begin(RUN, self.events[0])
+        old = bench.checkpoint
+        bench.observe(self.events[1])
+        foreign.observe(self.events[1])
+        good = bench.checkpoint
+        before, independent = good.events
+        for bad in (
+            None,
+            old,
+            foreign.checkpoint,
+            replace(good, run_id=True),
+            replace(good, events=(before, replace(independent, usb=0))),
+            replace(good, events=(replace(before, running=False), independent)),
+            replace(good, events=(before, self.events[2])),
+            replace(good, events=(independent, before)),
+            replace(good, events=iter(good.events)),
+            replace(good, events=good.events * 3),
+        ):
+            with self.assertRaises(ValueError):
+                bench.reopen(bad)
+            self.assertIs(bench.checkpoint, good)
+        for missing in self.events[3:]:
+            with self.assertRaises(ValueError):
+                bench.observe(missing)
+        bench = bench.reopen(good)
+        for event in self.events[2:]:
+            bench.observe(event)
+
+    def test_old_reads_and_offline_power_events_cannot_be_relabelled(self):
+        other = simulated_return(RUN + 1)
+        for i in range(5):
+            renamed = replace(other[i], run_id=RUN)
+            with self.assertRaises(ValueError):
+                verify_return(RUN, (*self.events[:i], renamed, *self.events[i + 1 :]))
+            self.reject(i, receipt=float(self.events[i].receipt))
+            if i != 2:
+                self.reject(i, snapshot=other[i].snapshot)
+        baseline, offline = self.events[0].snapshot, self.events[1].snapshot
+        self.reject(1, snapshot=baseline)
+        self.reject(1, snapshot=replace(baseline, receipt=offline.receipt))
+        self.reject(1, snapshot=replace(offline, receipt=float(offline.receipt)))
+        self.reject(4, snapshot=self.events[3].snapshot)
+
+    def test_retagging_the_headers_cannot_hide_stale_sample_payloads(self):
+        new = self.events[-1].samples
+        for old in (self.events[0].samples, simulated_return(RUN + 1)[-1].samples):
+            self.reject(4, samples=new[:12] + old[12:8192] + new[8192:8204] + old[8204:])
+            self.reject(4, samples=new[:1024] + old[1024:1040] + new[1040:])
+
     def test_each_readback_is_pinned_to_the_spare(self):
         for i in (0, 1, 3, 4):
             saved = self.events[i].snapshot
