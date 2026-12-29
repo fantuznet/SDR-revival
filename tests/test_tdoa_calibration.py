@@ -247,6 +247,53 @@ def test_capture_all_records_every_radio():
         tdoa.capture_all({"a": "driver=x", "b": "driver=y"}, 1e8, 1e4, 0.1, soapy=FakeSoapy("y"))
 
 
+@pytest.mark.parametrize(
+    "failure", ["setup", "activate", "read", "exit", "oversized", "zero", "stop", "stop-code"]
+)
+def test_a_failed_radio_cannot_contribute_zero_padding_to_a_fix(failure):
+    closed, stopped = [], []
+
+    class Failed(FakeSoapy):
+        def Device(self, spec):
+            dev = super().Device(spec)
+            dev.closeStream = lambda _: closed.append(spec)
+
+            def stop(_):
+                stopped.append(spec)
+                if spec == "driver=y" and failure == "stop":
+                    raise RuntimeError("stop failed")
+                return -2 if spec == "driver=y" and failure == "stop-code" else 0
+
+            dev.deactivateStream = stop
+            if spec == "driver=y":
+                if failure == "setup":
+                    raise RuntimeError("setup failed")
+                if failure == "activate":
+                    dev.activateStream = lambda _: -2
+                original = dev.readStream
+
+                def read(st, bufs, n, timeoutUs):
+                    if failure == "exit":
+                        raise SystemExit
+                    if failure == "zero" and dev.reads < tdoa.MAX_SILENT:
+                        dev.reads += 1
+                        return SimpleNamespace(ret=0)
+                    if failure == "oversized":
+                        return SimpleNamespace(ret=n + 1)
+                    if failure == "read" and dev.reads == 2:
+                        raise RuntimeError("USB disconnected")
+                    return original(st, bufs, n, timeoutUs)
+
+                dev.readStream = read
+            return dev
+
+    with pytest.raises(RuntimeError, match="setup failed" if failure == "setup" else "b: "):
+        tdoa.capture_all({"a": "driver=x", "b": "driver=y"}, 1e8, 1e4, 0.3, soapy=Failed())
+    assert sorted(closed) == (["driver=x"] if failure == "setup" else ["driver=x", "driver=y"])
+    expected = {"setup": [], "activate": ["driver=x"]}
+    assert sorted(stopped) == expected.get(failure, ["driver=x", "driver=y"])
+
+
 def test_capture_command_writes_one_recording_per_node(nodes_file, tmp_path, monkeypatch, capsys):
     fake = FakeSoapy()
     real = tdoa.capture_all
