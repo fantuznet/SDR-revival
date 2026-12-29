@@ -70,8 +70,7 @@ class Device:
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
-    monkeypatch.setattr(fw.firmware_airspy, "STOCK_DIGEST", fw.sha256(NEW))
+def stock_device(tmp_path):
     file = tmp_path / "image.bin"
     file.write_bytes(NEW)
     return Device(), SimpleNamespace(
@@ -92,10 +91,55 @@ def setup(tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture
+def setup(stock_device, monkeypatch):
+    monkeypatch.setattr(fw.firmware_airspy, "STOCK_DIGEST", fw.sha256(NEW))
+    return stock_device
+
+
 def invoke(cmd, dev, args):
     out = io.StringIO()
     rc = cmd(args, out, dev, sysfs=Path(args.backup_dir) / "absent")
     return rc, out.getvalue()
+
+
+def test_local_checksum_cannot_authorize_nonstock_payload(stock_device):
+    dev, args = stock_device
+    args.dry_run = True
+    assert args.sha256 == fw.sha256(NEW) != fw.firmware_airspy.STOCK_DIGEST
+    code, text = invoke(fw.cmd_flash, dev, args)
+    assert code == 1 and "reviewed rc10-6 stock payload" in text
+    assert "--sha256 cannot authorize a lab image" in text
+    assert dev.reads == dev.writes == 0
+
+
+def test_lab_label_blocks_maintenance_even_with_correct_stock_backup(stock_device, monkeypatch):
+    monkeypatch.setattr(fw.airspy_cal, "write", lambda *_: pytest.fail("calibration write"))
+    dev, args = stock_device
+    assert invoke(fw.cmd_backup_airspy, dev, args)[0] == 0
+    (backup,) = Path(args.backup_dir).glob("*.bin")
+    assert backup.read_bytes() == ORIGINAL
+    label = "AirSpy NOS SDR-revival lab 0.1.0-alpha.2"
+
+    def lab(argv, timeout):
+        assert argv[0] not in ("airspy_spiflash", "airspy_si5351c")
+        code, text = dev(argv, timeout)
+        return code, text.replace("AirSpy NOS v1.0.0-rc10-6", label)
+
+    args.json = args.offline = args.dry_run = True
+    code, text = invoke(fw.cmd_status, lab, args)
+    (row,) = json.loads(text)["radios"]
+    assert code == 0 and row["action"] == "report only"
+    assert row["firmware"] == label and row["board"] == "Airspy One (unverified model)"
+    assert any("no USB flash commands" in note for note in row["notes"])
+    args.backup = str(backup)
+    for cmd in (fw.cmd_flash, fw.cmd_backup_airspy, fw.cmd_restore, fw.cmd_calibrate):
+        if cmd == fw.cmd_restore:
+            args.sha256 = None  # Use the original full-sector backup note.
+        code, text = invoke(cmd, lab, args)
+        assert code == 1 and "Unverified SDR-revival lab label" in text
+        assert "independent recovery" in text and " -w " not in text
+    assert dev.reads == 2 and dev.writes == 0
 
 
 @pytest.mark.parametrize("fault", ["external", "late_clock", "missing_probe", "changed_clock"])

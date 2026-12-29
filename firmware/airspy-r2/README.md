@@ -1,27 +1,49 @@
-# Airspy R2 lab 0.1.0-alpha.1
+# Airspy R2 lab 0.1.0-alpha.2
 
 **Source preview for simulation and review only. Keep stock firmware installed.**
 This experiment is versioned separately from SDR box. The archive contains
 source, tests and the licence. It has no installer, loader or device image.
 The stock updater continues to accept only approved vendor releases.
 
-## Changes in this preview
+## What changed since alpha.1
 
-The [pinned Airspy One code](https://github.com/airspy/airspyone_firmware/tree/400818502ffe782d81d561122f3e4b73390564d7)
-has a single USB bulk IN descriptor. A producer can wait indefinitely for
-its slot. A transfer error during completion can also stall the CPU.
+Two simulated failures motivated the new receive path. An early wake could
+send cleared memory as the first block. A slow host could read half a block,
+pause while the ADC reused the buffer, then read samples from a later block.
+The [upstream base](https://github.com/airspy/airspyone_firmware/tree/400818502ffe782d81d561122f3e4b73390564d7)
+uses one bulk IN descriptor. The preview keeps that descriptor on endpoint
+`0x81` and divides the existing 32 KiB buffer between two owners.
 
-- The M0 checks endpoint `0x81` once per observed block. It skips busy
-  submissions and returns from a completion interrupt if the descriptor
-  is still active. A memory barrier orders queue updates before priming USB.
-- A short or errored inactive transfer latches a fault. The host may
-  already have received a prefix. Replaying that block could duplicate
-  samples. Observed overlap with an active transfer or a software flush
-  without confirmed completion also stops further submissions.
-- `r2_diag` retains the first fault, fault token where available, and
-  submission, successful completion and busy counters for a debugger.
-  Clearing the fault requires a fresh M0 boot. A stream restart or USB bus
-  reset leaves it latched. There is no user-facing fault report yet.
+| Region | Owner | Use |
+| --- | --- | --- |
+| `0x20004000–0x20007fff` | M4 ADC DMA | Two alternating 8 KiB capture halves |
+| `0x20008000–0x2000bfff` | M4 producer, then M0 USB | Two 8 KiB staging slots, one transfer in flight |
+
+1. M0 signals readiness for the current stream after tuner setup. M4 discards
+   the first two observed completions after that signal. One interrupt may
+   already be pending and the following block may span the tuner change.
+2. M4 checks the active DMA destination and next descriptor before copying
+   the idle half. It publishes 4,096 real samples as 8,192 raw or 6,144
+   packed bytes. It discards the copy on an observed DMA boundary, position
+   mismatch, error or stream change. If both slots are full, new data is
+   dropped. The interrupt handler never waits for USB.
+3. M0 skips a busy endpoint. It retires a submitted slot only after an
+   inactive, successful completion with no residual bytes. An error, short
+   transfer or unconfirmed flush stops further submissions until a fresh
+   boot. A host may already have received a prefix, so there is no replay.
+   A restart discards stale, unsubmitted slots. Rate or format changes
+   require an idle, stopped stream. USB configuration does not start RX.
+   A bus reset takes priority over setup and completion events in the
+   same interrupt snapshot.
+
+The debugger can inspect `cm4_data_share` for observed, warm-up, full and
+unstable counts, stream generations and DMA faults. `r2_diag` records USB
+submissions, completions, busy polls, stale slots and the first USB fault.
+Counts wrap modulo 2³². Interrupts can coalesce, so the sequence numbers
+cannot measure exact sample loss. Neither structure is exposed over USB.
+
+## Clock and device boundaries
+
 - The M4 retains four existing Si5351 status observations in
   `si5351c_read`. The second read records only the CLKIN loss bit.
   As in stock firmware, that bit selects either the crystal with any valid
@@ -36,18 +58,43 @@ its slot. A transfer error during completion can also stall the CPU.
   family. It cannot distinguish R2 from R0 or prevent earlier hardware
   initialisation. Mini, HF+ and Windows driver binding are outside scope.
 
+## Simulated update and recovery
+
+`maintenance.py` models a stock → lab → newer lab → stock round trip using
+nonbootable 64 KiB fixtures. It requires explicit selection, a known board
+revision, a pinned digest, two consistent stock reads and a separate clock
+correction. It checks the internal reference and absent CLKIN before erase.
+An ambiguous write blocks retries. After explicit offline recovery, the
+model still requires a separate USB observation of the expected board,
+serial, protocol, stock version, sector bytes, calibration and clock state.
+A successful readback alone leaves recovery pending. If the last offline
+acknowledgement is lost after verification, the model accepts a subsequent
+read-only confirmation without repeating the erase.
+
+The tests cover 3,126 power and USB cuts across three transitions and 521
+power cuts during the recovery drill. They exercise half-page and whole-page
+boundaries, inconsistent backup reads, swapped pages and stale boot reports.
+No USB transport or device programming code runs. A trusted
+inventory, durable backup, persistent pending flag and independent recovery
+channel are simulated assumptions. [Issue 541](https://github.com/fantuznet/SDR-revival/issues/541)
+tracks the evidence required for actual updates.
+
 ## Reproduce on Linux
 
 Install a host C compiler, make, python3-yaml, gcc-arm-none-eabi,
 binutils-arm-none-eabi and libnewlib-arm-none-eabi. Run as a regular user.
-The first two tests work offline. The cross-link needs the upstream download.
+The native and maintenance tests work offline. The cross-link needs the upstream download.
 
 ```sh
 work=$(mktemp -d)
 python3 -B tests/check_build.py
-cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic tests/test_rx.c -o "$work/check"
-"$work/check"
-python3 -B build.py "$work/arm"
+python3 -B tests/test_maintenance.py
+for target in rx pipeline
+do
+  cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic "tests/test_$target.c" -o "$work/$target"
+  "$work/$target"
+done
+python3 -B build.py --repeat "$work/arm"
 python3 -B tests/check_source.py "$work/arm/source"
 ```
 
@@ -62,9 +109,11 @@ not authenticate the archive.
 | --- | --- |
 | Input | SHA-256 of upstream source archive and edited files, bounded extraction, no links, empty scratch directory |
 | Native receive code | 1,792 token and residual-length combinations, 65,536 alternating packed/raw transfers, delayed DMA, counter wrap and interrupted stop |
-| ARM cross-link | Vector addresses, reset handlers, image size budgets, required and forbidden symbols, labelled M0 embedded in M4. The separate M0s links but stays halted by upstream design |
+| Sample integrity | Split USB reads across 1,024 more ADC completions in each format, pending interrupt at startup, mid-copy changes, reset while busy and exhaustive 12-bit packing lanes |
+| Mixed traffic | 1,000,000 deterministic events with a separate host queue, raw and packed sample comparison, delayed completions and stream restarts |
+| ARM cross-link | Two clean builds from one download with matching loadable segments, vector addresses, reset handlers, image size budgets, required and forbidden symbols, labelled M0 embedded in M4. The separate M0s links but stays halted by upstream design |
 | M4 clock replay | 4,096 combinations of status, reference changes and calibration validity using the staged selection code with simulated reads |
-| M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs using the staged handlers |
+| M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs, plus 128 USB interrupt snapshots using the staged handlers |
 
 ## Limits and next tests
 
@@ -73,19 +122,25 @@ prove there are no persistent writes. The calibration still depends on
 mapped flash. A build named `rom_to_ram` provides no guarantee of safe RAM
 boot or independent recovery.
 
-The ADC can overwrite samples in the 32 KiB ring before USB finishes reading
-them. The busy counter counts observed offsets modulo 2³². A complete ring
-turn can go undetected. Overlap detection cannot retract bytes already sent.
-An indefinitely active transfer can prevent progress. Stock reset, flush
-and control paths still have waits. The simulation does not reproduce DMA
-arbitration, USB enumeration or real oscillator behaviour.
+The mixed-traffic test intentionally overloads the queue. Its 374,940
+generated blocks include 110,186 completed transfers, 249,863 drops while
+both slots were occupied and 14,891 unsubmitted blocks discarded on stream
+changes. Every active transfer matched the expected bytes. The schedule
+tests ownership and accounting. Its loss rate has no hardware meaning.
 
-Next, add generation numbers to a simulated ADC and replay tagged sample
-blocks across USB delays, host cancellation, rate changes and resets.
-Compare the captured bytes with stock for missing, repeated and mixed
-blocks. Verify controller flush acknowledgement before attempting any
-restart. Test clock startup with recorded status traces and verify that
-the crystal correction stays confined to the internal reference.
+The copy costs CPU time and raw transfers are half the previous size,
+doubling the raw completion rate at equal throughput. At 20 million real
+samples per second each ADC half takes 204.8 µs to fill. At 24 million it
+takes 170.7 µs. Interrupt latency and copying share that budget. The
+single-threaded simulator does not establish timing, bus arbitration,
+memory visibility or interrupt flag behaviour on the controller.
+
+A permanently active transfer can prevent progress. Some stock reset,
+flush and control paths still wait. Even an ordinary stop with a transfer
+in flight may require a fresh boot. Automatic restart needs a verified
+controller flush. Control endpoint queue ownership after repeated resets
+still needs a separate test. The preview cannot fix a receiver that fails to enumerate
+with an external clock.
 
 [Issue 536](https://github.com/fantuznet/SDR-revival/issues/536) tracks the
 independent rollback drill and matched stock comparisons required before an

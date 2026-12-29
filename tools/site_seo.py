@@ -70,7 +70,8 @@ def add_metadata(out: Path, site_url: str, share_pictures: dict[str, str]) -> No
     escape = html.escape
     for path in sorted([*out.glob("*.html"), *out.glob("dashboard/*.html")]):
         name = path.relative_to(out).as_posix()
-        if name == "404.html":
+        # Ownership verification is a static file, not a content page.
+        if name in {"404.html", "googlec1debb472ff377e9.html"}:
             continue
         page = path.read_text(encoding="utf-8")
         title_tag = re.search(r"<title>(.*?)</title>", page)

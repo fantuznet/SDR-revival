@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Native fault injection for the exact M0 queue code. No MMIO or sample buffers.
+// Native fault injection for the exact M0 queue code with simulated SRAM and MMIO.
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -61,9 +61,13 @@ static void usb_endpoint_prime(const usb_endpoint_t *ep, usb_transfer_descriptor
     primes++;
 }
 
+#define R2_SIMULATED 1
+_Alignas(4096) uint32_t r2_adc_base[4096], r2_usb_base[4096];
 #include "../rx_queue.h"
 
-enum { BASE = 0x20004000, RAW = 0x4000, PACKED = 0x1800, EP1_IN = 1u << 17 };
+volatile struct r2_pipe cm4_data_share;
+#define BASE ((uint32_t)(uintptr_t)r2_usb_base)
+enum { RAW = 8192, PACKED = 6144, EP1_IN = 1u << 17 };
 
 static void reset(void)
 {
@@ -71,9 +75,20 @@ static void reset(void)
     ready = false;
     primes = 0;
     r2_diag = (struct r2_diagnostics){0};
+    cm4_data_share = (struct r2_pipe){.epoch = 1, .running = 1};
     rx.address = 0x81;
     slot = (usb_transfer_t){.queue = q};
     *q = (usb_queue_t){.endpoint = &rx, .pool_size = 1, .free_transfers = &slot};
+}
+
+#ifndef R2_PIPE_TEST
+static void publish(uint32_t length)
+{
+    uint32_t index = cm4_data_share.published % 2;
+    assert(cm4_data_share.published - cm4_data_share.retired < 2);
+    cm4_data_share.slots[index].epoch = cm4_data_share.epoch;
+    cm4_data_share.slots[index].length = length;
+    cm4_data_share.published++;
 }
 
 static void tokens(void)
@@ -82,15 +97,18 @@ static void tokens(void)
     for (unsigned i = 0; i < sizeof residues / sizeof residues[0]; i++) {
         for (unsigned status = 0; status < 256; status++) {
             reset();
-            r2_submit(BASE, 0, RAW);
+            publish(RAW);
+            r2_service();
             uint32_t token = (residues[i] << 16) | 0x8000u | status;
             slot.td.total_bytes = token;
             r2_complete(&rx);
             r2_complete(&rx);  // duplicate interrupt
             if (status & 0x80u) {
                 assert(!r2_diag.fault && !r2_diag.completed && q->active == &slot);
-                r2_submit(BASE, RAW, RAW);
+                publish(RAW);
+                r2_service();
                 assert(r2_diag.busy == 1 && slot.td.total_bytes == token);
+                assert(cm4_data_share.retired == 0);
                 slot.td.total_bytes = 0;
                 r2_complete(&rx);
             } else if ((status & 0x68u) || residues[i]) {
@@ -101,12 +119,13 @@ static void tokens(void)
                 assert(!r2_diag.completed && q->active == &slot);
                 q->active = NULL;  // simulate a later software flush
                 q->free_transfers = &slot;
-                r2_submit(BASE, 0, RAW);
+                r2_service();
                 assert(primes == 1 && !q->active && r2_diag.fault == fault);
-                assert(r2_diag.fault_token == token);
+                assert(r2_diag.fault_token == token && cm4_data_share.retired == 0);
                 continue;
             }
             assert(!r2_diag.fault && r2_diag.completed == 1);
+            assert(cm4_data_share.retired == 1);
             assert(!q->active && q->free_transfers == &slot && primes == 1);
         }
     }
@@ -116,102 +135,147 @@ static void ring(void)
 {
     reset();
     r2_diag.submitted = r2_diag.completed = r2_diag.busy = UINT32_MAX;
+    cm4_data_share.published = cm4_data_share.retired = UINT32_MAX;
     // Traffic on other endpoints must not prevent EP1 IN progress.
     USB0_ENDPTPRIME = USB0_ENDPTFLUSH = USB0_ENDPTCOMPLETE = 0x003d003fu;
     usb_endpoint_t other = {.address = 0x80};
     r2_complete(&rx);  // no active transfer
+    r2_service();
+    assert(!primes && r2_idle());
     for (unsigned i = 0; i < 65536; i++) {
         bool packed = (i & 4u) != 0;
-        unsigned offset = packed ? (i % 4) * 8192 : (i % 2) * 16384;
+        unsigned offset = (1u - i % 2) * RAW;
         unsigned length = packed ? PACKED : RAW;
-        r2_submit(BASE, offset, length);
+        publish(length);
+        r2_service();
         assert(primes == i + 1 && slot.maximum_length == length);
         assert(slot.td.next_dtd_pointer == 1);
         for (unsigned j = 0; j < 5; j++) {
-            uint32_t page = j < (packed ? 2u : 4u) ? BASE + offset + j * 4096 : 0;
+            uint32_t page = j < 2 ? BASE + offset + j * 4096 : 0;
             assert(slot.td.buffer_pointer_page[j] == page);
         }
         slot.td.total_bytes = 0;
         r2_complete(&other);
-        r2_submit(BASE, 0, RAW);
+        assert(!r2_idle() && !r2_diag.fault);
+        r2_service();
         assert(q->active == &slot && r2_diag.busy == i);
         r2_complete(&rx);
-        assert(r2_diag.submitted == i && r2_diag.completed == i && !r2_diag.fault);
+        assert(cm4_data_share.published == i && cm4_data_share.retired == i);
+        assert(r2_diag.submitted == i && r2_diag.completed == i && r2_idle());
     }
 }
 
 static void busy_paths(void)
 {
     reset();
+    publish(RAW);
     volatile uint32_t *const flags[] = {&USB0_ENDPTPRIME, &USB0_ENDPTFLUSH, &USB0_ENDPTCOMPLETE};
     for (unsigned i = 0; i < 3; i++) {
         *flags[i] = EP1_IN;
-        r2_submit(BASE, 0, RAW);
+        r2_service();
         *flags[i] = 0;
     }
     ready = true;
-    r2_submit(BASE, 0, RAW);
+    r2_service();
     ready = false;
     q->free_transfers = NULL;
-    r2_submit(BASE, 0, RAW);
+    r2_service();
     assert(!primes && r2_diag.busy == 5 && !r2_diag.fault);
+    assert(!cm4_data_share.retired);
     q->free_transfers = &slot;
-    r2_submit(BASE, RAW, RAW);
-    assert(primes == 1 && slot.td.buffer_pointer_page[0] == BASE + RAW);
+    r2_service();
+    assert(primes == 1 && slot.td.buffer_pointer_page[0] == BASE);
 }
 
-static void delayed_dma(void)
+static void delayed_usb(void)
 {
-    for (unsigned packed = 0; packed < 2; packed++) {
-        unsigned stride = packed ? 8192 : RAW;
-        unsigned length = packed ? PACKED : RAW;
-        reset();
-        r2_submit(BASE, 0, length);
-        for (unsigned offset = stride; offset < 32768; offset += stride) {
-            r2_submit(BASE, offset, length);
-            assert(!r2_diag.fault && primes == 1);
-        }
-        r2_submit(BASE, 0, length);
-        assert(r2_diag.fault == R2_RING_REUSE);
-        slot.td.total_bytes = 0;
-        r2_complete(&rx);
-        r2_submit(BASE, stride, length);
-        assert(primes == 1 && !r2_diag.completed);
+    reset();
+    cm4_data_share.published = cm4_data_share.retired = UINT32_MAX;
+    publish(RAW);
+    r2_service();
+    publish(RAW);
+    // A stop and restart must never discard a slot that USB still owns.
+    cm4_data_share.running = 0;
+    cm4_data_share.epoch++;
+    for (unsigned i = 0; i < 128; i++) {
+        r2_service();
+        assert(primes == 1 && !r2_diag.fault && cm4_data_share.retired == UINT32_MAX);
+        assert(slot.td.buffer_pointer_page[0] == BASE + RAW);
     }
+    cm4_data_share.running = 1;
+    r2_service();
+    assert(cm4_data_share.retired == UINT32_MAX);
+    slot.td.total_bytes = 0;
+    r2_complete(&rx);
+    assert(cm4_data_share.retired == 0);
+    r2_service();  // discard old queued slot
+    assert(cm4_data_share.retired == 1 && r2_diag.stale == 1 && primes == 1 && r2_idle());
+    publish(PACKED);
+    r2_service();
+    assert(primes == 2 && slot.maximum_length == PACKED);
+}
+
+static void restart(void)
+{
+    reset();
+    publish(PACKED);
+    publish(PACKED);
+    cm4_data_share.running = 0;
+    r2_service();
+    assert(!primes && !cm4_data_share.retired);
+    cm4_data_share.epoch++;
+    cm4_data_share.running = 1;
+    r2_service();
+    assert(!primes && r2_diag.stale == 2 && cm4_data_share.retired == 2);
+    publish(RAW);
+    cm4_data_share.dma_fault = 1;
+    r2_service();
+    assert(!primes && !r2_idle() && cm4_data_share.retired == 2);
+}
+
+static void flushed(void)
+{
     reset();
     r2_diag.submitted = r2_diag.completed = UINT32_MAX;
-    r2_submit(BASE, RAW, RAW);
+    publish(RAW);
+    r2_service();
     // Software reclaimed the slot during stop. No confirmed DMA completion.
     q->active = NULL;
     q->free_transfers = &slot;
-    r2_submit(BASE, 0, PACKED);
+    assert(!r2_idle());
+    cm4_data_share.epoch++;
+    r2_service();
     assert(r2_diag.fault == R2_UNCONFIRMED_FLUSH && primes == 1);
     r2_complete(&rx);
-    r2_submit(BASE, 8192, PACKED);
-    assert(primes == 1 && r2_diag.completed == UINT32_MAX);
+    r2_service();
+    assert(primes == 1 && r2_diag.completed == UINT32_MAX && !cm4_data_share.retired);
 }
 
 static void invalid_blocks(void)
 {
-    const uint32_t blocks[][3] = {
-        {BASE, 0, 0}, {BASE, 8192, RAW}, {BASE, 4096, PACKED}, {BASE, 0, RAW + 1},
-        {BASE, 32768, RAW}, {BASE, UINT32_MAX, PACKED}, {BASE, 0, UINT32_MAX},
-        {0, 0, RAW}, {UINT32_MAX, RAW, RAW}
-    };
-    for (unsigned i = 0; i < sizeof blocks / sizeof blocks[0]; i++) {
+    const uint32_t lengths[] = {0, PACKED - 1, PACKED + 1, RAW + 1, 16384, UINT32_MAX};
+    for (unsigned i = 0; i < sizeof lengths / sizeof lengths[0]; i++) {
         reset();
-        r2_submit(blocks[i][0], blocks[i][1], blocks[i][2]);
-        r2_submit(BASE, 0, RAW);
-        assert(!primes && r2_diag.fault == R2_INVALID_BLOCK);
+        publish(lengths[i]);
+        r2_service();
+        cm4_data_share.slots[0].length = RAW;
+        r2_service();
+        assert(!primes && !cm4_data_share.retired && r2_diag.fault == R2_INVALID_BLOCK);
     }
+    reset();
+    publish(RAW);
+    cm4_data_share.published = 3;
+    r2_service();
+    assert(!primes && !cm4_data_share.retired && r2_diag.fault == R2_INVALID_BLOCK);
 }
 
 static void invalid_queues(bool completing)
 {
-    for (unsigned i = 0; i < (completing ? 6u : 5u); i++) {
+    for (unsigned i = 0; i < (completing ? 8u : 5u); i++) {
         reset();
+        publish(RAW);
         if (completing) {
-            r2_submit(BASE, 0, RAW);
+            r2_service();
             slot.td.total_bytes = 0;
         }
         switch (i) {
@@ -221,13 +285,15 @@ static void invalid_queues(bool completing)
         case 3: rx.address = 0x02; break;
         case 4: q->endpoint = NULL; break;
         case 5: q->free_transfers = &slot; break;
+        case 6: r2_diag.pending++; break;
+        case 7: r2_diag.submitted++; break;
         }
         if (completing)
             r2_complete(q->endpoint);
         else
-            r2_submit(BASE, 0, RAW);
+            r2_service();
         assert(!r2_diag.completed && primes == (unsigned)completing);
-        assert(r2_diag.fault == R2_BAD_QUEUE);
+        assert(!cm4_data_share.retired && r2_diag.fault == R2_BAD_QUEUE);
     }
 }
 
@@ -236,10 +302,13 @@ int main(void)
     tokens();
     ring();
     busy_paths();
-    delayed_dma();
+    delayed_usb();
+    restart();
+    flushed();
     invalid_blocks();
     invalid_queues(false);
     invalid_queues(true);
     puts("Airspy RX simulation passed (1792 token cases, 65536 transfers, queue faults).");
     return 0;
 }
+#endif

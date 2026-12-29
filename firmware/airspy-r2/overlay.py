@@ -13,7 +13,13 @@ REQUESTS = "airspy_m0/airspy_usb_req.c"
 FLASH = "common/w25q80bv.c"
 CORE = "common/airspy_core.c"
 USB = "common/usb.c"
+M4 = "airspy_m4/airspy_m4.c"
+ADC = "airspy_m4/adchs.c"
+GEOMETRY = "airspy_m4/adchs.h"
 ORIGINAL = {
+    M4: "e277ea76a5d1c4002c71d69b6adc433342f6168ddd76158c9d331aca90a28a7c",
+    ADC: "f59afc35866a98fc9320c413b57d6cb120b6b1a1ebf367948bee80f99b921e4e",
+    GEOMETRY: "d40b275006979d02f8b219943b1e0cbd0683f63e9ea951b85f09765f16f077a5",
     USB: "433030d991538f2dc429e93ebc27021d0591c4626bca1c8b442076dd75cb40c4",
     CORE: "060efce2c6d9ca3fd0be5714739e54c9f64b13c3d8f45dde6a8f78b708fddc98",
     M0: "5db70849d7360bbd18c8d3b39b85d1b4b71124a59ecbfbd62943dd40c67d46d4",
@@ -80,12 +86,130 @@ def requests(source):
     disable_biast_power();
 """,
     )
+    # The stock rate and packing handlers can restart the ADC without
+    # draining bulk IN. Refuse live changes before any state is modified.
+    source = source.replace('#include "airspy_rx.h"', '#include "airspy_rx.h"\nbool r2_idle(void);')
+    for marker in ("    if(endpoint->setup.index > 1)", "    conf_no = endpoint->setup.index;"):
+        source = source.replace(
+            marker,
+            """    if (get_receiver_mode() != RECEIVER_MODE_OFF || !r2_idle())
+      return USB_REQUEST_STATUS_STALL;
+"""
+            + marker,
+        )
     return source.replace(
         "    switch( endpoint->setup.value )",
         """    if (endpoint->setup.value == RECEIVER_MODE_RX &&
-        airspy_conf->conf_hw.hardware_type != HW_TYPE_AIRSPY_NOS)
+        (!endpoint->device || !endpoint->device->configuration ||
+         !endpoint->device->configuration->number ||
+         airspy_conf->conf_hw.hardware_type != HW_TYPE_AIRSPY_NOS ||
+         get_receiver_mode() != RECEIVER_MODE_OFF || !r2_idle()))
       return USB_REQUEST_STATUS_STALL;
     switch( endpoint->setup.value )""",
+    )
+
+
+def mailbox(source):
+    # The linker reserves three aligned command words. Use whole-word
+    # accesses so an unrelated wake cannot combine parts of two requests.
+    source = source.replace(
+        "extern uint32_t cm0_data_share;",
+        """extern volatile airspy_mcore_t cm0_data_share[3];
+_Static_assert(sizeof(airspy_mcore_t) == 4, "unexpected mailbox word");""",
+    )
+    for index, ptr in enumerate(
+        ("(&cm0_data_share)", "((&cm0_data_share)+1)", "((&cm0_data_share)+2)")
+    ):
+        source = source.replace("(airspy_mcore_t *)" + ptr, "&cm0_data_share[" + str(index) + "]")
+    return source
+
+
+def consumer(source, version):
+    source = section(
+        source,
+        "extern uint32_t cm4_data_share;",
+        "extern uint32_t cm0_data_share;",
+        """#include <libopencm3/cm3/cortex.h>
+#include "rx_shared.h"
+void r2_service(void);
+""",
+    )
+    source = section(
+        source, "volatile uint32_t *usb_bulk_buffer_offset", "volatile airspy_mcore_t *start_adchs"
+    )
+    source = section(source, "#define get_usb_buffer_offset()", "#define MASTER_TXEV_FLAG")
+    source = section(source, "uint8_t* const usb_bulk_buffer =", "const char version_string[]")
+    source = source.replace(
+        '" " AIRSPY_FW_GIT_TAG " " AIRSPY_FW_CHECKIN_DATE', f'" SDR-revival lab {version}"'
+    )
+    source = mailbox(source)
+    source = re.sub(
+        r"(\w+)->conf = (\w+);\s+\1->cmd = (\w+);", r"\1->raw = ((uint32_t)\2 << 8) | \3;", source
+    )
+    source = section(
+        source,
+        "  if( device->configuration->number )",
+        "\n}\n",
+        """  /* NULL is a USB bus reset. A new configuration must not auto-start RX. */
+  (void)device;
+  set_receiver_mode(RECEIVER_MODE_OFF);""",
+    )
+    source = source.replace("  phase = 1;", "  phase = 1;\n  r2_tuner_ready();")
+    return section(
+        source,
+        "    uint32_t offset = get_usb_buffer_offset();",
+        "\n  }\n}",
+        """    cm_disable_interrupts();
+    __asm__ volatile ("" ::: "memory");
+    if (get_receiver_mode() == RECEIVER_MODE_RX)
+      r2_service();
+    __asm__ volatile ("" ::: "memory");
+    cm_enable_interrupts();""",
+    )
+
+
+def producer(source):
+    # Remove both old offset clocks and the in-place foreground packer.
+    source = section(source, "#undef DMA_ISR_DEBUG", "#define SLAVE_TXEV_FLAG")
+    source = section(source, "extern uint32_t cm4_data_share;", "extern uint32_t adchs_data;")
+    source = section(
+        source,
+        "volatile uint32_t *usb_bulk_buffer_offset =",
+        "volatile airspy_mcore_t *start_adchs",
+    )
+    source = section(
+        source, "#ifdef DMA_ISR_DEBUG", "static __inline__ uint32_t get_start_stop_adchs"
+    )
+    source = section(
+        source,
+        "void set_packing_state(",
+        "void adchs_start(",
+        """void set_packing_state(uint8_t state)
+{
+  use_packing = state != 0;
+}
+
+""",
+    )
+    source = mailbox(source)
+    source = re.sub(
+        r"\*(\w+) = (\w+)->conf;\s+return\(\2->cmd\);",
+        r"uint32_t word = \2->raw;\n  *\1 = (uint8_t)(word >> 8);\n  return (uint8_t)word;",
+        source,
+    )
+    source = section(source, "void dma_isr(void)", "void m0core_isr(void)")
+    source = source.replace("  clr_usb_buffer_offset();", "", 1)
+    source = source.replace("  LPC_ADCHS->TRIGGER = 1;", "  r2_start();\n  LPC_ADCHS->TRIGGER = 1;")
+    source = source.replace("  ADCHS_deinit();", "  r2_stop();\n  ADCHS_deinit();")
+    source = source.replace("  clr_usb_buffer_offset();", "  cm4_data_share = (struct r2_pipe){0};")
+    source = source.replace("  *usb_bulk_buffer_length = 0x4000;", "")
+    return (
+        source[: source.index("  usb_bulk_buffer_offset_m4 = &usb_bulk_buffer_offset_uint32_m4;")]
+        + """
+  while (true)
+    signal_wfe();
+}
+"""
     )
 
 
@@ -111,39 +235,50 @@ def apply(root):
             1,
         )
     )
-    sources[M0] = (
-        sources[M0]
-        .replace(
-            '#include "airspy_m0.hdr"',
-            """#include "airspy_m0.hdr"
-#include <libopencm3/cm3/cortex.h>
-void r2_submit(uint32_t base, uint32_t offset, uint32_t length);""",
-        )
-        .replace(
-            '" " AIRSPY_FW_GIT_TAG " " AIRSPY_FW_CHECKIN_DATE', f'" SDR-revival lab {version}"'
-        )
+    sources[M0] = consumer(sources[M0], version)
+    sources[M4] = producer(sources[M4])
+    sources[GEOMETRY] = (
+        sources[GEOMETRY]
+        .replace("#define USB_BULK_BUFFER_START (0x20004000)", '#include "rx_shared.h"')
+        .replace("ADCHS_DATA_BUFFER (USB_BULK_BUFFER_START)", "ADCHS_DATA_BUFFER (r2_adc_base)")
+        .replace("ADCHS_DATA_BUFFER_SIZE_BYTE (32768)", "ADCHS_DATA_BUFFER_SIZE_BYTE (16384)")
+        .replace("ADCHS_DMA_NUM_LLI (4)", "ADCHS_DMA_NUM_LLI (2)")
     )
-    sources[M0] = section(
-        sources[M0],
-        "    uint32_t offset = get_usb_buffer_offset();",
-        "\n  }\n}",
-        """    cm_disable_interrupts();
-    __asm__ volatile ("" ::: "memory");
-    if (get_receiver_mode() == RECEIVER_MODE_RX) {
-      const uint32_t offset = get_usb_buffer_offset();
-      const uint32_t length = get_usb_buffer_length();
-      if (offset != *last_offset_m0 && get_usb_buffer_offset() == offset) {
-        r2_submit((uint32_t)usb_bulk_buffer, offset, length);
-        *last_offset_m0 = offset;
-      }
-    }
-    __asm__ volatile ("" ::: "memory");
-    cm_enable_interrupts();""",
-    )
+    # Both two-entry branches of the vendor LLI setup request a terminal
+    # count after each descriptor. Keep that linking logic and DMA settings.
+    sources[ADC] += """
+_Static_assert(ADCHS_DATA_BUFFER_SIZE_BYTE == 2 * R2_BYTES, "wrong ADC ring size");
+_Static_assert(ADCHS_DMA_NUM_LLI == 2, "expected alternating DMA halves");
+#include "rx_capture.h"
+"""
     # Order the controller-visible descriptor and queue head before the MMIO prime.
     marker = "USB_TD_DTD_TOKEN_STATUS_ACTIVE | USB_TD_DTD_TOKEN_STATUS_HALTED );"
     sources[USB] = sources[USB].replace(
         marker, marker + '\n  __asm__ volatile ("dmb" ::: "memory");', 1
+    )
+    # A bus reset invalidates the setup and completion bits in the same
+    # status snapshot. Dispatching UI first can start a stale RX request.
+    reset = """  if( status & USB0_USBSTS_D_URI ) {
+    // USB reset received.
+    usb_bus_reset(usb_device_usb0);
+  }
+"""
+    ui = "  if( status & USB0_USBSTS_D_UI ) {"
+    if sources[USB].count(reset) != 1 or sources[USB].count(ui) != 1:
+        raise ValueError("unexpected USB interrupt dispatch")
+    sources[USB] = (
+        sources[USB]
+        .replace(reset, "")
+        .replace(
+            ui,
+            """  if (status & USB0_USBSTS_D_URI) {
+    usb_bus_reset(usb_device_usb0);
+    return;
+  }
+
+"""
+            + ui,
+        )
     )
     # Keep the four existing M4 status observations visible to a debugger.
     # Do not introduce I2C traffic, change clock selection or export a USB command.
@@ -152,11 +287,12 @@ void r2_submit(uint32_t base, uint32_t offset, uint32_t length);""",
     )
     sources[REQUESTS] = requests(sources[REQUESTS])
     sources[FLASH] = section(sources[FLASH], "void w25q80bv_write_enable(void)", "/* read data */")
-    with (root / "airspy_m0/rx_queue.h").open("xb") as header:
-        header.write((HERE / "rx_queue.h").read_bytes())
+    for target in ("airspy_m0/rx_queue.h", "common/rx_shared.h", "airspy_m4/rx_capture.h"):
+        with (root / target).open("xb") as header:
+            header.write((HERE / Path(target).name).read_bytes())
     for name, source in sources.items():
         (root / name).write_text(
-            f"/* Modified 2026-12-28 by SDR-revival, source lab {version}. */\n" + source
+            f"/* Modified 2026-12-29 by SDR-revival, source lab {version}. */\n" + source
         )
 
 
