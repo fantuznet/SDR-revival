@@ -513,19 +513,21 @@ def test_a_capture_keeps_what_a_busy_computer_reads_late(monkeypatch, lost):
     assert stats.lost_s == pytest.approx(16384 / 2.4e6 if lost else 0, abs=2e-4)
 
 
-@pytest.mark.parametrize(("lossy", "ms"), [("0:0", 0), ("20:4:silent", 27)])
-def test_the_bench_test_measures_what_nobody_reported(lossy, ms):
+@pytest.mark.parametrize(("lossy", "buffers"), [("0:0", 0), ("20:2:silent", 6), ("20:4:silent", 8)])
+def test_the_bench_test_measures_what_nobody_reported(lossy, buffers):
     env = {**os.environ, "LOSSY_RADIO": lossy}
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "tests/fixtures/lossy_radio")])
     argv = ["bench", "rtlsdr:serial=1", "100M", "--seconds", "0.4"]
+    clocked = ROOT / "tests/fixtures/lossy_radio/clocked_cli.py"
     p = subprocess.run(
-        [sys.executable, "-m", "sdrdsp", *argv],
+        [sys.executable, str(clocked), *argv],
         env=env, capture_output=True, text=True, timeout=60, check=True,
     )  # fmt: skip
     got = json.loads(p.stdout.splitlines()[-1])
-    assert got["overflows"] == 0 and ("lost_s" in got) == bool(ms), got
-    if ms:  # one loss of 4 buffers at least
-        assert got["lost_s"] * 1e3 >= ms * 0.7
+    assert got["overflows"] == 0 and ("lost_s" in got) == bool(buffers), got
+    if buffers:
+        # Three 2-buffer gaps or two 4-buffer gaps after the 0.5 s warmup.
+        assert got["lost_s"] == pytest.approx(buffers * 16384 / 2.4e6, abs=0.00005)
 
 
 # --- GNU Radio's flowgraphs -----------------------------------------------------

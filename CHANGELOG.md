@@ -22,6 +22,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Reject stale or contradictory clock evidence, invalid amplifier readings,
   bladeRF calibration errors and incomplete multi-receiver captures.
   Use the RTL tuner gain ladder in the standalone search.
+- Require the full sample window before `sdrdsp listen` reports a free channel.
+  Use a shared simulated clock to test unreported losses on busy CI workers.
 
 - Require a recent internal-clock measurement from the same receiver for
   `sdrbox firmware calibrate airspy --from-log`. Older logs remain readable.

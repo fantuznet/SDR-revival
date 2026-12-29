@@ -250,9 +250,10 @@ and whatever is on air.
   listens to the channel for a second (`sdrdsp listen`). If somebody is on it, the
   beacon listens again until the channel is free. After 30 seconds it leaves the
   turn out. The radio must be free, or held by a station that the transmission
-  pauses anyway: that one then pauses while the beacon listens. If the radio
-  loses samples while it listens, somebody can have sent in the gap: that counts
-  as "could not listen", never as a free channel, and the turn is left out. A
+  pauses anyway. That station then pauses while the beacon listens. A short
+  capture, a reported overflow or a detected gap counts as "could not listen"
+  and the turn is left out. Without hardware timestamps a reader catching up
+  after a delay can hide a silent gap even in a full sample window. A
   radio that fails to listen three times in a row ends the beacon. It hears what
   its antenna hears: into a dummy load that is nothing, and a station behind a
   hill can be on the air unheard.
