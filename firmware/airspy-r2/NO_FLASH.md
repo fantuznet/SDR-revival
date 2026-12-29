@@ -1,9 +1,43 @@
 # What would make a volatile Airspy R2 trial credible?
 
-**Keep the only receiver on stock firmware.** The [SRAM test](tests/check_ram.py)
-runs selected M4 and M0 routines in an emulator. It starts at `lab_init`
-with boot ROM, flash and peripheral registers unmapped. It exercises the
-queue without booting a receiver. This lab provides no device loader.
+**Keep the only receiver on stock firmware.** The lab runs selected M4 and
+M0APP code in an emulator. It provides no device loader. The test vectors
+are for a synthetic memory map and cannot start a real R2.
+
+## What the 32 KiB startup test covers
+
+The [queue test](tests/check_ram.py) begins at `lab_init`. The separate
+[reset test](tests/check_reset.py) reads the stack pointer and Thumb reset
+address from each linked vector table. The [ARM startup code](tests/ram_reset.c)
+copies initial data from SRAM, clears uninitialised variables and checks
+the trial record. The test starts with dirty memory, checks every guest
+store against permitted ranges and keeps address zero, ROM, flash and
+peripheral registers unmapped. It uses a synthetic internal 25 MHz profile.
+M0SUB stays parked by assumption. There is no clock or bias control.
+
+M4 clears the four slots and offers the queue. The emulator pauses M4
+while M0APP answers. Both must see the same run ID, and the entire queue
+mailbox must still be clear at first arm. A detected peer restart invalidates
+its reply. A stalled peer after its last acknowledgement can still go
+undetected. The eight-poll limit tests failure handling only. It gives
+no timing guarantee on a physical processor.
+
+The test checks raw and packed sample bytes, a reset with a pending USB
+descriptor, timeouts, interrupted handoffs and corruption of each mailbox
+word. The [return check](return_check.py) retains a simulated stock baseline
+outside both guests before starting. It blocks another trial until it sees
+all four subsequent observations in order.
+
+1. With normal USB absent, an independent simulated read matches the board,
+   serial, full firmware sector and separate calibration record.
+2. A power-off observation separates that read from the next startup.
+3. A cold start identifies the original stock image and receiver.
+4. Two new 4,096-sample blocks match their run, boot and sequence markers.
+
+These observations are synthetic fixtures. The test exercises the decision
+to accept or reject evidence. It cannot restore a radio, demonstrate power
+loss or recover a lost coordinator record. Missing evidence leaves the
+trial unresolved. See the [negative cases](tests/test_return_check.py).
 
 ## Why loading bytes into RAM is insufficient
 

@@ -64,9 +64,20 @@ uint32_t lab_init(uint32_t run)
 
 uint32_t lab_arm(uint32_t run)
 {
-    if (lab_offer.accepted != run || cm4_data_share.epoch || cm4_data_share.running)
+#ifdef LAB_RESET
+    extern int lab_permit(uint32_t);
+    if (!lab_permit(run))
+        return 0;
+#endif
+    if (lab_offer.accepted != run || lab_offer.drained)
         return 0;
     r2_barrier();
+    // On first arm even one old marker could bypass the warm-up or
+    // publish a stale slot. Do not enable simulated DMA in this case.
+    const volatile uint8_t *pipe = (const volatile uint8_t *)&cm4_data_share;
+    for (unsigned i = 0; i < sizeof(cm4_data_share); i++)
+        if (pipe[i])
+            return 0;
     if (!matches(run))
         return 0;
     lab_offer.accepted = 0;
@@ -135,7 +146,8 @@ static void usb_endpoint_prime(const usb_endpoint_t *ep, usb_transfer_descriptor
 
 uint32_t lab_init(uint32_t run)
 {
-    if (!matches(run) || lab_offer.accepted || cm4_data_share.running || cm4_data_share.epoch)
+    if (!matches(run) || lab_offer.accepted || lab_offer.drained ||
+        cm4_data_share.running || cm4_data_share.epoch)
         return 0;
     r2_barrier();
     clear_state();

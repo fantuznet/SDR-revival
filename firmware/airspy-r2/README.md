@@ -107,6 +107,7 @@ work=$(mktemp -d)
 python3 -B tests/check_build.py
 python3 -B tests/test_maintenance.py
 python3 -B tests/test_rescue.py
+python3 -B tests/test_return_check.py
 python3 -B tests/test_journal.py
 python3 -B tests/test_observations.py
 for target in rx pipeline service restart buffers host
@@ -132,6 +133,7 @@ cross-link output. The emulator needs no connected devices.
 python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
   --target "$work/emulator" -r tests/arm-requirements.txt
 PYTHONPATH="$work/emulator" python3 -B tests/check_ram.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_reset.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
 ```
@@ -188,9 +190,12 @@ freestanding Thumb programs. The emulator seeds private and shared
 memory with nonzero patterns, checks stack guards and loads initialised
 data directly into SRAM. Neither core maps flash, boot ROM, address zero
 or peripheral registers. The M0 uses the upstream endpoint, queue and
-transfer descriptor types with stubbed controller operations. The probe
-has no boot vector, real USB enumeration or device loader. See
-[what still prevents a no-flash trial](NO_FLASH.md).
+transfer descriptor types with stubbed controller operations. The function probe
+calls `lab_init` directly. The separate [32 KiB reset
+test](tests/check_reset.py) starts at emulated M4 and M0APP vectors and
+copies initial data between SRAM regions. Both tests exclude physical
+USB enumeration and device loading. The [trial criteria](NO_FLASH.md)
+describe how to interpret a successful run.
 
 The M4 clears the queue and announces its test run, stage count,
 address and mailbox size. The M0 must confirm the same layout before
