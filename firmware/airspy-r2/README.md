@@ -217,7 +217,7 @@ physical board identity.
 | 32 KiB | `0x10082000–0x10089fff` | 96 bytes | Four slots, preferred candidate |
 | 48 KiB | `0x10082000–0x1008dfff` | 128 bytes | Six slots, comparative test |
 
-[NXP's bus matrix and memory map](https://www.nxp.com/docs/en/data-sheet/LPC4370.pdf#page=60)
+[NXP's bus matrix and memory map](https://cache.nxp.com/docs/en/data-sheet/LPC4370.pdf#page=60)
 show the 72 KiB local bank on the USB0 DMA path. Both candidates leave
 8 KiB below staging for M4 data and separate staging from the 128 KiB
 instruction bank. The distance to the initial M4 stack pointer is

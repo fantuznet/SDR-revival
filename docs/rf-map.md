@@ -137,7 +137,7 @@ cannot update the DSP helper.
 | [AGCOM frequency register](https://catastofrequenze.agcom.it/) (`rfmap import agcom`) | Italy: FM, DAB+ and TV transmitters with frequency or channel, power and station names ([details](#italy)) | Public register without a stated licence, which Italian law counts as open (Codice dell'amministrazione digitale, art. 52). Milan's extract is CC BY 4.0 |
 | [FCC FM Query](https://www.fcc.gov/media/radio/fm-query) and [TV Query](https://www.fcc.gov/media/television/tv-query) (`rfmap register us-broadcast`) | United States: licensed FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Work of the US government, public domain |
 | [ISED spectrum licences, broadcast](https://open.canada.ca/data/en/dataset/508040d7-6fa9-46e4-afbc-aa61f3ca317e) (`rfmap register ca-broadcast`) | Canada: FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Open Government Licence - Canada |
-| [ACMA broadcast transmitters](https://data.gov.au/data/dataset/d8c576fa-47b3-470a-9e83-672bf54e8a80) (`rfmap register au-broadcast`) | Australia: FM, DAB+ and TV transmitters with frequency or channel, power and call sign ([details](#australia)) | CC BY, credit "© Commonwealth of Australia (ACMA)" |
+| [ACMA broadcast transmitters](#australia) (`rfmap register au-broadcast`) | Australia: FM, DAB+ and TV transmitters with frequency or channel, power and call sign | CC BY, credit "© Commonwealth of Australia (ACMA)" |
 | Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`, and for FM also `station,pi`: [your own list](#your-own-list), or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
@@ -334,13 +334,17 @@ the stations of the CBC send the code of their network, which tells the country 
 
 #### Australia
 
-`au-broadcast` is the regulator's file of all transmitters that broadcast. Its
-address changes with every edition, so the box checks ACMA's **List of
-transmitters licensed to broadcast** first. It then tries the
-[Australian Government data catalogue](https://data.gov.au/data/dataset/d8c576fa-47b3-470a-9e83-672bf54e8a80),
-which can lag behind ACMA. The import covers FM, DAB+ and TV and skips AM.
-If automatic download fails, get **Broadcast Transmitter Excel** from ACMA
-in a browser and import the ZIP file directly.
+`au-broadcast` imports Australian FM, DAB+ and TV transmitters. It skips AM.
+Each edition has a different download address. The box checks ACMA first
+and then the Australian Government data catalogue, which can lag behind.
+
+If the automatic download fails, find **Broadcast Transmitter Excel** in
+either of these places and import the ZIP file directly.
+
+- ACMA's **List of transmitters licensed to broadcast** at
+  `https://www.acma.gov.au/list-transmitters-licence-broadcast`.
+- [Search the Australian Government data catalogue](https://data.gov.au/data/dataset?q=Broadcast+Transmitter)
+  for the ACMA dataset with ID `d8c576fa-47b3-470a-9e83-672bf54e8a80`.
 
 ```sh
 sdrdsp rfmap import acma BroadcastTransmitterExcel.zip

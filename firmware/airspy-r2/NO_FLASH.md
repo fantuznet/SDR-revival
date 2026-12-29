@@ -113,7 +113,7 @@ The linked startup can also wait indefinitely for
 or [a recognised flash ID](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100).
 A volatile receiver needs finite waits, a safe source of configuration,
 calibration and identity, and an error path independent of those reads.
-Review [NXP reset errata RESET.1–3](https://www.nxp.com/docs/en/errata/ES_LPC43X0.pdf#page=32)
+Review [NXP reset errata RESET.1–3](https://cache.nxp.com/docs/en/errata/ES_LPC43X0.pdf#page=32)
 for the chip revision and operating mode. A software reset alone cannot
 guarantee return to stock.
 
