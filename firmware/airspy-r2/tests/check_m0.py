@@ -52,26 +52,30 @@ def exercise(root):
     retired = symbols["cm4_data_share"] + 4
     top = symbols["_stack"]
 
-    def complete():
+    def invoke(entry, argument=0):
         cpu.reg_write(UC_ARM_REG_SP, top)
         cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
-        cpu.reg_write(UC_ARM_REG_R0, endpoint)
-        cpu.emu_start(callback, RETURN, count=256)
+        cpu.reg_write(UC_ARM_REG_R0, argument)
+        cpu.emu_start(entry, RETURN, count=256)
         assert cpu.reg_read(UC_ARM_REG_PC) == RETURN and cpu.reg_read(UC_ARM_REG_SP) == top
+        return cpu.reg_read(UC_ARM_REG_R0)
+
+    def submit(token):
+        # One pending transfer just before ticket rollover.
+        write(queue + 8, 0)
+        write(queue + 12, descriptor)
+        write(descriptor + OWNER, queue)
+        write(descriptor + TOKEN, token)
+        write(retired, 0xFFFFFFFF)
+        cpu.mem_write(diag, struct.pack("<7I", 1, 0, 0, 0, 0xFFFFFFFF, 0, 0))
 
     cases = 0
     for residual in (0, 1, 6143, 6144, 8191, 8192, 32767):
         for status in range(256):
-            # Simulate a single pending transfer just before ticket rollover.
             token = (residual << 16) | IOC | status
-            write(queue + 8, 0)
-            write(queue + 12, descriptor)
-            write(descriptor + OWNER, queue)
-            write(descriptor + TOKEN, token)
-            write(retired, 0xFFFFFFFF)
-            cpu.mem_write(diag, struct.pack("<7I", 1, 0, 0, 0, 0xFFFFFFFF, 0, 0))
-            complete()
-            complete()  # duplicate notification must never retire the next slot
+            submit(token)
+            invoke(callback, endpoint)
+            invoke(callback, endpoint)  # duplicate notification cannot retire another slot
             fault = 0
             if not status & ACTIVE:
                 if status & ERRORS:
@@ -85,6 +89,21 @@ def exercise(root):
             assert read(queue + 8) == (descriptor if released else 0)
             assert read(queue + 12) == (0 if released else descriptor)
             cases += 1
+    # Client stop can reclaim the software descriptor before the completion
+    # interrupt. Model the post-flush queue, without claiming hardware drain.
+    idle = symbols["r2_idle"] | 1
+    for observed in (True, False):
+        submit(IOC)
+        if observed:
+            invoke(callback, endpoint)
+        write(queue + 8, descriptor)
+        write(queue + 12, 0)
+        assert invoke(idle) == observed
+        invoke(callback, endpoint)  # late notification cannot undo quarantine
+        assert invoke(idle) == observed
+        assert read(retired) == (0 if observed else 0xFFFFFFFF)
+        assert read(diag + 24) == (0 if observed else 5)  # R2_UNCONFIRMED_FLUSH
+    print("M0 restart check passed. Missing completion keeps the slot quarantined.")
     print(f"Linked M0 EP1 callback passed {cases} token cases including duplicate notifications.")
 
 

@@ -96,6 +96,16 @@ and a [laptop power-state report](https://github.com/airspy/airspyone_host/issue
 illustrate why host conditions matter. A host drop counter alone cannot
 observe ADC blocks that never reached USB.
 
+The [libairspy start and stop sequence](https://github.com/airspy/airspyone_host/blob/229d5a5045b890621cd9cc200a19b1541c6021ae/libairspy/src/airspy.c#L1115-L1155)
+enables RX before starting the I/O threads and stops the threads before
+sending RX OFF. The linked M0 test models a reclaimed queue with the last
+completion either observed or missing. A missing completion blocks restart
+even after a late notification. No hardware drain is assumed. Test this
+sequence explicitly before relying on unattended restarts. Also check
+client compatibility with bias disabled. The [host bias helper](https://github.com/airspy/airspyone_host/blob/229d5a5045b890621cd9cc200a19b1541c6021ae/libairspy/src/airspy.c#L1823-L1826)
+uses GPIO writes even for OFF. The lab disables raw GPIO commands and
+accepts only OFF through the separate dedicated bias request.
+
 ### Why the existing community branch needs more work
 
 An independent source review covered [firmware PR 27](https://github.com/airspy/airspyone_firmware/pull/27)
