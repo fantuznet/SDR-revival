@@ -777,6 +777,54 @@ def _once(found: list[Frame], near: int) -> list[Frame]:
     return out
 
 
+def suppress_interference(iq: np.ndarray, rate: int) -> np.ndarray:
+    """Optional off-centre filter. The input and all sample positions are preserved.
+
+    A bin must stay strong in at least half of 32 overlapping spectra. A
+    single 120 µs reply occupies only a few. Keep the centre for the aircraft
+    carrier and skip groups where too much of the band would be attenuated.
+    """
+    size, group, batch = 384, 32, 8
+    hop = size // 2
+    if len(iq) < (group + 1) * hop:
+        return iq
+    fft, keywords = backend()
+    window = np.sin(np.pi * (np.arange(size) + 0.5) / size).astype(np.float32)
+    outside = np.abs(np.fft.fftfreq(size, 1 / rate)) > 200e3
+    frames = sliding_window_view(iq, size)[::hop]
+    groups = len(frames) // group
+    out = iq
+    for first in range(0, groups, batch):
+        count = min(batch, groups - first)
+        start, end = first * group, (first + count) * group
+        # The last partial group borrows the last complete group's estimate.
+        chunk = frames[start : None if first + count == groups else end]
+        spec = fft.fft(chunk * window, axis=1, **keywords)
+        full = spec[: count * group].reshape(count, group, size)
+        power = full.real**2 + full.imag**2
+        typical = np.partition(power, group // 2, axis=1)[:, group // 2]
+        floor = np.median(typical, axis=1, keepdims=True)
+        strong = (typical > 5 * floor) & outside & (floor > 0)
+        strong[np.count_nonzero(strong, axis=1) > size // 4] = False
+        if not strong.any():
+            continue
+        # Subtract only the excess. Squared sine windows sum to unity
+        # across the two halves and taper the change at both block edges.
+        delta = np.zeros_like(typical)
+        np.divide(floor, typical, out=delta, where=strong)
+        delta[strong] = np.sqrt(delta[strong]) - 1
+        full *= delta[:, None, :]
+        spec[count * group :] *= delta[-1]
+        change = fft.ifft(spec, axis=1, **keywords) * window
+        if out is iq:
+            out = iq.copy()
+        for parity in (0, 1):
+            diff = change[parity::2].ravel()
+            at = (start + parity) * hop
+            out[at : at + len(diff)] += diff
+    return out
+
+
 class Steady:
     """Takes steady carriers out of the samples: what electronics near the antenna, or
     the receiver itself, send all the time near 1090 MHz. They add to the noise, and look
@@ -860,8 +908,9 @@ class Steady:
 class Receiver:
     """Feed blocks of complex samples; get the frames, each once, with its time."""
 
-    def __init__(self, rate: int):
+    def __init__(self, rate: int, *, suppress: bool = False):
         self.rate, self.step = int(rate), grid_step(int(rate))
+        self.suppress = suppress
         self.phase = True
         self._steady = Steady(self.rate)
         self._keep = math.ceil(FRAME * PULSE * rate) + 8  # a frame may start in the last samples
@@ -870,6 +919,8 @@ class Receiver:
 
     def cut(self, iq: np.ndarray, known: Iterable[int] = ()) -> tuple[int, tuple]:
         """The next piece to read: the number of its first sample, and what `frames` needs."""
+        if self.suppress:
+            iq = suppress_interference(iq, self.rate)
         iq = np.concatenate([self._rest, self._steady.remove(iq)])
         first, done = self._taken, max(0, len(iq) - self._keep)
         self._rest, self._taken = iq[done:].copy(), first + done
@@ -1305,6 +1356,8 @@ def run(
     live: bool = False,
     helpers: Helpers | None = None,
     later: Later | None = None,
+    *,
+    suppress: bool = False,
 ) -> None:
     """Decode blocks of samples until they end; a report each second of samples.
     `helpers`: read them from the start. `later`: only if a radio brings too much for one."""
@@ -1312,7 +1365,7 @@ def run(
     def tell(text: str) -> None:
         print(text, file=sys.stderr, flush=True)
 
-    receiver = Receiver(rate)
+    receiver = Receiver(rate, suppress=suppress)
     pace = Pace(receiver, tell, later.ask) if later else Pace(receiver, tell)
     waiting: deque[tuple[int, tuple, float]] = deque()  # what the helpers read now
     samples, told = 0, 0.0
@@ -1431,7 +1484,16 @@ def _adsb(args, later: Later) -> None:
 
     with contextlib.suppress(KeyboardInterrupt):
         live = args.source != "-" and not args.source.startswith("file:")
-        run(blocks, rate, Sky(near), on_second, time.time, live, later=later)
+        run(
+            blocks,
+            rate,
+            Sky(near),
+            on_second,
+            time.time,
+            live,
+            later=later,
+            suppress=args.suppress_interference,
+        )
     if not path and reports:  # no file to keep: say at the end what was heard
         for plane in reports[-1]["aircraft"]:
             print(json.dumps(plane))
@@ -1449,6 +1511,11 @@ def add_parser(sub) -> None:
     p.add_argument("--upconverter", default="0", help=argparse.SUPPRESS)
     p.add_argument("--ppm", type=float, default=0.0, help="frequency correction")
     p.add_argument("--json-dir", help="keep aircraft.json there, as readsb --write-json does")
+    p.add_argument(
+        "--suppress-interference",
+        action="store_true",
+        help="experimental off-centre spectral suppression before normal decoding (extra CPU)",
+    )
     p.add_argument("--lat", type=float, help="the antenna: positions out of reach are dropped")
     p.add_argument("--lon", type=float)
     p.set_defaults(fn=cmd_adsb)
