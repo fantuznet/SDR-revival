@@ -114,6 +114,12 @@ def test_the_hackrf_ladder_is_the_dashboards():
     assert ours == [step["stages"] for step in gainmodel.ladder("hackrf")]
 
 
+def test_the_rtl_ladder_is_the_dashboards():
+    gainmodel = pytest.importorskip("sdrbox.gainmodel")
+    ours = [step["gain"] for step in autotune.default_ladder("rtlsdr")]
+    assert ours == [step["stages"]["TUNER"] for step in gainmodel.ladder("rtlsdr")]
+
+
 @pytest.mark.parametrize("mode", ["quick", "full"])
 @pytest.mark.parametrize("at_lowest", [2.16, 1.5])
 def test_a_bladerf1_gets_enough_gain_for_ads_b(mode, at_lowest):
@@ -350,7 +356,9 @@ class R820tStick:
 def test_a_small_step_of_the_table_is_no_compression(mode):
     """The full search stopped at 8.7 dB, 37 dB below the best signal to noise."""
     stick = R820tStick()
-    res = autotune.run(stick, stick.LADDER, [100e6], mode=mode, dwell=0.05)
+    ladder = autotune.default_ladder("rtlsdr")
+    assert tuple(s["gain_db"] for s in ladder) == stick.TABLE
+    res = autotune.run(stick, ladder, [100e6], mode=mode, dwell=0.05)
     assert res["best"]["total"] == 49.6, res["reason"]
 
 
@@ -617,6 +625,13 @@ def test_a_capture_holds_nothing_from_before_the_gain_change(monkeypatch, busy_s
         x = radio.grab(0.05)
         assert len(x) == 50_000
         assert np.abs(x).max() == want and np.abs(x).min() == want, db
+
+
+def test_default_hackrf_gain_requires_a_controllable_amplifier():
+    soapy = SimpleNamespace(Device=LateSoapy, SOAPY_SDR_RX=1, SOAPY_SDR_CF32="CF32")
+    radio = autotune.SoapyCapture("hackrf", 98.5e6, 1e6, {}, soapy=soapy)
+    with pytest.raises(ValueError, match="AMP"):
+        radio.set(autotune.default_ladder("hackrf")[0])
 
 
 def test_no_gain_change_before_the_first_samples(monkeypatch):
