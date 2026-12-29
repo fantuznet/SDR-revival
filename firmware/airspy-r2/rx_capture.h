@@ -10,8 +10,10 @@
 extern volatile int use_packing;
 static inline void r2_lock(void) { __asm__ volatile ("cpsid i" ::: "memory"); }
 static inline void r2_unlock(void) { __asm__ volatile ("cpsie i" ::: "memory"); }
+#ifndef R2_SRAM_LAB
 static inline void r2_ack_tc(void) { LPC_GPDMA->INTTCCLEAR = 1u; }
 static inline void r2_ack_error(void) { LPC_GPDMA->INTERRCLR = 1u; }
+#endif
 #endif
 
 // Each group of eight little-endian 12-bit samples becomes three USB words
@@ -93,8 +95,8 @@ void dma_isr(void)
     const uint32_t ticket = p->published;
     const uint32_t count = ticket - p->retired;
     r2_barrier();
-    if (count >= 2u) {
-        if (count > 2u)
+    if (count >= R2_STAGES) {
+        if (count > R2_STAGES)
             p->dma_fault = 1;
         p->full++;
         r2_unlock();
@@ -110,7 +112,7 @@ void dma_isr(void)
     }
     r2_unlock();
 
-    const unsigned target = ticket & 1u;
+    const unsigned target = ticket & (R2_STAGES - 1u);
     r2_copy(&r2_adc_base[source * R2_WORDS], &r2_usb_base[target * R2_WORDS], packed);
     r2_barrier();
     r2_lock();

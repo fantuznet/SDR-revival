@@ -11,7 +11,14 @@ enum phase { DRAIN, FLUSH, VERIFY, STOPPED, RESTARTED, QUARANTINED };
 struct stop {
     enum phase phase;
     unsigned mask, left;
+    uint32_t generation, epoch;
 };
+
+// A single simulated controller owns the polling budget and start grant.
+// A copy of a stop context cannot extend the deadline or spend a grant twice.
+static uint32_t generation;
+static unsigned budget;
+static bool approved;
 
 // The pinned airspy_m0/usb_endpoint.c has four descriptors per EP0 direction.
 // Bits represent occupied descriptors. EP2 OUT has no receive traffic here.
@@ -20,6 +27,8 @@ static bool setup, configured;
 
 static void quarantine(struct stop *s)
 {
+    approved = false;
+    budget = 0;
     s->phase = QUARANTINED;
     if (!r2_diag.fault)
         r2_diag.fault = R2_UNCONFIRMED_FLUSH;
@@ -28,12 +37,21 @@ static void quarantine(struct stop *s)
 static struct stop begin(bool bus_reset)
 {
     r2_stop(); // assume producer acknowledged and new primes are inhibited
+    approved = false; // the previous approval expires even without a stream change
+    struct stop s = {.phase = DRAIN, .mask = bus_reset ? BULK | CONTROL : BULK,
+                     .left = OBSERVATIONS, .epoch = cm4_data_share.epoch};
+    if (budget || generation == UINT32_MAX || r2_diag.fault) {
+        quarantine(&s); // overlapping drain or exhausted generation
+        return s;
+    }
+    budget = s.left;
+    s.generation = ++generation;
     if (bus_reset) {
         configured = false;
         setup = false; // discard the old reset snapshot, no SETUP callbacks
         USB0_ENDPTCOMPLETE &= ~(BULK | CONTROL);
     }
-    return (struct stop){DRAIN, bus_reset ? BULK | CONTROL : BULK, OBSERVATIONS};
+    return s;
 }
 
 static bool quiet(const struct stop *s)
@@ -42,15 +60,28 @@ static bool quiet(const struct stop *s)
              & s->mask) && !ready && (!(s->mask & CONTROL) || !setup);
 }
 
+static bool reusable(void)
+{
+    return r2_idle() && q->endpoint == &rx && rx.address == 0x81 &&
+           q->pool_size == 1 && q->free_transfers == &slot &&
+           slot.queue == q && !slot.next &&
+           !(slot.td.total_bytes & (USB_TD_DTD_TOKEN_STATUS_ACTIVE |
+                                    USB_TD_DTD_TOKEN_STATUS_HALTED |
+                                    USB_TD_DTD_TOKEN_STATUS_BUFFER_ERROR |
+                                    USB_TD_DTD_TOKEN_STATUS_TRANSACTION_ERROR |
+                                    USB_TD_DTD_TOKEN_TOTAL_BYTES_MASK)) &&
+           cm4_data_share.published - cm4_data_share.retired <= R2_STAGES;
+}
+
 // One bounded observation per call. Unlike the stock software flush, never
 // free a descriptor to infer completion. Only an ordinary stop can accept
 // a *natural* completion before requesting FLUSH. Reset invalidates it.
 static void observe(struct stop *s)
 {
-    if (s->phase == QUARANTINED || s->phase == RESTARTED || s->phase == STOPPED)
+    if (!budget || s->generation != generation || s->left != budget)
         return;
-    s->left--;
-    if (cm4_data_share.running || cm4_data_share.dma_fault || r2_diag.fault ||
+    s->left = --budget;
+    if (cm4_data_share.epoch != s->epoch || cm4_data_share.running || cm4_data_share.dma_fault || r2_diag.fault ||
         ((s->mask & CONTROL) && (setup || q->active))) {
         quarantine(s);
         return;
@@ -70,7 +101,7 @@ static void observe(struct stop *s)
                 }
             }
             if (!q->active) {
-                if (!r2_idle() || q->free_transfers != &slot) {
+                if (!reusable()) {
                     quarantine(s);
                     return;
                 }
@@ -84,9 +115,15 @@ static void observe(struct stop *s)
         return;
     } else if (quiet(s)) {
         if (s->phase == VERIFY) {
+            if (!reusable()) {
+                quarantine(s);
+                return;
+            }
             if (s->mask & CONTROL)
                 out_pool = in_pool = 0; // retire aborted requests without callbacks
             s->phase = STOPPED;
+            approved = true;
+            budget = 0;
             return;
         }
         s->phase = VERIFY; // confirm again on a separate poll
@@ -102,10 +139,11 @@ static void observe(struct stop *s)
 // Never retry a submitted block or restart from within the completion ISR.
 static bool request_start(struct stop *s)
 {
-    if (s->phase != STOPPED || !configured)
+    if (!approved || s->generation != generation || s->phase != STOPPED || !configured)
         return false;
-    if (!quiet(s) || !r2_idle() || cm4_data_share.running ||
-        cm4_data_share.epoch == UINT32_MAX) {
+    approved = false;
+    if (!quiet(s) || !reusable() || cm4_data_share.running ||
+        cm4_data_share.epoch != s->epoch || s->epoch == UINT32_MAX) {
         quarantine(s);
         return false;
     }
@@ -116,8 +154,8 @@ static bool request_start(struct stop *s)
 
 static void submit(unsigned length)
 {
-    unsigned i = cm4_data_share.published & 1u;
-    assert(cm4_data_share.published - cm4_data_share.retired < 2);
+    unsigned i = cm4_data_share.published % R2_STAGES;
+    assert(cm4_data_share.published - cm4_data_share.retired < R2_STAGES);
     cm4_data_share.slots[i].epoch = cm4_data_share.epoch;
     cm4_data_share.slots[i].length = length;
     cm4_data_share.published++;
@@ -127,6 +165,8 @@ static void submit(unsigned length)
 static void init(void)
 {
     reset();
+    approved = false;
+    budget = 0;
     setup = false;
     configured = true;
     out_pool = in_pool = other_stat = 0;
@@ -262,12 +302,107 @@ static void control_resets(void)
     }
 }
 
+static void complete_stop(struct stop *s)
+{
+    observe(s);
+    assert(s->phase == FLUSH);
+    USB0_ENDPTFLUSH = 0;
+    observe(s);
+    observe(s);
+    assert(s->phase == STOPPED);
+}
+
+static void approval_ownership(void)
+{
+    init();
+    struct stop first = begin(false);
+    struct stop delayed = first;
+    complete_stop(&first);
+    struct stop second = begin(false);
+    assert(!request_start(&first) && !cm4_data_share.running);
+    observe(&delayed);
+    assert(!USB0_ENDPTFLUSH && !r2_diag.fault);
+    complete_stop(&second);
+    assert(!request_start(&first));
+    struct stop copy = second;
+    assert(request_start(&second));
+    r2_stop(); // a previously copied grant must not authorize another start
+    assert(!request_start(&copy) && !cm4_data_share.running && !r2_diag.fault);
+
+    init();
+    first = begin(false);
+    observe(&first);
+    second = begin(true); // cannot attribute the earlier FLUSH to this reset
+    USB0_ENDPTFLUSH = 0;
+    observe(&first);
+    observe(&second);
+    assert(r2_diag.fault && !request_start(&first) && !request_start(&second));
+}
+
+static void invalid_approval(void)
+{
+    for (unsigned fault = 0; fault < 11; fault++) {
+        init();
+        struct stop s = begin(false);
+        complete_stop(&s);
+        switch (fault) {
+        case 0: q->free_transfers = NULL; break;
+        case 1: q->pool_size = 2; break;
+        case 2: slot.queue = NULL; break;
+        case 3: slot.next = &slot; break;
+        case 4: cm4_data_share.published = R2_STAGES + 1u; break;
+        case 5: cm4_data_share.retired = 1; break;
+        case 6: cm4_data_share.epoch++; break;
+        case 7: cm4_data_share.epoch = UINT32_MAX; break;
+        case 8: q->endpoint = NULL; break;
+        case 9: rx.address = 0x82; break;
+        case 10: slot.td.total_bytes = USB_TD_DTD_TOKEN_STATUS_ACTIVE; break;
+        }
+        assert(!request_start(&s) && !cm4_data_share.running);
+        assert(s.phase == QUARANTINED && r2_diag.fault && !primes);
+    }
+}
+
+static void counter_wrap(void)
+{
+    init();
+    cm4_data_share.retired = UINT32_MAX;
+    cm4_data_share.published = UINT32_MAX;
+    ready = true;
+    for (unsigned i = 0; i < R2_STAGES; i++)
+        submit(RAW);
+    ready = false;
+    struct stop s = begin(false);
+    complete_stop(&s);
+    assert(request_start(&s)); // wrapping the FIFO counters is legal
+    r2_service();
+    assert(r2_diag.stale == R2_STAGES && !primes && r2_idle());
+
+    init();
+    cm4_data_share.epoch = UINT32_MAX;
+    s = begin(false);
+    complete_stop(&s);
+    assert(!request_start(&s) && !cm4_data_share.running && r2_diag.fault);
+
+    init();
+    generation = UINT32_MAX - 1;
+    s = begin(false);
+    complete_stop(&s);
+    struct stop exhausted = begin(false);
+    assert(exhausted.phase == QUARANTINED && r2_diag.fault);
+    assert(!request_start(&s) && !request_start(&exhausted));
+    assert(generation == UINT32_MAX && !cm4_data_share.running);
+}
+
 int main(void)
 {
+    approval_ownership();
+    invalid_approval();
     clean_stops();
     incomplete();
     control_resets();
+    counter_wrap();
     puts("R2 stop model passed. 81 delay pairs, 7 interrupted transfers, "
-         "256 EP0 resets and 6 late events.");
+         "256 EP0 resets, 6 late events, single-use grants and counter wrap.");
     return 0;
 }

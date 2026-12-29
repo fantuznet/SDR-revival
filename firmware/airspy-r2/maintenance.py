@@ -121,6 +121,13 @@ class Rehearsal:
             or (record.awaiting_usb and not record.pending)
             or (record.pending and record.verified_boot is not None)
             or (not record.pending and type(record.verified_boot) is not int)
+            # Only stock can run below the highest attempted release. A
+            # restore needs a previous attempt, even before USB confirmation.
+            or record.verified_boot not in (None, STOCK, record.highest)
+            or (record.attempts == 1 and (record.awaiting_usb or record.verified_boot == STOCK))
+            # LAB is the first possible upgrade. NEWER can be installed
+            # directly or after LAB, including after a return to stock.
+            or (record.verified_boot == LAB and record.attempts != 1)
         ):
             raise ValueError("missing, inconsistent or stale recovery record")
         self._check_backup(record.backup)

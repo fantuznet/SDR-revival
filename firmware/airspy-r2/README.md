@@ -83,6 +83,12 @@ inventory, durable backup, persistent pending flag and independent recovery
 channel are simulated assumptions. [Issue 541](https://github.com/fantuznet/SDR-revival/issues/541)
 tracks the evidence required for actual updates.
 
+A second drill begins with a torn update and an interrupted stock restore.
+It interrupts recovery again at each of 521 checkpoints without normal
+USB. Tests also change individual backup pages, identities, calibration
+and readback results. Physical recovery remains a prerequisite for a
+trial on a spare. There is no automatic erase or automatic rollback.
+
 ## Reproduce on Linux
 
 Install a host C compiler, make, python3-yaml, gcc-arm-none-eabi,
@@ -93,7 +99,9 @@ The native and maintenance tests work offline. The cross-link needs the upstream
 work=$(mktemp -d)
 python3 -B tests/check_build.py
 python3 -B tests/test_maintenance.py
-for target in rx pipeline service
+python3 -B tests/test_rescue.py
+python3 -B tests/test_observations.py
+for target in rx pipeline service restart buffers
 do
   cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic "tests/test_$target.c" -o "$work/$target"
   "$work/$target"
@@ -109,6 +117,7 @@ cross-link output. The emulator needs no connected devices.
 ```sh
 python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
   --target "$work/emulator" -r tests/arm-requirements.txt
+PYTHONPATH="$work/emulator" python3 -B tests/check_ram.py
 PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
 ```
@@ -152,6 +161,38 @@ both slots were occupied and 14,891 unsubmitted blocks discarded on stream
 changes. Every active transfer matched the expected bytes. The schedule
 tests ownership and accounting. Its loss rate has no hardware meaning.
 
+### SRAM-only execution in the emulator
+
+The [stock startup](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L419-L465)
+reads configuration and calibration from flash. A
+[serial number fallback](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/rom_iap.c)
+can also access the flash chip. A RAM linker script alone cannot isolate
+this code. The existing ROM-to-RAM build still has those dependencies.
+
+`tests/check_ram.py` separately links the capture and queue code as two
+freestanding Thumb programs. It calls test functions with zeroed SRAM,
+read-only code, private stacks, shared data and software peripherals.
+The emulator maps no boot alias, flash, ROM or hardware registers.
+The normal two-slot layout uses the original addresses. Four slots move
+USB staging to `0x10010000–0x10017fff` in the lab. This assumes access by
+both cores. USB controller access, contention and the full memory map
+still need verification. The probe has no boot vector or hardware loader.
+The ordinary linked preview keeps two slots.
+
+Eight fresh runs cover both depths, both formats and two inputs. The
+test follows the descriptor page pointers, checks bytes and ticket wrap,
+holds the first transfer, interrupts a copy and quarantines a short
+transfer. It treats a batch of completions as simultaneous. The cores
+take turns. This checks ownership and data integrity without modelling
+parallel execution or physical timing.
+
+A synthetic 12-bit carrier at `0.25 + 1/65536` cycles per real sample
+exposes a 90° phase error if four missing blocks are silently joined.
+Using independent sample positions keeps the calculated phase error
+below 0.002 radians in the fixture. That bound applies only to this
+test signal. See the [trace format and qualification protocol](QUALIFICATION.md)
+for clock evidence, missing markers and the proposed comparison with stock.
+
 ### Scheduling limits
 
 The native service test checks 6,552 schedules with 256 blocks each.
@@ -179,11 +220,49 @@ takes 170.7 µs. Interrupt latency and copying share that budget. The
 single-threaded simulator does not establish timing, bus arbitration,
 memory visibility or interrupt flag behaviour on the controller.
 
+### Larger buffers and sample age
+
+`tests/test_buffers.c` evaluates 936 projections after 104 calibration
+cases. The table shows **lost blocks out of 256** during a single
+USB pause in the same idealised schedule at 10 MS/s I/Q, raw. The last
+column is the worst per-run 99th percentile across 13 phases, from the
+oldest sample in each delivered block to the final packet. Lost blocks
+are excluded. Dropping older blocks can make this number look better.
+
+| Staging | Slots | 1 ms pause | 4 ms pause | p99 age, 1 ms pause |
+| --- | ---: | ---: | ---: | ---: |
+| 16 KiB | 2 | 4 | 19 | 446.8 µs |
+| 32 KiB | 4 | 2 | 17 | 1,266.0 µs |
+| 48 KiB | 6 | 0 | 15 | 1,266.0 µs |
+| 64 KiB | 8 | 0 | 13 | 1,266.0 µs |
+
+Six and eight slots are arithmetic projections. Six would need different
+wrap logic and eight would exceed the 128-byte mailbox. All sizes retain
+two 8 KiB ADC halves. Bigger USB queues cannot extend the ADC copy deadline.
+
+With repeated pauses, varying packet availability, copy time and interrupt
+latency, the model loses 68–79 raw blocks out of 2,048 at two slots and
+34–37 at four. Eight absorb those bursts, yet lose 120 blocks with an
+extra 160 µs of interrupt delay every seventeenth block. Even eight lose
+154 blocks under sustained service of nine packets per microframe.
+At 2.5 MS/s a single 1 ms pause costs no blocks at any tested depth.
+For continuity, compare the lower rate first when bandwidth permits.
+
+### Stop and restart
+
+The host-only restart proposal waits for natural completion, models a
+flush and requires two quiet observations within eight polls. The poll
+count has no time equivalent. Only a fresh, single-use request can restart
+a verified queue. Tests cover 81 delay pairs, seven interrupted transfers,
+256 EP0 pool combinations, late events, overlapping stops and corruption
+after verification. The producer acknowledgement and controller behaviour
+are simulated. No automatic restart is enabled in the linked preview.
+
 A permanently active transfer can prevent progress. Some stock reset,
 flush and control paths still wait. Even an ordinary stop with a transfer
 in flight may require a fresh boot. Automatic restart needs a verified
 controller flush. Control endpoint queue ownership after repeated resets
-still needs a separate test. The preview cannot fix a receiver that fails to enumerate
+still needs verification on the controller. The preview cannot fix a receiver that fails to enumerate
 with an external clock.
 
 [Issue 536](https://github.com/fantuznet/SDR-revival/issues/536) tracks the

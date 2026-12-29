@@ -65,6 +65,12 @@ stock captures and bench reports as a baseline. The [offline lab](../firmware/ai
 uses synthetic DMA registers, linked ARM handlers and a separate USB
 schedule model. None of these tests boots a receiver.
 
+The [buffer comparison](../firmware/airspy-r2/README.md#larger-buffers-and-sample-age)
+estimates both lost samples and delivery delay. The
+[qualification guide](../firmware/airspy-r2/QUALIFICATION.md) shows how to
+analyse an offline block trace and distinguish host timing, ADC position,
+receiver clock selection and independent GPSDO readings.
+
 At 10 MS/s I/Q the ADC produces 20 million real samples per second. Each
 alpha.2 block contains 4,096 real samples. That gives 204.8 µs between
 blocks, or 28,672 core cycles at the nominal 140 MHz. GCC 14.2.1 emitted
