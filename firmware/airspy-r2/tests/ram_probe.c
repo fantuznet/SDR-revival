@@ -64,11 +64,6 @@ uint32_t lab_init(uint32_t run)
 
 uint32_t lab_arm(uint32_t run)
 {
-#ifdef LAB_RESET
-    extern int lab_permit(uint32_t);
-    if (!lab_permit(run))
-        return 0;
-#endif
     if (lab_offer.accepted != run || lab_offer.drained)
         return 0;
     r2_barrier();
@@ -80,6 +75,11 @@ uint32_t lab_arm(uint32_t run)
             return 0;
     if (!matches(run))
         return 0;
+#ifdef LAB_RESET
+    extern int lab_permit(uint32_t);
+    if (!lab_permit(run) || lab_offer.accepted != run || lab_offer.drained || !matches(run))
+        return 0;
+#endif
     lab_offer.accepted = 0;
     dma.ENBLDCHNS = 1;
     r2_start();

@@ -7,6 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import check_profile
 from check_ram import ADC, BLOCK, M0, M4, MASK, PIPE, Core, clock_source, link, reference, tone, usb
 from return_check import Rehearsal, simulated_return
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
@@ -15,7 +16,7 @@ from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
 RECORD = PIPE + 160
 READY = RECORD + 16
 STAGE = usb(4)
-ENTERED, OFFERED, ACCEPTED, ARMED, FAILED = 1, 2, 3, 4, 255
+ENTERED, OFFERED, ACCEPTED, ARMED, ANSWERED, FAILED = 1, 2, 3, 4, 5, 255
 
 
 def words(*values):
@@ -34,9 +35,15 @@ def cpu(base, image, shared):
         (PIPE + 128, PIPE + 152),
     ]
     if base == M4:
-        allowed.extend([(STAGE, STAGE + 4 * BLOCK), (RECORD + 20, RECORD + 24)])
+        allowed.extend(
+            [
+                (STAGE, STAGE + 4 * BLOCK),
+                (RECORD + 20, RECORD + 24),
+                (RECORD + 32, RECORD + 36),
+            ]
+        )
     else:
-        allowed.append((RECORD + 24, RECORD + 32))
+        allowed.extend([(RECORD + 24, RECORD + 32), (RECORD + 36, RECORD + 40)])
 
     def check_write(_uc, _op, addr, size, _value, _arg):
         assert any(lo <= addr and addr + size <= hi for lo, hi in allowed), hex(addr)
@@ -80,7 +87,8 @@ class Trial:
             ctypes.memset(ctypes.addressof(bank), 0x55, len(bank))
         self.m4, self.m0 = (cpu(base, images[base], self.shared) for base in (M4, M0))
         self.u = self.m4.u
-        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3, 0, 0, 0))
+        self.u.mem_write(check_profile.ADDRESS, check_profile.profile(run))
+        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3, 0, 0, 0, 0, 0))
 
     def expect(self, m4, m0):
         assert self.u.mem_read(RECORD + 20, 8) == words(m4, m0)
@@ -97,16 +105,21 @@ class Trial:
         assert not any(self.shared[1].raw)
 
     def accept(self):
-        execute(self.m0, M0)
+        execute(self.m0, M0, "answer")
         self.expect(OFFERED, ACCEPTED)
         assert self.m0.initialized
 
     def receive(self, packed):
+        execute(self.m4, None, "confirm")
+        execute(self.m0, None)
         execute(self.m4, None)
-        self.expect(ARMED, ACCEPTED)
+        self.check_frame(packed)
+
+    def check_frame(self, packed):
+        self.expect(ARMED, ANSWERED)
         assert self.m0.call("ready")
         for i in range(3):
-            source = tone(i * 4096)
+            source = tone(i * 4096 + 17 * self.run)
             self.u.mem_write(ADC + (i % 2) * BLOCK, source)
             assert self.m4.call("capture", i % 2, packed) == int(i == 2)
         assert self.m0.call("poll") == STAGE
@@ -253,6 +266,38 @@ def exercise(images):
             trial.reenter(trial.m0, M0)
             trial.expect(FAILED, FAILED)
         trial.cold_return()
+
+    # M4 must not start on an old acknowledgement. A stalled M0 cannot
+    # answer the fresh request. A late M0 must observe the failed offer.
+    for run, fault in enumerate(("lost", "early", "stale", "clock", "reset", "late"), 700):
+        trial = Trial(images, bench, run)
+        trial.offer()
+        trial.accept()
+        if fault == "early":
+            trial.u.mem_write(RECORD + 36, words(run + 1))
+        elif fault == "late":
+            execute(trial.m0, None)  # M4 never sends its request
+        else:
+            execute(trial.m4, None, "confirm")
+            assert trial.u.mem_read(RECORD + 32, 8) == words(run + 1, 0)
+            if fault != "lost":
+                execute(trial.m0, None)
+                trial.expect(OFFERED, ANSWERED)
+                if fault == "stale":
+                    trial.u.mem_write(RECORD + 36, words(run))
+                elif fault == "clock":
+                    trial.u.mem_write(READY, words(2))
+                else:
+                    trial.reenter(trial.m0, M0)
+        execute(trial.m4, None)
+        if fault in ("lost", "early"):
+            execute(trial.m0, None)
+        trial.expect(FAILED, ANSWERED if fault in ("clock", "stale") else FAILED)
+        assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
+        assert not any(trial.u.mem_read(PIPE, 16))
+        trial.cold_return()
+
+    check_profile.exercise(images, Trial, bench)
 
 
 def main():
