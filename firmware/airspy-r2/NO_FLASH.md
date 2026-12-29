@@ -63,6 +63,32 @@ different bank. It checks the expected bank, trial and contents before
 dispatch. The emulator supplies the bank identity. A real receiver still
 needs an independent way to verify the ROM handoff and address mapping.
 
+### Can an incomplete load look correct?
+
+Yes. A previous run of the same build can leave all the expected bytes in
+SRAM. A comparison with the linked image would then pass even if the new
+transfer stopped halfway. The [handoff test](tests/check_handoff.py)
+requires both a complete sequence for the current run and a comparison
+of each mapped image with the linked bytes.
+
+The coordinator splits the two cores' code and initial data into pieces
+of up to 256 bytes, at most 92 pieces altogether. It cuts the sequence
+before each piece and tries short, stale, reordered, duplicate, missing
+and extra reports. A rejected transfer cannot resume. Both simulated
+CPUs stay parked, with no executable mapping and no change to the mailbox
+or sample buffers. A new trial requires a simulated return to stock.
+
+The coordinator checks both banks before M4 starts, again before M0APP
+starts and once more before both proceed. Tests alter vectors, instructions,
+initial data and stack guards on each core, and substitute an old boot
+record and profile that agree with each other. A fault after the M4 offer
+leaves M4 suspended with DMA idle. Successful controls start with deliberately
+wrong bytes, replace all four regions and observe a raw or packed transfer.
+
+The chunk size, completion reports and execute permissions belong to the
+test harness. They do not describe the LPC4370 ROM protocol or establish
+which memory regions it reserves. No program is sent to a device.
+
 ### Repeated transfers and fault handling
 
 Before reset or interrupt dispatch, the emulator compares the mapped
@@ -154,6 +180,23 @@ These observations are synthetic fixtures. Their markers check consistency
 and cannot authenticate an external report. The test cannot restore a radio,
 demonstrate power loss or recover a lost inventory. Missing evidence
 leaves the trial unresolved. See the [negative cases](tests/test_return_check.py).
+
+### If the inventory process also stops
+
+The [Linux inventory test](tests/test_inventory.py) interrupts one writer
+halfway through a temporary file, after file sync, after rename, after
+directory sync and after acknowledgement. The test parent retains the
+pending run, highest reserved ID and an eight-byte acknowledgement
+independently. It allows one child at a time, a five-second wait and
+two bounded files containing synthetic observations.
+
+A complete local file can be too old, or newer than the last acknowledged
+reservation. Either case blocks recovery. A staging file, missing receipt,
+unreadable baseline or delayed report also leaves the hold in place.
+After two acknowledged restarts a replacement still needs a fresh ID
+and all four return observations. These process exits cannot establish
+power-loss durability. If every copy rolls back together, the test has no
+independent evidence to establish freshness.
 
 ## Why loading bytes into RAM is insufficient
 

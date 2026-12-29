@@ -39,9 +39,9 @@ jobs:
             --output="$RUNNER_TEMP/dist/$name.tar.gz" HEAD:firmware/airspy-r2 -- \
             VERSION README.md QUALIFICATION.md NO_FLASH.md COPYING build.py overlay.py rx_queue.h rx_capture.h rx_shared.h \
             tests/check_m4.py tests/check_m0.py tests/arm-requirements.txt tests/test_service.c tests/test_restart.c tests/test_host.c \
-            tests/check_reset.py tests/check_shadow.py tests/ram_reset.c tests/check_profile.py tests/ram_profile.h \
+            tests/check_reset.py tests/check_shadow.py tests/check_handoff.py tests/ram_reset.c tests/check_profile.py tests/ram_profile.h \
             tests/check_ram.py tests/ram_probe.c tests/ram_probe.ld tests/usb_fixture.h tests/test_buffers.c tests/test_sram32.c \
-            return_check.py tests/test_return_check.py tests/test_return_process.py \
+            return_check.py tests/test_return_check.py tests/test_return_process.py tests/test_inventory.py \
             observations.py tests/test_observations.py maintenance.py tests/test_maintenance.py tests/test_rescue.py tests/test_journal.py \
             tests/test_rx.c tests/test_pipeline.c tests/check_build.py tests/check_source.py tests/test_clock.c tests/test_control.c
           cd "$RUNNER_TEMP/dist"
@@ -58,6 +58,7 @@ jobs:
           python3 -B tests/test_rescue.py
           python3 -B tests/test_return_check.py
           python3 -B tests/test_return_process.py
+          python3 -B tests/test_inventory.py
           python3 -B tests/test_journal.py
           python3 -B tests/test_observations.py
           for compiler in gcc clang; do
@@ -94,6 +95,7 @@ jobs:
           python3 -B tests/check_ram.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_reset.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_shadow.py "$RUNNER_TEMP/arm/source"
+          python3 -B tests/check_handoff.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_m0.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_m4.py "$RUNNER_TEMP/arm/source"
       - name: Retain the tested source and checksum only

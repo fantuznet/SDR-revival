@@ -109,6 +109,7 @@ python3 -B tests/test_maintenance.py
 python3 -B tests/test_rescue.py
 python3 -B tests/test_return_check.py
 python3 -B tests/test_return_process.py
+python3 -B tests/test_inventory.py
 python3 -B tests/test_journal.py
 python3 -B tests/test_observations.py
 for target in rx pipeline service restart buffers host
@@ -136,6 +137,7 @@ python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
 PYTHONPATH="$work/emulator" python3 -B tests/check_ram.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_reset.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_shadow.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_handoff.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
 ```
@@ -197,7 +199,10 @@ calls `lab_init` directly. The separate [32 KiB reset
 test](tests/check_reset.py) starts at emulated M4 and M0APP vectors and
 copies initial data between SRAM regions. A separate [shadow test](tests/check_shadow.py)
 maps the first page of each simulated SRAM bank at zero for reset vector
-reads. All tests exclude physical USB enumeration and device loading.
+reads. The [handoff test](tests/check_handoff.py) interrupts the simulated
+preload while identical bytes from an older run remain in both banks.
+Both CPUs must stay parked until the current transfer is complete.
+All tests exclude physical USB enumeration and device loading.
 The [trial criteria](NO_FLASH.md)
 describe how to interpret a successful run.
 
@@ -214,8 +219,9 @@ interrupt to test the boundary between delayed progress and a stalled peer.
 cover stalled cores, unexpected interrupts, pending descriptors and
 interrupted observation of a simulated return to stock. If the observer
 process dies, its replacement must collect all four return observations
-again. An independent inventory must still hold the original baseline and
-trial history. Tests also reject
+again. If the [inventory process](tests/test_inventory.py) also stops,
+reopening requires a matching baseline and independent confirmation of
+the latest observation ID. Tests also reject
 old offers, mixed four/six-slot builds, changed fields, repeated
 initialisation and restart without an idle queue. The model assumes a
 trusted coordinator and quiescent cores at cold start. It cannot verify
