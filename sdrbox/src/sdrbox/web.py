@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.middleware.gzip import GZipMiddleware
+from starlette.staticfiles import NotModifiedResponse
 
 from . import capabilities, health, origin, regions, safejson
 from .commands import DECODERS
@@ -255,6 +256,28 @@ class SecurityHeaders:
             await send(message)
 
         await self.app(scope, receive, add_headers)
+
+
+class DashboardFiles(StaticFiles):
+    """Revalidate unversioned files even when a package preserves their date and size."""
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = FileResponse(full_path, status_code=status_code, stat_result=stat_result)
+        # Use the metadata already fetched by StaticFiles. An atomic replacement
+        # changes the file ID, an in-place edit on Unix changes ctime. Avoid
+        # rereading every script for conditional requests on small boxes.
+        st = stat_result
+        revision = f"{st.st_ino}:{st.st_ctime_ns}:{st.st_mtime_ns}:{st.st_size}"
+        etag = '"' + hashlib.sha256(revision.encode()).hexdigest()[:32] + '"'
+        response.headers["etag"] = etag
+        # A date alone cannot distinguish these files. In particular a matching
+        # If-Modified-Since must never override a mismatching If-None-Match.
+        tags = Headers(scope=scope).get("if-none-match", "")
+        if tags.strip() == "*" or any(
+            t.strip().removeprefix("W/") == etag for t in tags.split(",")
+        ):
+            return NotModifiedResponse(response.headers)
+        return response
 
 
 class Answer(JSONResponse):
@@ -561,7 +584,7 @@ def create_app(
             response.headers[KEPT_HEADER] = json.dumps(asked.kept)
         return response
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", DashboardFiles(directory=STATIC), name="static")
     app.add_middleware(
         RequestBodyLimit,
         maximum=max_request_body,

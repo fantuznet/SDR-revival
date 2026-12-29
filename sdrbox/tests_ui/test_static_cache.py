@@ -38,7 +38,13 @@ def test_next_visit_uses_updated_script(tmp_path, monkeypatch):
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{port}/")
             assert page.title() == "old"
-            script.write_text('document.title = "new"')
+            # Reproducible packages can have the same timestamps and byte
+            # counts even when the scripts changed. Replace as an upgrade does.
+            replacement = tmp_path / "next.js"
+            replacement.write_text('document.title = "new"')
+            os.utime(replacement, (yesterday, yesterday))
+            assert replacement.stat().st_size == script.stat().st_size
+            replacement.replace(script)
             page.goto(f"http://127.0.0.1:{port}/spectrum")
             assert page.title() == "new"
             browser.close()

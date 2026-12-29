@@ -81,6 +81,17 @@ def test_dashboard_revalidates_unversioned_files(token_client):
     assert token_client.get("/api/auth").headers["cache-control"] == "no-store"
 
 
+def test_dashboard_file_etag_takes_precedence_over_date(token_client):
+    path = "/static/theme.js"
+    first = token_client.get(path)
+    headers = {"If-Modified-Since": first.headers["last-modified"]}
+    headers["If-None-Match"] = '"old"'
+    updated = token_client.get(path, headers=headers)
+    assert updated.status_code == 200 and updated.content == first.content
+    headers["If-None-Match"] += ", W/" + first.headers["etag"]
+    assert token_client.get(path, headers=headers).status_code == 304
+
+
 def test_browser_boundary_headers_hosts_and_api_cache(client):
     page = client.get("/")
     assert page.headers["x-frame-options"] == "DENY"

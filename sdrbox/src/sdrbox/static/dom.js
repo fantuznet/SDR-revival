@@ -111,6 +111,13 @@ window.sdrboxMapLink = {
 // locator, or a link copied from a map site. Everything is worked out in the
 // page: nothing typed here is looked up anywhere.
 window.sdrboxPlace = {
+  // Great-circle distance between two [lat, lon] pairs, including across
+  // the date line where subtracting longitudes as metres gives a false jump.
+  distanceKm(a, b) {
+    const rad = (degrees) => degrees * Math.PI / 180;
+    const h = Math.sin(rad(b[0] - a[0]) / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(rad(b[1] - a[1]) / 2) ** 2;
+    return 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(h)));
+  },
   // The middle of a locator square (2 to 8 characters), or null.
   centre(text) {
     const s = String(text || "").trim().toUpperCase();
@@ -285,10 +292,15 @@ window.sdrboxTable = (el, heads, rows) => {
 // else that is watched, and the browser then reports a "ResizeObserver loop" (issue 457).
 window.sdrboxResized = (work) => {
   const changed = new Set();
-  return new ResizeObserver((entries) => {
+  const schedule = (element) => {
     if (!changed.size) requestAnimationFrame(() => { const now = [...changed]; changed.clear(); work(now); });
-    for (const e of entries) changed.add(e.target);
-  });
+    changed.add(element);
+  };
+  const observer = new ResizeObserver((entries) => entries.forEach((e) => schedule(e.target)));
+  // A mutation caused by another size callback can arrive in the same
+  // rendering cycle. Share one deferred queue for both kinds of update.
+  observer.schedule = schedule;
+  return observer;
 };
 
 // Tables on a phone. One that is wider than its place, or fits only with its
@@ -303,7 +315,7 @@ window.sdrboxResized = (work) => {
   const sizes = sdrboxResized((tables) => tables.forEach(check));
 
   function check(table) {
-    if (!table.isConnected) { sizes.unobserve(table); return; }
+    if (!table.isConnected) { sizes.unobserve(table); found.delete(table); return; }
     if (!phone.matches) { table.classList.remove("stack"); return; }
     const head = table.rows[0], cells = head ? [...head.cells] : [];
     if (!table.classList.contains("stack")) {
@@ -324,21 +336,21 @@ window.sdrboxResized = (work) => {
   const found = new WeakSet();
   function look(root) {
     for (const t of root.matches?.("table") ? [root] : root.querySelectorAll?.("table") || []) {
-      if (!found.has(t)) { found.add(t); sizes.observe(t); } else if (phone.matches) check(t);
+      if (!found.has(t)) { found.add(t); sizes.observe(t); } else if (phone.matches) sizes.schedule(t);
     }
   }
   function start() {
     const main = document.querySelector("main");
     if (!main) return;
     new MutationObserver((changes) => {
-      const again = new Set();
       for (const c of changes) {
         // Words that change in their place matter in a heading only ("km" that becomes "NM").
         const words = c.type === "characterData", at = words ? c.target.parentElement?.closest("th") : c.target;
         const table = at?.closest?.("table");
-        if (table) again.add(table); else if (!words) c.addedNodes.forEach(look);
+        if (table) {
+          if (phone.matches) sizes.schedule(table);
+        } else if (!words) c.addedNodes.forEach(look);
       }
-      if (phone.matches) again.forEach(check);
     }).observe(main, {childList: true, characterData: true, subtree: true});
     phone.addEventListener("change", () => main.querySelectorAll("table").forEach((t) => { t.classList.remove("stack"); check(t); }));
     look(main);
