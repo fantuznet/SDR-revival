@@ -335,16 +335,21 @@ the stations of the CBC send the code of their network, which tells the country 
 #### Australia
 
 `au-broadcast` imports Australian FM, DAB+ and TV transmitters. It skips AM.
-Each edition has a different download address. The box checks ACMA first
-and then the Australian Government data catalogue, which can lag behind.
+Each edition has a different download address. The [importer](../sdrdsp/rfmap/registers.py#L91-L95)
+checks ACMA first and then the Australian Government data catalogue,
+which can lag behind.
 
 If the automatic download fails, find **Broadcast Transmitter Excel** in
 either of these places and import the ZIP file directly.
 
 - ACMA's **List of transmitters licensed to broadcast** at
   `https://www.acma.gov.au/list-transmitters-licence-broadcast`.
-- [Search the Australian Government data catalogue](https://data.gov.au/data/dataset?q=Broadcast+Transmitter)
-  for the ACMA dataset with ID `d8c576fa-47b3-470a-9e83-672bf54e8a80`.
+- In the Australian Government catalogue at `data.gov.au`, search for
+  **Broadcast Transmitter** and match the ACMA dataset ID
+  `d8c576fa-47b3-470a-9e83-672bf54e8a80`.
+
+If both services are unavailable, you can import a previously downloaded
+copy. Check its publication date before relying on the mapped stations.
 
 ```sh
 sdrdsp rfmap import acma BroadcastTransmitterExcel.zip
