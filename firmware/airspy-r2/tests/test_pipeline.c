@@ -257,6 +257,148 @@ static void packing(void)
     }
 }
 
+// Replay a deterministic, deliberately overloaded event schedule. Keep a
+// separate FIFO of host expectations and compare every byte while USB owns
+// a stage. None of these counts estimates the throughput of an actual R2.
+struct expected_block {
+    unsigned epoch, size;
+    uint32_t output[RAW / 4];
+};
+
+struct model {
+    struct expected_block queue[2];
+    unsigned head, count, stream, packed, generated, dropped, completed, stale;
+    bool active;
+    uint32_t seed;
+};
+
+static uint32_t draw(struct model *m)
+{
+    m->seed ^= m->seed << 13;
+    m->seed ^= m->seed >> 17;
+    m->seed ^= m->seed << 5;
+    return m->seed;
+}
+
+static void model_pop(struct model *m)
+{
+    assert(m->count);
+    m->head ^= 1;
+    m->count--;
+}
+
+static void capture_random(struct model *m)
+{
+    unsigned half = draw(m) & 1;
+    position(half);
+    uint32_t *in = &r2_adc_base[half * R2_WORDS];
+    m->generated++;
+    for (unsigned i = 0; i < R2_WORDS; i++)
+        in[i] = draw(m);
+    dma.INTTCSTAT = 1;
+    dma_isr();
+    if (m->count == 2) {
+        m->dropped++;
+        return;
+    }
+    struct expected_block *block = &m->queue[(m->head + m->count) & 1];
+    m->count++;
+    block->epoch = m->stream;
+    block->size = m->packed ? PACKED : RAW;
+    if (!m->packed) {
+        memcpy(block->output, in, RAW);
+        return;
+    }
+    // Assemble the expected stream one 12-bit sample at a time.
+    uint64_t acc = 0;
+    unsigned bits = 0, words = 0;
+    for (unsigned i = 0; i < R2_WORDS * 2; i++) {
+        acc = (acc << 12) | ((in[i / 2] >> (16 * (i & 1))) & 4095);
+        bits += 12;
+        if (bits >= 32) {
+            bits -= 32;
+            block->output[words++] = (uint32_t)(acc >> bits);
+        }
+    }
+    assert(!bits && words * 4 == PACKED);
+}
+
+static void poll_usb(struct model *m, bool busy)
+{
+    ready = busy;
+    r2_service();
+    ready = false;
+    if (!m->active && !busy) {
+        while (m->count && m->queue[m->head].epoch != m->stream) {
+            model_pop(m);
+            m->stale++;
+        }
+        m->active = m->count > 0;
+    }
+}
+
+static void complete_usb(struct model *m)
+{
+    finish();
+    m->completed++;
+    m->active = false;
+    model_pop(m);
+}
+
+static void compare_host(const struct model *m)
+{
+    assert(!r2_diag.fault && !pipe_state->dma_fault);
+    assert(m->count == pipe_state->published - pipe_state->retired);
+    assert(m->active == (q->active != NULL));
+    assert(primes == m->completed + m->active);
+    assert(pipe_state->full == m->dropped && r2_diag.stale == m->stale);
+    assert(m->generated == m->dropped + m->completed + m->stale + m->count);
+    if (m->active) {
+        const struct expected_block *block = &m->queue[m->head];
+        assert(block->epoch == m->stream && slot.maximum_length == block->size);
+        assert(!memcmp(usb_bytes(), block->output, block->size));
+    }
+}
+
+static void mixed_traffic(void)
+{
+    struct model m = {.seed = 0x54100536u, .stream = 1};
+    boot(0);
+    pipe_state->published = pipe_state->retired = UINT32_MAX - 35;
+    r2_diag.completed = r2_diag.submitted = UINT32_MAX - 37;
+    for (unsigned i = 0; i < 1000000; i++) {
+        unsigned event = draw(&m) % 32;
+        if (event < 12) {
+            capture_random(&m);
+        } else if (event < 24) {
+            poll_usb(&m, event == 12);
+        } else if (event < 30 && m.active) {
+            complete_usb(&m);
+        } else if (event == 30 && !m.active) {
+            assert(r2_idle());
+            r2_stop();
+            m.stream++;
+            m.packed = draw(&m) & 1;
+            use_packing = m.packed;
+            r2_start();
+            settle();
+        } else if (m.active) {
+            r2_complete(&rx); // callback before the descriptor is inactive
+        }
+        compare_host(&m);
+    }
+    while (m.count) {
+        poll_usb(&m, false);
+        compare_host(&m);
+        if (m.active)
+            complete_usb(&m);
+        compare_host(&m);
+    }
+    assert(m.generated == 374940 && m.completed == 110186);
+    assert(m.dropped == 249863 && m.stale == 14891);
+    puts("1000000 simulated events passed. All 374940 blocks accounted for.");
+}
+
 int main(void)
 {
     delayed_host(0);
@@ -266,6 +408,7 @@ int main(void)
     bad_capture();
     restart();
     packing();
+    mixed_traffic();
     puts("R2 staged pipeline passed. Delayed host, first block, capture races, reset and packing.");
     return 0;
 }

@@ -110,6 +110,7 @@ not authenticate the archive.
 | Input | SHA-256 of upstream source archive and edited files, bounded extraction, no links, empty scratch directory |
 | Native receive code | 1,792 token and residual-length combinations, 65,536 alternating packed/raw transfers, delayed DMA, counter wrap and interrupted stop |
 | Sample integrity | Split USB reads across 1,024 more ADC completions in each format, pending interrupt at startup, mid-copy changes, reset while busy and exhaustive 12-bit packing lanes |
+| Mixed traffic | 1,000,000 deterministic events with a separate host queue, raw and packed sample comparison, delayed completions and stream restarts |
 | ARM cross-link | Two clean builds from one download with matching loadable segments, vector addresses, reset handlers, image size budgets, required and forbidden symbols, labelled M0 embedded in M4. The separate M0s links but stays halted by upstream design |
 | M4 clock replay | 4,096 combinations of status, reference changes and calibration validity using the staged selection code with simulated reads |
 | M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs, plus 128 USB interrupt snapshots using the staged handlers |
@@ -120,6 +121,12 @@ Treat all linked files as temporary compiler outputs. Link checks cannot
 prove there are no persistent writes. The calibration still depends on
 mapped flash. A build named `rom_to_ram` provides no guarantee of safe RAM
 boot or independent recovery.
+
+The mixed-traffic test intentionally overloads the queue. Its 374,940
+generated blocks include 110,186 completed transfers, 249,863 drops while
+both slots were occupied and 14,891 unsubmitted blocks discarded on stream
+changes. Every active transfer matched the expected bytes. The schedule
+tests ownership and accounting. Its loss rate has no hardware meaning.
 
 The copy costs CPU time and raw transfers are half the previous size,
 doubling the raw completion rate at equal throughput. At 20 million real
