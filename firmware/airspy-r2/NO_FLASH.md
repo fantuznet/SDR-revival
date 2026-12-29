@@ -15,16 +15,35 @@ store against permitted ranges and keeps address zero, ROM, flash and
 peripheral registers unmapped. It uses a synthetic internal 25 MHz profile.
 M0SUB stays parked by assumption. There is no clock or bias control.
 
-M4 clears the four slots and offers the queue. The emulator pauses M4
-while M0APP answers. Both must see the same run ID, and the entire queue
-mailbox must still be clear at first arm. A detected peer restart invalidates
-its reply. A stalled peer after its last acknowledgement can still go
-undetected. The eight-poll limit tests failure handling only. It gives
-no timing guarantee on a physical processor.
+Both cores read an [83-byte fixture](tests/check_profile.py) from shared
+SRAM at `0x20001d00`. It carries the run ID, internal reference, disabled
+external clock and bias settings, and the simulated spare's identity and
+12 calibration bytes. The [ARM checks](tests/ram_profile.h) pin the
+expected values independently. Neither guest can write the fixture.
+Changing one bit in each byte in turn must block startup. This exercises
+input validation only. It cannot read a real radio's identity or apply
+a correction to its tuner.
 
-The test checks raw and packed sample bytes, a reset with a pending USB
-descriptor, timeouts, interrupted handoffs and corruption of each mailbox
-word. The [return check](return_check.py) retains a simulated stock baseline
+M4 clears four slots and offers the queue. After M0APP acknowledges, M4
+checks the empty mailbox and requests a second reply for this run. A peer
+that stopped after its first reply cannot complete that exchange. Before
+enabling simulated DMA, M4 checks the whole mailbox again and requires the
+same session, peer state and readiness flags. The request marker distinguishes
+runs in this model. It does not authenticate the other core or detect a
+failure after its last reply.
+
+The test interleaves M4 and M0APP from the offer onward. It runs paired
+instruction slices of 1/1, 17/17, 64/16 and 16/64 with either CPU first.
+Both raw and packed cases check run markers in the first delivered samples,
+the sequence number and the complete USB transfer descriptor. Separate
+fault tests pause either processor or both, interrupt startup, change each
+mailbox word before and after the second exchange, and reset a core with a
+live descriptor. The readiness limit is eight polls, each peer wait allows
+4,096 polls and the coordinator budgets 262,144 scheduled instructions per
+handoff, including suspended slots. These limits bound simulation work.
+They give no wall-clock timing guarantee for hardware.
+
+The [return check](return_check.py) retains a simulated stock baseline
 outside both guests before starting. It blocks another trial until it sees
 all four subsequent observations in order.
 

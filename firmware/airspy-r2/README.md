@@ -199,7 +199,10 @@ describe how to interpret a successful run.
 
 The M4 clears the queue and announces its test run, stage count,
 address and mailbox size. The M0 must confirm the same layout before
-capture starts. Tests reject old offers, mixed four/six-slot builds,
+capture starts. In the reset test, the cores also check a pinned synthetic
+receiver profile in shared SRAM and exchange a second request and reply.
+The emulator interleaves the CPUs at different instruction ratios and
+checks the first USB descriptor and sample markers for this run. Tests reject old offers, mixed four/six-slot builds,
 changed fields, repeated initialisation and restart without an idle
 queue. This handshake assumes a trusted coordinator and quiescent cores
 at cold start. It cannot verify physical board identity.

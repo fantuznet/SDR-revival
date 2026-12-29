@@ -7,6 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import check_profile
 from check_ram import ADC, BLOCK, M0, M4, MASK, PIPE, Core, clock_source, link, reference, tone, usb
 from return_check import Rehearsal, simulated_return
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
@@ -15,7 +16,7 @@ from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
 RECORD = PIPE + 160
 READY = RECORD + 16
 STAGE = usb(4)
-ENTERED, OFFERED, ACCEPTED, ARMED, FAILED = 1, 2, 3, 4, 255
+ENTERED, OFFERED, ACCEPTED, ARMED, ANSWERED, FAILED = 1, 2, 3, 4, 5, 255
 
 
 def words(*values):
@@ -30,13 +31,27 @@ def cpu(base, image, shared):
         (names["data_begin"], names["data_end"]),
         (names["lab_bss"], names["lab_bss_end"]),
         ((core.sp & ~4095) + 128, core.sp),
-        (PIPE, PIPE + 96),
-        (PIPE + 128, PIPE + 152),
     ]
     if base == M4:
-        allowed.extend([(STAGE, STAGE + 4 * BLOCK), (RECORD + 20, RECORD + 24)])
+        allowed.extend(
+            [
+                (PIPE, PIPE + 96),  # M4 clears the entire mailbox on cold start.
+                (PIPE + 128, PIPE + 152),
+                (STAGE, STAGE + 4 * BLOCK),
+                (RECORD + 20, RECORD + 24),
+                (RECORD + 32, RECORD + 36),
+            ]
+        )
     else:
-        allowed.append((RECORD + 24, RECORD + 32))
+        allowed.extend(
+            [
+                (PIPE + 4, PIPE + 8),  # retired
+                (PIPE + 16, PIPE + 20),  # ready_epoch
+                (PIPE + 144, PIPE + 152),  # accepted and drained
+                (RECORD + 24, RECORD + 32),
+                (RECORD + 36, RECORD + 40),
+            ]
+        )
 
     def check_write(_uc, _op, addr, size, _value, _arg):
         assert any(lo <= addr and addr + size <= hi for lo, hi in allowed), hex(addr)
@@ -56,7 +71,8 @@ def cpu(base, image, shared):
     return core
 
 
-def execute(core, base, until="park"):
+def advance(core, base, until, instructions):
+    """Set SP only on reset. Subsequent slices keep both cores' CPU state."""
     u = core.u
     if base is None:
         pc = u.reg_read(UC_ARM_REG_PC) | 1  # resume M4, preserving registers and stack
@@ -66,21 +82,27 @@ def execute(core, base, until="park"):
         assert sp == core.sp and pc == core.names["lab_reset"] | 1
         u.reg_write(UC_ARM_REG_SP, sp)
     stop = core.names["lab_" + until]
-    u.emu_start(pc, stop, count=160000)
-    assert u.reg_read(UC_ARM_REG_PC) == stop, "startup stalled or took an unexpected branch"
+    u.emu_start(pc, stop, count=instructions)
     assert (core.sp & ~4095) + 128 <= u.reg_read(UC_ARM_REG_SP) <= core.sp
+    return u.reg_read(UC_ARM_REG_PC) == stop
+
+
+def execute(core, base, until="park"):
+    assert advance(core, base, until, 160000), "startup stalled or took an unexpected branch"
 
 
 class Trial:
     def __init__(self, images, bench, run):
         self.bench, self.run = bench, run
+        self.ticket = (run % MASK) + 1
         bench.begin(run, simulated_return(run)[0])
         self.shared = (ctypes.create_string_buffer(4096), ctypes.create_string_buffer(4 * BLOCK))
         for bank in self.shared:
             ctypes.memset(ctypes.addressof(bank), 0x55, len(bank))
         self.m4, self.m0 = (cpu(base, images[base], self.shared) for base in (M4, M0))
         self.u = self.m4.u
-        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3, 0, 0, 0))
+        self.u.mem_write(check_profile.ADDRESS, check_profile.profile(run))
+        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3, 0, 0, 0, 0, 0))
 
     def expect(self, m4, m0):
         assert self.u.mem_read(RECORD + 20, 8) == words(m4, m0)
@@ -97,25 +119,43 @@ class Trial:
         assert not any(self.shared[1].raw)
 
     def accept(self):
-        execute(self.m0, M0)
+        execute(self.m0, M0, "answer")
         self.expect(OFFERED, ACCEPTED)
         assert self.m0.initialized
 
     def receive(self, packed):
+        execute(self.m4, None, "confirm")
+        execute(self.m0, None)
         execute(self.m4, None)
-        self.expect(ARMED, ACCEPTED)
+        self.check_frame(packed)
+
+    def check_frame(self, packed):
+        self.expect(ARMED, ANSWERED)
+        assert self.u.mem_read(RECORD + 32, 8) == words(self.ticket, self.ticket)
         assert self.m0.call("ready")
         for i in range(3):
-            source = tone(i * 4096)
+            # Unique even when the tone's phase repeats. Keep markers within
+            # 12 bits per ADC sample so they survive packed and raw transfers.
+            prefix = struct.pack("<5H", *self.run.to_bytes(4, "little"), i)
+            source = prefix + tone(i * 4096)[len(prefix) :]
             self.u.mem_write(ADC + (i % 2) * BLOCK, source)
             assert self.m4.call("capture", i % 2, packed) == int(i == 2)
         assert self.m0.call("poll") == STAGE
         expected = reference(source, packed)
-        assert self.m0.call("length") == len(expected) << 16 | 0x8080
+        length = len(expected) << 16 | 0x8080
+        assert self.m0.call("length") == length
+        assert self.u.mem_read(PIPE + 28, 12) == words(1, len(expected), 1)
+        desc = self.m0.call("descriptor")
+        assert self.m0.u.mem_read(desc, 32) == words(1, length, STAGE, STAGE + 4096, 0, 0, 0, 0)
         assert self.m0.u.mem_read(STAGE, len(expected)) == expected
         # Keep the descriptor active to test a reset with a live transfer.
         self.reenter(self.m0, M0)
         self.reenter(self.m4, M4)
+
+    def inactive(self):
+        assert not any(self.u.mem_read(PIPE, 16))
+        assert self.u.mem_read(self.m4.names["dma"] + 16, 4) == words(0)
+        assert self.u.mem_read(STAGE, BLOCK) == bytes(BLOCK)
 
     def reenter(self, core, base):
         # A detected core restart poisons its own status only. In particular
@@ -133,13 +173,103 @@ class Trial:
         # This is an independent synthetic recovery fixture, never a retry of
         # the interrupted code. A partial trace cannot clear a failed trial.
         events = simulated_return(self.run)[1:]
-        for incomplete in (events[:-1], simulated_return(self.run + 1)[1:]):
+        for incomplete in (events[:-1], simulated_return(self.ticket)[1:]):
             try:
                 self.bench.complete(incomplete)
             except ValueError:
                 continue
             raise AssertionError("incomplete or stale recovery accepted")
         self.bench.complete(events)
+
+
+def interleave(trial, slices, first, hold=()):
+    """Start M0 at the offer. Neither CPU gets to complete a handshake for free."""
+    trial.offer()
+    cores = (trial.m4, trial.m0)
+    reset = [None, M0]
+    done = [False, False]
+    polls = [0, 0]
+
+    def observed(u, _access, address, _size, _value, _data):
+        # Count actual M4 reads while M0 is starting and before its second reply.
+        status = int.from_bytes(u.mem_read(address, 4), "little")
+        if status == ENTERED:
+            polls[0] += 1
+        if status == ACCEPTED and u.mem_read(RECORD + 32, 4) != words(0):
+            polls[1] += 1
+
+    watch = RECORD + 24
+    trial.u.hook_add(UC_HOOK_MEM_READ, observed, begin=watch, end=watch)
+    # Outer watchdog independent of both guest poll counters. Charge even
+    # a suspended core, so stopped processors cannot keep a trial alive.
+    for _ in range(262144 // sum(slices)):
+        for index in (first, 1 - first):
+            if done[index] or index in hold:
+                continue
+            done[index] = advance(cores[index], reset[index], "park", slices[index])
+            reset[index] = None
+        if all(done):
+            break
+    if hold:
+        assert done == [i not in hold for i in range(2)]
+        trial.inactive()
+        return
+    assert all(done), "handoff exhausted the coordinator budget"
+    assert min(polls) > 0, ("peer did not overlap both M4 polls", polls)
+    assert trial.m0.initialized and trial.m4.initialized
+
+
+def schedules(images, bench):
+    run = 1000
+    for slices in ((1, 1), (17, 17), (64, 16), (16, 64)):
+        for first in (0, 1):
+            for packed in (0, 1):
+                trial = Trial(images, bench, run)
+                interleave(trial, slices, first)
+                trial.check_frame(packed)
+                trial.cold_return()
+                run += 1
+
+    # Check suspension from outside both CPUs. Even when both stop,
+    # control must return without a transfer or a successful start.
+    for hold, states in (((0,), (OFFERED, FAILED)), ((1,), (FAILED, 0)), ((0, 1), (OFFERED, 0))):
+        trial = Trial(images, bench, run)
+        interleave(trial, (64, 64), 0, hold)
+        trial.expect(*states)
+        trial.cold_return()
+        run += 1
+
+
+def profile_faults(images, bench):
+    # Flip a bit in every byte once. Rotate the point of corruption across
+    # initial reset, peer acknowledgement and the last check before arm.
+    for i in range(len(check_profile.profile(3000))):
+        trial = Trial(images, bench, 3000 + i)
+        at = i % 3
+        if at:
+            trial.offer()
+        if at == 2:
+            # Give M4 a valid second reply before altering the profile.
+            # Otherwise a peer timeout alone could explain the refusal.
+            trial.accept()
+            execute(trial.m4, None, "confirm")
+            execute(trial.m0, None)
+            trial.expect(OFFERED, ANSWERED)
+        value = trial.u.mem_read(check_profile.ADDRESS + i, 1)[0]
+        trial.u.mem_write(check_profile.ADDRESS + i, bytes([value ^ 1]))
+        if at == 0:
+            execute(trial.m4, M4)
+            trial.expect(FAILED, 0)
+            assert not trial.m4.initialized
+        elif at == 1:
+            execute(trial.m0, M0)
+            trial.expect(OFFERED, FAILED)
+            assert not trial.m0.initialized
+        else:
+            execute(trial.m4, None)
+            trial.expect(FAILED, ANSWERED)
+            assert not any(trial.u.mem_read(trial.m4.names["dma"] + 16, 4))
+        trial.cold_return()
 
 
 def exercise(images):
@@ -218,20 +348,39 @@ def exercise(images):
         trial.reenter(trial.m0, M0)
         execute(trial.m4, None)
         trial.expect(FAILED, FAILED)
-        assert not any(trial.u.mem_read(PIPE, 16))
+        assert trial.u.mem_read(RECORD + 32, 8) == bytes(8)
+        trial.inactive()
         trial.cold_return()
 
-    # Every stale word in the four-slot mailbox must block first arm.
-    # Check the synthetic DMA enable directly, even if running was corrupted.
-    for i in range(24):
-        trial = Trial(images, bench, 500 + i)
-        trial.offer()
-        trial.accept()
-        trial.u.mem_write(PIPE + 4 * i, words(1))
-        execute(trial.m4, None)
-        assert trial.u.mem_read(RECORD + 20, 4) == words(FAILED)
-        assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
-        trial.cold_return()
+    # M0 resumes initialization only after M4 has abandoned its offer.
+    trial = Trial(images, bench, 400)
+    trial.offer()
+    execute(trial.m0, M0, "init")
+    execute(trial.m4, None)
+    execute(trial.m0, None)
+    trial.expect(FAILED, FAILED)
+    assert trial.u.mem_read(PIPE + 144, 4) == words(0)
+    trial.inactive()
+    trial.cold_return()
+
+    # Reject every stale mailbox word both before the second request and
+    # after a valid reply. An absent peer must not mask a missing guard.
+    for late in (False, True):
+        for i in range(24):
+            trial = Trial(images, bench, 500 + 24 * late + i)
+            trial.offer()
+            trial.accept()
+            if late:
+                execute(trial.m4, None, "confirm")
+                execute(trial.m0, None)
+                trial.expect(OFFERED, ANSWERED)
+            trial.u.mem_write(PIPE + 4 * i, words(1))
+            execute(trial.m4, None)
+            assert trial.u.mem_read(RECORD + 20, 4) == words(FAILED)
+            marker = trial.ticket if late else 0
+            assert trial.u.mem_read(RECORD + 32, 8) == words(marker, marker)
+            assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
+            trial.cold_return()
 
     # M0 absent, timed out, or its response changed before the M4 resumed.
     for run, fault in enumerate(("absent", "timeout", "reply", "clock", "run", "drain"), 600):
@@ -247,12 +396,51 @@ def exercise(images):
             trial.u.mem_write(field[fault], words(1))
         execute(trial.m4, None)
         trial.expect(FAILED, {"absent": 0, "timeout": FAILED}.get(fault, ACCEPTED))
-        assert not any(trial.u.mem_read(PIPE, 16))
+        assert trial.u.mem_read(RECORD + 32, 8) == bytes(8)
+        trial.inactive()
         if fault == "absent":
             # An M0 released after the M4 timeout must not acknowledge.
             trial.reenter(trial.m0, M0)
             trial.expect(FAILED, FAILED)
         trial.cold_return()
+
+    # M4 must not start on an old acknowledgement. A stalled M0 cannot
+    # answer the fresh request. A late M0 must observe the failed offer.
+    for run, fault in enumerate(("lost", "early", "stale", "clock", "reset", "late"), 700):
+        trial = Trial(images, bench, run)
+        trial.offer()
+        trial.accept()
+        if fault == "early":
+            trial.u.mem_write(RECORD + 36, words(run + 1))
+        elif fault == "late":
+            execute(trial.m0, None)  # M4 never sends its request
+        else:
+            execute(trial.m4, None, "confirm")
+            assert trial.u.mem_read(RECORD + 32, 8) == words(run + 1, 0)
+            if fault != "lost":
+                execute(trial.m0, None)
+                trial.expect(OFFERED, ANSWERED)
+                if fault == "stale":
+                    trial.u.mem_write(RECORD + 36, words(run))
+                elif fault == "clock":
+                    trial.u.mem_write(READY, words(2))
+                else:
+                    trial.reenter(trial.m0, M0)
+        execute(trial.m4, None)
+        if fault in ("lost", "early"):
+            execute(trial.m0, None)
+        trial.expect(FAILED, ANSWERED if fault in ("clock", "stale") else FAILED)
+        assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
+        assert not any(trial.u.mem_read(PIPE, 16))
+        trial.cold_return()
+
+    schedules(images, bench)
+    profile_faults(images, bench)
+
+    trial = Trial(images, bench, MASK)
+    interleave(trial, (17, 17), 1)
+    trial.check_frame(1)
+    trial.cold_return()
 
 
 def main():
@@ -265,7 +453,8 @@ def main():
         images = {base: link(work, root, base, 4, reset=True) for base in (M4, M0)}
         exercise(images)
     print(
-        "32 KiB vector reset: raw and packed, interrupted starts and simulated cold return passed."
+        "32 KiB reset: interleaved raw and packed startup, profile faults, "
+        "stalled peers and simulated cold return passed."
     )
 
 
