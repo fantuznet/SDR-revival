@@ -55,6 +55,10 @@ def usb(stages):
     return {2: 0x20008000, 4: 0x10082000, 6: 0x10082000}[stages]
 
 
+def state_base(base):
+    return 0x10080000 if base == M4 else M0 + 0x3000
+
+
 def check_reservation(addresses, segments):
     # The ordinary cross-link is never executed here. Check that a future
     # full-size M4 would leave room for the SRAM candidate.
@@ -68,7 +72,7 @@ def validate(base, entry, segments, names, stages):
     text, state = segments
     assert text.vma == text.lma == base and text.flags == 5
     assert len(text.data) == text.memory <= 0x3000
-    assert state.vma == state.lma == base + 0x3000 and state.flags == 6
+    assert state.vma == state.lma == state_base(base) and state.flags == 6
     assert state.memory <= 0x1000
     assert state.vma + len(state.data) <= names["lab_bss"]
     assert names["lab_bss"] < names["lab_bss_end"] == state.vma + state.memory
@@ -147,8 +151,8 @@ class Core:
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4 if base == M4 else UC_CPU_ARM_CORTEX_M0)
         u.mem_map(base, 0x3000, RX)
         u.mem_write(base, code)
-        u.mem_map(base + 0x3000, 0x1000, RW)
-        u.mem_write(base + 0x3000, initial.ljust(4096, b"\xa5"))
+        u.mem_map(state_base(base), 0x1000, RW)
+        u.mem_write(state_base(base), initial.ljust(4096, b"\xa5"))
         u.mem_map(self.sp & ~4095, 0x1000, RW)
         u.mem_write(self.sp & ~4095, b"\xa5" * 4096)
         u.mem_map_ptr(PIPE & ~4095, 4096, RW, ctypes.addressof(shared[0]))
@@ -247,7 +251,7 @@ def exercise(images, stages, packed, carrier):
     assert not m4.call("init", 0) and m4.call("init", run)
     assert not m4.call("restart", run)
     assert not m4.call("arm", run) and not m0.call("init", run + 1)
-    for offset in (0, 4, 8, 12, 16):
+    for offset in (0, 4, 8, 12, 16, 20):
         saved = bytes(m4.u.mem_read(offer + offset, 4))
         m4.u.mem_write(offer + offset, b"\xff" * 4)
         assert not m0.call("init", run)
@@ -257,6 +261,10 @@ def exercise(images, stages, packed, carrier):
     m4.u.mem_write(offer + 4, struct.pack("<I", 8))
     assert not m4.call("arm", run)
     m4.u.mem_write(offer + 4, struct.pack("<I", stages))
+    # An old drain acknowledgement for epoch one must never authorize a restart.
+    m4.u.mem_write(offer + 20, struct.pack("<I", 1))
+    assert not m4.call("arm", run) and not m4.call("restart", run)
+    m4.u.mem_write(offer + 20, bytes(4))
     corrections(m4)
     assert m4.call("arm", run) and not m4.call("arm", run)
     assert m0.call("ready")

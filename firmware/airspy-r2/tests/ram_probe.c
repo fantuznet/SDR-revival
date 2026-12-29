@@ -64,7 +64,8 @@ uint32_t lab_init(uint32_t run)
 
 uint32_t lab_arm(uint32_t run)
 {
-    if (lab_offer.accepted != run || cm4_data_share.epoch || cm4_data_share.running)
+    if (lab_offer.accepted != run || lab_offer.drained ||
+        cm4_data_share.epoch || cm4_data_share.running)
         return 0;
     r2_barrier();
     if (!matches(run))
@@ -135,7 +136,8 @@ static void usb_endpoint_prime(const usb_endpoint_t *ep, usb_transfer_descriptor
 
 uint32_t lab_init(uint32_t run)
 {
-    if (!matches(run) || lab_offer.accepted || cm4_data_share.running || cm4_data_share.epoch)
+    if (!matches(run) || lab_offer.accepted || lab_offer.drained ||
+        cm4_data_share.running || cm4_data_share.epoch)
         return 0;
     r2_barrier();
     clear_state();

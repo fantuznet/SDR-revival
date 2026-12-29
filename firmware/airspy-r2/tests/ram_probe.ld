@@ -9,17 +9,19 @@ SECTIONS {
     .text lab_base : {
         *(.text*) *(.rodata*)
     } :code
-    .data (lab_base + 0x3000) : {
+    /* M4 local data bank, M0APP final SRAM page. */
+    state_base = (lab_base == 0x10000000 ? 0x10080000 : lab_base + 0x3000);
+    .data state_base : {
         *(.data*)
     } :state
-    .bss (lab_base + 0x3000 + ALIGN(SIZEOF(.data), 64)) (NOLOAD) : {
+    .bss (state_base + ALIGN(SIZEOF(.data), 64)) (NOLOAD) : {
         lab_bss = .;
         *(.bss*) *(COMMON)
         lab_bss_end = .;
     } :state
     .forbidden : { *(.init*) *(.fini*) *(.vectors*) }
     ASSERT(SIZEOF(.text) <= 0x3000, "lab code exceeds 12 KiB")
-    ASSERT(lab_bss_end <= lab_base + 0x4000, "lab state exceeds 4 KiB")
+    ASSERT(lab_bss_end <= state_base + 0x1000, "lab state exceeds 4 KiB")
     ASSERT(SIZEOF(.forbidden) == 0, "unexpected initialization")
 }
 /* Test-only handshake follows the 128-byte receive mailbox. */

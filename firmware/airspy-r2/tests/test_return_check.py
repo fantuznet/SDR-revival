@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Faults in a simulated return after normal USB becomes unavailable."""
+
+import sys
+import unittest
+from dataclasses import fields, replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import maintenance as m
+from return_check import simulated_return, verify_return
+
+RUN = 1
+
+
+class ReturnCheck(unittest.TestCase):
+    def setUp(self):
+        self.events = simulated_return(RUN)
+
+    def reject(self, i, **change):
+        altered = replace(self.events[i], **change)
+        with self.assertRaises(ValueError):
+            verify_return(RUN, (*self.events[:i], altered, *self.events[i + 1 :]))
+
+    def test_fresh_complete_rehearsal(self):
+        for run in (RUN, 0xFFFFFFFF):
+            events = simulated_return(run)
+            verify_return(run, events)
+            self.assertEqual(events, simulated_return(run))
+
+    def test_lost_operator_or_usb_reconnect_cannot_confirm_return(self):
+        for i in range(len(self.events)):
+            with self.assertRaises(ValueError):
+                verify_return(RUN, self.events[:i])
+            self.reject(i, phase=self.events[i - 1].phase)
+            self.reject(i, run_id=RUN + 1)
+            self.reject(i, run_id=True)
+            self.reject(i, powered=int(self.events[i].powered))
+            self.reject(i, usb=not self.events[i].usb)
+        self.reject(2, powered=True)
+        self.reject(2, snapshot=self.events[0].snapshot)
+        self.reject(1, running=m.STOCK)
+        self.reject(3, running=m.LAB)
+        self.reject(4, running=False)
+        for run in (True, 1.0, 0, 1 << 32, RUN + 1):
+            with self.assertRaises(ValueError):
+                verify_return(run, self.events)
+        for events in (None, iter(self.events), self.events * 2, (None, *self.events[1:])):
+            with self.assertRaises(ValueError):
+                verify_return(RUN, events)
+
+    def test_each_readback_is_pinned_to_the_spare(self):
+        for i in (0, 1, 3, 4):
+            saved = self.events[i].snapshot
+            self.reject(i, snapshot=None)
+            for f in fields(m.Identity):
+                other = replace(saved.identity, **{f.name: "different"})
+                self.reject(i, snapshot=replace(saved, identity=other))
+            for sector in (saved.sector[:-1], saved.sector + b"x", bytearray(saved.sector)):
+                self.reject(i, snapshot=replace(saved, sector=sector))
+            for pos in range(12):
+                changed = bytearray(saved.calibration)
+                changed[pos] ^= 1
+                self.reject(i, snapshot=replace(saved, calibration=bytes(changed)))
+            self.reject(i, snapshot=replace(saved, calibration=bytearray(saved.calibration)))
+
+    def test_matching_corrupt_sectors_still_fail_the_pin(self):
+        for pos in range(m.PAGE - 1, m.SECTOR, m.PAGE):
+            data = bytearray(m.IMAGES[m.STOCK])
+            data[pos] ^= 1
+            bad = replace(self.events[0].snapshot, sector=bytes(data))
+            events = tuple(replace(e, snapshot=bad) if e.snapshot else e for e in self.events)
+            with self.assertRaises(ValueError):
+                verify_return(RUN, events)
+
+    def test_reception_requires_two_fresh_in_order_blocks(self):
+        samples = self.events[-1].samples
+        self.assertEqual(len(samples), 2 * 4096 * 2)
+        self.reject(0, samples=b"")
+        for stale in (
+            b"",
+            self.events[0].samples,
+            simulated_return(RUN + 1)[-1].samples,
+            samples[:-1],
+            bytes(len(samples)),
+            bytearray(samples),
+            samples[:8192] * 2,
+            samples[8192:] + samples[:8192],
+        ):
+            self.reject(4, samples=stale)
+
+
+if __name__ == "__main__":
+    unittest.main()
