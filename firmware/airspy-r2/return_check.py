@@ -73,27 +73,52 @@ def verify_return(run_id, observations):
     for event, phase in zip(
         observations, ("before", "independent", "off", "cold", "receive"), strict=True
     ):
-        if (
-            type(event) is not Observation
-            or type(event.run_id) is not int
-            or event.run_id != run_id
-            or type(event.phase) is not str
-            or event.phase != phase
-        ):
-            raise ValueError("stale or out-of-order return evidence")
-        online = phase in ("before", "cold", "receive")
-        if event.powered is not (phase != "off") or event.usb is not online:
-            raise ValueError("missing independent readback or power cycle")
-        if online:
-            if type(event.running) is not int or event.running != m.STOCK:
-                raise ValueError("stock did not start")
-        elif event.running is not None:
-            raise ValueError("no application status available without USB")
-        if phase == "off":
-            if event.snapshot is not None:
-                raise ValueError("unexpected readback while unpowered")
-        else:
-            _check_stock(event.snapshot)
-        data = _capture(run_id, int(phase == "receive")) if phase in ("before", "receive") else b""
-        if type(event.samples) is not bytes or event.samples != data:
-            raise ValueError("missing, stale or damaged sample blocks")
+        _validate(run_id, event, phase)
+
+
+def _validate(run_id, event, phase):
+    if (
+        type(event) is not Observation
+        or type(event.run_id) is not int
+        or event.run_id != run_id
+        or type(event.phase) is not str
+        or event.phase != phase
+    ):
+        raise ValueError("stale or out-of-order return evidence")
+    online = phase in ("before", "cold", "receive")
+    if event.powered is not (phase != "off") or event.usb is not online:
+        raise ValueError("missing independent readback or power cycle")
+    if online:
+        if type(event.running) is not int or event.running != m.STOCK:
+            raise ValueError("stock did not start")
+    elif event.running is not None:
+        raise ValueError("no application status available without USB")
+    if phase == "off":
+        if event.snapshot is not None:
+            raise ValueError("unexpected readback while unpowered")
+    else:
+        _check_stock(event.snapshot)
+    data = _capture(run_id, int(phase == "receive")) if phase in ("before", "receive") else b""
+    if type(event.samples) is not bytes or event.samples != data:
+        raise ValueError("missing, stale or damaged sample blocks")
+
+
+class Rehearsal:
+    """In-memory coordinator. A reset of either guest cannot clear its pending trial."""
+
+    def __init__(self):
+        self._last = 0
+        self._before = None
+
+    def begin(self, run_id, before):
+        _check_id(run_id)
+        if self._before is not None or run_id <= self._last:
+            raise ValueError("unresolved or reused simulated trial")
+        _validate(run_id, before, "before")
+        self._last, self._before = run_id, before
+
+    def complete(self, after):
+        if self._before is None or type(after) is not tuple or len(after) != 4:
+            raise ValueError("expected the four return observations for one pending trial")
+        verify_return(self._last, (self._before, *after))
+        self._before = None

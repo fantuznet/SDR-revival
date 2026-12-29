@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import maintenance as m
-from return_check import simulated_return, verify_return
+from return_check import Rehearsal, simulated_return, verify_return
 
 RUN = 1
 
@@ -48,6 +48,26 @@ class ReturnCheck(unittest.TestCase):
         for events in (None, iter(self.events), self.events * 2, (None, *self.events[1:])):
             with self.assertRaises(ValueError):
                 verify_return(RUN, events)
+
+    def test_incomplete_return_keeps_the_next_trial_blocked(self):
+        bench = Rehearsal()
+        before, after = self.events[0], self.events[1:]
+        other = simulated_return(RUN + 1)
+        with self.assertRaises(ValueError):
+            bench.begin(RUN, replace(before, usb=1))
+        with self.assertRaises(ValueError):
+            bench.complete(after)
+        bench.begin(RUN, before)
+        for invalid in (after[:-1], other[1:], after * 2):
+            with self.assertRaises(ValueError):
+                bench.complete(invalid)
+            with self.assertRaises(ValueError):
+                bench.begin(RUN + 1, other[0])
+        bench.complete(after)
+        with self.assertRaises(ValueError):
+            bench.begin(RUN, before)
+        bench.begin(RUN + 1, other[0])
+        bench.complete(other[1:])
 
     def test_each_readback_is_pinned_to_the_spare(self):
         for i in (0, 1, 3, 4):

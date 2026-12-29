@@ -1,0 +1,273 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Emulated SRAM vectors and cold return. No ROM, MMIO, device or persistent storage."""
+
+import ctypes
+import struct
+import sys
+import tempfile
+from pathlib import Path
+
+from check_ram import ADC, BLOCK, M0, M4, MASK, PIPE, Core, clock_source, link, reference, tone, usb
+from return_check import Rehearsal, simulated_return
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
+
+RECORD = PIPE + 160
+READY = RECORD + 16
+STAGE = usb(4)
+ENTERED, OFFERED, ACCEPTED, ARMED, FAILED = 1, 2, 3, 4, 255
+
+
+def words(*values):
+    return struct.pack(f"<{len(values)}I", *values)
+
+
+def cpu(base, image, shared):
+    core = Core(base, image, shared, 4)
+    u, names = core.u, core.names
+    # Unicorn maps whole pages. Restrict guest writes within those pages too.
+    allowed = [
+        (names["data_begin"], names["data_end"]),
+        (names["lab_bss"], names["lab_bss_end"]),
+        ((core.sp & ~4095) + 128, core.sp),
+        (PIPE, PIPE + 96),
+        (PIPE + 128, PIPE + 152),
+    ]
+    if base == M4:
+        allowed.extend([(STAGE, STAGE + 4 * BLOCK), (RECORD + 20, RECORD + 24)])
+    else:
+        allowed.append((RECORD + 24, RECORD + 32))
+
+    def check_write(_uc, _op, addr, size, _value, _arg):
+        assert any(lo <= addr and addr + size <= hi for lo, hi in allowed), hex(addr)
+
+    core.initialized = False
+
+    def check_start(_uc, _addr, _size, _arg):
+        # Catch bad initialization before lab_init gets a chance to clear BSS.
+        assert u.mem_read(names["data_begin"], len(image[2])) == image[2]
+        size = names["lab_bss_end"] - names["lab_bss"]
+        assert u.mem_read(names["lab_bss"], size) == bytes(size)
+        assert u.reg_read(UC_ARM_REG_PRIMASK) == 1 and not core.initialized
+        core.initialized = True
+
+    u.hook_add(UC_HOOK_MEM_WRITE, check_write)
+    u.hook_add(UC_HOOK_CODE, check_start, begin=names["lab_init"], end=names["lab_init"])
+    return core
+
+
+def execute(core, base, until="park"):
+    u = core.u
+    if base is None:
+        pc = u.reg_read(UC_ARM_REG_PC) | 1  # resume M4, preserving registers and stack
+    else:
+        # Model vector fetch only, without the function-call helper's LR or arguments.
+        sp, pc = struct.unpack("<2I", u.mem_read(base, 8))
+        assert sp == core.sp and pc == core.names["lab_reset"] | 1
+        u.reg_write(UC_ARM_REG_SP, sp)
+    stop = core.names["lab_" + until]
+    u.emu_start(pc, stop, count=160000)
+    assert u.reg_read(UC_ARM_REG_PC) == stop, "startup stalled or took an unexpected branch"
+    assert (core.sp & ~4095) + 128 <= u.reg_read(UC_ARM_REG_SP) <= core.sp
+
+
+class Trial:
+    def __init__(self, images, bench, run):
+        self.bench, self.run = bench, run
+        bench.begin(run, simulated_return(run)[0])
+        self.shared = (ctypes.create_string_buffer(4096), ctypes.create_string_buffer(4 * BLOCK))
+        for bank in self.shared:
+            ctypes.memset(ctypes.addressof(bank), 0x55, len(bank))
+        self.m4, self.m0 = (cpu(base, images[base], self.shared) for base in (M4, M0))
+        self.u = self.m4.u
+        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3, 0, 0, 0))
+
+    def expect(self, m4, m0):
+        assert self.u.mem_read(RECORD + 20, 8) == words(m4, m0)
+        if m4 == ARMED:
+            assert self.u.mem_read(PIPE, 16) == words(0, 0, 1, 1)
+        else:
+            # The old mailbox may still contain arbitrary data before init.
+            assert self.u.mem_read(PIPE + 8, 4) != words(1)
+
+    def offer(self):
+        execute(self.m4, M4, "wait")
+        self.expect(OFFERED, 0)
+        assert self.m4.initialized
+        assert not any(self.shared[1].raw)
+
+    def accept(self):
+        execute(self.m0, M0)
+        self.expect(OFFERED, ACCEPTED)
+        assert self.m0.initialized
+
+    def receive(self, packed):
+        execute(self.m4, None)
+        self.expect(ARMED, ACCEPTED)
+        assert self.m0.call("ready")
+        for i in range(3):
+            source = tone(i * 4096)
+            self.u.mem_write(ADC + (i % 2) * BLOCK, source)
+            assert self.m4.call("capture", i % 2, packed) == int(i == 2)
+        assert self.m0.call("poll") == STAGE
+        expected = reference(source, packed)
+        assert self.m0.call("length") == len(expected) << 16 | 0x8080
+        assert self.m0.u.mem_read(STAGE, len(expected)) == expected
+        # Keep the descriptor active to test a reset with a live transfer.
+        self.reenter(self.m0, M0)
+        self.reenter(self.m4, M4)
+
+    def reenter(self, core, base):
+        # A detected core restart poisons its own status only. In particular
+        # it cannot erase a pending descriptor or give its stage back to DMA.
+        frozen = bytearray(self.shared[0].raw)
+        offset = RECORD % 4096 + (20 if base == M4 else 24)
+        frozen[offset : offset + 4] = words(FAILED)
+        payload = self.shared[1].raw
+        desc = bytes(self.m0.u.mem_read(self.m0.names["slot"] + 64, 32))
+        execute(core, base, "trap")
+        assert self.shared[0].raw == frozen and self.shared[1].raw == payload
+        assert self.m0.u.mem_read(self.m0.names["slot"] + 64, 32) == desc
+
+    def cold_return(self):
+        # This is an independent synthetic recovery fixture, never a retry of
+        # the interrupted code. A partial trace cannot clear a failed trial.
+        events = simulated_return(self.run)[1:]
+        for incomplete in (events[:-1], simulated_return(self.run + 1)[1:]):
+            try:
+                self.bench.complete(incomplete)
+            except ValueError:
+                continue
+            raise AssertionError("incomplete or stale recovery accepted")
+        self.bench.complete(events)
+
+
+def exercise(images):
+    bench = Rehearsal()
+    for packed in (0, 1):
+        trial = Trial(images, bench, 100 + packed)
+        trial.offer()
+        trial.accept()
+        trial.receive(packed)
+        trial.cold_return()
+
+    # Poll eight can release clock and USB readiness. A ninth is too late.
+    for run, ready_at in enumerate((8, 9), 150):
+        trial = Trial(images, bench, run)
+        trial.u.mem_write(READY, words(0))
+        polls = [0, ready_at]
+
+        def set_ready(uc, _access, _addr, _size, _value, counter):
+            counter[0] += 1
+            if counter[0] == counter[1]:
+                uc.mem_write(READY, words(3))
+
+        hook = trial.u.hook_add(UC_HOOK_MEM_READ, set_ready, polls, begin=READY, end=READY)
+        if ready_at == 8:
+            trial.offer()
+        else:
+            execute(trial.m4, M4)
+            trial.expect(FAILED, 0)
+            trial.u.mem_write(READY, words(3))
+            trial.reenter(trial.m4, M4)
+        trial.u.hook_del(hook)
+        assert polls[0] == 8
+        if ready_at == 8:
+            trial.accept()
+            trial.receive(0)
+        trial.cold_return()
+
+    # Invalid session, wrong profile, unsafe initial state, missing clock or USB.
+    failures = [(0, 0), (4, 0), (12, 0), (16, 1), (16, 2), (16, 0)]
+    failures.extend((8, 31 ^ (1 << bit)) for bit in range(5))
+    for run, (offset, bad) in enumerate(failures, 200):
+        trial = Trial(images, bench, run)
+        trial.u.mem_write(RECORD + offset, words(bad))
+        execute(trial.m4, M4)
+        trial.expect(FAILED, 0)
+        assert trial.shared[1].raw == bytes([0x55]) * (4 * BLOCK)
+        trial.cold_return()
+
+    # Stop before, during or after the shared-memory exchange. A reset of
+    # one core cannot consume this offer or turn it into an active transfer.
+    for run, cut in enumerate(("init", "wait", "peer", "reply", "arm"), 300):
+        trial = Trial(images, bench, run)
+        if cut == "init":
+            execute(trial.m4, M4, "init")
+            trial.expect(ENTERED, 0)
+        else:
+            trial.offer()
+            if cut == "peer":
+                execute(trial.m0, M0, "init")
+                trial.expect(OFFERED, ENTERED)
+            elif cut in ("reply", "arm"):
+                trial.accept()
+                if cut == "arm":
+                    execute(trial.m4, None, "arm")
+        trial.reenter(trial.m4, M4)
+        trial.cold_return()
+
+    # The peer can restart immediately after acknowledging, or after the
+    # coordinator has already seen the ACK but before entering lab_arm.
+    for run, late in enumerate((False, True), 350):
+        trial = Trial(images, bench, run)
+        trial.offer()
+        trial.accept()
+        if late:
+            execute(trial.m4, None, "arm")
+        trial.reenter(trial.m0, M0)
+        execute(trial.m4, None)
+        trial.expect(FAILED, FAILED)
+        assert not any(trial.u.mem_read(PIPE, 16))
+        trial.cold_return()
+
+    # Every stale word in the four-slot mailbox must block first arm.
+    # Check the synthetic DMA enable directly, even if running was corrupted.
+    for i in range(24):
+        trial = Trial(images, bench, 500 + i)
+        trial.offer()
+        trial.accept()
+        trial.u.mem_write(PIPE + 4 * i, words(1))
+        execute(trial.m4, None)
+        assert trial.u.mem_read(RECORD + 20, 4) == words(FAILED)
+        assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
+        trial.cold_return()
+
+    # M0 absent, timed out, or its response changed before the M4 resumed.
+    for run, fault in enumerate(("absent", "timeout", "reply", "clock", "run", "drain"), 600):
+        trial = Trial(images, bench, run)
+        trial.offer()
+        if fault == "timeout":
+            trial.u.mem_write(READY, words(1))
+            execute(trial.m0, M0)
+            trial.expect(OFFERED, FAILED)
+        elif fault != "absent":
+            trial.accept()
+            field = {"reply": RECORD + 28, "clock": READY, "run": RECORD, "drain": PIPE + 148}
+            trial.u.mem_write(field[fault], words(1))
+        execute(trial.m4, None)
+        trial.expect(FAILED, {"absent": 0, "timeout": FAILED}.get(fault, ACCEPTED))
+        assert not any(trial.u.mem_read(PIPE, 16))
+        if fault == "absent":
+            # An M0 released after the M4 timeout must not acknowledge.
+            trial.reenter(trial.m0, M0)
+            trial.expect(FAILED, FAILED)
+        trial.cold_return()
+
+
+def main():
+    if not __debug__ or len(sys.argv) != 2:
+        raise SystemExit("usage: python3 tests/check_reset.py ARM_SOURCE (assertions required)")
+    root = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "clock.inc").write_text(clock_source((root / "common/airspy_core.c").read_text()))
+        images = {base: link(work, root, base, 4, reset=True) for base in (M4, M0)}
+        exercise(images)
+    print(
+        "32 KiB vector reset: raw and packed, interrupted starts and simulated cold return passed."
+    )
+
+
+if __name__ == "__main__":
+    main()

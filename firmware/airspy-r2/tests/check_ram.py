@@ -68,16 +68,27 @@ def check_reservation(addresses, segments):
     assert addresses["_stack"] - (start + 6 * BLOCK) >= 0x3000
 
 
-def validate(base, entry, segments, names, stages):
+def validate(base, entry, segments, names, stages, reset=False):
     text, state = segments
     assert text.vma == text.lma == base and text.flags == 5
-    assert len(text.data) == text.memory <= 0x3000
-    assert state.vma == state.lma == state_base(base) and state.flags == 6
+    assert len(text.data) == text.memory <= 0x2C00
+    assert state.vma == state_base(base) and state.flags == 6
+    assert state.lma == names["data_seed"] == (base + 0x2C00 if reset else state.vma)
+    assert names["data_begin"] == state.vma and names["data_end"] == state.vma + len(state.data)
+    assert 0 < len(state.data) <= 512
     assert state.memory <= 0x1000
     assert state.vma + len(state.data) <= names["lab_bss"]
     assert names["lab_bss"] < names["lab_bss_end"] == state.vma + state.memory
     assert names["lab_offer"] == PIPE + 128
-    assert entry == (names["lab_init"] | 1)
+    assert reset == ("lab_reset" in names)
+    assert entry == (names["lab_reset" if reset else "lab_init"] | 1)
+    if reset:
+        assert stages == 4 and names["boot_record"] == PIPE + 160
+        count = 69 if base == M4 else 48
+        sp = build.STACKS["airspy_rom_to_ram" if base == M4 else "airspy_m0"]
+        trap = names["lab_trap"] | 1
+        assert struct.unpack_from(f"<{count}I", text.data) == (sp, entry) + (trap,) * (count - 2)
+        assert min(entry, trap) >= base + 4 * count and entry != trap
     assert names["r2_usb_base"] == usb(stages)
     assert names["r2_adc_base"] == ADC and names["cm4_data_share"] == PIPE
     for name, address in names.items():
@@ -86,7 +97,7 @@ def validate(base, entry, segments, names, stages):
     return text.data, state.data
 
 
-def link(work, root, base, stages):
+def link(work, root, base, stages, *, reset=False):
     cpu = "cortex-m4" if base == M4 else "cortex-m0"
     path = work / cpu
     flags = [
@@ -105,6 +116,8 @@ def link(work, root, base, stages):
         f"-Wl,--defsym=lab_base={base},--defsym=lab_stages={stages}",
         "-Wl,--build-id=none,-z,max-page-size=4096,-T,ram_probe.ld",
     ]
+    if reset:
+        flags.extend(["-DLAB_RESET", "ram_reset.c", "-Wl,--entry=lab_reset"])
     if base == M4:
         flags.extend(["-DLAB_M4", "-I", work, "test_clock.c", "-lgcc"])
     else:
@@ -123,18 +136,25 @@ def link(work, root, base, stages):
         if name not in ("lab_base", "lab_stages"):
             names[name] = int(value, 16)
     entry, segments = build.load_segments(path.read_bytes())
-    code = validate(base, entry, segments, names, stages)
+    code = validate(base, entry, segments, names, stages, reset)
     # A relocated load address (including flash-to-RAM copy), W+X, oversized
     # state and a wrong entry must each fail independently before execution.
     text, state = segments
-    for start, first, second in (
+    invalid = [
         (entry, text._replace(lma=0x80000000), state),
         (entry, text._replace(flags=7), state),
         (entry, text, state._replace(memory=4097)),
         (0, text, state),
-    ):
+    ]
+    if reset:
+        invalid.append((entry, text, state._replace(lma=0x80020000)))
+        for offset in (0, 4, 8, (68 if base == M4 else 47) * 4):
+            damaged = bytearray(text.data)
+            damaged[offset] ^= 1
+            invalid.append((entry, text._replace(data=bytes(damaged)), state))
+    for start, first, second in invalid:
         try:
-            validate(base, start, [first, second], names, stages)
+            validate(base, start, [first, second], names, stages, reset)
         except AssertionError:
             continue
         raise AssertionError("accepted invalid lab ELF")
@@ -152,7 +172,8 @@ class Core:
         u.mem_map(base, 0x3000, RX)
         u.mem_write(base, code)
         u.mem_map(state_base(base), 0x1000, RW)
-        u.mem_write(state_base(base), initial.ljust(4096, b"\xa5"))
+        u.mem_write(state_base(base), b"\xa5" * 4096)
+        u.mem_write(self.names["data_seed"], initial)
         u.mem_map(self.sp & ~4095, 0x1000, RW)
         u.mem_write(self.sp & ~4095, b"\xa5" * 4096)
         u.mem_map_ptr(PIPE & ~4095, 4096, RW, ctypes.addressof(shared[0]))

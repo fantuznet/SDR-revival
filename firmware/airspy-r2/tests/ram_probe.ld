@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Emulator functions only. No reset vector, boot image or flash load address. */
+/* Emulator functions only. Optional test vectors, no flash load address. */
 ENTRY(lab_init)
 PHDRS {
     code PT_LOAD FLAGS(5);
@@ -7,12 +7,16 @@ PHDRS {
 }
 SECTIONS {
     .text lab_base : {
+        KEEP(*(.lab_vectors))
         *(.text*) *(.rodata*)
     } :code
     /* M4 local data bank, M0APP final SRAM page. */
     state_base = (lab_base == 0x10000000 ? 0x10080000 : lab_base + 0x3000);
-    .data state_base : {
+    data_seed = DEFINED(lab_reset) ? lab_base + 0x2c00 : state_base;
+    .data state_base : AT(data_seed) {
+        data_begin = .;
         *(.data*)
+        data_end = .;
     } :state
     .bss (state_base + ALIGN(SIZEOF(.data), 64)) (NOLOAD) : {
         lab_bss = .;
@@ -20,7 +24,8 @@ SECTIONS {
         lab_bss_end = .;
     } :state
     .forbidden : { *(.init*) *(.fini*) *(.vectors*) }
-    ASSERT(SIZEOF(.text) <= 0x3000, "lab code exceeds 12 KiB")
+    ASSERT(SIZEOF(.text) <= 0x2c00, "lab code overlaps initializer")
+    ASSERT(SIZEOF(.data) <= 0x200, "lab initializer too large")
     ASSERT(lab_bss_end <= state_base + 0x1000, "lab state exceeds 4 KiB")
     ASSERT(SIZEOF(.forbidden) == 0, "unexpected initialization")
 }
@@ -32,3 +37,5 @@ r2_usb_base = (lab_stages == 2 ? 0x20008000 : 0x10082000);
 ASSERT(lab_stages == 2 || lab_stages == 4 || lab_stages == 6, "unexpected stage count")
 ASSERT(r2_usb_base + lab_stages * 8192 <= (lab_stages == 2 ? 0x2000c000 : 0x10091000),
        "staging leaves reserved SRAM")
+initial_sp = (lab_base == 0x10000000 ? 0x10091fe0 : 0x20000fe0);
+boot_record = 0x20001ca0;
