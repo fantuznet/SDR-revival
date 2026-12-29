@@ -179,11 +179,15 @@ while read -r unit; do
   # No board revision in the emulator and no radios, so these two fail here.
   case "$unit" in ""|rpi-eeprom-update.service|sdr-healthcheck.service) continue ;; esac
   echo "[WARN] failed in the emulator, worth a look: $unit"
+  # Reserve half the 16 KiB for the journal. Long command lines and
+  # verbose status output must not hide the cause of a first-boot failure.
   {
-    systemctl show -p Result -p ExecMainStatus -p ExecStart -p ExecStartPost -- "$unit"
-    systemctl status --no-pager -n 0 -- "$unit"
-    journalctl -b --no-pager -o short-monotonic -n 25 -u "$unit"
-  } 2>&1 | head -c 16384 | sed 's/^/    /' || echo "    incomplete diagnostics for $unit"
+    systemctl show -p Result -p ExecMainStatus -p ExecStart -p ExecStartPost -- "$unit" 2>&1 | head -c 4096
+    echo
+    systemctl status --no-pager -n 0 -- "$unit" 2>&1 | head -c 4096
+    echo
+    journalctl -b --no-pager -o short-monotonic -n 25 -u "$unit" 2>&1 | head -c 8192
+  } | sed 's/^/    /' || echo "    incomplete diagnostics for $unit"
   echo  # A clipped log may end mid-line.
 done <<< "$others"
 REPORT

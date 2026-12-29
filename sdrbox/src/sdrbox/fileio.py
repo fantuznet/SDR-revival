@@ -729,6 +729,22 @@ def read_regular_bytes_rooted(root: Path, path: Path, maximum: int) -> FileData:
     return _read_opened_regular(path, maximum, fd, opened)
 
 
+def read_shared_rooted(root: Path, path: Path, maximum: int) -> FileData:
+    """Worker-only read. Retry a short sharing conflict, rechecking the entire path."""
+
+    def read() -> FileData:
+        try:
+            return read_regular_bytes_rooted(root, path, maximum)
+        except FileBoundaryError as exc:
+            # The rooted opener wraps OS failures. Preserve denial as an I/O
+            # error so a recovery worker can keep its pending request.
+            if isinstance(exc.__cause__, PermissionError):
+                raise exc.__cause__ from None
+            raise
+
+    return _patiently(read)
+
+
 def read_json_object(path: Path, maximum: int) -> tuple[dict[str, Any], os.stat_result]:
     """Read a bounded, stable UTF-8 JSON object and its pinned file identity."""
 

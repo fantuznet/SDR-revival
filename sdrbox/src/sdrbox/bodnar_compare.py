@@ -14,7 +14,6 @@ from . import bodnar, bodnar_142x, processio
 TIMEOUT = 4.0
 STDOUT_LIMIT = 16 * 1024
 STDERR_LIMIT = 4 * 1024
-STATUS_FIELDS = ("sat_lock", "pll_lock", "loss_count")
 
 
 def add_command(sub) -> None:
@@ -82,10 +81,21 @@ def _detail(device: bodnar.DeviceInfo, executable: Path) -> dict:
     return row
 
 
+def _locks(status: dict) -> dict:
+    """A combined flag in helper detail output must agree with both raw flags."""
+    gps, pll = status["sat_lock"], status["pll_lock"]
+    if type(gps) is not bool or type(pll) is not bool:
+        raise ValueError
+    if "locked" in status and status["locked"] is not (gps and pll):
+        raise ValueError
+    return {"sat_lock": gps, "pll_lock": pll}
+
+
 def _fields(row: dict, outputs: int) -> dict:
     """Normalize the fork's detail JSON. Use exact ratios, never rounded MHz."""
     try:
-        values = {key: row["status"][key] for key in STATUS_FIELDS}
+        values = _locks(row["status"])
+        values["loss_count"] = row["status"]["loss_count"]
         values["drive_ma"] = row["config"]["level_ma"]
         values["plan_valid"] = row["valid"]
         for n in range(1, outputs + 1):
@@ -112,8 +122,9 @@ def _newer_fields(row: dict, pid: str, *, native: bool) -> dict:
     """Compare only the fields documented for the selected numbered report."""
     try:
         status = row["status"]
-        fields = {k: status[k] for k in ("sat_lock", "pll_lock", "antenna_ok")}
-        if any(type(value) is not bool for value in fields.values()):
+        fields = _locks(status)
+        fields["antenna_ok"] = status["antenna_ok"]
+        if type(fields["antenna_ok"]) is not bool:
             raise ValueError
         if pid == bodnar_142x.DIFFERENTIAL:
             return fields  # 1423 connector configuration is not verified
@@ -180,7 +191,8 @@ def cmd_compare(args, out, device: bodnar.DeviceInfo, opener: bodnar.Opener) -> 
         if not row["settings"]:
             raise bodnar.BodnarError("incomplete native GPSDO reading")
         settings = bodnar.Settings(**row["settings"]["raw"])
-        native = {key: row["status"][key] for key in STATUS_FIELDS}
+        native = _locks(row["status"])
+        native["loss_count"] = row["status"]["loss_count"]
         native["drive_ma"] = settings.drive_ma
         native["plan_valid"] = not row["settings"]["problems"]
         native.update(out1=settings.out1, hz1=str(settings.fout1))

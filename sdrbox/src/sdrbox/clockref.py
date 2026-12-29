@@ -997,17 +997,21 @@ class ClockExtension(Extension):
         since = self._plugged_in()
         probes = {} if self._probe_lock.locked() else self._observations.copy()
         for name, (dev, checked, _) in list(probes.items()):
-            if dev.key in self._skipped or (checked or 0) < since.get(
-                f"{dev.driver}:{norm_serial(dev.serial)}", 0
+            if (
+                name in getattr(self.manager, "silent", ())
+                or dev.key in self._skipped
+                or (checked or 0) < since.get(f"{dev.driver}:{norm_serial(dev.serial)}", 0)
             ):
-                del probes[name]  # superseded by a failed probe or a new USB connection
+                del probes[name]
         gnss = None if self._gpsdo_lock.locked() or self._gnss_lock.locked() else self._gnss
+        if gnss is not None and gnss[0] > self.now():
+            gnss = None  # a wall-clock adjustment made its age unknowable
         return probes, gnss
 
     def gnss(self) -> dict:
         with self._gnss_lock:
             t = self.now()
-            if self._gnss is None or t - self._gnss[0] >= GPSD_EVERY:
+            if self._gnss is None or not 0 <= t - self._gnss[0] < GPSD_EVERY:
                 info = gnss_info(
                     self.target,
                     self.gpsd_reader,
@@ -1506,13 +1510,14 @@ class ClockExtension(Extension):
         now = self.now()
         cached = self.cache.load()
         since = self._plugged_in()
+        silent = getattr(self.manager, "silent", ())
         for name, r in self._radios():
             if r.device and (r.device.remote or r.device.get("node") or r.device.serial_fallback):
                 continue
             serial = r.device.serial if r.device else r.spec.match.get("serial", "")
             key = f"{r.spec.match['driver']}:{norm_serial(serial)}"
             old = cached.get(key) if serial else None
-            if not r.device or r.device.key in self._skipped:
+            if not r.device or r.device.key in self._skipped or name in silent:
                 continue
             if not old or not 0 <= now - old["checked"] <= HEALTH_MAX_AGE:
                 continue
@@ -1527,7 +1532,7 @@ class ClockExtension(Extension):
             )
         entries = self._measurements()
         for name, r in self._radios():
-            if not r.device or r.spec.clock != "external":
+            if not r.device or r.spec.clock != "external" or name in silent:
                 continue
             plugged = since.get(f"{r.device.driver}:{norm_serial(r.device.serial)}")
             ev = clockproof.evidence(

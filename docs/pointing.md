@@ -124,7 +124,9 @@ metal pulls the needle one way on one side and the other way on the opposite one
    minute. When you swing past the signal on both sides, the page offers the
    direction around which the levels are the same to the left and to the right:
    **Strongest in the last minute at 123°**.
-3. Say where you are: at the box, this phone's position, or typed.
+3. Choose the box, this phone's position, or type a locator or coordinates.
+   The phone needs trusted HTTPS or localhost and permission to use location.
+   If you switch to the box or type while waiting, the late phone fix is ignored.
 4. Save the bearing, walk or drive to another place, and do it again.
 
 With one bearing the page says which way to walk for the second one: to the side.

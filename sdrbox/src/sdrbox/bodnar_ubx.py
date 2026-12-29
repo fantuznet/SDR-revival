@@ -31,6 +31,11 @@ class Input(Protocol):
     def read_input(self, size: int, timeout: float) -> bytes: ...
 
 
+def valid_report(frame: bytes) -> bool:
+    """A classic status can be two bytes, unless bit 7 announces more data."""
+    return 2 <= len(frame) <= REPORT_SIZE and not (len(frame) == 2 and frame[1] & 0x80)
+
+
 def _checksum(data: bytes) -> bytes:
     a = b = 0
     for value in data:
@@ -183,7 +188,7 @@ def read_telemetry(
         if not frame:
             break
         stats["reports"] += 1
-        if not 2 <= len(frame) <= REPORT_SIZE or (len(frame) == 2 and frame[1] & 0x80):
+        if not valid_report(frame):
             stats["malformed"] += 1
             _consume(buffer, result, final=True)  # discontinuity in the byte stream
             continue

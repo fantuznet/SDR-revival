@@ -112,6 +112,9 @@ candidate recording folder. It leaves manual recordings and existing pass
 entries alone. The pass directory appears only once its metadata and any
 decoder plan are ready. If a directory without `pass.json` already occupies
 that name, the service logs a warning and retries at the next restart.
+A sharing violation during a metadata read on Windows gets a short retry.
+If access to the directory, recording or metadata is still denied, the
+worker keeps the note for the next startup. Restore access before restarting.
 For an older recording, missing note, shorter fragment or
 disabled schedule, use `sdrbox satpictures decode <recording>` to try it by
 hand. Recovery has been tested with simulated passes.

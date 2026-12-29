@@ -8,10 +8,10 @@
 enum { R2_BYTES = 8192u, R2_WORDS = R2_BYTES / 4, R2_PACKED = 6144u };
 
 // Only the isolated SRAM experiment supplies its own larger linker layout.
-// Both variants keep exactly two ADC halves and one USB descriptor.
+// All variants keep exactly two ADC halves and one USB descriptor.
 #ifdef R2_SRAM_LAB
 enum { R2_STAGES = R2_SRAM_LAB };
-_Static_assert(R2_STAGES == 2 || R2_STAGES == 4, "unsupported lab layout");
+_Static_assert(R2_STAGES == 2 || R2_STAGES == 4 || R2_STAGES == 6, "unsupported lab layout");
 #else
 enum { R2_STAGES = 2 };
 #endif
@@ -27,7 +27,28 @@ struct r2_pipe {
     uint32_t running, epoch, ready_epoch, armed_epoch, priming_epoch;
     struct r2_slot slots[R2_STAGES];
     uint32_t observed, full, unstable, warmup, dma_fault;
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+    // 2^32 is not divisible by six. A wrapped ticket modulo six would
+    // overwrite a live slot. Each cursor has one writer and starts at zero.
+    uint32_t write_stage, read_stage;
+#endif
 };
+
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+// Keep a redundant nibble and the low 24 ticket bits. Detect a changed
+// index or a stale cursor before it selects a live buffer. A zeroed pipe
+// represents ticket zero, slot zero. This is a consistency check only.
+static inline uint32_t r2_cursor(uint32_t ticket, unsigned stage)
+{
+    return (ticket << 8) | (stage << 4) | stage;
+}
+
+static inline unsigned r2_index(uint32_t ticket, uint32_t tag)
+{
+    const unsigned stage = tag & 15u;
+    return tag == r2_cursor(ticket, stage) ? stage : R2_STAGES;
+}
+#endif
 
 _Static_assert(sizeof(struct r2_pipe) <= 128, "M4 mailbox budget exceeded");
 extern volatile struct r2_pipe cm4_data_share;

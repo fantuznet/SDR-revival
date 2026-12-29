@@ -1015,15 +1015,23 @@
     if (!$("w-info").classList.contains("err")) say("w-info", !me ? box?.why || "" : `${me.where === "box" ? "At the box" : me.where === "phone" ? "This phone's position" : "Typed"}: ${sdrboxPlace.locator(me.lat, me.lon)} (${me.lat.toFixed(4)}, ${me.lon.toFixed(4)}).`);
     $("w-box").disabled = !box?.home;
   }
-  $("w-box").onclick = () => { $("w-typed").value = ""; stand(null); };
+  // A permission prompt or a slow phone fix can outlive a manual choice.
+  let placeRequest = 0;
+  $("w-box").onclick = () => { placeRequest++; $("w-typed").value = ""; stand(null); };
+  $("w-typed").oninput = () => { placeRequest++; };
   $("w-phone").onclick = async () => {
+    const request = ++placeRequest;
     $("w-phone").disabled = true;
     say("w-info", "Waiting for this phone's position…");
     try {
       const {latitude, longitude, accuracy} = (await sdrboxLocation.current()).coords;
+      if (request !== placeRequest) return;
+      $("w-typed").value = "";
       stand({lat: +latitude.toFixed(6), lon: +longitude.toFixed(6), where: "phone"});
       if (accuracy > 100) say("w-info", `Only known to about ${units.near(accuracy)}. Wait for a better fix before you save a bearing.`, true);
-    } catch (e) { say("w-info", e.message, true); } finally { $("w-phone").disabled = false; }
+    } catch (e) {
+      if (request === placeRequest) say("w-info", e.message + " Choose At the box or type a locator or coordinates.", true);
+    } finally { $("w-phone").disabled = false; }
   };
   $("w-typed").onchange = (e) => {
     const spot = sdrboxPlace.parse(e.target.value);

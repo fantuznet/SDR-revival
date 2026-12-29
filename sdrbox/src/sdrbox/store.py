@@ -119,6 +119,10 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
         what = f"text message {where}" if text else f"call {where}, {data.get('seconds')} s"
         return "other", None, f"{_s(data['system'])} {what}"
     kind = DECODER_KIND.get(decoder or "")
+    # An imported acarsdec record can include an ICAO address. That does
+    # not make its relayed position an ADS-B observation.
+    if kind is None and "libacars" in data and adsc_frame(data) is not None:
+        kind = "acars"
     # VDL2 and HFDL also carry other protocols and messages from ground sites.
     if (
         kind in (None, "acars")

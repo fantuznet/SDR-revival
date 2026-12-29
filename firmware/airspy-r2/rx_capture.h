@@ -112,7 +112,16 @@ void dma_isr(void)
     }
     r2_unlock();
 
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+    const unsigned target = r2_index(ticket, p->write_stage);
+    if (target >= R2_STAGES) {
+        p->dma_fault = 1;
+        r2_signal();
+        return;
+    }
+#else
     const unsigned target = ticket & (R2_STAGES - 1u);
+#endif
     r2_copy(&r2_adc_base[source * R2_WORDS], &r2_usb_base[target * R2_WORDS], packed);
     r2_barrier();
     r2_lock();
@@ -126,6 +135,9 @@ void dma_isr(void)
     p->slots[target].epoch = epoch;
     p->slots[target].length = packed ? R2_PACKED : R2_BYTES;
     p->slots[target].sequence = sequence;
+#if defined(R2_SRAM_LAB) && R2_SRAM_LAB == 6
+    p->write_stage = r2_cursor(ticket + 1u, target + 1u == R2_STAGES ? 0 : target + 1u);
+#endif
     r2_barrier();
     p->published = ticket + 1u;
     r2_unlock();

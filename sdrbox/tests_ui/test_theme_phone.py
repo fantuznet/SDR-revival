@@ -260,6 +260,21 @@ def test_a_wide_table_becomes_blocks_on_a_phone(page):
     page.wait_for_function(
         "() => getComputedStyle(document.querySelector('#made').rows[1].cells[2], '::before').content.startsWith('\"Job')"
     )
+    # A panel can update a heading inside a size callback. The mutation
+    # observer must not synchronously change the table layout in that frame.
+    assert page.evaluate("""() => new Promise(resolve => {
+      const table = document.querySelector("#made");
+      const probe = new ResizeObserver(() => {
+        probe.disconnect();
+        const old = table.style.getPropertyValue("--h3");
+        table.rows[0].cells[2].textContent = "Activity";
+        queueMicrotask(() => resolve(table.style.getPropertyValue("--h3") === old));
+      });
+      probe.observe(table);
+    })""")
+    page.wait_for_function(
+        """() => document.querySelector('#made').style.getPropertyValue('--h3').includes('Activity')"""
+    )
     # One that arrives whole.
     page.evaluate(
         """() => {

@@ -9,14 +9,24 @@ SECTIONS {
     .text lab_base : {
         *(.text*) *(.rodata*)
     } :code
-    .bss (lab_base + 0x3000) (NOLOAD) : {
-        *(.bss*) *(COMMON)
+    .data (lab_base + 0x3000) : {
+        *(.data*)
     } :state
-    .forbidden : { *(.data*) *(.init*) *(.fini*) *(.vectors*) }
+    .bss (lab_base + 0x3000 + ALIGN(SIZEOF(.data), 64)) (NOLOAD) : {
+        lab_bss = .;
+        *(.bss*) *(COMMON)
+        lab_bss_end = .;
+    } :state
+    .forbidden : { *(.init*) *(.fini*) *(.vectors*) }
     ASSERT(SIZEOF(.text) <= 0x3000, "lab code exceeds 12 KiB")
-    ASSERT(SIZEOF(.bss) <= 0x1000, "lab state exceeds 4 KiB")
+    ASSERT(lab_bss_end <= lab_base + 0x4000, "lab state exceeds 4 KiB")
     ASSERT(SIZEOF(.forbidden) == 0, "unexpected initialization")
 }
+/* Test-only handshake follows the 128-byte receive mailbox. */
+lab_offer = 0x20001c80;
 cm4_data_share = 0x20001c00;
 r2_adc_base = 0x20004000;
-r2_usb_base = (lab_stages == 2 ? 0x20008000 : 0x10010000);
+r2_usb_base = (lab_stages == 2 ? 0x20008000 : 0x10082000);
+ASSERT(lab_stages == 2 || lab_stages == 4 || lab_stages == 6, "unexpected stage count")
+ASSERT(r2_usb_base + lab_stages * 8192 <= (lab_stages == 2 ? 0x2000c000 : 0x10091000),
+       "staging leaves reserved SRAM")

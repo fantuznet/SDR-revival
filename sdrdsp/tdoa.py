@@ -50,6 +50,7 @@ import math
 import time
 import tomllib
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1123,8 +1124,8 @@ def capture_all(
     if soapy is None:
         import SoapySDR as soapy
     rx = soapy.SOAPY_SDR_RX
-    devs = {}
-    for name, spec in specs.items():
+
+    def prepare(spec):
         sdr = soapy.Device(spec)
         bypass_unused_xb200(sdr, soapy_driver(spec), freq, {})
         sdr.setSampleRate(rx, 0, rate)
@@ -1142,17 +1143,21 @@ def capture_all(
                 lambda stage, db, sdr=sdr: sdr.setGain(rx, 0, stage, db),
                 known=lambda sdr=sdr: sdr.listGains(rx, 0),
             )
-        devs[name] = (sdr, sdr.setupStream(rx, soapy.SOAPY_SDR_CF32))
+        return sdr, sdr.setupStream(rx, soapy.SOAPY_SDR_CF32)
+
     n = int(rate * seconds)
-    out = {name: np.zeros(n, np.complex64) for name in devs}
-    errors: list[str] = []
+    if not specs or n < 1:
+        raise ValueError("capture needs a receiver and at least one sample")
+    out = {name: np.zeros(n, np.complex64) for name in specs}
+    # Each worker must explicitly report success before its array is usable.
+    failures: dict[str, str | None] = dict.fromkeys(specs, "capture did not finish")
     started: list[float] = []
 
     def go():
         wait_until(start_at)
         started.append(time.time())
 
-    barrier = threading.Barrier(len(devs), action=go)
+    barrier = threading.Barrier(len(specs), action=go)
 
     def sample_rate(sdr) -> float:
         """What the driver makes its time stamps with: the rate it really set."""
@@ -1162,43 +1167,66 @@ def capture_all(
             return rate
         return got if abs(got - rate) < rate / 100 else rate
 
-    def run(name):
-        sdr, st = devs[name]
+    def read(name, sdr, st):
         buf = out[name]
-        barrier.wait()
-        sdr.activateStream(st)
         have = silent = 0
         whole = streamloss.Whole(sample_rate(sdr))
         while have < n:
             sr = sdr.readStream(st, [buf[have:]], n - have, timeoutUs=1_000_000)
+            if sr.ret > n - have:
+                raise RuntimeError("driver returned more samples than requested")
             if sr.ret > 0:
                 whole.came(sr, clock())
                 have += sr.ret
                 silent = 0
             if streamloss.told(sr) and have < n:  # behind the last sample it does not matter
-                errors.append(f"{name}: dropped samples")
-                break
-            if sr.ret == soapy.SOAPY_SDR_TIMEOUT:
+                raise RuntimeError("dropped samples")
+            if sr.ret in (0, soapy.SOAPY_SDR_TIMEOUT):
                 silent += 1
                 if silent >= MAX_SILENT:
-                    errors.append(f"{name}: the radio sends no samples")
-                    break
+                    raise RuntimeError("the radio sends no samples")
             elif sr.ret < 0:
-                errors.append(f"{name}: stream error {sr.ret}")
-                break
-        if have == n:
-            spare = np.empty(CHECK, np.complex64)
-            whole.catch_up(lambda: sdr.readStream(st, [spare], CHECK, timeoutUs=1_000_000), clock)
-            if whole.lost_s:
-                errors.append(f"{name}: {whole.text()}")
-        sdr.deactivateStream(st)
-        sdr.closeStream(st)
+                raise RuntimeError(f"stream error {sr.ret}")
+        spare = np.empty(CHECK, np.complex64)
+        whole.catch_up(lambda: sdr.readStream(st, [spare], CHECK, timeoutUs=1_000_000), clock)
+        if whole.lost_s:
+            raise RuntimeError(whole.text())
 
-    threads = [threading.Thread(target=run, args=(nm,)) for nm in devs]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    def run(name, sdr, st):
+        # An exception in one thread must never return its unfinished array
+        # to the correlator. Preserve the node name in the capture error.
+        try:
+            barrier.wait()
+            status = sdr.activateStream(st)
+            if status not in (None, 0):
+                raise RuntimeError(f"stream activation failed ({status})")
+            try:
+                read(name, sdr, st)
+            finally:
+                status = sdr.deactivateStream(st)
+                if status not in (None, 0):
+                    raise RuntimeError(f"stream deactivation failed ({status})")
+        except BaseException as exc:
+            # SystemExit in a driver stops only this thread.
+            failures[name] = str(exc) or type(exc).__name__
+        else:
+            failures[name] = None
+
+    with ExitStack() as streams:
+        threads = []
+        for name, spec in specs.items():
+            sdr, st = prepare(spec)
+            streams.callback(sdr.closeStream, st)
+            threads.append(threading.Thread(target=run, args=(name, sdr, st)))
+        with ExitStack() as workers:
+            try:
+                for t in threads:
+                    t.start()
+                    workers.callback(t.join)
+            except BaseException:
+                barrier.abort()
+                raise
+    errors = [f"{name}: {why}" for name, why in failures.items() if why is not None]
     if errors:
         raise RuntimeError("; ".join(errors))
     return out, (started[0] if started else time.time())

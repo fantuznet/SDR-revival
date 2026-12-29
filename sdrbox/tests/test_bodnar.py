@@ -159,6 +159,21 @@ def test_status_bit_7_frames_still_carry_lock_bits():
     assert st.sat_lock and st.pll_lock and st.loss_count == 2
 
 
+def test_truncated_ubx_cannot_establish_clock_lock():
+    # The following 0x45 is the reported LBE-1418 pattern from #207.
+    fake = FakeHid(SETTINGS, frames=[b"\x00\x80", b"\x01\x45"])
+    rows = bodnar.snapshot([device()], fake)
+    st = rows[0]["status"]
+    assert st["sat_lock"] is False and st["pll_lock"] is True and st["loss_count"] == 1
+    assert bodnar.health_lines(rows, bodnar.GpsdoConf(), [])[0][0] == "WARN"
+    assert fake.closed and not fake.sent
+
+    fake = FakeHid(SETTINGS, frames=[b"\x00\x80", bytes(bodnar.INPUT_SIZE + 1)])
+    rows = bodnar.snapshot([device()], fake)
+    assert rows[0]["status"]["sat_lock"] is rows[0]["status"]["pll_lock"] is None
+    assert rows[0]["settings"] and not fake.sent
+
+
 def test_status_read_is_bounded_in_time_and_frames():
     t = [0.0]
 
@@ -547,6 +562,11 @@ def test_read_only_family_never_exposes_legacy_commands(pid):
     assert "enable unknown" in summary if pid == "2443" else "enable unknown" not in summary
     health = bodnar.health_lines(rows, bodnar.GpsdoConf(), [])
     assert health == [("PASS", "GPS and PLL locked")]
+    if pid == "226f":
+        fed = bodnar.health_lines(rows, bodnar.GpsdoConf(feeds={1: ["airspy"]}), [])
+        assert fed[0] == health[0]
+        assert fed[1][0] == "WARN" and "flags only" in fed[1][1] and "airspy" in fed[1][1]
+        assert "no answer" not in fed[1][1]
     with pytest.raises(bodnar.BodnarError, match="read-only"):
         bodnar._select([clock], clock.serial)
     with pytest.raises(bodnar.BodnarError, match="multiple"):

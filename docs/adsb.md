@@ -223,6 +223,40 @@ The live images install the generic x86_64 `airspy_adsb`; on your own PC,
 `sudo scripts/06-adsb.sh --airspy` swaps in the faster build for the CPU.
 The images have no compiler: re-running `06-adsb.sh` installs what it needs.
 
+## Interference near 1090 MHz
+
+For a wandering line, multiple tones or a modulated neighbour, compare
+the same recording twice with the box's own decoder.
+
+```sh
+sdrdsp adsb file:recording.sigmf-meta
+sdrdsp adsb file:recording.sigmf-meta --suppress-interference
+```
+
+This experimental option also accepts live input. The default decoder
+already subtracts steady carriers. The additional filter looks for
+persistent energy in groups of 32 overlapping 384-sample spectra. It
+attenuates outlying bins beyond ±200 kHz of the centre and skips groups
+where more than a quarter of the bins would change. It preserves sample
+positions. It cannot undo clipping or distinguish every overlapping signal.
+Reduce gain before trying a filter if the receiver is overloaded.
+
+In a synthetic test at 2.4 MS/s, each 0.2-second recording contained
+40 frames at 13 dB SNR. The table gives decoded frames and median CPU
+time for five runs with Python 3.12 and NumPy FFT on a Linux VM.
+
+| Synthetic input | Default frames | Filtered frames | Default CPU ms | Filtered CPU ms |
+| --- | ---: | ---: | ---: | ---: |
+| No added interference | 40 | 40 | 32 | 45 |
+| Drifting tone | 0 | 40 | 18 | 48 |
+| FM tone | 0 | 40 | 35 | 80 |
+| 20 tones | 0 | 38 | 87 | 94 |
+
+The [test fixtures](../tests/test_adsb.py) use known frame contents and
+arrival times. The option costs CPU even on a clean signal. Real-station
+and Raspberry Pi results are still needed
+([#533](https://github.com/fantuznet/SDR-revival/issues/533)).
+
 ## Several receivers on one map
 
 Every ADS-B station decodes on its own radio and serves Beast on its own

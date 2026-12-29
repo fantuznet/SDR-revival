@@ -3,6 +3,30 @@
 // No vector table, peripheral addresses, vendor startup or persistent storage.
 #include "../rx_shared.h"
 
+// One cold start per CPU. Neither the stack nor shared SRAM is presumed zero.
+// The offer lives outside the production mailbox. Its run ID distinguishes
+// test sessions, and is not an authentication or hardware identity check.
+extern volatile uint8_t lab_bss[], lab_bss_end[];
+extern volatile struct offer {
+    uint32_t run, slots, address, mailbox, accepted, drained;
+} lab_offer;
+
+static void clear_state(void)
+{
+    for (uintptr_t p = (uintptr_t)lab_bss; p < (uintptr_t)lab_bss_end; p++)
+        *(volatile uint8_t *)p = 0;
+}
+
+static int matches(uint32_t run)
+{
+    if (!run || lab_offer.run != run)
+        return 0;
+    r2_barrier();
+    return lab_offer.slots == R2_STAGES &&
+           lab_offer.address == (uint32_t)(uintptr_t)r2_usb_base &&
+           lab_offer.mailbox == sizeof(cm4_data_share);
+}
+
 #ifdef LAB_M4
 static volatile struct {
     uint32_t C0DESTADDR, C0LLI, INTTCSTAT, INTERRSTAT, ENBLDCHNS;
@@ -14,16 +38,52 @@ static inline void r2_ack_tc(void) { dma.INTTCSTAT = 0; }
 static inline void r2_ack_error(void) { dma.INTERRSTAT = 0; }
 #include "../rx_capture.h"
 
-void lab_init(void)
+// Directly initialised data, separate from the cleared BSS. A repeated
+// request cannot erase slots while a transfer is held or quarantined.
+static volatile uint32_t cold = 1;
+uint32_t lab_init(uint32_t run)
 {
-    dma.ENBLDCHNS = 1;
-    r2_start();
+    if (!cold || !run)
+        return 0;
+    cold = 0;
+    clear_state();
+    lab_offer.run = lab_offer.accepted = lab_offer.drained = 0;
+    volatile uint8_t *pipe = (volatile uint8_t *)&cm4_data_share;
+    for (unsigned i = 0; i < sizeof(cm4_data_share); i++)
+        pipe[i] = 0;
+    volatile uint32_t *staging = r2_usb_base;
+    for (unsigned i = 0; i < R2_STAGES * R2_WORDS; i++)
+        staging[i] = 0;
+    lab_offer.slots = R2_STAGES;
+    lab_offer.address = (uint32_t)(uintptr_t)r2_usb_base;
+    lab_offer.mailbox = sizeof(cm4_data_share);
+    r2_barrier();
+    lab_offer.run = run;
+    return 1;
 }
 
-void lab_restart(void)
+uint32_t lab_arm(uint32_t run)
 {
+    if (lab_offer.accepted != run || cm4_data_share.epoch || cm4_data_share.running)
+        return 0;
+    r2_barrier();
+    if (!matches(run))
+        return 0;
+    lab_offer.accepted = 0;
+    dma.ENBLDCHNS = 1;
+    r2_start();
+    return cm4_data_share.running;
+}
+
+uint32_t lab_restart(uint32_t run)
+{
+    if (!matches(run) || !cm4_data_share.running ||
+        lab_offer.drained != cm4_data_share.epoch)
+        return 0;
+    lab_offer.drained = 0;
     r2_stop();
     r2_start();
+    return cm4_data_share.running;
 }
 
 uint32_t lab_capture(unsigned half, unsigned packed)
@@ -38,7 +98,25 @@ uint32_t lab_capture(unsigned half, unsigned packed)
     return cm4_data_share.published;
 }
 #else
-#include "usb_fixture.h"
+// Use the staged Airspy queue and libopencm3 descriptor ABI, replacing only
+// hardware register access, busy detection and priming with volatile state.
+#include <stddef.h>
+#include <usb_queue.h>
+#undef USB0_ENDPTPRIME
+#undef USB0_ENDPTFLUSH
+#undef USB0_ENDPTCOMPLETE
+static volatile uint32_t USB0_ENDPTPRIME, USB0_ENDPTFLUSH, USB0_ENDPTCOMPLETE;
+static unsigned primes;
+static bool ready;
+static void r2_complete(usb_endpoint_t *ep);
+static usb_endpoint_t rx = {.address = 0x81, .transfer_complete = r2_complete};
+static usb_transfer_t slot;
+static usb_queue_t usb_endpoint_bulk_in_queue = {
+    .endpoint = &rx, .pool_size = 1, .free_transfers = &slot
+};
+static usb_queue_t *const q = &usb_endpoint_bulk_in_queue;
+_Static_assert(sizeof(usb_transfer_descriptor_t) == 32, "unexpected dTD size");
+_Static_assert(offsetof(usb_transfer_t, td) == 64, "unexpected dTD offset");
 
 static bool usb_endpoint_is_ready(const usb_endpoint_t *ep)
 {
@@ -55,18 +133,44 @@ static void usb_endpoint_prime(const usb_endpoint_t *ep, usb_transfer_descriptor
 
 #include "../rx_queue.h"
 
-void lab_init(void)
+uint32_t lab_init(uint32_t run)
 {
-    rx.address = 0x81;
+    if (!matches(run) || lab_offer.accepted || cm4_data_share.running || cm4_data_share.epoch)
+        return 0;
+    r2_barrier();
+    clear_state();
+    if (q->active || q->free_transfers != &slot || q->endpoint != &rx ||
+        q->pool_size != 1 || rx.address != 0x81 || rx.transfer_complete != r2_complete)
+        return 0;
     slot.queue = q;
-    q->endpoint = &rx;
-    q->pool_size = 1;
-    q->free_transfers = &slot;
-    r2_tuner_ready();
+    r2_barrier();
+    lab_offer.accepted = run;
+    return 1;
 }
+
+uint32_t lab_ready(void)
+{
+    if (!cm4_data_share.running || !r2_idle())
+        return 0;
+    r2_tuner_ready();
+    return 1;
+}
+
+uint32_t lab_drain(void)
+{
+    if (!cm4_data_share.running || ready || !r2_idle() || q->free_transfers != &slot)
+        return 0;
+    r2_barrier();
+    lab_offer.drained = cm4_data_share.epoch;
+    return 1;
+}
+
+uint32_t lab_descriptor(void) { return (uint32_t)(uintptr_t)&slot.td; }
 
 uint32_t lab_poll(void)
 {
+    if (lab_offer.drained)
+        return 0;
     r2_service();
     return ready && !r2_diag.fault && primes == r2_diag.submitted
            ? slot.td.buffer_pointer_page[0] : 0;
@@ -83,7 +187,7 @@ uint32_t lab_finish(uint32_t token)
 {
     ready = false;
     slot.td.total_bytes = token;
-    r2_complete(&rx);
+    rx.transfer_complete(&rx);
     return r2_diag.fault;
 }
 #endif

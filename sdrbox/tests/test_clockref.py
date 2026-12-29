@@ -1092,6 +1092,29 @@ def test_api_gpsd_reading_is_reused(api):
     assert len(calls) == 1
 
 
+def test_clock_rollback_expires_cached_lock_without_querying_from_export(api):
+    now = time.time()
+    api.ext.now = lambda: now
+    readings = iter([[{"status": {"sat_lock": True}}], []])
+    api.ext.bodnar_reader = lambda: next(readings)
+    assert api.ext.gnss()["bodnar"]
+    assert api.manager.clock_evidence()[1]
+    now -= 60
+    assert api.manager.clock_evidence()[1] is None
+    assert api.ext.gnss()["bodnar"] == []
+    assert api.ext.gnss()["bodnar"] == []
+
+
+def test_silent_airspy_cannot_supply_cached_evidence_or_a_health_pass(api):
+    api.post("/api/clock/probe?device=airspy")
+    assert "airspy" in api.manager.clock_evidence()[0]
+    assert any(r.device == "airspy" and r.status == "PASS" for r in api.ext.health())
+    api.manager.silent["airspy"] = "no answer"
+    assert "airspy" not in api.manager.clock_evidence()[0]
+    assert all(r.device != "airspy" for r in api.ext.health())
+    assert _airspy(api.get("/api/clock").json())["agrees"] is None
+
+
 def test_health_check_judges_cached_readings(api):
     assert api.ext.health() == []  # nothing read yet
     api.post("/api/clock/probe")

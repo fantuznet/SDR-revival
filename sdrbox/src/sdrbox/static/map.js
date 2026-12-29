@@ -165,10 +165,7 @@
     const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
     return [deg(p2), ((deg(l2) + 540) % 360) - 180];
   }
-  function distKm(a, b) {
-    const h = Math.sin(rad(b[0] - a[0]) / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(rad(b[1] - a[1]) / 2) ** 2;
-    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
-  }
+  const distKm = sdrboxPlace.distanceKm;
   function bearing(a, b) {
     const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
     const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
@@ -1025,12 +1022,16 @@
     note.hidden = !message;
     if (!it || message) { box.hidden = true; return; }
     const tr = it.tr, p = it.p;
+    const report = it.i === tr.points.length - 1 && tr.adsc;
+    const bound = report?.below_nm;
     const from = home ? `${u.dist(distKm(home, [p[1], p[2]]), 1)}, ${Math.round(bearing(home, [p[1], p[2]]))}°` : null;
     box.hidden = false;
     box.innerHTML = `<b>${esc(tr.ident)}</b> <span class="muted small">${esc(LAYERS[tr.layer].label)}</span>
       <dl>${field("Name / text", esc(tr.label))}${field("Reported by", esc(tr.sender))}
       ${field("Last position", ago(it.age) + (it.age > LAYERS[it.layer].stale ? ' <strong class="warn-text">stale</strong>' : ""))}${field("Position", `${p[1].toFixed(5)}, ${p[2].toFixed(5)} (${locator(p[1], p[2])})`)}
       ${field("From the box", from)}${field("Altitude", p[3] != null ? u.tall(p[3]) : tr.ground ? "on the ground" : null)}
+      ${field("Source", report ? "ADS-C aircraft report · may be relayed" : null)}
+      ${field("Reported accuracy", Number.isFinite(bound) && bound > 0 ? `&lt; ${bound} NM` : null)}
       ${landingOf(it) ? field("Expected landing", `${tr.landing.lat.toFixed(4)}, ${tr.landing.lon.toFixed(4)}, within ${u.dist(tr.landing.radius_km)}, about ${clock(tr.landing.time)}${Number.isFinite(tr.landing.km) ? `<br>${u.dist(tr.landing.km)}, ${tr.landing.bearing}° from the box` : ""}${tr.landing.burst_m ? `<br>if it bursts at ${u.miles ? u.tall(tr.landing.burst_m, (ft) => whole(ft / 1000) + ",000") : `${Math.round(tr.landing.burst_m / 1000)} km`}` : ""}`) : ""}
       ${field("Speed", tr.speed_kmh != null ? speed(tr) : null)}${field("Course", Number.isFinite(tr.course) ? `${tr.course}°` : null)}
       ${field("Heard", tr.layer === "aprs" ? (tr.digipeated ? "through a digipeater" : "direct") : null)}

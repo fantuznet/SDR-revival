@@ -215,6 +215,10 @@ failures, so every Linux job starts with the
 - **Pinned downloads** use `curl --retry 8 --retry-max-time 300 --retry-all-errors`:
   about four minutes of waiting, because a download server once refused for a whole minute.
   They are still checked by SHA-256.
+- **Git downloads** for decoders and release tag checks use the
+  [installer limits](install.md#building-tools-from-source). A failed fetch
+  stops the job before image upload or release note updates. The job's
+  own time limit still applies across attempts.
 
 Retries are only for fetching. Tests are never retried (see below), with one
 exception that says so in its log: when GNSS-SDR ends well but finds no
@@ -223,6 +227,14 @@ GNSS-SDR's own last lines and runs it once more, with a warning on the job.
 GNSS-SDR is not repeatable from run to run: in one run in five it loses one
 of the only four usable satellites once and starts on it again. A crash, a
 wrong position or a missing navigation file still fails at once.
+
+### Image boot reports
+
+The live USB boot report recognises both direct serial output and the
+timestamped `sdrbox-live` journal lines. It prints up to 1,024 bytes per
+diagnostic line. The verdict uses the complete log, including any failure
+reported after a pass. The [Pi boot report](raspberry-pi.md#not-tested-yet)
+reserves space for the journal even if the service status is very long.
 
 ### Live data sources
 

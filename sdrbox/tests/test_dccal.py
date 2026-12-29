@@ -162,6 +162,36 @@ def test_a_radio_still_closing_is_tried_again():
     assert len(cli.calls) == 1  # no replay after a possible write
 
 
+def test_probe_error_overrules_an_apparent_match():
+    class ProbeError(Cli):
+        def __call__(self, argv, **kw):
+            proc = super().__call__(argv, **kw)
+            if argv[4] == "info":
+                proc.stderr = "Error: probe failed"
+            return proc
+
+    cli = ProbeError(DONE)
+    with pytest.raises(dccal.CalError, match="probe failed"):
+        dccal.run(Device("bladerf", "b7f3b2c9"), cfg.DeviceSpec("b", {}), 433.92e6, None, cli)
+    assert len(cli.probes) == 1 and not cli.calls
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        DONE + DONE,
+        DONE + "Error: Timeout",
+        "Error: calibration failed" + DONE,
+        DONE + "RX DC I: Value = invalid",
+    ],
+)
+def test_contradictory_calibration_output_is_not_a_success_or_retried(reply):
+    cli = Cli(reply, DONE)
+    with pytest.raises(dccal.CalError):
+        dccal.run(Device("bladerf", "b7f3b2c9"), cfg.DeviceSpec("b", {}), 433.92e6, None, cli)
+    assert len(cli.calls) == 1
+
+
 def test_other_radios_and_a_bladerf_2_are_left_alone(box):
     m, ext = box
     on = {"dc_calibration": True}

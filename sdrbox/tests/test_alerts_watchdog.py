@@ -183,3 +183,95 @@ def test_no_ping_while_the_manager_is_stuck():
 
     asyncio.run(two_rounds())
     assert pings and set(pings) == {"WATCHDOG=1"}
+
+
+def test_schedule_conflicts_are_explicit_and_follow_alert_policy():
+    target = {"ntfy": "https://n/t"}
+    assert not alerts.parse(target).schedule_conflicts
+    for invalid in (True, 1, "yes"):
+        with pytest.raises(alerts.AlertError):
+            alerts.parse(dict(target, schedule_conflicts=invalid))
+    conf = alerts.parse(dict(target, schedule_conflicts=True, level="WARN"))
+    assert conf.schedule_conflicts
+    alerter = alerts.Alerter(conf, "box", lambda *_: {})
+    problem = [res("rx", "schedule_conflict", "WARN")]
+    assert len(alerter.evaluate(problem)) == 1
+    assert not alerter.evaluate(problem)
+    assert not alerter.evaluate([], plan_known=False)
+    assert "resolved" in alerter.evaluate([])[0][0]
+    conf.ignore.append("schedule_conflict")
+    assert not alerter.evaluate(problem)
+
+
+def test_conflict_alerts_do_not_include_booking_notes_or_modify_health(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    run = SimpleNamespace(
+        schedule="wx",
+        device="r2",
+        rule="booked",
+        reason="private booking note",
+        start=now + timedelta(minutes=10),
+        status="skipped",
+        lost_to="reserved",
+        booking=None,
+    )
+    scheduler = SimpleNamespace(now=lambda: now, plan=lambda *_a, **_kw: [run, run])
+    manager = SimpleNamespace(scheduler=scheduler)
+    conf = SimpleNamespace(
+        sections={
+            "alerts": {
+                "webhook": "https://example.test/alerts",
+                "schedule_conflicts": True,
+                "level": "WARN",
+            }
+        }
+    )
+    delivered = []
+    seen = threading.Event()
+
+    def record(self, results):
+        delivered.extend(results)
+        seen.set()
+
+    monkeypatch.setattr(alerts.Alerter, "evaluate", record)
+    ext = alerts.make_extension(None, conf, manager)
+    health = []
+    ext.on_health(health)
+    assert seen.wait(2)
+    assert health == [] and len(delivered) == 1
+    assert "booked" in delivered[0]["detail"] and "private" not in str(delivered)
+
+
+def test_slow_forecast_does_not_drop_a_health_failure(monkeypatch):
+    from types import SimpleNamespace
+
+    started, release, delivered, done = (threading.Event() for _ in range(4))
+
+    def wait_for_plan(_planner):
+        started.set()
+        release.wait(3)
+        return []
+
+    def record(self, results, *, plan_known=True):
+        if plan_known:
+            done.set()
+        elif results == [res("rx", "power", "FAIL")]:
+            delivered.set()
+
+    monkeypatch.setattr(alerts, "upcoming_conflicts", wait_for_plan)
+    monkeypatch.setattr(alerts.Alerter, "evaluate", record)
+    settings = {"webhook": "https://example.test", "schedule_conflicts": True, "level": "WARN"}
+    ext = alerts.make_extension(
+        None, SimpleNamespace(sections={"alerts": settings}), SimpleNamespace(scheduler=object())
+    )
+    ext.on_health([])
+    try:
+        assert started.wait(2)
+        ext.on_health([res("rx", "power", "FAIL")])
+        assert delivered.wait(2)
+    finally:
+        release.set()
+        assert done.wait(2)

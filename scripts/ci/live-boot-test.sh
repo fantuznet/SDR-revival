@@ -91,12 +91,12 @@ selftest() {
   vm "selftest-$step" "$t" -kernel "$W/vmlinuz" -initrd "$W/initrd.img" \
     -append "boot=live $extra console=$CONSOLE,115200n8 systemd.unit=multi-user.target sdrbox.selftest=$step" "$@"
   printf 'SDRBOX-METRIC vm_wall_s=%s\n' "$(( $(date +%s) - t0 ))" >> "$W/selftest-$step.log"
-  grep -a 'SDRBOX-SELFTEST\|^  \(ok\|FAIL\|failed unit:\|unit result:\|sdrbox:\|ssh:\) ' "$W/selftest-$step.log" | sed 's/^/    /' || true
   # The console can duplicate lines. A timeout can also race a normal exit.
-  # Require a complete PASS line and let a failure in either order win.
+  # Use the same prefixes for the diagnostic report and the exact PASS
+  # check. A failure in either order wins, even outside the printed excerpt.
   if LC_ALL=C awk -v marker="SDRBOX-SELFTEST $step: " '
     index($0, marker "FAIL") { failed = 1 }
-    index($0, marker "PASS") {
+    {
       # Ubuntu may emit terminal setup (CSI and palette reset) before
       # /dev/console output. The journal can also echo the service line.
       # Keep the palette terminator (backslash) out of the awk regexp.
@@ -109,6 +109,8 @@ selftest() {
       sub(/^\[ *[0-9]+\.[0-9]+\] sdrbox-live\[[0-9]+\]: /, "")
       sub(/\r+$/, "")
       if ($0 == marker "PASS") passed = 1
+      if (index($0, "SDRBOX-SELFTEST") || /^  (ok|FAIL|failed unit:|unit result:|sdrbox:|ssh:) /)
+        print "    " substr($0, 1, 1024)
     }
     END { exit !(passed && !failed) }
   ' "$W/selftest-$step.log"; then ok "$step"

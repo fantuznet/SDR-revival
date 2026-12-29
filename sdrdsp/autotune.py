@@ -84,6 +84,12 @@ CONFIRM = 5  # more captures of two steps before an overload between them counts
 GROWS_DB = 3.0  # a full receiver has less than this left, however far the gain goes up
 RTL_CLOCK_HZ = 28.8e6
 RTL_CLOCK_PPM = 100.0  # up to 100 kHz at 1 GHz
+# The R820T/R828D table from librtlsdr, mirrored by sdrbox.gainmodel.
+# Generic 3 dB steps miss the last setting and may round to the same gain twice.
+RTL_GAINS = (
+    0.0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4,
+    28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6,
+)  # fmt: skip
 RTL_STEP_DB = 4.0  # the largest adjacent step of the R820T table
 SNR_TOL_DB = 1.0  # improvements smaller than this do not justify more gain
 
@@ -423,6 +429,8 @@ class SoapyCapture:
             self.dev.setGain(self.rx, 0, float(cand["gain"]))
         for name, value in (cand.get("elements") or {}).items():
             real = self.names.get(str(name).lower())
+            if real is None and self.kind == "hackrf" and str(name).lower() == "amp":
+                raise ValueError("the HackRF driver does not expose the AMP gain control")
             if real is not None:
                 self.dev.setGain(self.rx, 0, real, float(value))
 
@@ -517,6 +525,8 @@ class SimRadio:
 def default_ladder(kind: str) -> list[dict]:
     if kind == "simulate":
         lo, hi = 0.0, 60.0
+    elif kind == "rtlsdr":
+        return [{"gain": g, "gain_db": g, "total": g, "label": f"{g:g} dB"} for g in RTL_GAINS]
     elif kind == "airspy":  # steps of its linearity preset: register steps, not dB
         stages = [(n, gainenv.airspy_stages(n)) for n in range(gainenv.AIRSPY_TOP + 1)]
         return [

@@ -668,13 +668,15 @@ def read_status(
     t: Transport, timeout: float = READ_TIMEOUT, clock: Callable[[], float] = time.monotonic
 ) -> Status:
     """The two status bytes of the next input report, within `timeout`."""
+    from .bodnar_ubx import valid_report
+
     deadline = clock() + timeout
     for _ in range(MAX_FRAMES):
         left = deadline - clock()
         if left <= 0:
             break
         frame = t.read_input(INPUT_SIZE, left)
-        if len(frame) >= 2:
+        if valid_report(frame):
             return Status(
                 sat_lock=not frame[1] & 0x01, pll_lock=not frame[1] & 0x02, loss_count=frame[0]
             )
@@ -1194,7 +1196,9 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
         s = r["settings"]
         if st.get("antenna_ok") is False:
             out.append(("WARN", "GPS clock reports an antenna warning"))
-        if not s and st.get("sat_lock") is not None and (r["error"] or conf.feeds):
+        if not s and st and r.get("product_id") == bodnar_142x.DIFFERENTIAL and conf.feeds:
+            out.append(("WARN", f"LBE-1423 reports flags only. Cannot verify output settings{who}"))
+        elif not s and st.get("sat_lock") is not None and (r["error"] or conf.feeds):
             out.append(("WARN", f"settings not read: {r['error'] or 'no answer'}{who}"))
         if s and conf.feeds:
             for n, names in conf.feeds.items():

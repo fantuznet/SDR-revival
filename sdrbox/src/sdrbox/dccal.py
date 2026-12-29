@@ -27,8 +27,11 @@ from .processio import run_control
 TIMEOUT_S = 20.0
 DEFAULT_GAIN = 30  # dB, what sdrdsp starts a bladeRF with
 _RESULT = re.compile(
-    r"RX DC ([IQ]): Value =\s*(-?\d{1,6}), Error =\s*(-?\d{1,6}(?:\.\d{1,9})?)\s*$", re.M
+    r"^[ \t]*RX DC ([IQ]): Value =[ \t]*(-?\d{1,6}), Error =[ \t]*(-?\d{1,6}(?:\.\d{1,9})?)[ \t\r]*$",
+    re.M,
 )
+_AXIS = re.compile(r"^[ \t]*RX DC [IQ]:", re.M)
+_ERROR = re.compile(r"^[ \t]*(?:\[ERROR\]|Error:).*", re.I | re.M)
 _NOT_OPEN = re.compile(r"(?i)failed to open|no devices? |could not open|busy")
 _OTHER_BOARD = re.compile(r"(?i)not supported|unsupported")
 
@@ -115,6 +118,8 @@ def run(
                     break
                 sleep(2.0)
                 continue
+            if error := _ERROR.search(text):
+                raise CalError(error[0].strip()[:200])
             if proc.returncode:
                 break
             _verify(dev, text, xb)
@@ -126,8 +131,13 @@ def run(
         except subprocess.TimeoutExpired:
             raise CalError(f"calibration took longer than {TIMEOUT_S:g} s") from None
         text = f"{proc.stdout or ''}\n{proc.stderr or ''}"
-        # bladeRF-cli may exit 0 after an error: only the two values count.
+        # bladeRF-cli can exit 0 after an error. A repeated or malformed
+        # axis must not silently overwrite an earlier calibration result.
+        if error := _ERROR.search(text):
+            raise CalError(error[0].strip()[:200])
         found = {axis.lower(): (int(v), float(e)) for axis, v, e in _RESULT.findall(text)}
+        if len(_AXIS.findall(text)) > 2:
+            raise CalError("ambiguous RX DC calibration results")
         if not proc.returncode and len(found) == 2:
             return {
                 "i": found["i"][0],

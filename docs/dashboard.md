@@ -243,7 +243,9 @@ come with the status). Pages, scripts and JSON are sent gzip-compressed.
 The dashboard serves its pages and files under `/static/` with
 `Cache-Control: no-cache`. On the next visit the browser checks for updates
 before reusing a file. Unchanged scripts and styles can get a short
-`304 Not Modified` reply. After upgrading from a version without this
+`304 Not Modified` reply. The file tag includes the file identity and
+change time, so replacing a packaged script can invalidate the old copy
+even at the same size and modification date. After upgrading from a version without this
 header, a hard refresh may be needed once to discard older cached files.
 
 Panels draw, and fetch their own data, only while they are on screen or

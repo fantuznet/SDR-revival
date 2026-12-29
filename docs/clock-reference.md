@@ -164,7 +164,7 @@ makes the same measurement but only prints it. The panel shows what
 | fits, but no proof | Within ±0.2 ppm, but a good crystal can do that too, or the clock input was not read, or it reported no reference. |
 | does not follow the reference | More than 0.2 ppm off although the radio should use the reference. The health check warns as well. |
 | own crystal | The radio is set to `clock: internal`. Its error is shown for comparison. |
-| too uncertain | The timing is uncertain by more than 0.2 ppm. Try another channel, more gain or a longer capture. |
+| too uncertain | The DAB+ channel or uncertainty is missing, or the uncertainty exceeds 0.2 ppm. Try another channel, more gain or a longer capture. |
 | out of date | Measured before the radio was last plugged in, or more than a day ago. |
 
 The 0.05 ppm limit is a tenth of the 0.5 ppm that the Airspy R2's own
@@ -388,12 +388,16 @@ The dashboard has a separate acknowledgement for this change. With no `feeds:`, 
 the radios that have `clock: external`.
 
 **Health check.** Each check reads the clock once, reusing the panel's
-reading for 10 s. It logs `GPS reference clock` PASS for a uniquely
+reading for up to 10 s. If the system time moves backwards past a cached
+reading, the next status request refreshes it. Measurements dated in the
+future are excluded. It logs `GPS reference clock` PASS for a uniquely
 identified clock reporting both GPS and PLL lock. It logs WARN when
 either is unlocked or the status cannot be read,
 when the configured clock cannot be identified, or when an output in
 `feeds:` is missing, off or away from 10 MHz. Lock and settings are reported
-independently if only one read succeeds.
+independently if only one read succeeds. For an LBE-1423, working lock
+flags can accompany a warning that the configured outputs cannot be
+verified. That model supplies only lock and antenna flags.
 
 **Permissions.** The sdr-box udev rule grants group `plugdev` read/write access
 for `2210` and `2211` and read access for `2443`, `2444` and `226f`. Without it, run
@@ -520,7 +524,13 @@ The last reading of each radio is kept in `/var/lib/sdrbox/clockref.json`. If sd
 
 When readings are loaded, the newest reading of each radio wins across those files. The file holds at most 64 radios, and a file over 256 KiB is ignored. `sudo sdrbox firmware status`, `sudo sdrbox clock` and the dashboard's **Probe idle radios** button all add to it.
 
-The periodic health check uses these readings. A radio whose last reading (at most 7 days old) disagrees with its `clock:` setting logs a `clock reference` WARN; one that agrees logs a PASS. The health check opens no radio. It skips disconnected receivers, readings from before the radio was last plugged in, and the last failed dashboard probe until a new successful reading.
+The periodic health check uses these readings. A radio whose last reading
+(at most 7 days old) disagrees with its `clock:` setting logs a
+`clock reference` WARN. Agreement gives a PASS. The health check opens
+no radio. It skips disconnected or unresponsive receivers, readings from
+before the radio was last plugged in, and the last failed dashboard probe
+until a new successful reading. While USB is silent, the hardware report
+also omits that receiver's cached clock observation.
 
 ## Dashboard and API
 

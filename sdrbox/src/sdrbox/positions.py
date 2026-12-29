@@ -214,7 +214,10 @@ def _adsc(frame: dict) -> dict | None:
         accuracy = _num(report.get("pos_accuracy_nm", 0))
         if not valid(lat, lon) or accuracy is None or accuracy < 0:  # -1: navigation lost
             continue
-        pos: dict[str, Any] = {"lat": lat, "lon": lon}
+        # libacars reports one of seven upper bounds in nautical miles.
+        # A missing field or an unfamiliar code is not a precision estimate.
+        limit = accuracy if accuracy in (0.05, 0.25, 1, 4, 8, 15, 30) else None
+        pos: dict[str, Any] = {"lat": lat, "lon": lon, "adsc": {"below_nm": limit}}
         alt = _num(report.get("alt"))  # signed 16-bit value in steps of four feet
         if alt is not None and -131_072 <= alt <= 131_068:
             pos["alt_m"] = round(alt * FT_TO_M)

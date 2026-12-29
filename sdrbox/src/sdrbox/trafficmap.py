@@ -165,6 +165,12 @@ def build_tracks(
         if label:
             g["label"] = str(label)[:120]
         g["points"].append([t, round(pos["lat"], 5), round(pos["lon"], 5), pos.get("alt_m")])
+        # The bound belongs to this fix only. A later generic position for
+        # the same registration must not inherit the earlier ADS-C report.
+        if "adsc" in pos:
+            g["adsc"] = pos["adsc"]
+        else:
+            g.pop("adsc", None)
         if data.get("type") == "radiosonde":
             g["sonde"] = True
         for f in LAST_FIELDS:

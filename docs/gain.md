@@ -66,6 +66,12 @@ amplifier, also not with `hackrf_rx_amp`. After a repair, check again. With
 fewer than 3 steady signals there is no verdict. The box does not transmit while
 the check runs.
 
+The comparison tests the entire amplified receive path. It cannot isolate
+the amplifier chip from its switches. A short, silent or non-finite capture
+or a reported sample loss cancels the comparison. The tool requests AMP off
+even if the measurement raises an error. A failed request leaves the physical
+state unknown. Check the radio before using it again.
+
 On 2026-12-27 `sdrdsp ampcheck` ran on the HackRF above and said "broken": 18 steady
 FM signals were 21.8 dB weaker with the amplifier on (the middle one of all changes),
 and as strong as before afterwards. A radio with a good amplifier, and the button on a
@@ -161,7 +167,9 @@ size with `bladeRF-cli info` before changing receiver settings. When an XB-200
 is configured it also checks the J62 mode. Only a confirmed Classic with a
 matching serial can proceed to `cal dc rx`. The calibration receives only.
 The launcher can retry a busy identity check but never replays the calibration
-command. A failed check or calibration leaves the station free to start.
+command. A successful result needs exactly one valid I value and one valid Q
+value, with no accompanying error from the tool. The panel keeps a warning
+for a failed calibration and the station can still start.
 
 - To set a band up: pin its gain, then start the station. Every later start,
   also after a reboot or a replug, repeats the calibration with that pin.
@@ -261,6 +269,11 @@ and checks for clipping and headroom still use the original measurements.
 Synthetic captures cover both changes. A repeat on the stick and a second
 receiver is still needed. The clock line lies outside the quick search at
 1090 MHz, so it cannot explain the occasional lower gain there.
+
+The standalone `sdrdsp autotune rtlsdr 1090M` search now uses the same
+29 R820T/R828D settings as the dashboard. Its old generic 3 dB steps stopped
+at 48 dB. Both modes can now test 49.6 dB. The headroom and overload checks
+still decide whether to use it. Supply `--candidates` for a different tuner.
 
 A radio hands its samples out in blocks, 55 ms long for a HackRF at 2.4 MS/s, and the ones from
 before a change of gain come first. The tuner therefore waits by the clock until they are gone.

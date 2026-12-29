@@ -559,13 +559,15 @@ WantedBy=sysinit.target
             """
             case "$1" in
                 --failed) echo other.service; echo netplan-configure.service ;;
-                status) printf '%020000d' 0 ;;
+                show|status) printf '%020000d' 0 ;;
             esac""",
             report=True,
         )
         self.assertEqual(rc, 0, log[:200])
-        self.assertEqual(log.count("0" * 16384), 2)
-        self.assertNotIn("0" * 16385, log)
+        self.assertEqual(log.count("0" * 4096), 4)
+        self.assertNotIn("0" * 4097, log)
+        self.assertEqual(log.count("journal:"), 2)
+        self.assertIn("-n 25 -u netplan-configure.service", log)
         self.assertIn(
             "\n[WARN] failed in the emulator, worth a look: netplan-configure.service", log
         )

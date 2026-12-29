@@ -49,8 +49,8 @@ def signal(
     return (x * full_scale / peak).astype(np.complex64)
 
 
-def receive(x, rate=2_400_000, known=(), block=0.1):
-    receiver, out = adsb.Receiver(rate), []
+def receive(x, rate=2_400_000, known=(), block=0.1, *, suppress=False):
+    receiver, out = adsb.Receiver(rate, suppress=suppress), []
     size = int(rate * block)
     for i in range(0, len(x), size):
         out += receiver.feed(x[i : i + size], known)
@@ -168,6 +168,42 @@ def test_a_steady_carrier_near_by_hides_nothing():
     # Nothing is taken where there is none, not even from a strong frame.
     x = signal(frames[:20], seconds=0.2, snr_db=40)
     assert np.array_equal(adsb.Steady(2_400_000).remove(x), x)
+
+
+@pytest.mark.parametrize("kind", ["drift", "fm", "comb"])
+def test_optional_off_centre_suppression_preserves_frame_times(kind):
+    rate = 2_400_000
+    clean = signal(POSITIONS, seconds=0.2, snr_db=13)
+    t = np.arange(len(clean)) / rate
+    if kind == "drift":
+        jammer = np.exp(-2j * np.pi * (645e3 * t + 45e3 * t**2))
+    elif kind == "fm":
+        jammer = np.exp(-2j * np.pi * 645e3 * t + 20j * np.sin(2 * np.pi * 832 * t))
+    else:
+        lines = [(250e3 + i * 39e3) * (-1 if i % 2 else 1) for i in range(20)]
+        jammer = sum(np.exp(2j * np.pi * f * t) for f in lines) / np.sqrt(len(lines))
+    noisy = (clean + (6 * np.median(np.abs(clean)) / 0.8326) * jammer).astype(np.complex64)
+    noisy.setflags(write=False)
+    original = receive(noisy)
+    recovered = receive(noisy, suppress=True)
+    assert len(recovered) > len(original) + 25
+    assert len({frame.msg for _, frame in recovered}) == len(recovered)
+    for when, frame in recovered:
+        at = (POSITIONS.index(frame.msg) + 0.5) * 0.2 / len(POSITIONS)
+        assert abs(when - at) < 2 / rate
+
+
+@pytest.mark.parametrize("rate", [2_400_000, 12_000_000])
+def test_optional_filter_leaves_clean_or_short_blocks_and_centre_alone(rate):
+    clean = signal(POSITIONS[:3], seconds=0.01, rate=rate)
+    assert adsb.suppress_interference(clean, rate) is clean
+    short = clean[:6000]
+    assert adsb.suppress_interference(short, rate) is short
+    # An offset well inside the protected band is left to the existing decoder.
+    t = np.arange(len(clean)) / rate
+    centred = (clean + 0.01 * np.exp(2j * np.pi * 50e3 * t)).astype(np.complex64)
+    assert adsb.suppress_interference(centred, rate) is centred
+    assert np.all(np.isfinite(adsb.suppress_interference(np.zeros_like(clean), rate)))
 
 
 def test_noise_is_no_aircraft():
@@ -781,8 +817,9 @@ def test_a_stream_of_samples_becomes_aircraft_json(tmp_path, stdin, monkeypatch,
     assert [p.name for p in (tmp_path / "decoded" / "adsb").iterdir()] == ["aircraft.json"]
 
 
-def test_without_a_file_it_prints_what_it_heard(stdin, capsys):
-    command("-")
+@pytest.mark.parametrize("options", [(), ("--suppress-interference",)])
+def test_without_a_file_it_prints_what_it_heard(stdin, capsys, options):
+    command("-", *options)
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [r["hex"] for r in rows] == ["4b1800", "4b1801"]
 

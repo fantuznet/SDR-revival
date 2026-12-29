@@ -97,6 +97,38 @@ def test_location_permission_and_fix_quality(dashboard_page, mode):  # noqa: F81
         assert not saved
 
 
+def test_fix_offset_is_read_only_and_checks_age(dashboard_page):  # noqa: F811
+    page = dashboard_page
+    saved = []
+    fix = {"lat": 10, "lon": -179.999, "alt": 0, "sats": 7, "time": time.time(), "device": "rtl"}
+    view = {"fix": fix, "location": {"lat": 10, "lon": 179.999}}
+
+    def location(route):
+        if route.request.method != "GET":
+            saved.append(route.request.method)
+        route.fulfill(json={"editable": True})
+
+    page.route("**/api/gps", lambda route: route.fulfill(json=view))
+    page.route("**/api/location", location)
+    log_in(page)
+    go(page, "track")
+    show(page, "#gps-radios")
+    note = page.locator("#gps-offset")
+    expect(note).to_contain_text("GPS offset 219 m")
+    expect(note).to_contain_text("stays at its saved location")
+    for changes, expected in (
+        ({"lon": -179.9999}, "GPS offset 120 m"),
+        ({"lon": 179.9995}, "GPS within 100 m"),
+        ({"time": time.time() - 3600}, "get a fresh position"),
+        ({"time": time.time() + 3600}, "check the fix time"),
+    ):
+        fix.update(changes)
+        page.reload()
+        show(page, "#gps-radios")
+        expect(note).to_contain_text(expected, ignore_case=True)
+    assert not saved
+
+
 def test_gps_apply_only_for_current_candidate(dashboard_page):  # noqa: F811
     page = dashboard_page
     writes = []

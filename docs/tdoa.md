@@ -109,6 +109,10 @@ A gap shifts everything behind it: one missing sample at 2.4 MS/s is 125 m of
 path. So a recording with a gap is an error, not a file:
 
 - `dropped samples`: the radio's driver said so.
+- If a receiver fails to start, returns five consecutive empty reads or
+  exits early, the other receivers can finish but the tool rejects the
+  complete result. An unfinished recording could otherwise supply zeros
+  to the delay calculation.
 - `about 6.6 ms of signal missing, which the radio's driver did not report`:
   the clock or the driver's time stamps say so. An Airspy's driver does not
   report what the library under it dropped, and nobody reports a datagram lost

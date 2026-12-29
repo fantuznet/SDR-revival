@@ -63,6 +63,10 @@ def listen(radio, centres: list[float], gains: dict) -> tuple[list[dict], int]:
         for amp in (0, AMP_DB, 0, AMP_DB):
             radio.set({"elements": {"AMP": amp, **gains}})
             x = radio.grab(DWELL_S)
+            if len(x) != int(radio.rate * DWELL_S) or not np.isfinite(x).all() or not x.any():
+                raise ValueError("incomplete, non-finite or silent amplifier capture")
+            if getattr(radio, "loss", None) and radio.loss.any:
+                raise ValueError("lost samples during amplifier check")
             at_converter = getattr(radio, "full_scale", dict)() or full_scale(x)
             top = max(top, at_converter["top_dbfs"])
             hz, dbfs = slots(x, radio.rate)
@@ -126,13 +130,19 @@ def verdict(signals: list[dict], loud: int = 0) -> dict:
 def check(radio, centres: list[float]) -> dict:
     """Listen with more and more gain until enough signals stand out."""
     best: tuple[list[dict], int] = ([], 0)
-    for gains in GAINS:
-        got = listen(radio, centres, gains)
-        if len(got[0]) >= len(best[0]):
-            best = got
-        if len(got[0]) >= ENOUGH:
-            break
-    radio.set({"elements": {"AMP": 0, **GAINS[0]}})  # never leave it on
+    try:
+        for gains in GAINS:
+            got = listen(radio, centres, gains)
+            if len(got[0]) >= len(best[0]):
+                best = got
+            if len(got[0]) >= ENOUGH:
+                break
+    finally:
+        # Closing a stream alone does not establish the state of the amplifier.
+        try:
+            radio.set({"elements": {"AMP": 0, **GAINS[0]}})
+        except Exception as exc:
+            raise RuntimeError(f"cannot switch the receive amplifier off: {exc}") from exc
     return verdict(*best) | {"signals": best[0]}
 
 

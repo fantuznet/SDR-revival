@@ -516,6 +516,55 @@ def test_recording_is_recovered_after_set_but_a_manual_one_stays_alone(box, monk
     assert not _restart(box)[0].worker.pending.previous
 
 
+@pytest.mark.parametrize("blocked", ["scan", "metadata", "data"])
+def test_retry_recovery_after_locked_file(box, monkeypatch, blocked):
+    """#436 and #492. Keep the ticket when another process holds the files."""
+    from sdrbox import fileio
+
+    monkeypatch.setattr(satpictures, "PART_S", 0.05)
+    _, hooks = _restart(box)
+    run = _begun()
+    hooks["run_recording"](run=run)
+    meta = _fragment(box, run)
+    new, _ = _restart(box)
+    with monkeypatch.context() as patch:
+        if blocked == "scan":
+            scan = satpictures.os.scandir
+
+            def locked_scan(path):
+                if path == meta.parent:
+                    raise PermissionError
+                return scan(path)
+
+            patch.setattr(satpictures.os, "scandir", locked_scan)
+        elif blocked == "metadata":
+            read = fileio.read_regular_bytes_rooted
+
+            def locked_meta(root, path, limit):
+                if path == meta:
+                    raise fileio.FileBoundaryError("busy") from PermissionError()
+                return read(root, path, limit)
+
+            patch.setattr(fileio, "read_regular_bytes_rooted", locked_meta)
+            patch.setattr(fileio, "WAIT_S", 0)
+        else:
+            stat = Path.lstat
+
+            def locked_samples(path):
+                if path == meta.with_suffix(".sigmf-data"):
+                    raise PermissionError
+                return stat(path)
+
+            patch.setattr(Path, "lstat", locked_samples)
+        new.worker._recover()
+    assert not box.decoder.passes() and meta.exists()
+    retry, _ = _restart(box)
+    assert retry.worker.pending.previous
+    retry.worker._recover()
+    assert len(box.calls()) == 1
+    assert not _restart(box)[0].worker.pending.previous
+
+
 def test_saved_pass_survives_a_second_restart_without_redecode(box, monkeypatch):
     monkeypatch.setattr(satpictures, "PART_S", 0.05)
     old, hooks = _restart(box)

@@ -101,6 +101,20 @@ def test_a_radio_that_gives_too_little_is_no_free_channel(monkeypatch, capsys):
     assert "busy" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("missing", [1, 120000])
+def test_short_capture_cannot_clear_a_channel_even_without_a_driver_warning(
+    monkeypatch, capsys, missing
+):
+    from sdrdsp import bench
+
+    short = noise(0.5)[:-missing]
+    stats = bench.StreamStats(rate_configured=RATE)
+    monkeypatch.setattr(bench, "stream_soapy", lambda *_a, **_k: (stats, short))
+    with pytest.raises(SystemExit, match=rf"{len(short)} of 1200000 samples.*it may be in use"):
+        main(["listen", "rtlsdr", "144.8M", "--seconds", "0.5"])
+    assert not capsys.readouterr().out
+
+
 @pytest.mark.parametrize("lost", [{"overflows": 1}, {"lost_s": 0.0066}])
 @pytest.mark.parametrize("station", [False, True])
 def test_a_capture_with_a_gap_is_no_answer(monkeypatch, capsys, lost, station):
@@ -120,11 +134,13 @@ def test_the_command_and_a_radio_that_loses_samples(lossy):
     env = {**os.environ, "LOSSY_RADIO": lossy}
     env["PYTHONPATH"] = os.pathsep.join([str(root), str(root / "tests/fixtures/lossy_radio")])
     argv = ["listen", "rtlsdr:serial=1", "144.8M", "--seconds", "0.4"]
+    clocked = root / "tests/fixtures/lossy_radio/clocked_cli.py"
     p = subprocess.run(
-        [sys.executable, "-m", "sdrdsp", *argv],
+        [sys.executable, str(clocked), *argv],
         env=env, capture_output=True, text=True, timeout=60,
     )  # fmt: skip
     if lossy == "0:0":
         assert p.returncode == 0 and json.loads(p.stdout)["busy"] is False
     else:
         assert p.returncode and not p.stdout and "it may be in use" in p.stderr.splitlines()[-1]
+        assert "lost samples while it listened" in p.stderr

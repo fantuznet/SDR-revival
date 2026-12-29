@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from sdrdsp import ampcheck
+from sdrdsp import ampcheck, streamloss
 
 FM = [89e6, 91e6, 93e6]
 
@@ -59,6 +59,40 @@ def test_a_signal_that_comes_and_goes_does_not_count():
             return super().grab(seconds)
 
     assert ampcheck.listen(Burst(-27.0), [98e6], ampcheck.GAINS[0]) == ([], 0)
+
+
+@pytest.mark.parametrize("failure", ["silence", "partial", "nan", "interrupt", "overflow"])
+def test_lost_samples_during_the_on_capture_cannot_condemn_the_amplifier(failure):
+    class Lost(ampcheck.SimHackRF):
+        def grab(self, seconds):
+            samples = super().grab(seconds)
+            if self.stages["AMP"]:
+                if failure == "interrupt":
+                    raise KeyboardInterrupt
+                if failure == "overflow":
+                    self.loss = streamloss.Loss()
+                    self.loss.overflow(0.0)
+                    return samples
+                if failure == "partial":
+                    return samples[:-1]
+                samples[:] = 0 if failure == "silence" else np.nan
+            return samples
+
+    radio = Lost()
+    with pytest.raises(KeyboardInterrupt if failure == "interrupt" else ValueError):
+        ampcheck.check(radio, FM)
+    assert [s["AMP"] for s in radio.log] == [0, 14, 0]
+
+
+def test_failed_amplifier_shutoff_aborts_the_verdict():
+    class Stuck(ampcheck.SimHackRF):
+        def set(self, cand):
+            if len(self.log) == 4 * len(FM):
+                raise RuntimeError("lost device")
+            super().set(cand)
+
+    with pytest.raises(RuntimeError, match="amplifier off"):
+        ampcheck.check(Stuck(), FM)
 
 
 def test_the_power_of_a_carrier_is_its_own():

@@ -106,7 +106,7 @@ class Pending:
         from .scheduler import Run
 
         path = _directory(self.data) / token
-        doc = json.loads(fileio.read_regular_bytes_rooted(self.data, path, MAX_BYTES).data)
+        doc = json.loads(fileio.read_shared_rooted(self.data, path, MAX_BYTES).data)
         scheduler = getattr(self.manager, "scheduler", None)
         if scheduler is None:
             return None
@@ -152,7 +152,7 @@ class Pending:
 def eligible_seconds(data: Path, meta: Path, run) -> float | None:
     """Duration of a recoverable recording. Refuse links, copies and short starts."""
     try:
-        raw = fileio.read_regular_bytes_rooted(data, meta, 1 << 20)
+        raw = fileio.read_shared_rooted(data, meta, 1 << 20)
         fields = json.loads(raw.data)["global"]
         size = satsignals.BYTES[fields["core:datatype"]]
         rate = float(fields["core:sample_rate"])
@@ -165,6 +165,8 @@ def eligible_seconds(data: Path, meta: Path, run) -> float | None:
             and fields.get("core:description", "").split(" ", 1)[0] == run.label
         ):
             return info.st_size / (size * rate)
+    except PermissionError:
+        raise  # still busy, leave the ticket for the next startup
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
         pass
     return None

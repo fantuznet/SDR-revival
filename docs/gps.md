@@ -115,6 +115,13 @@ The **GPS** panel shows:
   and storage as the [RF map](rf-map.md). The dashboard location file can
   be writable even when editing the stations file is disabled.
 
+For a real fix the panel compares the last reading with the saved station.
+Within 100 m it shows only that the two are close. A larger offset is a
+reason to check reception and where the antenna stands. One reading cannot
+establish movement. The comparison skips failed fixes, readings older than
+10 minutes and dates over a minute ahead of the browser clock. It keeps
+no track and leaves the saved station in place unless you explicitly save.
+
 The last real fix is also kept in `gps-fix.json` next to that file, for the
 [check before transmitting](countries.md#when-the-gps-says-something-else).
 
