@@ -56,7 +56,7 @@ different bank. It checks the expected bank, trial and contents before
 dispatch. The emulator supplies the bank identity. A real receiver still
 needs an independent way to verify the ROM handoff and address mapping.
 
-### First transfer and fault handling
+### Repeated transfers and fault handling
 
 Before reset or interrupt dispatch, the emulator compares the mapped
 vector table, code and initial data against the linked image. It rejects
@@ -65,20 +65,25 @@ the initial data. Tests change all 69 M4 and 48 M0APP vector entries in
 turn, including a correct Thumb address assigned to the wrong interrupt.
 
 The test stages synthetic DMA and USB events separately and dispatches
-them through M4 IRQ2 and M0APP IRQ8. It requires both a retired queue
-slot and a separate M0APP completion marker for the current run. Either
-core can flag a missing first transfer after eight observations by the
-coordinator. A short, failed, duplicate or late USB event cannot retire
-an extra slot. After a fault, the surviving processor checks the failed
-state on its next event. The tests verify that a pending descriptor and
-its sample bytes stay intact while capture stops.
+them through M4 IRQ2 and M0APP IRQ8. M0APP checks the descriptor and held
+slot before retirement. M4 may reuse that slot immediately. Each processor
+checks for a new M0APP completion count matching the retired count and the
+current run. A repeated observation cannot keep the transfer alive.
+
+In each format the test fills all four slots, checks that the next block
+is dropped without overwriting queued samples, then completes twelve
+transfers. It refills each slot before polling for progress. One observer
+waits through two full laps. A stall on the thirteenth transfer must leave
+the descriptor and payload intact, even after a late event. The coordinator
+labels synthetic completions by submission within one run and discards old
+events on cold return. A real USB completion does not supply that label.
 
 The emulator enters fault handlers with the current stack pointer.
 It does not simulate the interrupt controller, exception stacking,
-preemption priorities or exception return. The first-transfer deadline
-applies only while the coordinator schedules observations. It cannot
-detect a later stall during sustained reception or prove that physical
-DMA would stop when a processor stalls.
+preemption priorities or exception return. Either core can signal a stall
+after eight scheduled observations without progress. This budget has no
+wall-clock interpretation and cannot prove that physical DMA would stop
+when a processor stalls.
 
 ### Returning to stock in simulation
 

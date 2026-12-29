@@ -207,7 +207,8 @@ capture starts. In the reset test, the cores also check a pinned synthetic
 receiver profile in shared SRAM and exchange a second request and reply.
 The emulator interleaves the CPUs at different instruction ratios,
 dispatches simulated DMA and USB events through the linked vectors and
-checks the first block through completion. [Fault and recovery tests](NO_FLASH.md)
+checks repeated USB completions while DMA reuses retired slots.
+[Fault and recovery tests](NO_FLASH.md)
 cover stalled cores, unexpected interrupts, pending descriptors and
 interrupted observation of a simulated return to stock. Tests also reject
 old offers, mixed four/six-slot builds, changed fields, repeated
