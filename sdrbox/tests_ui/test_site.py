@@ -283,7 +283,9 @@ def test_signals_tuner(open_page):
 def test_every_page_has_a_link_preview(site):
     folder = site["dir"]
     site_url = "https://fantuznet.github.io/SDR-revival/"
-    pages = [p for p in folder.rglob("*.html") if p.name != "404.html"]
+    verification = folder / "googlec1debb472ff377e9.html"
+    assert verification.read_bytes() == b"google-site-verification: googlec1debb472ff377e9.html"
+    pages = [p for p in folder.rglob("*.html") if p.name != "404.html" and p != verification]
     assert len(pages) > 15
     addresses, titles = set(), set()
     for page in pages:
