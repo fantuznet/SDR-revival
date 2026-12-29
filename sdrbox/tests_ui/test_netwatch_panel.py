@@ -243,9 +243,14 @@ def test_a_late_answer_does_not_move_the_panels_below(page, server):  # noqa: F8
     nets = page.locator("#nw-nets")
     expect(nets).to_contain_text("TETRA 901-9999")
     tall = page.locator("#nw-card").bounding_box()["height"]
-    page.wait_for_function(
-        "'p-networks-across-radios' in JSON.parse(localStorage['sdrbox.heights'])"
-    )
+    # A delayed wait_for_function retry uses eval in the page, which CSP blocks.
+    # Read the saved size from the test driver until the panel has settled.
+    deadline = time.monotonic() + 10
+    while not page.evaluate(
+        """() => 'p-networks-across-radios' in JSON.parse(localStorage.getItem('sdrbox.heights') || '{}')"""
+    ):
+        assert time.monotonic() < deadline, "network panel size was never saved"
+        page.wait_for_timeout(50)
 
     held, late = [], [True]
     page.route(
