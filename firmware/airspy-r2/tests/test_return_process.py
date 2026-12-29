@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""An external witness survives collector death during a synthetic power cycle.
+"""Lose the collector or the whole observer during a synthetic power cycle.
 
-Only the collector dies. Its parent keeps the one trusted checkpoint. No real
+The test parent models an independent inventory in the second drill. No real
 device, disk record, power interruption or independent reader is involved.
 """
 
+import contextlib
 import os
 import select
 import signal
@@ -17,15 +18,27 @@ from struct import Struct
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import maintenance as m
-from return_check import PHASES, Observation, Readback, Rehearsal, simulated_return
+from return_check import (
+    PHASES,
+    Observation,
+    Readback,
+    RecoveryHold,
+    Rehearsal,
+    simulated_after,
+    simulated_return,
+)
 
 # One fixed-size header followed by at most one readback and two sample blocks.
 # The parent knows the run and the one collection request still outstanding.
 HEADER = Struct("<4sIIBBBBBQQ")
 READERS = (None, "usb", "external")
 IDENTITY = b"\0".join(s.encode("ascii") for s in vars(m.BENCH).values())
-MAX_FRAME = HEADER.size + len(IDENTITY) + m.SECTOR + 12 + 2 * 4096 * 2
+READBACK = HEADER.size + len(IDENTITY) + m.SECTOR + 12
+MAX_FRAME = READBACK + 2 * 4096 * 2
+# Independent read, power off, cold boot and fresh samples.
+RETURN = Struct(f"<{READBACK}s{HEADER.size}s{READBACK}s{MAX_FRAME}s")
 CRASH = 86
+CLEAN, SHORT, BAD_HEADER, BAD_SAMPLE = -1, -2, -3, -4
 
 
 def encode(request, event):
@@ -48,7 +61,7 @@ def encode(request, event):
     return frame + event.samples
 
 
-def submit(witness, run, request, frame):
+def decode(run, request, frame):
     if type(frame) is not bytes or not HEADER.size <= len(frame) <= MAX_FRAME:
         raise ValueError("missing, short or oversized observation")
     magic, ident, trial, phase, power, usb, image, source, receipt, read_id = HEADER.unpack_from(
@@ -68,8 +81,12 @@ def submit(witness, run, request, frame):
         snap = Readback(m.BENCH, sector, data[:12], READERS[source], read_id)
         data = data[12:]
     running = None if image == 255 else image
-    event = Observation(run, PHASES[phase], bool(power), bool(usb), running, receipt, snap, data)
-    if phase == 0:
+    return Observation(run, PHASES[phase], bool(power), bool(usb), running, receipt, snap, data)
+
+
+def submit(witness, run, request, frame):
+    event = decode(run, request, frame)
+    if event.phase == "before":
         witness.begin(run, event)
     else:
         witness.observe(event)
@@ -91,13 +108,54 @@ def collector(run, phase, request, cut):
     os._exit(CRASH if sys.stdin.buffer.read(1) == b"Y" else 1)
 
 
-def read_one(pipe, until):
+def lose_observer(run, cut):
+    # This process is the only owner of the original checkpoint.
+    observer = Rehearsal()
+    before, *after = simulated_return(run)
+    observer.begin(run, before)
+    for event in after[:cut]:
+        observer.observe(event)
+    os._exit(CRASH)
+
+
+def reacquire(epoch, cut):
+    # A clean interpreter receives only the new observation ID and cut point.
+    for i, event in enumerate(simulated_after(epoch), 1):
+        if cut == i - 1:
+            os._exit(CRASH)
+        frame = encode(i, event)
+        if i == 4:
+            if cut == SHORT:
+                frame = frame[:-1]
+            elif cut == BAD_HEADER:
+                frame = b"?" + frame[1:]
+            elif cut == BAD_SAMPLE:
+                frame = frame[:-1] + bytes([frame[-1] ^ 1])
+        sys.stdout.buffer.write(frame)
+        sys.stdout.buffer.flush()
+    if cut == 4:
+        os._exit(CRASH)  # all bytes visible, no clean completion
+
+
+def accept_replacement(hold, epoch, code, raw):
+    # Never keep a reservation open for a later report after a failed decode.
+    reports = None
+    if type(code) is int and code == 0 and type(raw) is bytes and len(raw) == RETURN.size:
+        # On any decoder error finish(None) rejects the entire collection.
+        with contextlib.suppress(ValueError):
+            reports = tuple(
+                decode(epoch, i, frame) for i, frame in enumerate(RETURN.unpack(raw), 1)
+            )
+    hold.finish(epoch, reports)
+
+
+def read_one(pipe, until, limit=MAX_FRAME):
     data = bytearray()
-    while len(data) <= MAX_FRAME:
+    while len(data) <= limit:
         remaining = until - time.monotonic()
         if remaining <= 0 or not select.select([pipe], [], [], remaining)[0]:
             raise TimeoutError("collector did not finish")
-        chunk = os.read(pipe.fileno(), MAX_FRAME + 1 - len(data))
+        chunk = os.read(pipe.fileno(), limit + 1 - len(data))
         if not chunk:
             return bytes(data)
         data.extend(chunk)
@@ -141,6 +199,59 @@ class ReturnProcess(unittest.TestCase):
                 if worker.poll() is None:
                     worker.kill()
                     worker.wait(timeout=5)
+
+    def isolated(self, action, run, cut):
+        command = [sys.executable, "-I", "-B", __file__, action, str(run), str(cut)]
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as child:
+            try:
+                until = time.monotonic() + 5
+                raw = read_one(child.stdout, until, RETURN.size)
+                code = child.wait(timeout=max(0, until - time.monotonic()))
+                return code, raw
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=5)
+
+    def test_lose_observer_then_lose_the_first_replacement(self):
+        for cut in range(len(PHASES)):
+            with self.subTest(lost_after=PHASES[cut]):
+                # Only the pre-trial baseline and a trusted ID ceiling survive.
+                run = 100 + cut * 10
+                hold = RecoveryHold(
+                    run, trusted_before=simulated_return(run)[0], trusted_high_water=run
+                )
+                self.assertEqual(self.isolated("lose", run, cut), (CRASH, b""))
+                lost = hold.reserve()
+                code, raw = self.isolated("recover", lost, cut)
+                self.assertEqual(code, CRASH)
+                # Even the last cut produces a valid, complete batch.
+                expected = simulated_after(lost)[:cut]
+                self.assertEqual(raw, b"".join(encode(i, e) for i, e in enumerate(expected, 1)))
+                with self.assertRaises(ValueError):
+                    accept_replacement(hold, lost, code, raw)
+                self.assertTrue(hold.pending)
+                fresh = hold.reserve()
+                with self.assertRaises(ValueError):
+                    hold.finish(lost, simulated_after(lost))
+                code, raw = self.isolated("recover", fresh, CLEAN)
+                self.assertEqual((code, len(raw)), (0, RETURN.size))
+                accept_replacement(hold, fresh, code, raw)
+                self.assertFalse(hold.pending)
+
+    def test_clean_exit_with_bad_evidence_still_spends_the_id(self):
+        hold = RecoveryHold(200, trusted_before=simulated_return(200)[0], trusted_high_water=200)
+        for fault in (SHORT, BAD_HEADER, BAD_SAMPLE):
+            with self.subTest(fault=fault):
+                epoch = hold.reserve()
+                code, raw = self.isolated("recover", epoch, fault)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(raw), RETURN.size - int(fault == SHORT))
+                with self.assertRaises(ValueError):
+                    accept_replacement(hold, epoch, code, raw)
+                self.assertTrue(hold.pending)
+                with self.assertRaises(ValueError):
+                    hold.finish(epoch, simulated_after(epoch))
 
     def test_expired_collector_deadline(self):
         reader, writer = os.pipe()
@@ -197,4 +308,9 @@ class ReturnProcess(unittest.TestCase):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["collect"]:
         collector(*map(int, sys.argv[2:5]), sys.argv[5])
-    unittest.main()
+    if sys.argv[1:2] == ["lose"]:
+        lose_observer(*map(int, sys.argv[2:4]))
+    if sys.argv[1:2] == ["recover"]:
+        reacquire(*map(int, sys.argv[2:4]))
+    else:
+        unittest.main()

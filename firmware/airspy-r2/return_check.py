@@ -56,12 +56,20 @@ def simulated_return(run_id):
     """Generate five test observations. Receipts model order, not authentication."""
     _check_id(run_id)
     first = run_id << 3
+    stock = Readback(m.BENCH, m.IMAGES[m.STOCK], m.CALIBRATION, "usb", first)
+    before = Observation(run_id, "before", True, True, m.STOCK, first, stock, _capture(run_id, 0))
+    return (before, *simulated_after(run_id))
+
+
+def simulated_after(run_id):
+    """Four fresh simulated observations. Never generate a replacement baseline."""
+    _check_id(run_id)
+    first = run_id << 3
 
     def read(index, reader="usb"):
         return Readback(m.BENCH, m.IMAGES[m.STOCK], m.CALIBRATION, reader, first + index)
 
     return (
-        Observation(run_id, "before", True, True, m.STOCK, first, read(0), _capture(run_id, 0)),
         Observation(run_id, "independent", True, False, None, first + 1, read(1, "external")),
         Observation(run_id, "off", False, False, None, first + 2, None),
         Observation(run_id, "cold", True, True, m.STOCK, first + 3, read(3)),
@@ -206,3 +214,54 @@ class Rehearsal:
         self._retired = True
         self._latest = None
         return other
+
+
+class RecoveryHold:
+    """Simulated off-host inventory surviving the loss of the entire observer.
+
+    A trusted party must retain the original baseline, unresolved run and
+    highest issued ID independently. This object models that single authority.
+    It cannot infer its own history, resume a trial or operate a receiver.
+    """
+
+    def __init__(self, pending_run, *, trusted_before, trusted_high_water):
+        _check_id(pending_run)
+        _check_id(trusted_high_water)
+        if trusted_high_water < pending_run:
+            raise ValueError("inventory predates the unresolved trial")
+        _validate(pending_run, trusted_before, "before")
+        self._run = pending_run
+        self._before = trusted_before
+        self._highest = trusted_high_water
+        self._collecting = False
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("only one external inventory can issue observation IDs")
+
+    @property
+    def pending(self):
+        return self._run is not None
+
+    def reserve(self):
+        """Consume a new observation ID before collecting evidence, even if lost."""
+        if not self.pending or self._collecting:
+            raise ValueError("no unresolved trial or a collection is already outstanding")
+        _check_id(self._highest + 1)
+        self._highest += 1
+        self._collecting = True
+        return self._highest
+
+    def finish(self, epoch, after):
+        """Require a whole fresh return. Pass None on observer loss or timeout."""
+        _check_id(epoch)
+        if not self._collecting or epoch != self._highest:
+            raise ValueError("unexpected or expired observation ID")
+        self._collecting = False
+        if type(after) is not tuple or len(after) != 4:
+            raise ValueError("lost or incomplete return evidence")
+        _validate(self._run, self._before, "before")
+        for phase, event in zip(PHASES[1:], after, strict=True):
+            # Each report must match the original independent stock pins
+            # and carry the fresh ID through the reader and sample markers.
+            _validate(epoch, event, phase)
+        self._run = None
