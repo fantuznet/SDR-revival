@@ -74,7 +74,11 @@ read-only confirmation without repeating the erase.
 The tests cover 3,126 power and USB cuts across three transitions and 521
 power cuts during the recovery drill. They exercise half-page and whole-page
 boundaries, inconsistent backup reads, swapped pages and stale boot reports.
-No USB transport or device programming code runs. A trusted
+In 3,629 of those cases the test reconstructs the operator session after
+process loss. A separate record retains the backup, highest attempted
+version and whether independent recovery or USB confirmation is pending.
+The test rejects inconsistent records and a stock backup presented alone
+with a running lab image. The record is held in memory. A trusted
 inventory, durable backup, persistent pending flag and independent recovery
 channel are simulated assumptions. [Issue 541](https://github.com/fantuznet/SDR-revival/issues/541)
 tracks the evidence required for actual updates.
@@ -89,7 +93,7 @@ The native and maintenance tests work offline. The cross-link needs the upstream
 work=$(mktemp -d)
 python3 -B tests/check_build.py
 python3 -B tests/test_maintenance.py
-for target in rx pipeline
+for target in rx pipeline service
 do
   cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic "tests/test_$target.c" -o "$work/$target"
   "$work/$target"
@@ -98,17 +102,20 @@ python3 -B build.py --repeat "$work/arm"
 python3 -B tests/check_source.py "$work/arm/source"
 ```
 
-To run the linked M4 interrupt on an x86-64 Linux host, install the
+To exercise linked code for both active cores on Linux x86-64, install the
 hash-pinned Unicorn wheel in the scratch directory and use the same
 cross-link output. The emulator needs no connected devices.
 
 ```sh
 python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
   --target "$work/emulator" -r tests/arm-requirements.txt
+PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
 ```
 
-The test invokes the linked Thumb handler with synthetic DMA registers.
+The M0 test obtains the completion callback from the linked endpoint
+and replays 1,792 token cases, including duplicate notifications and
+ticket rollover. The M4 test uses synthetic DMA registers.
 It checks every output byte, both buffer halves, startup, a full queue,
 an interrupt, a DMA error and a stop partway through copying. The instruction
 ceiling rejects a path longer than the 10 MS/s clock budget even at one
@@ -144,6 +151,26 @@ generated blocks include 110,186 completed transfers, 249,863 drops while
 both slots were occupied and 14,891 unsubmitted blocks discarded on stream
 changes. Every active transfer matched the expected bytes. The schedule
 tests ownership and accounting. Its loss rate has no hardware meaning.
+
+### Scheduling limits
+
+The native service test checks 6,552 schedules with 256 blocks each.
+It offers up to thirteen evenly spaced 512-byte packet opportunities
+per 125 µs USB high-speed microframe. Only the first 7, 8, 9, 10 or 13
+opportunities are available to the receiver. This idealised schedule
+has no transaction errors. The 13 start offsets are discrete samples.
+
+- With immediate copying and no rearm delay, 10 MS/s I/Q needs at least
+  10 of those opportunities in raw mode, or 8 packed, for the tested runs.
+- A single 1 ms service pause at 16 ms, with full service otherwise and
+  zero copy or rearm time, drops four blocks at 10 MS/s and none at
+  2.5 MS/s in both formats. A 4 ms pause causes loss at both rates.
+- Another 312 schedules within the total reserve the stage at the ADC
+  boundary and delay its availability by 50, 100, 150 or 200 µs. At
+  10 MS/s with 10 raw or 8 packed opportunities, the first three delays
+  pass without loss. A 200 µs delay costs 70–71 blocks depending on phase.
+  All four pass with 13 opportunities. These are assumed delays, not
+  timings measured on the chip.
 
 The copy costs CPU time and raw transfers are half the previous size,
 doubling the raw completion rate at equal throughput. At 20 million real

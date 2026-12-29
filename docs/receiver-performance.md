@@ -58,14 +58,55 @@ branch using simulated register values. An external signal can change
 after the selection. A future read-only query can only help after USB
 enumeration succeeds.
 
+### What can be learned before a hardware trial
+
+With one receiver, leave it on the reviewed stock release. Keep any existing
+stock captures and bench reports as a baseline. The [offline lab](../firmware/airspy-r2/README.md)
+uses synthetic DMA registers, linked ARM handlers and a separate USB
+schedule model. None of these tests boots a receiver.
+
+At 10 MS/s I/Q the ADC produces 20 million real samples per second. Each
+alpha.2 block contains 4,096 real samples. That gives 204.8 µs between
+blocks, or 28,672 core cycles at the nominal 140 MHz. GCC 14.2.1 emitted
+code that took 6,263 instruction events for the raw handler and 13,954
+for packed under Unicorn 2.1.4. Other compilers can produce different
+counts. Branches, memory wait states, interrupts and competing DMA users
+affect the actual cycle cost.
+
+| 10 MS/s I/Q | Stock raw | Alpha.2 raw | Packed, both |
+| --- | ---: | ---: | ---: |
+| USB payload, decimal MB/s | 40 | 40 | 30 |
+| Bytes per device transfer | 16,384 | 8,192 | 6,144 |
+| Device completions per second, rounded | 2,441 | 4,883 | 4,883 |
+| Full 512-byte packets per transfer | 32 | 16 | 12 |
+
+Raw mode adds about 40 MB/s of M4 reads and 40 MB/s of M4 writes at
+full rate. Stock packed mode already reads and rewrites the samples.
+The [host library](https://github.com/airspy/airspyone_host/blob/v1.0.10/libairspy/src/airspy.c#L1828-L1863)
+aggregates device transfers, so halving the raw block size need not double
+application callbacks. The [ideal high-speed bulk ceiling](https://docs.kernel.org/usb/ehci.html)
+of 13 packets per 125 µs is 53.248 MB/s. Other bus traffic, rearming the
+single descriptor and host scheduling consume some of that margin.
+
+Compare the two formats at 2.5 and 10 MS/s with a continuous timing marker
+and the same receiver placement, gain and clock. Record service gaps and
+host load with and without the other receivers sharing that USB controller.
+The [host troubleshooting guide](https://github.com/airspy/airspyone_host/wiki/Troubleshooting)
+and a [laptop power-state report](https://github.com/airspy/airspyone_host/issues/108)
+illustrate why host conditions matter. A host drop counter alone cannot
+observe ADC blocks that never reached USB.
+
 ### Why the existing community branch needs more work
 
 An independent source review covered [firmware PR 27](https://github.com/airspy/airspyone_firmware/pull/27)
 at `c0da065f4cc63814407384505cbba8a9106d09fe` and
 [host PR 106](https://github.com/airspy/airspyone_host/pull/106) at
 `82a3adf06fdd7d5ae69757b2e1a511949440e358`. Both were open at review.
-The proposed 176 kB buffer and loss telemetry are useful experiments.
-The reported gapless runs have not been independently replicated here.
+The author reports over 24 hours of gapless 10 and 12 MS/s I/Q with
+a 176 kB buffer. A [second tester](https://github.com/airspy/airspyone_firmware/pull/27#issuecomment-8084029085)
+reports relief from a USB lockup. These reports concern a different
+firmware branch. There is no verified physical result for SDR-revival
+alpha.2 in the qualification record.
 
 - The [DFU target](https://github.com/airspy/airspyone_firmware/blob/c0da065f4cc63814407384505cbba8a9106d09fe/airspy_rom_to_ram/Makefile#L52-L62)
   links for RAM. It does not by itself disable erase and write commands.
@@ -84,6 +125,18 @@ The reported gapless runs have not been independently replicated here.
   `1fc9:000c` is shared. **Never use HackRF recovery for an Airspy.**
 
 ### Rollback rehearsal required before a candidate trial
+
+The [vendor R2 diagram](https://airspy.com/downloads/AirSpy_NOS_R2_PinAssignment.jpg)
+shows a physical boot selector. The [legacy recovery instructions](https://github.com/airspy/airspyone_firmware/wiki/Linux-how-to-flash-airspy-firmware)
+describe a manual reflash. Confirm board revision and recovery materials
+with [Airspy support](https://airspy.com/contact/) before scheduling any
+trial. No automatic rollback exists for this preview. A program on the host
+cannot switch a physical selector or reach an absent USB device.
+
+The proposed automation stops at validation and reporting. After an
+uncertain outcome preserve the original backup, require explicit independent
+recovery and verify identity, bytes and calibration again after a cold boot.
+The in-memory rehearsal cannot authorise a real operation.
 
 1. Use a spare R2 of the same hardware revision. Verify an independent,
    model-specific recovery path with Airspy, including the case where
