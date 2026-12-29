@@ -98,6 +98,23 @@ python3 -B build.py --repeat "$work/arm"
 python3 -B tests/check_source.py "$work/arm/source"
 ```
 
+To run the linked M4 interrupt on an x86-64 Linux host, install the
+hash-pinned Unicorn wheel in the scratch directory and use the same
+cross-link output. The emulator needs no connected devices.
+
+```sh
+python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
+  --target "$work/emulator" -r tests/arm-requirements.txt
+PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
+```
+
+The test invokes the linked Thumb handler with synthetic DMA registers.
+It checks every output byte, both buffer halves, startup, a full queue,
+an interrupt, a DMA error and a stop partway through copying. The instruction
+ceiling rejects a path longer than the 10 MS/s clock budget even at one
+instruction per cycle. Passing it cannot establish deadline compliance.
+The emulator does not model bus arbitration or execute the receiver boot path.
+
 The GitHub Actions **Airspy R2 source preview** workflow packages the reviewed
 paths first and tests that archive. Its `airspy-r2-lab-source` artifact
 contains a tarball and `SHA256SUMS`. After unzipping, run

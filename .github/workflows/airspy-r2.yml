@@ -38,6 +38,7 @@ jobs:
           git archive --format=tar.gz --prefix="$name/" --mtime=2020-05-08T00:00:00Z \
             --output="$RUNNER_TEMP/dist/$name.tar.gz" HEAD:firmware/airspy-r2 -- \
             VERSION README.md COPYING build.py overlay.py rx_queue.h rx_capture.h rx_shared.h \
+            tests/check_m4.py tests/arm-requirements.txt \
             maintenance.py tests/test_maintenance.py \
             tests/test_rx.c tests/test_pipeline.c tests/check_build.py tests/check_source.py tests/test_clock.c tests/test_control.c
           cd "$RUNNER_TEMP/dist"
@@ -70,6 +71,12 @@ jobs:
           cd "$LAB"
           /usr/bin/python3 -B build.py --repeat "$RUNNER_TEMP/arm"
           /usr/bin/python3 -B tests/check_source.py "$RUNNER_TEMP/arm/source"
+      - name: Execute the linked DMA interrupt in a Cortex-M4 emulator
+        run: |
+          cd "$LAB"
+          python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
+            --target "$RUNNER_TEMP/emulator" -r tests/arm-requirements.txt
+          PYTHONPATH="$RUNNER_TEMP/emulator" python3 -B tests/check_m4.py "$RUNNER_TEMP/arm/source"
       - name: Retain the tested source and checksum only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
