@@ -59,8 +59,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   compares 16, 32 and 48 KiB of staging in emulation only. The 32 KiB
   test interleaves both active cores after reset, checks a simulated receiver
   profile and follows repeated blocks through simulated DMA and USB interrupts.
-  It tests swapped SRAM banks, stalled processors, late completions,
-  interrupted recovery collectors and stale readbacks.
+  It tests swapped SRAM banks, faults while starting DMA, interruptions
+  inside a USB callback and loss of the recovery observer. Recovery after
+  observer loss requires the original stock baseline and fresh evidence.
   The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with

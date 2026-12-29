@@ -38,7 +38,7 @@ MAX_FRAME = READBACK + 2 * 4096 * 2
 # Independent read, power off, cold boot and fresh samples.
 RETURN = Struct(f"<{READBACK}s{HEADER.size}s{READBACK}s{MAX_FRAME}s")
 CRASH = 86
-CLEAN, SHORT, BAD_HEADER, BAD_SAMPLE = -1, -2, -3, -4
+CLEAN, SHORT, BAD_HEADER, BAD_SAMPLE, OVERSIZE = -1, -2, -3, -4, -5
 
 
 def encode(request, event):
@@ -127,6 +127,8 @@ def reacquire(epoch, cut):
         if i == 4:
             if cut == SHORT:
                 frame = frame[:-1]
+            elif cut == OVERSIZE:
+                frame += b"!"
             elif cut == BAD_HEADER:
                 frame = b"?" + frame[1:]
             elif cut == BAD_SAMPLE:
@@ -200,14 +202,18 @@ class ReturnProcess(unittest.TestCase):
                     worker.kill()
                     worker.wait(timeout=5)
 
-    def isolated(self, action, run, cut):
+    def isolated(self, action, run, cut, *, timeout=5):
         command = [sys.executable, "-I", "-B", __file__, action, str(run), str(cut)]
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as child:
             try:
-                until = time.monotonic() + 5
+                until = time.monotonic() + timeout
                 raw = read_one(child.stdout, until, RETURN.size)
                 code = child.wait(timeout=max(0, until - time.monotonic()))
                 return code, raw
+            except (TimeoutError, subprocess.TimeoutExpired, ValueError):
+                # Discard partial output. The same acceptance path must consume
+                # this attempt's ID and reject a later replay after cleanup.
+                return None, b""
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -252,6 +258,21 @@ class ReturnProcess(unittest.TestCase):
                 self.assertTrue(hold.pending)
                 with self.assertRaises(ValueError):
                     hold.finish(epoch, simulated_after(epoch))
+
+    def test_expired_or_oversized_batch_releases_worker_but_keeps_hold(self):
+        hold = RecoveryHold(300, trusted_before=simulated_return(300)[0], trusted_high_water=300)
+        for cut, timeout in ((CLEAN, 0), (OVERSIZE, 5)):
+            epoch = hold.reserve()
+            code, raw = self.isolated("recover", epoch, cut, timeout=timeout)
+            self.assertEqual((code, raw), (None, b""))
+            with self.assertRaises(ValueError):
+                accept_replacement(hold, epoch, code, raw)
+            self.assertTrue(hold.pending)
+            with self.assertRaises(ValueError):
+                hold.finish(epoch, simulated_after(epoch))
+        fresh = hold.reserve()
+        accept_replacement(hold, fresh, *self.isolated("recover", fresh, CLEAN))
+        self.assertFalse(hold.pending)
 
     def test_expired_collector_deadline(self):
         reader, writer = os.pipe()
@@ -308,9 +329,9 @@ class ReturnProcess(unittest.TestCase):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["collect"]:
         collector(*map(int, sys.argv[2:5]), sys.argv[5])
-    if sys.argv[1:2] == ["lose"]:
+    elif sys.argv[1:2] == ["lose"]:
         lose_observer(*map(int, sys.argv[2:4]))
-    if sys.argv[1:2] == ["recover"]:
+    elif sys.argv[1:2] == ["recover"]:
         reacquire(*map(int, sys.argv[2:4]))
     else:
         unittest.main()

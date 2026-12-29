@@ -207,10 +207,15 @@ capture starts. In the reset test, the cores also check a pinned synthetic
 receiver profile in shared SRAM and exchange a second request and reply.
 The emulator interleaves the CPUs at different instruction ratios,
 dispatches simulated DMA and USB events through the linked vectors and
-checks repeated USB completions while DMA reuses retired slots.
+checks repeated USB completions while DMA reuses retired slots. It also
+pauses a processor during the final startup checks and inside a USB
+interrupt to test the boundary between delayed progress and a stalled peer.
 [Fault and recovery tests](NO_FLASH.md)
 cover stalled cores, unexpected interrupts, pending descriptors and
-interrupted observation of a simulated return to stock. Tests also reject
+interrupted observation of a simulated return to stock. If the observer
+process dies, its replacement must collect all four return observations
+again. An independent inventory must still hold the original baseline and
+trial history. Tests also reject
 old offers, mixed four/six-slot builds, changed fields, repeated
 initialisation and restart without an idle queue. The model assumes a
 trusted coordinator and quiescent cores at cold start. It cannot verify

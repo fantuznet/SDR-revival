@@ -90,9 +90,11 @@ __attribute__((noreturn)) void lab_fault(void)
 int lab_active(void)
 {
     const uint32_t run = boot_record.run;
-    if (boot_record.m4 == ARMED && boot_record.m0 == ANSWERED &&
-        boot_record.ready == BOTH && valid(run) && boot_record.reply == run &&
-        boot_record.request == ticket(run) && boot_record.response == ticket(run))
+    // Read the volatile peer state after scanning the profile. The peer
+    // can fail while this processor is still checking the identity bytes.
+    if (valid(run) && boot_record.reply == run && boot_record.request == ticket(run) &&
+        boot_record.response == ticket(run) && boot_record.ready == BOTH &&
+        boot_record.m4 == ARMED && boot_record.m0 == ANSWERED)
         return 1;
     lab_fail();
     return 0;
