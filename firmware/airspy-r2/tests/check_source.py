@@ -8,6 +8,21 @@ import tempfile
 from pathlib import Path
 
 
+def clock_source(core):
+    # Exercise the actual branch and correction math, with host stubs for MMIO.
+    start = core.index("uint32_t sys_calib_r820t(")
+    correction = core[start : core.index("\n}", start) + 2]
+    start = core.index("  if((airspy_conf->conf_hw.hardware_type & HW_FEATURE_SI5351C)")
+    decision = core[start : core.index("  pt_airspy_sys_conf =", start)]
+    return (
+        "static volatile uint8_t si5351c_read[4];\n"
+        + correction
+        + "\nstatic void configure(void) {\n"
+        + decision
+        + "}\n"
+    )
+
+
 def check(root):
     requests = (root / "airspy_m0/airspy_usb_req.c").read_text()
     registered = re.findall(r"vendor_request_handler\[AIRSPY_(\w+)\] = ", requests)
@@ -21,11 +36,6 @@ def check(root):
     core = (root / "common/airspy_core.c").read_text()
     if "airspy_calib.correction_ppb = airspy_calib_flash->correction_ppb;" not in core:
         raise ValueError("missing calibration load")
-    # Exercise the actual branch and correction math, with host stubs for MMIO.
-    start = core.index("uint32_t sys_calib_r820t(")
-    correction = core[start : core.index("\n}", start) + 2]
-    start = core.index("  if((airspy_conf->conf_hw.hardware_type & HW_FEATURE_SI5351C)")
-    decision = core[start : core.index("  pt_airspy_sys_conf =", start)]
     controls = []
     for name in ("set_rf_bias_command", "set_receiver_mode"):
         start = requests.index("usb_request_status_t usb_vendor_request_" + name + "(")
@@ -51,13 +61,7 @@ def check(root):
             raise ValueError("live mode change before USB idle check")
     with tempfile.TemporaryDirectory() as temp:
         (Path(temp) / "control.inc").write_text("\n".join(controls))
-        (Path(temp) / "clock.inc").write_text(
-            "static volatile uint8_t si5351c_read[4];\n"
-            + correction
-            + "\nstatic void configure(void) {\n"
-            + decision
-            + "}\n"
-        )
+        (Path(temp) / "clock.inc").write_text(clock_source(core))
         for name in ("clock", "control"):
             run_host_test(temp, name)
 

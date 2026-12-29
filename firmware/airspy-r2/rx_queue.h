@@ -95,16 +95,16 @@ void r2_service(void)
         r2_diag.fault = R2_BAD_QUEUE;
         return;
     }
-    // Discard at most two *unsubmitted* stale stages on a stream change.
-    for (unsigned i = 0; i < 2; i++) {
+    // Inspect at most one ring of unsubmitted stages on a stream change.
+    for (unsigned i = 0; i < R2_STAGES; i++) {
         const uint32_t retired = p->retired;
         const uint32_t count = p->published - retired;
         r2_barrier();
         if (!count || !p->running || p->dma_fault)
             return;
-        const volatile struct r2_slot *slot = &p->slots[retired & 1u];
+        const volatile struct r2_slot *slot = &p->slots[retired & (R2_STAGES - 1u)];
         const uint32_t length = slot->length;
-        if (count > 2 || (length != R2_BYTES && length != R2_PACKED)) {
+        if (count > R2_STAGES || (length != R2_BYTES && length != R2_PACKED)) {
             r2_diag.fault = R2_INVALID_BLOCK;
             return;
         }
@@ -114,7 +114,7 @@ void r2_service(void)
             p->retired = retired + 1u;
             continue;
         }
-        const uint32_t address = (uint32_t)(uintptr_t)&r2_usb_base[(retired & 1u) * R2_WORDS];
+        const uint32_t address = (uint32_t)(uintptr_t)&r2_usb_base[(retired & (R2_STAGES - 1u)) * R2_WORDS];
         q->free_transfers = NULL;
         t->maximum_length = length;
         t->td.next_dtd_pointer = USB_TD_NEXT_DTD_POINTER_TERMINATE;

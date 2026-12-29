@@ -34,7 +34,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   USB staging from ADC capture and tests startup, delayed reads, clock
   selection and interrupted recovery on simulated hardware. The CLI
   explains why lab firmware is ineligible for stock maintenance. The
-  source archive contains no installable image.
+  source archive contains no installable image. Preflight tests now execute
+  linked ARM routines, simulate USB scheduling and reconstruct interrupted
+  maintenance sessions in memory. An SRAM-only emulator compares two
+  and four staging slots. The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
+  explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with
   `sdrbox firmware backup airspy` without writing the receiver.
 - [Compare saved receiver reports](docs/receiver-performance.md) offline

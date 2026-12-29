@@ -7,22 +7,31 @@
 
 enum { R2_BYTES = 8192u, R2_WORDS = R2_BYTES / 4, R2_PACKED = 6144u };
 
+// Only the isolated SRAM experiment supplies its own larger linker layout.
+// Both variants keep exactly two ADC halves and one USB descriptor.
+#ifdef R2_SRAM_LAB
+enum { R2_STAGES = R2_SRAM_LAB };
+_Static_assert(R2_STAGES == 2 || R2_STAGES == 4, "unsupported lab layout");
+#else
+enum { R2_STAGES = 2 };
+#endif
+
 struct r2_slot {
     uint32_t epoch, length, sequence;
 };
 
 struct r2_pipe {
     // Only M4 writes published. Only M0 writes retired after cold boot.
-    // Their unsigned difference is always 0, 1 or 2, even across rollover.
+    // Their unsigned difference is at most R2_STAGES, even across rollover.
     uint32_t published, retired;
     uint32_t running, epoch, ready_epoch, armed_epoch, priming_epoch;
-    struct r2_slot slots[2];
+    struct r2_slot slots[R2_STAGES];
     uint32_t observed, full, unstable, warmup, dma_fault;
 };
 
 _Static_assert(sizeof(struct r2_pipe) <= 128, "M4 mailbox budget exceeded");
 extern volatile struct r2_pipe cm4_data_share;
-extern uint32_t r2_adc_base[2 * R2_WORDS], r2_usb_base[2 * R2_WORDS];
+extern uint32_t r2_adc_base[2 * R2_WORDS], r2_usb_base[R2_STAGES * R2_WORDS];
 
 #ifdef R2_SIMULATED
 // The native harness schedules events explicitly on a single thread.
