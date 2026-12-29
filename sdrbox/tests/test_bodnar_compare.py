@@ -96,6 +96,17 @@ def test_agreement_on_unlocked_clock(run):
     assert code == 3 and not doc["differences"] and not doc["native"]["pll_lock"]
 
 
+def test_clock_flag_is_separate_from_a_receiver_fix(run):
+    row = detail(device())
+    row["status"].update(sat_lock=False, locked=False, loss_count=1)
+    row["receiver"] = {"fix_ok": True}
+    code, doc = run(emit([row]), fake=FakeHid(SETTINGS, status=(1, 0x45)))
+    assert code == 3 and doc["differences"] == [] and not doc["native"]["sat_lock"]
+    row["status"]["locked"] = True
+    with pytest.raises(bodnar.BodnarError, match="invalid lbgpsdo status"):
+        run(emit([row]), fake=FakeHid(SETTINGS, status=(1, 0x45)))
+
+
 def test_field_differences_use_exact_frequency_not_rounded_value(run):
     row = detail(device())
     row["freq"]["fout1"] = {"exact": "30000001/3", "value": 10000000.0}
@@ -220,6 +231,15 @@ def test_numbered_report_comparison(run, pid):
         assert fields["out1"] is None and fields["hz1"] == "10000000"
     else:
         assert fields["out2"] and fields["hz2"] == "25000000"
+
+
+@pytest.mark.parametrize("pid", ["2443", "2444", "226f"])
+@pytest.mark.parametrize("flag", [False, None, 1])
+def test_numbered_report_rejects_invalid_aggregate_lock(pid, flag):
+    _, row = numbered(device(pid))
+    row["status"]["locked"] = flag
+    with pytest.raises(bodnar.BodnarError, match="invalid LBE-142x status"):
+        compare._newer_fields(row, pid, native=False)
 
 
 def test_numbered_output_and_pulse_mismatch(run):

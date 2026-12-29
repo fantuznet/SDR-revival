@@ -85,12 +85,22 @@ def test_repeated_measurements_count_only_since_the_replug():
         dab() | {"ppm": "0"},
         dab() | {"ppm": float("nan")},
         dab(ago=-3600),  # the clock was set back since
+        dab(ago=-1),
+        dab(time=10**400),
+        None,
         dab(time=None),
         dab(method="guess"),
     ],
 )
 def test_ignores_simulated_and_damaged_entries(bad):
     assert judge(bad) is None
+
+
+def test_missing_dab_channel_preserves_measurement_but_cannot_back_a_match():
+    entry = dab()
+    del entry["reference"]
+    got = judge(entry)
+    assert got["channel"] is None and got["ppm"] == 0 and got["verdict"] == "unsure"
 
 
 def test_carrier_has_no_uncertainty_and_never_proves_alone():

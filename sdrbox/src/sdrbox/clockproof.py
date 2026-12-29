@@ -40,7 +40,7 @@ VERDICTS = {
 
 
 def _number(value: Any) -> float | None:
-    if type(value) not in (int, float) or not math.isfinite(value) or abs(value) > 1e11:
+    if type(value) not in (int, float) or abs(value) > 1e11 or not math.isfinite(value):
         return None
     return float(value)
 
@@ -59,7 +59,8 @@ def _points(
     out = []
     for e in entries:
         if (
-            e.get("kind") not in ("ppm", MISS)
+            not isinstance(e, dict)
+            or e.get("kind") not in ("ppm", MISS)
             or e.get("device") != device
             or ("airspy_id" in e and (not receiver_id or e["airspy_id"] != receiver_id))
             or e.get("method") not in METHODS
@@ -67,7 +68,7 @@ def _points(
         ):
             continue
         when, ppm = _number(e.get("time")), _number(e.get("ppm"))
-        if when is None or ppm is None or when > now + 60:
+        if when is None or ppm is None or not 0 < when <= now:
             continue
         out.append((when, ppm, e))
     return sorted(out, key=lambda p: p[0])
@@ -137,6 +138,9 @@ def evidence(
         err = None
     since = max(plugged or 0.0, now - MAX_AGE)
     runs = [p for t, p, _ in points if t >= since]
+    channel = last.get("reference") if last["method"] == "dab" else None
+    if not (isinstance(channel, str) and channel.isprintable() and channel.strip()):
+        channel = None
     if plugged is not None and when < plugged:
         verdict = "old"
         text = f"The radio was plugged in again at {_clock(plugged, now)}. Measure again."
@@ -153,6 +157,8 @@ def evidence(
         )
     ):
         verdict, text = "old", "The Airspy had a different clock state. Measure again."
+    elif last["method"] == "dab" and not channel:
+        verdict, text = "unsure", "The DAB+ channel was not recorded. Measure again."
     else:
         verdict, text = _judge(ppm, err, last["method"], clock, state)
     return {
@@ -160,7 +166,7 @@ def evidence(
         "err": None if err is None else round(err, 3),
         "carrier_ppm": _number(detail.get("ppm_carrier")),
         "method": last["method"],
-        "channel": last["reference"] if last["method"] == "dab" else None,
+        "channel": channel,
         "reference": _reference(last),
         "time": when,
         "time_text": _clock(when, now),

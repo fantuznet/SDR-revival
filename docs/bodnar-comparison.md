@@ -103,15 +103,26 @@ integer or fractional strings. The Mini has only `hz1`. JSON includes
 | Exit | Meaning |
 | --- | --- |
 | 0 | The readings agree and both locks are present. |
-| 1 | A read, identity check or helper operation failed. |
+| 1 | A read, identity check or helper operation failed, or a report was incomplete or inconsistent. |
 | 3 | The readings agree and at least one lock is absent. |
 | 4 | One or more fields differ. |
 
 A lock transition or a new signal loss between reads can cause a difference.
+The comparison checks both GPS and PLL flags. If a helper includes a
+combined `status.locked` flag, it must equal the logical AND of those flags.
+A receiver fix cannot override a negative GPS flag. In the
+[LBE-1418 case](https://github.com/fantuznet/SDR-revival/issues/207),
+agreement on GPS unlocked and PLL locked gives exit 3 even with a valid fix.
+
 The two planners can also disagree about divider limits. Check the values
 before considering any configuration change. The comparison never retries,
 writes settings or enables satellite streaming.
 
-Tests use a simulated HID clock and a stand-in process. Physical
+## Offline checks
+
+From a development checkout with the test dependencies installed, run
+`cd sdrbox` and `python -m pytest tests/test_bodnar_compare.py tests/test_bodnar_142x.py`
+on Linux. These checks use synthetic HID replies and a stand-in process.
+They need no connected radio, clock or companion installation. Physical
 qualification remains open for the [classic clock](https://github.com/fantuznet/SDR-revival/issues/191)
 and [newer models](https://github.com/fantuznet/SDR-revival/issues/193).
