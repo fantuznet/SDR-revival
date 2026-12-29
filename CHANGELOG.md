@@ -55,8 +55,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   linked ARM routines, simulate USB scheduling and reconstruct interrupted
   maintenance sessions in memory. The [SRAM experiment](firmware/airspy-r2/NO_FLASH.md)
   compares 16, 32 and 48 KiB of staging in emulation only. The 32 KiB
-  test exercises both active cores from reset vectors and checks a simulated
-  return to stock after interrupted startup. The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
+  test interleaves both active cores after reset, checks a simulated receiver
+  profile and stops startup when the peer stalls during handoff. It also
+  checks a simulated return to stock after interrupted startup. The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with
   `sdrbox firmware backup airspy` without writing the receiver.

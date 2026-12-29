@@ -62,22 +62,30 @@ uint32_t lab_init(uint32_t run)
     return 1;
 }
 
-uint32_t lab_arm(uint32_t run)
+static int cold_mailbox(void)
 {
-    if (lab_offer.accepted != run || lab_offer.drained)
-        return 0;
-    r2_barrier();
     // On first arm even one old marker could bypass the warm-up or
     // publish a stale slot. Do not enable simulated DMA in this case.
     const volatile uint8_t *pipe = (const volatile uint8_t *)&cm4_data_share;
     for (unsigned i = 0; i < sizeof(cm4_data_share); i++)
         if (pipe[i])
             return 0;
-    if (!matches(run))
+    return 1;
+}
+
+uint32_t lab_arm(uint32_t run)
+{
+    if (lab_offer.accepted != run || lab_offer.drained)
+        return 0;
+    r2_barrier();
+    if (!matches(run) || !cold_mailbox())
         return 0;
 #ifdef LAB_RESET
-    extern int lab_permit(uint32_t);
-    if (!lab_permit(run) || lab_offer.accepted != run || lab_offer.drained || !matches(run))
+    extern int lab_permit(uint32_t), lab_live(uint32_t);
+    // The peer can stall or restart during the second handshake. No
+    // legitimate writer owns any of the receive slots before first arm.
+    if (!lab_permit(run) || !cold_mailbox() || lab_offer.accepted != run ||
+        lab_offer.drained || !matches(run) || !lab_live(run))
         return 0;
 #endif
     lab_offer.accepted = 0;
@@ -155,6 +163,11 @@ uint32_t lab_init(uint32_t run)
         q->pool_size != 1 || rx.address != 0x81 || rx.transfer_complete != r2_complete)
         return 0;
     slot.queue = q;
+#ifdef LAB_RESET
+    extern int lab_pending(uint32_t);
+    if (!lab_pending(run))
+        return 0;
+#endif
     r2_barrier();
     lab_offer.accepted = run;
     return 1;

@@ -41,11 +41,16 @@ __attribute__((noreturn, noinline)) void lab_park(void)
         __asm__ volatile ("nop");
 }
 
-static int valid(uint32_t run)
+static int session(uint32_t run)
 {
     return run && boot_record.run == run && boot_record.inverse == ~run &&
            boot_record.idle == (M0_HELD | SUB_HELD | DMA_IDLE | USB_IDLE | BIAS_OFF) &&
-           boot_record.profile == 25000000u && lab_profile_valid(run); // synthetic internal reference only
+           boot_record.profile == 25000000u;
+}
+
+static int valid(uint32_t run)
+{
+    return session(run) && lab_profile_valid(run);
 }
 
 // One request and reply per startup. Only M4 writes request, only M0
@@ -61,6 +66,14 @@ static int offered(uint32_t run)
 }
 
 #ifdef LAB_M4
+// Cheap final recheck after slower profile and mailbox validation.
+int lab_live(uint32_t run)
+{
+    return session(run) && boot_record.ready == BOTH && boot_record.m4 == OFFERED &&
+           boot_record.reply == run && boot_record.request == ticket(run) &&
+           boot_record.response == ticket(run) && boot_record.m0 == ANSWERED;
+}
+
 // Polling for the peer is separate from the short clock/USB readiness poll.
 __attribute__((noinline)) int lab_wait(uint32_t run)
 {
@@ -82,9 +95,7 @@ __attribute__((noinline)) int lab_confirm(uint32_t run)
         uint32_t state = boot_record.m0;
         if (state == ANSWERED) {
             r2_barrier();
-            return offered(run) && boot_record.reply == run &&
-                   boot_record.request == ticket(run) && boot_record.response == ticket(run) &&
-                   boot_record.m0 == ANSWERED;
+            return lab_profile_valid(run) && lab_live(run);
         }
         if (state != ACCEPTED)
             return 0;
@@ -104,6 +115,12 @@ int lab_permit(uint32_t run)
     return lab_confirm(run);
 }
 #else
+int lab_pending(uint32_t run)
+{
+    return offered(run) && boot_record.m0 == ENTERED && !boot_record.reply &&
+           !boot_record.request && !boot_record.response;
+}
+
 __attribute__((noinline)) int lab_answer(uint32_t run)
 {
     for (unsigned i = 0; i < PEER_POLLS; i++) {
@@ -161,7 +178,7 @@ __attribute__((noreturn)) void lab_reset(void)
                 goto fail;
             *status = ARMED;
 #else
-            if (!offered(run) || boot_record.request || boot_record.response)
+            if (!lab_pending(run))
                 goto fail;
             boot_record.reply = run;
             r2_barrier();
