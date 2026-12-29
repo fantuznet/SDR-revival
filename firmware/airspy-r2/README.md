@@ -1,4 +1,4 @@
-# Airspy R2 lab 0.1.0-alpha.1
+# Airspy R2 lab 0.1.0-alpha.2
 
 **Source preview for simulation and review only. Keep stock firmware installed.**
 This experiment is versioned separately from SDR box. The archive contains
@@ -36,15 +36,32 @@ its slot. A transfer error during completion can also stall the CPU.
   family. It cannot distinguish R2 from R0 or prevent earlier hardware
   initialisation. Mini, HF+ and Windows driver binding are outside scope.
 
+## Simulated update and recovery
+
+`maintenance.py` models a stock → lab → newer lab → stock round trip using
+nonbootable 64 KiB fixtures. It requires explicit selection, a known board
+revision, a pinned digest, two consistent stock reads and a separate clock
+correction. It checks the internal reference and absent CLKIN before erase.
+Any ambiguous write leaves a pending flag. Only an independently approved
+recovery can clear it.
+
+The tests cover 3,126 power and USB cuts across three transitions and 521
+power cuts during the recovery drill. They exercise half-page and whole-page
+boundaries. No USB transport or device programming code runs. A trusted
+inventory, durable backup, persistent pending flag and independent recovery
+channel are simulated assumptions. [Issue 541](https://github.com/fantuznet/SDR-revival/issues/541)
+tracks the evidence required for actual updates.
+
 ## Reproduce on Linux
 
 Install a host C compiler, make, python3-yaml, gcc-arm-none-eabi,
 binutils-arm-none-eabi and libnewlib-arm-none-eabi. Run as a regular user.
-The first two tests work offline. The cross-link needs the upstream download.
+The native and maintenance tests work offline. The cross-link needs the upstream download.
 
 ```sh
 work=$(mktemp -d)
 python3 -B tests/check_build.py
+python3 -B tests/test_maintenance.py
 cc -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic tests/test_rx.c -o "$work/check"
 "$work/check"
 python3 -B build.py "$work/arm"
