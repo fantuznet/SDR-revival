@@ -43,6 +43,18 @@ def compatible(version: str) -> bool:
 
 
 def check_radio(radio) -> None:
+    # A self-reported lab label can explain a refusal. It proves neither
+    # the board revision nor support for the stock maintenance commands.
+    if (
+        radio.kind == "airspy"
+        and isinstance(radio.firmware, str)
+        and radio.firmware.startswith("AirSpy NOS SDR-revival lab ")
+    ):
+        raise ValueError(
+            "Unverified SDR-revival lab label. The source preview has no USB flash commands. "
+            "Backup, update and restore are unavailable. Keep any existing backup and "
+            "consult Airspy about independent recovery"
+        )
     if (
         radio.kind != "airspy"
         or radio.board_id != 0
@@ -102,6 +114,7 @@ def check_restore(note: dict, radio, image: bytes, digest: str) -> None:
         raise ValueError("Airspy restore requires a backup of the entire first 64 KiB sector")
     if note.get("sha256") != digest:
         raise ValueError("Airspy backup digest differs from its original note")
+    check_flash_support(radio)
     if note.get("serial") != radio.serial or note.get("board") != radio.board:
         raise ValueError("Airspy restore requires the original board and serial number")
 
