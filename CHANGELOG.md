@@ -11,6 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.29.0] - 2026-12-30
+
+[SDR box v0.29.0](docs/releases/v0.29.0.md) keeps an unattended station running
+through damaged files, full disks and clock jumps, adds the Airspy HF+, SDRplay
+RSP, RTL-SDR Blog V4 and HackRF Pro, plays clear calls on Windows and has one switch
+for everything the box asks online. The new receivers and most of the rest have run on
+simulated radios only.
+
 ### Added
 
 - A station that moves (car, boat, camper) takes its place from a GPS receiver all the time:
@@ -192,7 +202,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Use the RTL tuner gain ladder in the standalone search.
 - Require the full sample window before `sdrdsp listen` reports a free channel.
   Use a shared simulated clock to test unreported losses on busy CI workers.
-
 - Require a recent internal-clock measurement from the same receiver for
   `sdrbox firmware calibrate airspy --from-log`. Older logs remain readable.
 - Distinguish an external signal from the selected clock source. Compare
