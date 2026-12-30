@@ -374,7 +374,7 @@ def cmd_bench(args) -> int:
         # Setting a bias tee does not extend the radio's tuning range.
         try:
             settings = driver_settings(settings)
-            check_tuning(spec.kind, freq, rate, settings)
+            check_tuning(spec, freq, rate, settings)
         except ValueError as exc:
             raise SystemExit(str(exc)) from None
         st, data = stream_soapy(

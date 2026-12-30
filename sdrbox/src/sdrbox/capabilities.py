@@ -25,7 +25,7 @@ from typing import Any
 from . import biastee, components, oscompat, regions
 from .config import Station, xb200_filter
 from .extensions import Extension
-from .inventory import AIRSPYHF_RANGES, RTL_V4_RANGE, SDRPLAY_RANGE, WEB_RECEIVERS, blog_v4
+from .inventory import AIRSPYHF_RANGES, SDRPLAY_RANGE, WEB_RECEIVERS, Device, wider_model
 from .sdrdsp_jobs import DRIVERS, INVENT_FEED, INVENT_LIVE, INVENT_NO_RADIO
 from .units import format_hz
 
@@ -88,9 +88,15 @@ CAPS: dict[str, Caps] = {
 }
 
 
-def ranges(driver: str, options: dict[str, Any], upconverter: int = 0) -> list[tuple[float, float]]:
+def ranges(
+    driver: str,
+    options: dict[str, Any],
+    upconverter: int = 0,
+    radio: Device | dict[str, str] | None = None,
+) -> list[tuple[float, float]]:
     """RF ranges a configured radio reaches, with the converter boards its
-    device entry declares (xb200 / direct_samp options, `upconverter:`)."""
+    device entry declares (xb200 / direct_samp options, `upconverter:`).
+    `radio` tells models apart that share a driver."""
     if driver == "airspyhf":
         return list(AIRSPYHF_RANGES)
     if driver == "sdrplay":
@@ -99,6 +105,8 @@ def ranges(driver: str, options: dict[str, Any], upconverter: int = 0) -> list[t
     if caps is None:
         return []
     lo, hi = caps.rx
+    if model := wider_model(radio):
+        lo = float(model[1][0])
     out = [(lo, hi)]
     if driver == "bladerf" and xb200_filter(options) != "disabled":
         out = [(60e3, hi)]
@@ -447,7 +455,7 @@ def installed_checker(manager: Any) -> Callable[[str], bool]:
     return have
 
 
-def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, v4: bool = False) -> list[str]:
+def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, radio: Any = None) -> list[str]:
     if driver in WEB_RECEIVERS and driver not in CAPS:
         span = ", ".join(
             f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs or ranges(driver, {})
@@ -459,10 +467,9 @@ def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, v4: bool = Fa
     caps = CAPS.get(driver)
     if caps is None:
         return [f"{driver}: not a radio sdrbox knows"]
-    if driver == "rtlsdr" and v4:
-        # sdrdsp quick jobs still use the generic RTL tuning limits. The V4
-        # extension applies to the OpenWebRX+ path only.
-        caps = replace(caps, label="RTL-SDR Blog V4", converters=())
+    model = wider_model(radio)
+    if model:  # a V4 converts short wave by itself
+        caps = replace(caps, label=model[0], converters=())
     span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs or [caps.rx])
     unit, name = (1e3, "kS/s") if max(caps.rates) < 1e6 else (1e6, "MS/s")
     rates = "/".join(f"{r / unit:g}" for r in caps.rates)
@@ -473,11 +480,8 @@ def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, v4: bool = Fa
     if driver == "airspy":
         reference = "R2 only (Mini has no input)"
     out.append(f"10 MHz reference input: {reference}")
-    if driver == "rtlsdr" and v4:
-        out.append(
-            f"OpenWebRX+ reaches down to {format_hz(RTL_V4_RANGE[0])} with a V4-compatible "
-            "librtlsdr. Leave direct sampling off."
-        )
+    if model and driver == "rtlsdr":
+        out.append("Short wave needs librtlsdr 2.0.0 or later. Leave direct sampling off.")
     if upconverter:
         out.append(f"Upconverter fitted: {format_hz(upconverter)} LO (stations need offset:)")
     out += [f"Possible: {c}" for c in caps.converters]
@@ -508,8 +512,8 @@ def menu(manager: Any) -> dict[str, dict]:
         dev = r.device
         driver = r.spec.match.get("driver") or (dev.driver if dev else "")
         up = r.spec.upconverter
-        v4 = blog_v4(dev or r.spec.match)
-        rs = ranges(driver, dict(r.spec.options), up)
+        radio = dev or r.spec.match
+        rs = ranges(driver, dict(r.spec.options), up, radio)
         items = []
         for f in offered:
             why = _why(f, driver, rs, dev.remote if dev else "", dev is not None, have)
@@ -519,7 +523,7 @@ def menu(manager: Any) -> dict[str, dict]:
             elif f.hint:
                 item["why"] = f.hint
             items.append(item)
-        hw = hardware_lines(driver, rs, up, v4=v4)
+        hw = hardware_lines(driver, rs, up, radio=radio)
         on = [s.name for s in manager.config.stations_for(name) if biastee.wanted(s, r.spec)]
         if r.spec.bias_tee:
             hw.append("Bias tee requested by default. A station can override it.")
@@ -551,7 +555,7 @@ def why_not(manager: Any, device: str, f: Feature) -> str | None:
         raise ValueError(f"unknown device {device!r}")
     dev = r.device
     driver = r.spec.match.get("driver") or (dev.driver if dev else "")
-    rs = ranges(driver, dict(r.spec.options), r.spec.upconverter)
+    rs = ranges(driver, dict(r.spec.options), r.spec.upconverter, dev or r.spec.match)
     have = installed_checker(manager)
     return _why(f, driver, rs, dev.remote if dev else "", dev is not None, have)
 

@@ -106,7 +106,7 @@ def _centre(spec, hw, channels, rate: float) -> float:
         raise ValueError(f"live recording supports at most {netwatch.MAX_RATE / 1e6:g} MS/s")
     live.Channelizer.check(rate, (), 0)
     centre = live.middle([c.hz for c in channels], rate)
-    check_tuning(spec.kind, centre + hw["upconverter"], rate, hw["settings"])
+    check_tuning(spec, centre + hw["upconverter"], rate, hw["settings"])
     if why := radios.radio_check(
         channels[0].system, spec.kind, hw["upconverter"], hw["settings"], centre
     ):

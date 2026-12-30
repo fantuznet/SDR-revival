@@ -290,8 +290,8 @@ def cmd_noisemap(args) -> int:
             if rate is None:
                 rate = airspy_rate(spec.soapy_args()) if spec.kind == "airspy" else dev.default_rate
             for lo, hi in bands:
-                check_tuning(spec.kind, lo, rate, settings)
-                check_tuning(spec.kind, hi, rate, settings)
+                check_tuning(spec, lo, rate, settings)
+                check_tuning(spec, hi, rate, settings)
         except ValueError as exc:
             raise ValueError(f"{exc}{hint}") from None
 

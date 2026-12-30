@@ -75,7 +75,7 @@ def _capture(args, freq: float) -> tuple[np.ndarray, float]:
             raise ValueError("--setting needs key=value")
         settings[key] = value
     rate = airspy_rate(spec.soapy_args()) if spec.kind == "airspy" else spec.device.default_rate
-    check_tuning(spec.kind, freq + BESIDE, rate, settings)
+    check_tuning(spec, freq + BESIDE, rate, settings)
     want = int(rate * args.seconds)
     gain = spec.device.default_gain if args.gain is None else args.gain
     try:

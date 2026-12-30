@@ -445,7 +445,7 @@ class SpectrumExtension(Extension):
 
         driver = r.spec.match.get("driver") or (r.device.driver if r.device else "")
         up = int(getattr(r.spec, "upconverter", 0) or 0) if with_up else 0
-        rs = ranges(driver, dict(getattr(r.spec, "options", {}) or {}), up)
+        rs = ranges(driver, dict(getattr(r.spec, "options", {}) or {}), up, r.device)
         return rs or [RANGE.get(driver, (1e6, 6000e6))]
 
     def _span(self, r) -> tuple[float, float]:

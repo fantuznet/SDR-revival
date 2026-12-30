@@ -342,13 +342,13 @@ def cmd_steady(args) -> int:
 
         def able(f):
             try:
-                check_tuning(spec.kind, f - 0.2 * rate, rate, settings)
+                check_tuning(spec, f - 0.2 * rate, rate, settings)
             except ValueError:
                 return False
             return True
 
         for f in (freq - 0.1 * rate, freq):
-            check_tuning(spec.kind, f, rate, settings)
+            check_tuning(spec, f, rate, settings)
 
         def grab(tuned, count):
             nonlocal stages

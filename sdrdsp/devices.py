@@ -13,6 +13,9 @@ A device spec is what you type on the command line or in receivers.toml:
 Everything after the colon is passed to SoapySDR as extra device arguments.
 """
 
+from __future__ import annotations
+
+import functools
 from dataclasses import dataclass, field
 from string import hexdigits
 
@@ -246,16 +249,45 @@ def driver_settings(settings: dict) -> dict:
     return {**settings, "xb200": xb200_filter(settings)}
 
 
-def rx_ranges(kind: str, settings: dict | None = None) -> list[tuple[float, float]]:
+# Models that a driver serves with a plainer one, and that tune lower: what SoapySDR lists
+# for them, and their lowest frequency. The V4 has a converter that librtlsdr 2.0.0 and later
+# switches by itself. A HackRF Pro has its name from libhackrf 2026.01 on.
+WIDER = {
+    "rtlsdr": ({"manufacturer": "RTLSDRBlog", "product": "Blog V4"}, 0.5e6),
+    "hackrf": ({"device": "HackRF Pro"}, 0.1e6),
+}
+
+
+@functools.lru_cache(maxsize=16)
+def lowest(kind: str, soapy_args: str) -> float | None:
+    """The lowest frequency of the radio that these arguments name, None for the plain model.
+    Looks at the USB bus, so only for a frequency that the plain model does not have."""
+    if kind not in WIDER:
+        return None
+    marks, low = WIDER[kind]
+    try:
+        import SoapySDR as soapy
+
+        found = [dict(d) for d in soapy.Device.enumerate(soapy_args)]
+    except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError):
+        return None
+    ours = [all(d.get(key) == value for key, value in marks.items()) for d in found]
+    return low if ours and all(ours) else None
+
+
+def rx_ranges(
+    kind: str, settings: dict | None = None, low: float | None = None
+) -> list[tuple[float, float]]:
     """RF ranges the radio tunes with the converter settings given (XB-200,
-    RTL direct sampling); the radio's own range first."""
+    RTL direct sampling); the radio's own range first. `low`: from lowest()."""
     dev = DEVICES[kind]
     merged = {**dev.settings, **(settings or {})}
     lo, hi = dev.rx_range
+    lo = lo if low is None else min(lo, low)
     out = []
-    for low, high in dev.gaps:
-        out.append((lo, low))
-        lo = high
+    for start, end in dev.gaps:
+        out.append((lo, start))
+        lo = end
     out.append((lo, hi))
     if kind == "bladerf" and xb200_filter(merged) != "disabled":
         out = [(60e3, hi)]  # XB-200 transverter: down to 60 kHz
@@ -264,10 +296,24 @@ def rx_ranges(kind: str, settings: dict | None = None) -> list[tuple[float, floa
     return out
 
 
-def check_tuning(kind: str, tuned: float, rate: float, settings: dict | None = None) -> None:
+def ranges_for(
+    radio: str | DeviceSpec, freq: float, settings: dict | None = None
+) -> list[tuple[float, float]]:
+    """rx_ranges() of a kind of radio, or of the very radio when a spec names it."""
+    kind = radio if isinstance(radio, str) else radio.kind
+    rs = rx_ranges(kind, settings)
+    if isinstance(radio, str) or any(lo <= freq <= hi for lo, hi in rs):
+        return rs
+    return rx_ranges(kind, settings, lowest(kind, radio.soapy_args()))
+
+
+def check_tuning(
+    radio: str | DeviceSpec, tuned: float, rate: float, settings: dict | None = None
+) -> None:
     """Raise ValueError when the radio cannot tune `tuned` (the frequency the
     radio itself is set to, after any upconverter) or sample at `rate`."""
-    rs = rx_ranges(kind, settings)
+    kind = radio if isinstance(radio, str) else radio.kind
+    rs = ranges_for(radio, tuned, settings)
     if not any(lo <= tuned <= hi for lo, hi in rs):
         spans = rs if DEVICES[kind].gaps else [(min(r[0] for r in rs), max(r[1] for r in rs))]
         words = " or ".join(f"{lo / 1e6:g}-{hi / 1e6:g}" for lo, hi in spans)

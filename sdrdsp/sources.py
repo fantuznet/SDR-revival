@@ -201,7 +201,7 @@ def open_source(
 
     merged = driver_settings({**dev.settings, **(settings or {})})
 
-    check_tuning(spec.kind, tuned, rate, merged)
+    check_tuning(spec, tuned, rate, merged)
 
     times = 1  # how much faster than `rate` the radio itself runs
     if spec.kind == "hackrf" and not bandwidth:

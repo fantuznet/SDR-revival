@@ -578,7 +578,7 @@ def open_stream(args) -> tuple[Iterator, dict, streamloss.Loss | None]:
         up = parse_freq(args.upconverter) if args.upconverter else 0.0
         settings = _settings(args.setting)
         try:  # the frequency the radio tunes, with the converter boards set
-            check_tuning(spec.kind, freq + up, rate, dict(settings))
+            check_tuning(spec, freq + up, rate, dict(settings))
             if spec.kind == "airspy" and args.rate is None:
                 rate = airspy_rate(spec.soapy_args())
         except ValueError as exc:

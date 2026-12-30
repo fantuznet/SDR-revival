@@ -410,7 +410,7 @@ def sweep_lines(
 
     if spec.kind == "file":
         return iter(file_sweep_lines(spec.args, lo, hi, bin_hz)), None
-    rs = radio_ranges(spec.kind, float(hw.get("upconverter") or 0), hw.get("settings"))
+    rs = radio_ranges(spec, float(hw.get("upconverter") or 0), hw.get("settings"), lo)
     lo_r = max(lo, min(a for a, b in rs if b >= lo) if any(b >= lo for a, b in rs) else lo)
     hi_r = min(hi, max(b for a, b in rs if a <= hi) if any(a <= hi for a, b in rs) else hi)
     if lo_r >= hi_r:

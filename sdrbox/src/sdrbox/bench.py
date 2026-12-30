@@ -152,7 +152,7 @@ def plan(
         # upconverter shifts both the tuned centre and any expected carrier.
         offset = 0
         if not simulate:
-            ranges = capabilities.ranges(dev.driver, r.spec.options)
+            ranges = capabilities.ranges(dev.driver, r.spec.options, radio=dev)
             if not capabilities.reaches(ranges, f):
                 offset = r.spec.upconverter
                 if not capabilities.reaches(ranges, f + offset):

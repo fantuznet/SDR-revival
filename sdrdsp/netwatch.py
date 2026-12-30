@@ -166,7 +166,7 @@ class SoapyRadio:
         if callable(first_hz):
             first_hz = first_hz(rate)
         self.centre_hz = first_hz
-        check_tuning(spec.kind, first_hz + self.up, rate, self.settings)
+        check_tuning(spec, first_hz + self.up, rate, self.settings)
         for key, value in self.settings.items():
             dev.writeSetting(key, str(value))
         self.times, width = 1, 0.0  # how much faster the radio itself runs, and its filter
@@ -557,7 +557,7 @@ def _check_reach(spec, plan: list[Slice], hw: dict) -> None:
 
     for s in plan:
         # Samples are all that these monitors need, so what holds for one holds for each.
-        why = radio_check("tetra", spec.kind, hw["upconverter"], hw["settings"], s.hz)
+        why = radio_check("tetra", spec, hw["upconverter"], hw["settings"], s.hz)
         if why:
             raise WatchError(f"slice {s}: {why}")
 
