@@ -11,7 +11,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- [Community firmware for the Airspy R2](docs/airspy-community-firmware.md): what two others
+  built, what their measurements say about lost samples, and why SDR box does not install it.
+  The Airspy guide names [three rates](docs/airspy-families.md#rates-that-the-r2-does-not-list)
+  that the R2 has and does not list. Read in the source, not tried on a radio (#583 to #586).
 
 ## [0.29.0] - 2026-12-30
 
