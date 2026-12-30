@@ -60,6 +60,10 @@ def text_of(path: Path, folder: Path) -> str | None:
     return None
 
 
+def _plain_ends(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 def damage(path: Path, folder: Path) -> str | None:
     """Why the file at `path` is not what somebody wrote, though it may load."""
     try:
@@ -70,7 +74,9 @@ def damage(path: Path, folder: Path) -> str | None:
         return "it is empty"
     if now.endswith(b"\0"):
         return "its end is missing"
-    good = (text_of(path, folder) or "").encode()
+    # A file with Windows line ends (CR LF) was read as text with plain ones.
+    now = _plain_ends(now)
+    good = _plain_ends((text_of(path, folder) or "").encode())
     rest = good[len(now) :]
     if good.startswith(now) and rest and b"\n" not in (now[-1:], rest[:1], rest[1:2]):
         return "its end is missing"

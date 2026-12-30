@@ -70,19 +70,22 @@ def test_a_damaged_file_does_not_silence_the_box(box, broken):
     assert told(manager).status == "WARN" and "restart" in told(manager).detail
 
 
-def test_a_file_that_was_cut_off_but_loads_is_damaged(box):
+@pytest.mark.parametrize("end", [b"\n", b"\r\n"], ids=["linux", "windows"])
+def test_a_file_that_was_cut_off_but_loads_is_damaged(box, end):
+    whole = end.join(box.path.read_bytes().splitlines()) + end
+    box.path.write_bytes(whole)
     box()
-    whole = box.path.read_bytes()
-    lines = whole.split(b"\n")
-    cut = b"\n".join(lines[:-3]) + b"\n" + lines[-3][:7]
+    assert goodcopy.damage(box.path, box.good.parent) is None
+    lines = whole.split(end)
+    cut = end.join(lines[:-3]) + end + lines[-3][:7]
     box.path.write_bytes(cut)
     assert goodcopy.damage(box.path, box.good.parent) == "its end is missing"
     # A person who deletes the last lines leaves whole lines.
-    box.path.write_bytes(b"\n".join(lines[:-3]) + b"\n")
+    box.path.write_bytes(end.join(lines[:-3]) + end)
     assert goodcopy.damage(box.path, box.good.parent) is None
-    box.path.write_bytes(b"\n".join(lines[:-3]))
+    box.path.write_bytes(end.join(lines[:-3]))
     assert goodcopy.damage(box.path, box.good.parent) is None
-    box.path.write_bytes(whole.rstrip(b"\n"))
+    box.path.write_bytes(whole.rstrip(b"\r\n"))
     assert goodcopy.damage(box.path, box.good.parent) is None
 
 
