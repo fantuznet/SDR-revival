@@ -11,6 +11,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- A station that moves (car, boat, camper) takes its place from a GPS receiver all the time:
+  tick **This station moves** on the GPS panel. The map, distances, satellite passes and the
+  aircraft decoder follow, the reception map and surveys pause under way, and no track is
+  kept (#427, [gps.md](docs/gps.md#a-station-that-moves)).
+
 ### Fixed
 
 - The box's own aircraft decoder says how much of the signal is lost when a computer is too

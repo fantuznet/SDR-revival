@@ -70,6 +70,8 @@ FEATURES: list[str] = [
     "sdrbox.callsigns",
     "sdrbox.sensors",
     "sdrbox.location",
+    # after gps: takes the fixes that the GPS panel makes, too
+    "sdrbox.moving",
     "sdrbox.hamwx",
     "sdrbox.countryrules",
     "sdrbox.invent",

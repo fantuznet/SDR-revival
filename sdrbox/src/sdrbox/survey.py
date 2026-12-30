@@ -47,7 +47,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import coverage, fileio, netplan, origin, surveyturns
+from . import coverage, fileio, moving, netplan, origin, surveyturns
 from .gainmodel import stored_stages
 from .paths import native
 
@@ -599,6 +599,8 @@ class Survey:
                 "the box has no position: set it in the RF map panel (Set the box's position) "
                 "or as location: in the stations file; coverage is measured from there"
             )
+        if why := moving.under_way(self.manager):
+            raise SurveyError(why)
         if self.store() is None and not self.demo:
             raise SurveyError("the message store is off (--no-store): there are no decodes to read")
         with self._lock:
@@ -807,6 +809,10 @@ class Survey:
                 if self._wake.wait(max(0.0, nap)):
                     break
                 self._take_turns(run)
+                gone = moving.trips(self.manager)
+                if gone and gone[-1][0] >= run["started"]:
+                    run["ends"] = min(run["ends"], gone[-1][0])
+                    run["notes"].append("The station drove off: the survey ended there.")
                 if self.clock() >= run["ends"]:
                     break
             with self._lock:

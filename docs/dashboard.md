@@ -1559,6 +1559,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/rules` (`?to=IT`) | bands, power, visitor's call, calling and emergency frequencies here and across the next borders ([Rules where you stand](#rules-where-you-stand)) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
+| `GET /api/moving` | a [station that moves](gps.md#a-station-that-moves): the place now, how sure, how old, whether it moves |
+| `PUT /api/moving` | `{"on": true}` lets the place follow the GPS, `{"on": false}` goes back to the saved one |
 | `POST /api/gps/capture` | request a snapshot or fix. Overview sends e.g. `{"device":"bladerf","fix":true,"immediate":true,"fix_seconds":45}`. Omit `fix_seconds` for the configured duration. Omit `immediate` to allow queuing |
 | `POST /api/gps/cancel` | send `{"id":"…"}` from `running.id` to stop that run only. A stale ID returns 409 |
 | `POST /api/gps/apply-ppm` | write a verified clock correction with its radio name and receipt |

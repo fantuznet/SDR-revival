@@ -31,6 +31,10 @@ search for a place, still asks.
 Like every web page, each of them sees the internet address of your connection. The questions
 carry the name `sdrbox` and no number that tells one box from another.
 
+For a [station that moves](gps.md#a-station-that-moves) the weather is asked for with the place
+rounded to about 50 km, so that the questions of a day show no track. No track is written on the
+box either.
+
 ## Only if you switch it on
 
 | What | Who is asked | What they learn | When | Off again |

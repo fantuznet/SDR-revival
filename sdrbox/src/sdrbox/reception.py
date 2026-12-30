@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from . import coverage, reachkml, reachmiss, reachparts, reachplan
+from . import coverage, moving, reachkml, reachmiss, reachparts, reachplan
 from .airheight import AirHeights, undulation
 from .fileio import read_only_uri
 from .positions import Senders
@@ -101,6 +101,7 @@ SCAN_IDS = 5000  # message ids read per step
 TICK_S = 120.0
 SITE_CHECK_S = 60.0
 SITE_RETRY_S = 1800.0
+MOST_TRIPS = 200
 MOVED_KM = 0.1  # further than this: another site, a new antenna setup
 DAILY_DAYS = 8  # older days are merged into weeks,
 WEEKLY_DAYS = 35  # and older weeks into 4-week blocks
@@ -510,6 +511,7 @@ class Reception:
         self.watch = reachmiss.Watch()  # aircraft that were there and not heard
         self.parts = reachparts.Clockwork(self)  # hours, counts, .. in modules of their own
         self._spaces: OrderedDict[tuple, dict] = OrderedDict()
+        self._trips: list[list[float | None]] = []  # [from, to] under way (moving.py)
         self._usual: dict[tuple[str, str], float] = {}  # level at 1 km, for live senders
         self._planning = threading.Lock()  # one comparison at a time: it costs seconds
         self._plans: OrderedDict[tuple, dict] = OrderedDict()
@@ -532,7 +534,7 @@ class Reception:
         return bool(getattr(getattr(self.manager, "settings", None), "demo", False))
 
     def home(self) -> tuple[float, float] | None:
-        here = getattr(getattr(self.manager, "settings", None), "location", None)
+        here = moving.standing(self.manager)  # not where a station under way is now
         if here:
             return float(here[0]), float(here[1])
         return (46.5, 7.0) if self.demo else None
@@ -749,6 +751,7 @@ class Reception:
         """Forget the summary and read what the message store still holds."""
         with self._work:
             self.history().clear()
+            self.history().set_facts(trips=self._trips)
             self.watch = reachmiss.Watch()
             for part in self.parts:
                 part.reset()
@@ -871,10 +874,11 @@ class Reception:
                  "level": None, "freq": freq_of(data)}  # fmt: skip
         return r, ident
 
-    @staticmethod
-    def _setup_at(setups: list[dict], home: tuple[float, float], ts: float) -> dict | None:
+    def _setup_at(self, setups: list[dict], home: tuple[float, float], ts: float) -> dict | None:
         """The antenna setup of that time; None for one at an earlier place, whose
-        terrain is gone."""
+        terrain is gone, and for a time when the station was under way."""
+        if any(began <= ts <= (ended or math.inf) for began, ended in self._trips):
+            return None
         here = next((s for s in reversed(setups) if s["started"] <= ts), None)
         if here is None or here["id"] == setups[-1]["id"]:
             return here
@@ -988,9 +992,26 @@ class Reception:
         if self.store() is None:
             self.note = "Decodes are not stored (sdrbox serve --no-store), so there is no history."
             return
+        self._trips = self.history().fact("trips", [])
+        self._keep_trips()
+        if why := moving.under_way(self.manager):
+            self.note = why
+            return
         self.catch_up(home, pause=0.02)
         self.parts_tick()
         self.note = None
+
+    def _keep_trips(self) -> None:
+        """The times under way go into the summary: messages are read later, also after a
+        restart, and those from the road belong to no place."""
+        known = {began: ended for began, ended in [*self._trips, *moving.trips(self.manager)]}
+        if moving.under_way(self.manager) is None:
+            now = self.clock()  # one that a restart cut off
+            known = {began: ended or now for began, ended in known.items()}
+        trips = [[began, known[began]] for began in sorted(known)][-MOST_TRIPS:]
+        if trips != self._trips:
+            self._trips = trips
+            self.history().set_facts(trips=trips)
 
     def parts_tick(self) -> None:
         """What the parts note about now; kept in the history like the rest."""

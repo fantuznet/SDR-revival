@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 49 of 324 points proven.
+Compared with the issues on 2026-12-27: 49 of 330 points proven.
 
 ### The computer and its radios
 
@@ -441,6 +441,19 @@ It takes an antenna for 403 MHz, one for FM, and some hours of aircraft.
 - [ ] The time of the last scan moves on every few seconds, also on a Raspberry Pi.
 - [ ] GPS interference stays green on a normal day.
 - [ ] A day agrees with gpsjam.org for the same region.
+
+#### A station that moves takes its place from GPS
+
+[Issue 576](https://github.com/fantuznet/sdr-revival/issues/576) · 0 of 6 proven · [how it works](gps.md#a-station-that-moves)
+
+It takes a GPS receiver that gpsd reads, and one drive.
+
+- [ ] Standing for an hour, the place does not change.
+- [ ] On a drive the GPS panel says “Under way”, and the place is right within 200 m.
+- [ ] The aircraft decoder readsb takes the new place without a restart.
+- [ ] AIS-catcher or dump1090 starts again after 40 km, once.
+- [ ] Ten minutes after the stop the panel says “Standing”, and the 3D reception map counts again.
+- [ ] Back home, the map goes on with the setup from before the drive.
 
 #### Experiments that found nothing yet
 

@@ -1343,6 +1343,7 @@ class SchedulerExtension(Extension):
 
     def attach(self, manager: Any) -> None:
         manager.subscribe("reloaded", self._reloaded)
+        manager.subscribe("moved", self._reloaded)
         manager.subscribe("started", self._changed)
         manager.subscribe("stopped", self._changed)
         # Automation (autopilot.py) leaves radios with a run in progress alone.

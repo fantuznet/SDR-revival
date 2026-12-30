@@ -894,6 +894,7 @@ def make_extension(args, config, manager):
                 m.subscribe("run_unstarted", self.worker.history.unstarted)
             m.subscribe("run_finished", self.finished)
             m.subscribe("reloaded", self._follow)
+            m.subscribe("moved", self._follow)
 
         def _follow(self, config):
             """The place and the list of satellites, for the Doppler curves."""

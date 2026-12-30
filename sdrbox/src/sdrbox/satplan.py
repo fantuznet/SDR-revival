@@ -618,6 +618,7 @@ def make_extension(args, config, manager):
 
         def attach(self, m):
             m.subscribe("reloaded", self.planner.reload)
+            m.subscribe("moved", self.planner.reload)
             m.satellite_orbits = self.planner.orbits
 
         def start(self):

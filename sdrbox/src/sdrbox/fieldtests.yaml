@@ -604,6 +604,22 @@ tests:
       - {id: fm-speed, line: "The last scan time", text: "The time of the last scan moves on every few seconds, also on a Raspberry Pi."}
       - {id: gps, line: "The dot is green", text: "GPS interference stays green on a normal day."}
       - {id: gps-compare, line: "Compare a day with", text: "A day agrees with gpsjam.org for the same region."}
+  - id: moving
+    issue: 576
+    area: decoders
+    title: A station that moves takes its place from GPS
+    needs: a GPS receiver that gpsd reads, and one drive
+    with: []
+    page: track
+    panel: p-gps
+    doc: gps.md#a-station-that-moves
+    checks:
+      - {id: rest, line: "Standing for an hour", text: "Standing for an hour, the place does not change."}
+      - {id: drive, line: "On a drive, the panel says", text: "On a drive the GPS panel says “Under way”, and the place is right within 200 m."}
+      - {id: readsb, line: "readsb takes the new place", text: "The aircraft decoder readsb takes the new place without a restart."}
+      - {id: far, line: "AIS-catcher or dump1090 starts again", text: "AIS-catcher or dump1090 starts again after 40 km, once."}
+      - {id: stop, line: "Ten minutes after the stop", text: "Ten minutes after the stop the panel says “Standing”, and the 3D reception map counts again."}
+      - {id: home, line: "Back home, the map goes on", text: "Back home, the map goes on with the setup from before the drive."}
   - id: experiments
     issue: 313
     area: decoders
