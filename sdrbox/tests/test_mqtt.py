@@ -437,7 +437,7 @@ def test_the_test_command(tmp_path):
         assert code == 1 and "does not allow" in text and "wrong" not in text
         code, text = run(mqtt.cmd_test, tmp_path, section + "password_file: /nonexistent}\n",
                          listen=0)  # fmt: skip
-        assert code == 1 and "/nonexistent" in text
+        assert code == 1 and "nonexistent" in text  # Windows has another folder in front
     assert run(mqtt.cmd_test, tmp_path, "", listen=0)[0] == 2
     assert run(mqtt.cmd_test, tmp_path, "mqtt: {host: b}\n", listen=5)[0] == 2
 
