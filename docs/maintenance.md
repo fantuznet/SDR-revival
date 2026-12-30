@@ -112,7 +112,7 @@ hear about what is still wrong, but not about what was solved meanwhile.
 Every alert above comes from the box. Without power, without a network or with a dead
 card it sends nothing, and nobody hears about it. Two things notice that:
 
-* **A service outside that waits for a sign of life.** `heartbeat:` is the address it gives
+- **A service outside that waits for a sign of life.** `heartbeat:` is the address it gives
   you. The box calls it after each health check that ended (every 5 minutes), and the
   service tells you when the calls stop: [healthchecks.io](https://healthchecks.io) or the
   push monitor of [Uptime Kuma](https://github.com/louislam/uptime-kuma), which both also run
@@ -120,7 +120,7 @@ card it sends nothing, and nobody hears about it. Two things notice that:
   nothing about the box, the service sees only its internet address. If the health checks
   themselves hang, the box does not call. Three calls in a row that fail are a warning
   (`heartbeat`) in the health panel. `heartbeat:` works alone too, without another target.
-* **Another box of yours.** The [Fleet page](fleet.md) asks each paired box every few
+- **Another box of yours.** The [Fleet page](fleet.md) asks each paired box every few
   seconds, and one that does not answer is a health problem of the box that asks: it
   goes out with that box's alerts.
 

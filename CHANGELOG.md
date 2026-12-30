@@ -30,6 +30,63 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Recorded clear calls can be heard on Windows: `sdrdsp calls codecs dmr` and `tetra` build
   the voice decoders there, from the same sources and after the same notes as on Linux. The
   same call has the same samples on both (#466, [clear-traffic.md](docs/clear-traffic.md#sound)).
+- `alerts: heartbeat:` sends [a sign of life](docs/maintenance.md#when-the-whole-box-falls-silent)
+  to healthchecks.io, Uptime Kuma or the like after every health check, so that somebody
+  hears when the whole box is dead (#567).
+- The health panel warns when a running station decodes [nothing for an
+  hour](docs/station-health.md#stations-without-an-indicator) that used to be busy every
+  day, and `sdrbox setup` watches new ADS-B stations with `stall_timeout` (#568).
+- Boxes can [find each other on one network](docs/fleet.md#find-boxes-on-this-network)
+  (`sdrbox fleet announce on`, off by default, and `sdrbox fleet nearby`). A paired box
+  with a new address is found again by its fingerprint (#478).
+- A box behind a router can
+  [call the main box](docs/fleet.md#without-a-vpn-a-box-that-calls) instead of being asked,
+  without a VPN and for looking only (`sdrbox fleet invite`, `sdrbox fleet call`) (#351).
+- [What goes online](docs/privacy.md): one page and one panel (System) list every public
+  service that the box asks by itself, and one switch stops them all (`sdrbox online off`).
+  The Windows setup program shows the list and offers the switch. The weather service
+  now learns the place of the box to about 1 km instead of 100 m (#562).
+- The box can [ask once a day for a new version](docs/privacy.md#a-new-version), off by
+  default. The Fleet page then names the boxes with an older one (#351).
+- A schedule whose radio is taken can go to [another free radio or record a shorter
+  time](docs/radio-plan.md#another-radio-or-a-shorter-run) (`station:` as a list,
+  `at_least:`). A station that lent its radio no longer comes back for a moment between
+  two runs. The Fleet page shows
+  [what all boxes have planned](docs/fleet.md#planned-on-all-boxes) (#452).
+- [Optional ADS-B interference suppression](docs/adsb.md) for the
+  standalone decoder, with a synthetic comparison and CPU costs.
+- [Optional schedule conflict alerts](docs/maintenance.md) for the next
+  15 minutes and a [station offset warning](docs/gps.md) for fresh GPS fixes.
+- [Airspy R2 lab 0.1.0-alpha.2](firmware/airspy-r2/README.md) separates
+  USB staging from ADC capture and tests startup, delayed reads, clock
+  selection and interrupted recovery on simulated hardware. The CLI
+  explains why lab firmware is ineligible for stock maintenance. The
+  source archive contains no installable image. Preflight tests now execute
+  linked ARM routines, simulate USB scheduling and reconstruct interrupted
+  maintenance sessions in memory. The [SRAM experiment](firmware/airspy-r2/NO_FLASH.md)
+  compares 16, 32 and 48 KiB of staging in emulation only. The 32 KiB
+  test interleaves both active cores after reset, checks a simulated receiver
+  profile and follows repeated blocks through simulated DMA and USB interrupts.
+  It tests swapped SRAM banks, faults while starting DMA, interruptions
+  inside a USB callback and loss of the recovery observer. Recovery after
+  observer loss requires the original stock baseline and fresh evidence.
+  The emulator checks both processor images before startup, including
+  interrupted loads that leave correct old bytes in SRAM. Linux tests
+  also cover losing the process that records recovery attempts.
+  The linked preview bounds startup waits for clocks, ADC, peer cores,
+  USB and serial flash. It checks configuration integrity and bias latch
+  ordering. The simulations reject delayed handoffs after observer loss,
+  compare host buffering at 32 and 48 KiB staging and separate ADC copy
+  deadline misses from USB congestion.
+  The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
+  explains how to identify missing samples and stale clock evidence.
+- Save the Airspy One sector and clock correction to disk with
+  `sdrbox firmware backup airspy` without writing the receiver.
+- [Compare saved receiver reports](docs/receiver-performance.md) offline
+  with optional R2 and Leo Bodnar GPSDO checks. Document [Airspy clock
+  inputs and a simulated HF+ pilot](docs/airspy-families.md).
+- Plan converter paths for Airspy R2 and Mini, plus the published Ranger
+  design targets, with separate checks for each antenna input.
 
 ### Fixed
 
@@ -106,68 +163,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Require a reported serial for serial-pinned receivers. Keep older entries
   for review if only a label or device ID matches. Recognise the single-tuner
   mode of an idle RSPduo when its driver lists multiple modes.
-
-### Added
-
-- `alerts: heartbeat:` sends [a sign of life](docs/maintenance.md#when-the-whole-box-falls-silent)
-  to healthchecks.io, Uptime Kuma or the like after every health check, so that somebody
-  hears when the whole box is dead (#567).
-- The health panel warns when a running station decodes [nothing for an
-  hour](docs/station-health.md#stations-without-an-indicator) that used to be busy every
-  day, and `sdrbox setup` watches new ADS-B stations with `stall_timeout` (#568).
-- Boxes can [find each other on one network](docs/fleet.md#find-boxes-on-this-network)
-  (`sdrbox fleet announce on`, off by default, and `sdrbox fleet nearby`). A paired box
-  with a new address is found again by its fingerprint (#478).
-- A box behind a router can
-  [call the main box](docs/fleet.md#without-a-vpn-a-box-that-calls) instead of being asked,
-  without a VPN and for looking only (`sdrbox fleet invite`, `sdrbox fleet call`) (#351).
-- [What goes online](docs/privacy.md): one page and one panel (System) list every public
-  service that the box asks by itself, and one switch stops them all (`sdrbox online off`).
-  The Windows setup program shows the list and offers the switch. The weather service
-  now learns the place of the box to about 1 km instead of 100 m (#562).
-- The box can [ask once a day for a new version](docs/privacy.md#a-new-version), off by
-  default. The Fleet page then names the boxes with an older one (#351).
-- A schedule whose radio is taken can go to [another free radio or record a shorter
-  time](docs/radio-plan.md#another-radio-or-a-shorter-run) (`station:` as a list,
-  `at_least:`). A station that lent its radio no longer comes back for a moment between
-  two runs. The Fleet page shows
-  [what all boxes have planned](docs/fleet.md#planned-on-all-boxes) (#452).
-
-- [Optional ADS-B interference suppression](docs/adsb.md) for the
-  standalone decoder, with a synthetic comparison and CPU costs.
-- [Optional schedule conflict alerts](docs/maintenance.md) for the next
-  15 minutes and a [station offset warning](docs/gps.md) for fresh GPS fixes.
-
-- [Airspy R2 lab 0.1.0-alpha.2](firmware/airspy-r2/README.md) separates
-  USB staging from ADC capture and tests startup, delayed reads, clock
-  selection and interrupted recovery on simulated hardware. The CLI
-  explains why lab firmware is ineligible for stock maintenance. The
-  source archive contains no installable image. Preflight tests now execute
-  linked ARM routines, simulate USB scheduling and reconstruct interrupted
-  maintenance sessions in memory. The [SRAM experiment](firmware/airspy-r2/NO_FLASH.md)
-  compares 16, 32 and 48 KiB of staging in emulation only. The 32 KiB
-  test interleaves both active cores after reset, checks a simulated receiver
-  profile and follows repeated blocks through simulated DMA and USB interrupts.
-  It tests swapped SRAM banks, faults while starting DMA, interruptions
-  inside a USB callback and loss of the recovery observer. Recovery after
-  observer loss requires the original stock baseline and fresh evidence.
-  The emulator checks both processor images before startup, including
-  interrupted loads that leave correct old bytes in SRAM. Linux tests
-  also cover losing the process that records recovery attempts.
-  The linked preview bounds startup waits for clocks, ADC, peer cores,
-  USB and serial flash. It checks configuration integrity and bias latch
-  ordering. The simulations reject delayed handoffs after observer loss,
-  compare host buffering at 32 and 48 KiB staging and separate ADC copy
-  deadline misses from USB congestion.
-  The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
-  explains how to identify missing samples and stale clock evidence.
-- Save the Airspy One sector and clock correction to disk with
-  `sdrbox firmware backup airspy` without writing the receiver.
-- [Compare saved receiver reports](docs/receiver-performance.md) offline
-  with optional R2 and Leo Bodnar GPSDO checks. Document [Airspy clock
-  inputs and a simulated HF+ pilot](docs/airspy-families.md).
-- Plan converter paths for Airspy R2 and Mini, plus the published Ranger
-  design targets, with separate checks for each antenna input.
 
 ## [0.28.0] - 2026-12-28
 
