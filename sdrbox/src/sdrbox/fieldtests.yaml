@@ -348,6 +348,30 @@ tests:
         line: "An idle Airspy"
         with: [airspy, hackrf, bladerf, rtlsdr]
         text: "Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them."
+  - id: airspy-restart
+    issue: 585
+    area: radios
+    title: An Airspy R2 takes the 10 MHz without a new plug-in
+    needs: an Airspy R2 on stock firmware, a 10 MHz clock, and a small program that sends the radio's restart command
+    with: [airspy]
+    page: spectrum
+    panel: p-clock-reference
+    doc: clock-reference.md#when-the-10-mhz-goes-away
+    other: ["If both work", "Correct clock-reference.md"]
+    checks:
+      - {id: moves, line: "On a real R2 with nothing using it", text: "Started without the 10 MHz and restarted by command with it, the radio runs from the 10 MHz. Note how long it is off USB."}
+      - {id: stays, line: "The same command on a radio", text: "A radio that already runs from the 10 MHz comes back on it in ten restarts out of ten."}
+  - id: airspy-rates
+    issue: 586
+    area: radios
+    title: An Airspy R2 at 6 and 4.096 MS/s
+    needs: an Airspy R2 on stock firmware, and for one point a 10 MHz clock
+    with: [airspy]
+    doc: airspy-families.md#rates-that-the-r2-does-not-list
+    other: ["If good"]
+    checks:
+      - {id: samples, line: "On a real R2 with stock firmware", text: "At 6 and at 4.096 MS/s a minute has the right number of samples, and no more spurs or noise than at 10 and 2.5 MS/s."}
+      - {id: exact, line: "The same on a 10 MHz reference", text: "On a 10 MHz clock both rates are exact."}
   - id: station-checkup
     issue: 453
     area: radios
