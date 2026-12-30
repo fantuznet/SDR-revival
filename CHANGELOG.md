@@ -120,6 +120,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - A second AIS-catcher, on another radio, stopped at once because the first
   had port 8100. It now runs without a ship map of its own, unless
   `map_port:` names one.
+- The dashboard no longer shows an old state for a moment when one of its panels
+  finishes loading just after an update came in.
 - The long wave profile of OpenWebRX+ starts on 225 kHz (Polish Radio): the BBC left 198 kHz
   in June 2026. In Great Britain the 23 cm profile goes to 1325 MHz, like the licence (#373).
 - The box's own aircraft decoder says how much of the signal is lost when a computer is too

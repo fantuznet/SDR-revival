@@ -542,7 +542,8 @@ function loadPanels(urls) {
     // and their destinations don't move around between visits.
     const el = document.createElement("script"); el.async = false; el.src = u;
     // A new panel (e.g. the feature menus) changes what the cards show: draw everything once more.
-    el.onload = () => { if (lastStatus) apply(lastStatus, undefined, null); };
+    // A newer status may wait for the next frame: that one, not the last one drawn.
+    el.onload = () => { if (lastStatus) apply(pending ? pending.status : lastStatus, undefined, null); };
     document.body.appendChild(el);
   }
 }
