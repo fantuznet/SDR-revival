@@ -19,6 +19,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - What OpenWebRX+ decodes comes into the message log, the Map and the callsign log: FT8, WSPR and
   other digital modes (new kind `ham`), APRS, ships, aircraft, ACARS, balloons and sensors
   ([home-assistant.md](docs/home-assistant.md#decodes-from-openwebrx-into-the-message-log)).
+- The station report: a day, a week or 30 days on one card of the Overview, as `sdrbox report`, and
+  with a `report:` section as a message every day or week. It has what each station heard compared
+  with the time before, new senders, the farthest one, what broke and came back, when the box did
+  not run, satellite passes and the range of each sensor ([station-report.md](docs/station-report.md)).
 
 ## [0.29.0] - 2026-12-30
 

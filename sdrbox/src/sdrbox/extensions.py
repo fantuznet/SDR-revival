@@ -105,6 +105,8 @@ FEATURES: list[str] = [
     # after scheduler: rates its passes, then decodes the ones it recorded
     "sdrbox.satplan",
     "sdrbox.satpictures",
+    # after satpictures: counts its passes
+    "sdrbox.report",
     "sdrbox.fmstations",
     "sdrbox.gpswatch",
     "sdrbox.kiosk",
@@ -161,6 +163,7 @@ COMMANDS = {
     "recordings": "sdrbox.recordings",
     "regions": "sdrbox.regions",
     "replay": "sdrbox.workbench",
+    "report": "sdrbox.report",
     "restore": "sdrbox.backup",
     "rtl-eeprom": "sdrbox.rtleeprom",
     "rtl-serial": "sdrbox.rtlserial",
