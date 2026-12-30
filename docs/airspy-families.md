@@ -5,7 +5,8 @@ online release checks and still probes local radios. Record the full serial,
 firmware string and advertised sample rates. Confirm the model on the
 enclosure before changing firmware or attaching a clock.
 
-What SDR box does with an HF+: [Airspy HF+](airspy-hf.md).
+What SDR box does with an HF+: [Airspy HF+](airspy-hf.md). Firmware for the R2 by others:
+[community firmware](airspy-community-firmware.md).
 
 | Model | Identification and firmware | GPS-disciplined oscillator (GPSDO) |
 | --- | --- | --- |
@@ -25,6 +26,7 @@ The [standard rate lists](https://github.com/airspy/airspyone_firmware/releases/
 are 10 and 2.5 MS/s for NOS and 6 and 3 MS/s for Mini. The Mini also has
 an [alternate 10 MS/s configuration](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_mini_conf.c#L209-L235).
 **10 MS/s alone is ambiguous.**
+The R2 has [rates it does not list](#rates-that-the-r2-does-not-list) too.
 
 - [rc8](https://github.com/airspy/airspyone_firmware/releases/tag/v1.0.0-rc8)
   introduced actual SPI flash reads. Earlier firmware returned internal
@@ -41,6 +43,24 @@ lists R6.0.1 and special recovery for the original R1.00.00. A retry after
 a failed update does not guarantee rollback. Never use an Airspy One image
 or flash tool on these receivers. If streaming starts but no samples arrive,
 check the advertised rates and [stop before switching rates](https://github.com/airspy/airspyhf/issues/68).
+
+## Rates that the R2 does not list
+
+Stock firmware has a [second table](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_nos_conf.c#L215-L283)
+for the R2 with **12, 6 and 4.096 MS/s**. The radio does not report them, so programs show
+only 10 and 2.5. A program that asks libairspy for one of them by its value should get it.
+SDR box does not offer them for an R2.
+
+| I/Q rate | USB, 16 bit | USB, packed |
+| ---: | ---: | ---: |
+| 12 MS/s | 48 MB/s | 36 MB/s |
+| 10 MS/s | 40 MB/s | 30 MB/s |
+| 6 MS/s | 24 MB/s | 18 MB/s |
+| 4.096 MS/s | 16.4 MB/s | 12.3 MB/s |
+
+This was read in the source and **not tried on a radio**. The rates come from another clock
+circuit in the chip than 10 and 2.5 MS/s, which may add spurs. What to measure first is in
+[issue 586](https://github.com/fantuznet/SDR-revival/issues/586).
 
 ## Check the reference separately
 

@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 398 points proven.
+Compared with the issues on 2026-12-30: 49 of 402 points proven.
 
 ### The computer and its radios
 
@@ -298,6 +298,24 @@ It takes an Airspy R2 on a 10 MHz clock, and a station that runs on it.
 - [ ] With “USB resets” switched on, the box brings the station back by itself after a minute without the 10 MHz.
 - [ ] The radio is on a hub whose power the box can switch.
 - [ ] Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them.
+
+#### An Airspy R2 takes the 10 MHz without a new plug-in
+
+[Issue 585](https://github.com/fantuznet/sdr-revival/issues/585) · 0 of 2 proven · Airspy R2 / Mini · [how it works](clock-reference.md#when-the-10-mhz-goes-away)
+
+It takes an Airspy R2 on stock firmware, a 10 MHz clock, and a small program that sends the radio's restart command.
+
+- [ ] Started without the 10 MHz and restarted by command with it, the radio runs from the 10 MHz. Note how long it is off USB.
+- [ ] A radio that already runs from the 10 MHz comes back on it in ten restarts out of ten.
+
+#### An Airspy R2 at 6 and 4.096 MS/s
+
+[Issue 586](https://github.com/fantuznet/sdr-revival/issues/586) · 0 of 2 proven · Airspy R2 / Mini · [how it works](airspy-families.md#rates-that-the-r2-does-not-list)
+
+It takes an Airspy R2 on stock firmware, and for one point a 10 MHz clock.
+
+- [ ] At 6 and at 4.096 MS/s a minute has the right number of samples, and no more spurs or noise than at 10 and 2.5 MS/s.
+- [ ] On a 10 MHz clock both rates are exact.
 
 #### Station check-up: noise, steady carriers and a leaking 10 MHz clock
 
