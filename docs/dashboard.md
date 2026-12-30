@@ -605,6 +605,12 @@ The data is at `GET /api/sensors?window=24h&min_count=3&tpms=0&hidden=0`;
 `POST /api/sensors/name` with `{"key": "Nexus-TH/12/ch1", "name": "Garden", "hidden": false}`
 names or hides one.
 
+### An own sensor
+
+Two small boards make [a weather sensor of your own](../firmware/weather-868/README.md): it sends
+temperature, humidity and air pressure at 868 MHz in a way that rtl_433 knows, so it appears here
+like one from a shop.
+
 ## Callsign log
 
 The **Callsign log** lists every callsign the box heard: APRS packets from
