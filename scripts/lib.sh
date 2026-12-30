@@ -51,6 +51,41 @@ decoder_pin() {
     || die "$1 is not in $table"
 }
 
+# The three steps of a program built here from a release pinned in decoder-pins.txt
+# (10-ais-acars.sh, 14-airspy-hf.sh, 15-sdrplay.sh).
+SRC=/opt/sdr-box/src
+# fetch NAME URL TAG COMMIT: clone or update $SRC/NAME at TAG, refuse another commit.
+fetch() {
+  local dir="$SRC/$1"
+  install -d -m 2775 -g plugdev "$SRC"
+  [[ -d "$dir/.git" ]] || git_download "Cloning $1" clone -q "$2" "$dir"
+  git_download "Fetching $1 tags" -C "$dir" fetch -q --tags origin
+  git -C "$dir" checkout -q "$3"
+  local got; got=$(git -C "$dir" rev-parse HEAD)
+  [[ $got == "$4" ]] || die "$1 $3 is $got, expected $4; not building"
+}
+
+# cmake_install NAME ARGS...: out-of-tree build and install to /usr/local.
+cmake_install() {
+  info "Building $1"
+  local dir="$SRC/$1"; shift
+  rm -rf "$dir/build"
+  cmake -S "$dir" -B "$dir/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local "$@" >/dev/null
+  cmake --build "$dir/build" -j"$(nproc)" >/dev/null
+  cmake --install "$dir/build" >/dev/null
+}
+
+# Keep the runtime libraries a built program links to when the build
+# headers are removed later (image/purge-build-tools.sh, apt autoremove).
+keep_libs() {
+  local pkgs
+  # (libacars lives in /usr/local, which no package owns: dpkg -S fails there.)
+  pkgs=$(ldd "$1" 2>/dev/null | awk '/=> \//{print $3}' | xargs -r readlink -f \
+         | { xargs -r dpkg -S 2>/dev/null || true; } | cut -d: -f1 | sort -u | tr '\n' ' ')
+  # shellcheck disable=SC2086
+  [[ -z $pkgs ]] || apt-mark manual $pkgs >/dev/null
+}
+
 # Read the data-only settings shared by the root-run setup/firewall scripts and
 # the recording helper.  This file used to be sourced as shell code.  Besides
 # making a typo surprisingly powerful, that meant a writable or restored
@@ -221,11 +256,19 @@ confirm() {
 USB_RTLSDR="0bda:2838"      # RTL-SDR Blog V3 and NooElec NESDR (RTL2832U)
 USB_RTLSDR_ALT="0bda:2832"  # RTL2832U sticks with the chip's other ID
 USB_AIRSPY="1d50:60a1"      # Airspy R2
+USB_AIRSPYHF="03eb:800c"    # Airspy HF+ Dual Port and Discovery
 USB_HACKRF="1d50:6089"      # HackRF One (stock firmware or Mayhem HackRF mode)
 USB_HACKRF_DFU="1fc9:000c"  # HackRF in DFU recovery mode
 USB_BLADERF1="2cf0:5246"    # bladeRF 1 (x40 / x115)
 USB_BLADERF1_OLD="1d50:6066" # bladeRF 1 with very old FX3 firmware
 USB_BLADERF2="2cf0:5250"    # bladeRF 2.0 micro (xA4 / xA9)
+USB_RSP1="1df7:2500"        # SDRplay RSP1
+USB_RSP1A="1df7:3000"       # SDRplay RSP1A
+USB_RSP2="1df7:3010"        # SDRplay RSP2
+USB_RSPDUO="1df7:3020"      # SDRplay RSPduo
+USB_RSPDX="1df7:3030"       # SDRplay RSPdx
+USB_RSP1B="1df7:3050"       # SDRplay RSP1B
+USB_RSPDX_R2="1df7:3060"    # SDRplay RSPdx-R2
 
 usb_present() { lsusb -d "$1" >/dev/null 2>&1; }
 

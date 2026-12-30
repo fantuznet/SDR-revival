@@ -46,9 +46,11 @@ def _out(doc: dict) -> None:
 # Instantaneous bandwidth each radio family offers (usable, Hz).
 RADIOS = {
     "airspy": 9e6,
+    "airspyhf": 0.6e6,
     "hackrf": 18e6,
     "bladerf": 30e6,
     "rtlsdr": 2.2e6,
+    "sdrplay": 8e6,
 }
 
 

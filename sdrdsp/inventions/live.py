@@ -40,6 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..devices import CLEAN_MIDDLE
 from ._common import rounded
 
 DEFAULT_SDRBOX = "https://127.0.0.1:8080"
@@ -264,6 +265,7 @@ def plan(name: str, country: str | None = None) -> Live:
 
 # -- which radio can feed which invention -------------------------------------
 
+NEAR = 0.8  # of the rate an experiment asks for is enough: an RTL-SDR has 2.4 of 2.5 MS/s
 UPCONVERTER_LO = 120e6  # SpyVerter / Ham It Up, the usual HF upconverter
 
 
@@ -273,12 +275,16 @@ def _mhz(f: float) -> str:
     return f"{f / 1e6:.6g} MHz"
 
 
-def radio_ranges(driver: str, upconverter: float = 0.0, settings: dict | None = None) -> list:
-    """RF ranges (Hz) a radio reaches, with its converter board or upconverter."""
-    from ..devices import DEVICES, rx_ranges
+def radio_ranges(
+    radio, upconverter: float = 0.0, settings: dict | None = None, freq: float | None = None
+) -> list:
+    """RF ranges (Hz) a radio reaches, with its converter board or upconverter. `radio` is a
+    driver, or a DeviceSpec: then `freq` may ask for a model that tunes lower than the rest."""
+    from ..devices import DEVICES, ranges_for, rx_ranges
 
+    driver = radio if isinstance(radio, str) else radio.kind
     lo, hi = DEVICES[driver].rx_range
-    out = rx_ranges(driver, settings)
+    out = rx_ranges(driver, settings) if freq is None else ranges_for(radio, freq, settings)
     if upconverter > 0:
         out.append((max(1e3, lo - upconverter), max(1e3, hi - upconverter)))
     return out
@@ -290,7 +296,7 @@ def _reaches(rs: list, f: float) -> bool:
 
 def radio_check(
     name: str,
-    driver: str,
+    radio,
     upconverter: float = 0.0,
     settings: dict | None = None,
     freq: float | None = None,
@@ -301,10 +307,11 @@ def radio_check(
 
     A hardware limit (range, channels, a decoder that does not exist here), or
     a country where there is nothing to hear, unless freq or span is given. A
-    missing program is reported when the run starts."""
+    missing program is reported when the run starts. `radio`: a driver or a DeviceSpec."""
     from ..devices import DEVICES
     from .local import absent
 
+    driver = radio if isinstance(radio, str) else radio.kind
     lv = plan(name, country)
     if driver not in DEVICES:
         return f"sdrdsp has no source for {driver}"
@@ -317,7 +324,8 @@ def radio_check(
     if freq is None and span is None and (why := absent(name, country)):
         return why
     dev = DEVICES[driver]
-    rs = radio_ranges(driver, upconverter, settings)
+    asked = freq if freq is not None else (span or lv.span or (lv.freq,))[0]
+    rs = radio_ranges(radio, upconverter, settings, asked)
     reach = ", ".join(f"{_mhz(lo)}-{_mhz(hi)}" for lo, hi in rs)
     if lv.feed == "sweep" and lv.span:
         lo, hi = span or lv.span[:2]
@@ -326,6 +334,11 @@ def radio_check(
         return None
     f = freq if freq is not None else lv.freq
     if f is None or _reaches(rs, f):
+        if lv.rate and max(dev.rates) < NEAR * lv.rate:
+            return (
+                f"it looks at {lv.rate / 1e6:g} MHz at once, the {dev.label} gives "
+                f"{max(dev.rates) / 1e3:g} kS/s"
+            )
         return None
     why = f"{_mhz(f)} is outside the {dev.label}'s range {reach}"
     if not upconverter and _reaches(radio_ranges(driver, UPCONVERTER_LO, settings), f):
@@ -455,7 +468,7 @@ def radio_blocks(
     # matters after despreading. The DMR scan covers the band around freq and
     # removes the spike itself.
     off = 0.0
-    if spec.kind != "airspy" and not lv.centred:
+    if spec.kind not in CLEAN_MIDDLE and not lv.centred:
         off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
     used = None if wide else 2 * abs(off) + rate
     src = open_source(spec, freq=freq + off, used=used, **hw)
@@ -918,7 +931,11 @@ def _text_lines(name: str, lv: Live, source: str | None, url: str):
         print(
             f"{source}: no such file or radio. {name} live follows a growing log, reads - "
             "(stdin), station:NAME, json:FILE"
-            + (", or a radio (airspy, hackrf, rtlsdr, bladerf)" if lv.feed else ""),
+            + (
+                ", or a radio (airspy, airspyhf, hackrf, rtlsdr, bladerf, sdrplay)"
+                if lv.feed
+                else ""
+            ),
             file=sys.stderr,
         )
         return 2
@@ -980,7 +997,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         if getattr(args, "span", None):
             a, _, b = args.span.partition(":")
             span = (parse_hz(a), parse_hz(b))
-        why = radio_check(name, spec.kind, hw["upconverter"], hw["settings"], freq, span, country)
+        why = radio_check(name, spec, hw["upconverter"], hw["settings"], freq, span, country)
         if why and why == absent(name, country):
             print(f"{name}: {why}.", file=sys.stderr)
             return 2

@@ -257,7 +257,7 @@ def test_reading_a_closed_store_is_an_error(store):
 
 def test_store_without_wal_reads_on_the_writing_connection(tmp_path, monkeypatch):
     # Some network shares have no shared memory: a second connection would block writes.
-    monkeypatch.setattr(Store, "_use_wal", lambda self: False)
+    monkeypatch.setattr(Store, "_use_wal", lambda *_: False)
     store = Store(tmp_path / "plain.db")
     store.add("ism", ISM, 100.0)
     with store._reading() as db:

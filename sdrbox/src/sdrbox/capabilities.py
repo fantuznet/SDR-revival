@@ -25,7 +25,7 @@ from typing import Any
 from . import biastee, components, oscompat, regions
 from .config import Station, xb200_filter
 from .extensions import Extension
-from .inventory import AIRSPYHF_RANGES, RTL_V4_RANGE, SDRPLAY_RANGE, WEB_RECEIVERS, blog_v4
+from .inventory import AIRSPYHF_RANGES, Device, wider_model
 from .sdrdsp_jobs import DRIVERS, INVENT_FEED, INVENT_LIVE, INVENT_NO_RADIO
 from .units import format_hz
 
@@ -60,6 +60,19 @@ CAPS: dict[str, Caps] = {
         ext_clock=True,
         converters=("SpyVerter: HF and below, 120 MHz offset (upconverter: spyverter)",),
     ),
+    "airspyhf": Caps(
+        "Airspy HF+",
+        (9e3, 260e6),  # with a gap: ranges() has both parts
+        (192e3, 384e3, 768e3),
+        16,
+    ),
+    "sdrplay": Caps(
+        "SDRplay RSP",
+        (1e3, 2000e6),
+        (250e3, 500e3, 1e6, 2e6, 3e6, 4e6, 5e6, 6e6, 8e6, 10e6),
+        14,
+        bias_tee="models after the RSP1, on one input (4.7 V, 100 mA)",
+    ),
     "hackrf": Caps(
         "HackRF One",
         (1e6, 6000e6),
@@ -82,17 +95,23 @@ CAPS: dict[str, Caps] = {
 }
 
 
-def ranges(driver: str, options: dict[str, Any], upconverter: int = 0) -> list[tuple[float, float]]:
+def ranges(
+    driver: str,
+    options: dict[str, Any],
+    upconverter: int = 0,
+    radio: Device | dict[str, str] | None = None,
+) -> list[tuple[float, float]]:
     """RF ranges a configured radio reaches, with the converter boards its
-    device entry declares (xb200 / direct_samp options, `upconverter:`)."""
+    device entry declares (xb200 / direct_samp options, `upconverter:`).
+    `radio` tells models apart that share a driver."""
     if driver == "airspyhf":
         return list(AIRSPYHF_RANGES)
-    if driver == "sdrplay":
-        return [SDRPLAY_RANGE]
     caps = CAPS.get(driver)
     if caps is None:
         return []
     lo, hi = caps.rx
+    if model := wider_model(radio):
+        lo = float(model[1][0])
     out = [(lo, hi)]
     if driver == "bladerf" and xb200_filter(options) != "disabled":
         out = [(60e3, hi)]
@@ -127,6 +146,7 @@ class Feature:
     needs: str = ""  # component (components.txt) whose programs it runs; sdrdsp implied
     span: tuple[float, float] | None = None  # an RF range it needs part of (sweeps)
     never: str = ""  # why no radio can do it (listed, always disabled)
+    rate: float = 0  # S/s it needs at once
 
     def component(self) -> str:
         return self.needs or ("sdrdsp" if self.sdrdsp else "")
@@ -269,8 +289,9 @@ FEATURES: tuple[Feature, ...] = (
             {"command": "invent", "name": name},
             sdrdsp=True,
             hint="" if freq else "needs a frequency: add it as a station (command: invent)",
+            rate=rate,
         )
-        for name, (freq, _rate, _secs) in INVENT_LIVE.items()
+        for name, (freq, rate, _secs) in INVENT_LIVE.items()
     ),
     *(
         Feature(
@@ -310,6 +331,7 @@ FEATURES: tuple[Feature, ...] = (
             freq,
             needs="more-decoders",
             hint=hint,
+            rate=2.048e6 if fid == "try-dab" else 0,
         )
         for fid, label, freq, hint in (
             (
@@ -367,6 +389,10 @@ PROGRAMS: dict[tuple[str, str], tuple[str, ...]] = {
 }
 
 
+# As in sdrdsp/inventions/live.py: an RTL-SDR's 2.4 MS/s will do for 2.5.
+NEAR = 0.8
+
+
 def _why(
     f: Feature,
     driver: str,
@@ -385,8 +411,6 @@ def _why(
         return f"{caps.label if caps else driver} is receive-only hardware"
     if not present:
         return "radio not connected"
-    if driver in WEB_RECEIVERS and f.run == "decoder":
-        return f"No quick decoder for {WEB_RECEIVERS[driver]}. Use a configured OpenWebRX+ station."
     if f.drivers and driver not in f.drivers:
         return f"needs {' or '.join(f.drivers)}"
     if f.sdrdsp and driver not in DRIVERS:
@@ -397,6 +421,9 @@ def _why(
         span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs)
         board = f" ({'; '.join(caps.converters)})" if caps and caps.converters else ""
         return f"{format_hz(int(f.freq))} is outside this radio's range {span}{board}"
+    if caps and max(caps.rates) < NEAR * f.rate:
+        most = max(caps.rates)
+        return f"looks at {f.rate / 1e6:g} MHz at once, a {caps.label} gives {most / 1e3:g} kS/s"
     if f.span and rs and not any(lo <= f.span[1] and f.span[0] <= hi for lo, hi in rs):
         span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs)
         want = f"{format_hz(int(f.span[0]))}-{format_hz(int(f.span[1]))}"
@@ -431,36 +458,25 @@ def installed_checker(manager: Any) -> Callable[[str], bool]:
     return have
 
 
-def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, v4: bool = False) -> list[str]:
-    if driver in WEB_RECEIVERS:
-        span = ", ".join(
-            f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs or ranges(driver, {})
-        )
-        return [
-            f"{WEB_RECEIVERS[driver]}: {span} (OpenWebRX+ profile limits)",
-            "Receive only. Verify driver, input and rate for this model before starting.",
-        ]
+def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, radio: Any = None) -> list[str]:
     caps = CAPS.get(driver)
     if caps is None:
         return [f"{driver}: not a radio sdrbox knows"]
-    if driver == "rtlsdr" and v4:
-        # sdrdsp quick jobs still use the generic RTL tuning limits. The V4
-        # extension applies to the OpenWebRX+ path only.
-        caps = replace(caps, label="RTL-SDR Blog V4", converters=())
+    model = wider_model(radio)
+    if model:  # a V4 converts short wave by itself
+        caps = replace(caps, label=model[0], converters=())
     span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs or [caps.rx])
-    rates = "/".join(f"{r / 1e6:g}" for r in caps.rates)
-    out = [f"{caps.label}: {span}, {caps.bits}-bit, {rates} MS/s"]
+    unit, name = (1e3, "kS/s") if max(caps.rates) < 1e6 else (1e6, "MS/s")
+    rates = "/".join(f"{r / unit:g}" for r in caps.rates)
+    out = [f"{caps.label}: {span}, {caps.bits}-bit, {rates} {name}"]
     out.append("Transmit: yes (half duplex)" if caps.tx else "Transmit: no, receive only")
     out.append(f"Bias tee: {caps.bias_tee or 'none'}")
     reference = "yes" if caps.ext_clock else "no"
     if driver == "airspy":
         reference = "R2 only (Mini has no input)"
     out.append(f"10 MHz reference input: {reference}")
-    if driver == "rtlsdr" and v4:
-        out.append(
-            f"OpenWebRX+ reaches down to {format_hz(RTL_V4_RANGE[0])} with a V4-compatible "
-            "librtlsdr. Leave direct sampling off."
-        )
+    if model and driver == "rtlsdr":
+        out.append("Short wave needs librtlsdr 2.0.0 or later. Leave direct sampling off.")
     if upconverter:
         out.append(f"Upconverter fitted: {format_hz(upconverter)} LO (stations need offset:)")
     out += [f"Possible: {c}" for c in caps.converters]
@@ -491,8 +507,8 @@ def menu(manager: Any) -> dict[str, dict]:
         dev = r.device
         driver = r.spec.match.get("driver") or (dev.driver if dev else "")
         up = r.spec.upconverter
-        v4 = blog_v4(dev or r.spec.match)
-        rs = ranges(driver, dict(r.spec.options), up)
+        radio = dev or r.spec.match
+        rs = ranges(driver, dict(r.spec.options), up, radio)
         items = []
         for f in offered:
             why = _why(f, driver, rs, dev.remote if dev else "", dev is not None, have)
@@ -502,7 +518,7 @@ def menu(manager: Any) -> dict[str, dict]:
             elif f.hint:
                 item["why"] = f.hint
             items.append(item)
-        hw = hardware_lines(driver, rs, up, v4=v4)
+        hw = hardware_lines(driver, rs, up, radio=radio)
         on = [s.name for s in manager.config.stations_for(name) if biastee.wanted(s, r.spec)]
         if r.spec.bias_tee:
             hw.append("Bias tee requested by default. A station can override it.")
@@ -534,7 +550,7 @@ def why_not(manager: Any, device: str, f: Feature) -> str | None:
         raise ValueError(f"unknown device {device!r}")
     dev = r.device
     driver = r.spec.match.get("driver") or (dev.driver if dev else "")
-    rs = ranges(driver, dict(r.spec.options), r.spec.upconverter)
+    rs = ranges(driver, dict(r.spec.options), r.spec.upconverter, dev or r.spec.match)
     have = installed_checker(manager)
     return _why(f, driver, rs, dev.remote if dev else "", dev is not None, have)
 
@@ -684,6 +700,8 @@ def make_extension(args, config, manager) -> FeaturesExtension:
 _BOARDS = {  # the converter option that widens each radio, for the table
     "rtlsdr": ({"direct_samp": "2"}, 0, "direct sampling"),
     "airspy": ({}, 120_000_000, "SpyVerter"),
+    "airspyhf": ({}, 0, ""),
+    "sdrplay": ({}, 0, ""),
     "hackrf": ({}, 0, ""),
     "bladerf": ({"xb200": "auto"}, 0, "XB-200"),
 }

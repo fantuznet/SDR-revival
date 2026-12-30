@@ -11,8 +11,42 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-### Fixed
+- The network watch names the parts of a band that it does not search, because
+  no radio reaches them or because one radio would need more than 64 slices.
+  Before, it left them out without a word (#565).
+- `sdrdsp` says in a sentence that the computer of a lent radio does not answer.
+  Before, it ended with a traceback.
+- `options: {bitpack: true}` on an Airspy had no effect: the driver got `True`,
+  and it takes `true`. It now reaches OpenWebRX+, `sdrdsp` and `airspy_adsb`.
+- A second AIS-catcher, on another radio, stopped at once because the first
+  had port 8100. It now runs without a ship map of its own, unless
+  `map_port:` names one.
 
+- Keep the station running when its [message log is
+  damaged](docs/troubleshooting.md#a-damaged-message-log), deleted or cannot
+  be opened. A damaged database is set aside and a new one started; before,
+  the service did not start at all. Decodes wait in memory while the disk is
+  full. A clock that jumps ahead no longer empties the log.
+- Start with [the last stations file that
+  worked](docs/maintenance.md#a-damaged-stations-file) when the present one is
+  damaged, empty or has a mistake. Transmitting and editing are off then.
+- Go on [when one part of the box
+  fails](docs/maintenance.md#when-something-breaks): a mistake in one section,
+  an error in a background loop, a health check that hangs or a driver that
+  crashes no longer stops the dashboard, the alerts or the other stations.
+- Keep [alerts](docs/maintenance.md#alerts) that could not be sent and send
+  them once the network is back. They were lost before, "resolved" for good.
+- End a transmission when its checks fail, for example on a disk that cannot
+  be read. The watchdog itself ended before, and only the planned length
+  of the transmission was left as a limit.
+- Move the waits of recovery, rules, reminders and power cycles along when
+  the clock is set. Set back by a day, a station waited a day longer.
+- Start a station again when its program could not start for lack of memory
+  or file handles. It was given up as "not installed".
+- Write settings to the disk before they replace the old ones, and say so when
+  the dashboard cannot save a switch, a booking or a station.
+- Make a login token anew when a power cut left only zeros in its file.
+  Keep a sound TLS pair whose marker file is damaged.
 - Update references for RF mapping, aircraft messages, satellite tracking
   and radio networks. Clarify local dashboard access and CodeQL coverage.
 - Keep scheduled satellite recovery pending when another process briefly
@@ -43,6 +77,27 @@ cut one: [docs/releasing.md](docs/releasing.md).
   mode of an idle RSPduo when its driver lists multiple modes.
 
 ### Added
+
+- Two Airspys on one computer: `sdrbox board` and the periodic health check of
+  a PC name radios that share one USB 2 link and stream more than it carries,
+  with the ways out. `02-check-devices.sh airspy` tests every Airspy by its
+  serial, a Mini at its own highest rate, and all at once with `--together`.
+  Not yet tried on two real ones.
+- [Airspy HF+ Dual Port and Discovery](docs/airspy-hf.md) from the USB
+  permission to the decoders: live spectrum, APRS, ships, ACARS, airband,
+  WSPR, satellite recordings, network watch, planner, setup, health check and
+  OpenWebRX+. `sdrbox extras install airspy-hf` adds the driver where the
+  distribution has none. Not yet tried on a real one.
+- [SDRplay RSP](docs/sdrplay.md) in `sdrdsp` and the decoders, not only in
+  OpenWebRX+: live spectrum, aircraft, sensors, APRS, ships, ACARS, pagers,
+  recordings, network watch, inputs and bias tee.
+  `sdrbox extras install sdrplay` builds the driver once you have installed
+  SDRplay's own API service by hand. Not yet tried on a real one.
+- An RTL-SDR Blog V4 reaches short wave from 500 kHz in `sdrdsp`, the spectrum
+  view and the planner. A HackRF Pro reaches down to 100 kHz. Not yet tried
+  on real ones.
+- [More radio models](docs/more-radios.md): which receivers could come next
+  and what each of them needs.
 
 - [Optional ADS-B interference suppression](docs/adsb.md) for the
   standalone decoder, with a synthetic comparison and CPU costs.

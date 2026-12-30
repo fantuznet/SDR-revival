@@ -266,6 +266,25 @@ def test_root_directory_policy_accepts_only_root_sticky_writable_boundaries():
     assert not cli._private_root_directory(SimpleNamespace(st_mode=directory, st_uid=1000))
 
 
+def test_a_token_file_of_zeros_is_made_anew(tmp_path):
+    """After a power cut: nobody could log in with it."""
+    path = tmp_path / "token"
+    path.write_bytes(b"\0" * 40)
+    with pytest.raises(SystemExit, match="it is damaged"):
+        read_token(str(path), io.StringIO())
+    group = "x"
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        import grp
+
+        group = grp.getgrgid(os.getgid()).gr_name
+    argv = ["token", "--file", str(path), "--if-missing", "--quiet", "--group", group]
+    assert main(argv, io.StringIO()) == 0
+    value = read_token(str(path), io.StringIO())
+    assert len(value) >= 30
+    assert main(argv, io.StringIO()) == 0
+    assert read_token(str(path), io.StringIO()) == value
+
+
 def test_token_atomic_failure_keeps_the_old_file(tmp_path, monkeypatch):
     path = tmp_path / "token"
     path.write_text("\n")

@@ -155,13 +155,13 @@ def stream_soapy(
     sdr = soapy.Device(args)
     # Noisemap opens a fresh device for each burst. Confirm the receiver's
     # own rates on this handle, even for an explicit --rate or after a probe.
-    if any(k in ("driver=airspy", "remote:driver=airspy") for k in args.split(",")):
-        from .devices import airspy_native_rate
+    from .devices import OWN_RATES, native_rate, soapy_driver
 
-        airspy_native_rate(sdr, rx, rate)
+    if soapy_driver(args) in OWN_RATES:
+        native_rate(soapy_driver(args), sdr, rx, rate)
     for k, v in settings.items():
         sdr.writeSetting(k, str(v))
-    from .devices import bypass_unused_xb200, soapy_driver
+    from .devices import bypass_unused_xb200
 
     bypass_unused_xb200(sdr, soapy_driver(args), freq, settings)
     sdr.setSampleRate(rx, 0, rate)
@@ -374,7 +374,7 @@ def cmd_bench(args) -> int:
         # Setting a bias tee does not extend the radio's tuning range.
         try:
             settings = driver_settings(settings)
-            check_tuning(spec.kind, freq, rate, settings)
+            check_tuning(spec, freq, rate, settings)
         except ValueError as exc:
             raise SystemExit(str(exc)) from None
         st, data = stream_soapy(
@@ -387,7 +387,9 @@ def cmd_bench(args) -> int:
 
 def add_parser(sub) -> None:
     b = sub.add_parser("bench", help="stream test: dropped samples, real rate, noise, clock ppm")
-    b.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, or simulate")
+    b.add_argument(
+        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, sdrplay, or simulate"
+    )
     b.add_argument("freq", help="tune here, e.g. 100M")
     b.add_argument("--rate", help="sample rate (Airspy auto-detected, otherwise per device)")
     b.add_argument("--gain", type=float, help="gain in dB (default per device)")

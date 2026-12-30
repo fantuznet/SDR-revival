@@ -29,7 +29,7 @@ import secrets
 import time
 from typing import Any
 
-from . import biastee
+from . import biastee, sdrdsp_jobs
 from .gainmodel import stored_stages
 
 OWNER = "rf map survey"
@@ -299,7 +299,7 @@ class Measurer:
         if self.demo:
             target, settings = "simulate", []
         else:
-            target = f"{r.device.driver}:serial={r.device.serial}"
+            target = sdrdsp_jobs.target(r.device, r.spec.options)
             options = biastee.device_settings(r.spec, r.device.driver)
             if rx["bias_control"]:
                 # A previous station may have left DC on. Explicitly request

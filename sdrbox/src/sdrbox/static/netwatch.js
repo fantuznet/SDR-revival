@@ -231,8 +231,12 @@
     $("left").replaceChildren(...[
       ...(plan.left || []).map((x) => `${x.device} is not part of it: ${x.why}.`),
       ...plan.missed.map((m) => `No radio reaches ${m.label}.`),
+      ...(plan.unreached || []).map((p) => `Not searched: ${stretch(p)}. No free radio reaches it.`),
+      ...(plan.later || []).map((p) => `Not searched: ${stretch(p)}. It is more than one radio can take: add a radio or choose fewer bands. The next start begins there.`),
     ].map((t) => el("div", t, "warn-text")));
   }
+
+  const stretch = (p) => `${mhz(p.low_hz, 3)} to ${mhz(p.high_hz, 3)} MHz`;
 
   // -- the networks ---------------------------------------------------------------------
 

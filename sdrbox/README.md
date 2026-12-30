@@ -54,7 +54,7 @@ updates come with the system) and installs:
 | `sdrbox-firstboot.service` | runs `sdrbox setup --firstboot` until `/etc/sdrbox/.configured` exists, then enables `sdrbox.service`. Without radios it only starts the dashboard |
 | `sdrbox-find-radios.path` | runs the first-boot setup again when somebody presses **Find radios** on that dashboard |
 | `/var/lib/sdrbox` | state, owned by `sdr` |
-| `/usr/lib/udev/rules.d/60-sdr-box.rules` | the five radios readable by group plugdev (for the service user) |
+| `/usr/lib/udev/rules.d/60-sdr-box.rules` | the supported radios readable by group plugdev (for the service user) |
 | `/usr/lib/sdr-box/scripts` | `record-iq.sh` (used by `run: recorder`), `02-check-devices.sh`; also as `sdr-record`, `sdr-check` |
 
 ### First-boot wizard: `sdrbox setup`
@@ -67,7 +67,8 @@ a stations file:
 | Two or three RTL sticks | ADS-B (`readsb`) on the one you pick (default a Blog V3 or V4), ISM (`rtl_433`) plus airband on the second (NESDR), APRS (Direwolf, 144.800 MHz in Europe, else the country's own frequency) on a third |
 | One RTL stick | ADS-B, with ISM as a second station |
 | RTL-SDR Blog V4 | The usual RTL decoders plus a [manual OpenWebRX+ station](../docs/openwebrx-devices.md#manual-hf-and-vhf-stations) for 40 m, 20 m and 2 m on a full Linux box. |
-| Airspy HF+ Dual Port or Discovery, SDRplay RSP | The same manual station on a full Linux box. Left free on Windows and edge nodes. |
+| [Airspy HF+](../docs/airspy-hf.md) Dual Port or Discovery | The same manual station on a full Linux box. On Windows APRS and ships by hand, on an edge node shared with the main box. |
+| [SDRplay RSP](../docs/sdrplay.md) | The same manual station on a full Linux box. Left free on Windows and edge nodes. |
 | Airspy R2 | asks for a SpyVerter (default **no**, also with `--yes`; `--spyverter` to say yes): yes writes `upconverter: spyverter` on the device and gives HF profiles with a 120 MHz offset and bias tee on, no gives 2 m / 70 cm and a Meteor recorder |
 | bladeRF Classic x40 / x115 | Native 300 MHz and up by default. Confirm a fitted [XB-200](../docs/bladerf.md) with J62 disconnected for 6 m and 2 m. Use `--xb200-serial SERIAL` to select one Classic. |
 | HackRF | `run: free`: it is the TX device for GNU Radio, SDR++ and the PortaPack |
@@ -266,6 +267,10 @@ different ones: the second does not start on a port that is taken.
   connect no radio with voice-activated transmit there.
 
 ## Unattended stations
+
+The box goes on when [something breaks](../docs/maintenance.md#when-something-breaks):
+a damaged stations file or message log, a full disk, a lost network, a clock
+that is set. The health panel says what happened.
 
 Enable [progress checks](../docs/station-health.md) only for stations
 with a periodic indicator. Linux hosts can also apply [per-station

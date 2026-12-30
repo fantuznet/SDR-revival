@@ -151,11 +151,22 @@ def _sdrdsp_checkout() -> bool:
     return (default_repo_dir() / "sdrdsp" / "__main__.py").is_file() and _py_module("gnuradio.gr")
 
 
+LIB_DIRS = (Path("/usr/lib"), Path("/usr/local/lib"))
+
+
+def _soapy_module(name: str) -> bool:
+    """A SoapySDR driver: from the distribution, or built here (/usr/local)."""
+    module = f"SoapySDR/modules*/lib{name}Support.so"
+    return any(any(d.glob(module)) or any(d.glob(f"*/{module}")) for d in LIB_DIRS)
+
+
 def _have(prog: str, which: Callable[[str], str | None]) -> bool:
     if which is not shutil.which:  # tests: the fake decides for every kind of proof
         return bool(which(prog))
     if prog.startswith("py:"):
         return _py_module(prog[3:])
+    if prog.startswith("soapy:"):
+        return _soapy_module(prog[6:])
     if prog.startswith("docker:"):
         return _docker_container(prog[7:])
     if prog.startswith("/"):
@@ -163,8 +174,9 @@ def _have(prog: str, which: Callable[[str], str | None]) -> bool:
     return bool(which(prog)) or (prog == "sdrdsp" and _sdrdsp_checkout())
 
 
-# On Windows another program does this component's work (commands._sdrdsp_adsb).
-WINDOWS_PROVES = {"adsb": ("sdrdsp",)}
+# On Windows another program does the work of `adsb` (commands._sdrdsp_adsb), and
+# the modules of SoapySDR lie elsewhere: they come together with the radio's tools.
+WINDOWS_PROVES = {"adsb": ("sdrdsp",), "airspy-hf": ("airspyhf_info",)}
 
 
 def state(c: Component, which: Callable[[str], str | None] = shutil.which) -> tuple[str, list]:

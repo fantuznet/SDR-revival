@@ -52,7 +52,7 @@ An individual report also cannot establish a fault in a particular model.
    A calculated IF says nothing about the filter passband or safe DC voltage.
 4. **For comparisons across bands**, evaluate the [SDRplay RSPdx-R2](https://www.sdrplay.com/rspdxr2/).
    Check its input selection and per-input limits with the installed driver.
-   The generic SDRplay profile is insufficient evidence of model qualification.
+   What SDR box does with it is in [SDRplay RSP](sdrplay.md). Nobody has tried it on a real one.
 
 ## From an observation to a diagnosis
 

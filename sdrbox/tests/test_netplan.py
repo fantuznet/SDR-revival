@@ -130,11 +130,50 @@ def gaps(got, bands, system):
     return [(low, high) for low, high in out if high - low >= 1]
 
 
+WIDE = "dmr:136M-200M"  # with an HF+ more slices than one radio takes
+HF = Radio("hf", ((9e3, 31e6), (64e6, 260e6)), RATES["airspyhf"])
+
+
+def test_the_rest_of_a_band_that_is_too_wide_is_named():
+    bands = [parse_band(WIDE)]
+    got = plan([HF], [], bands)
+    assert len(got.looks["hf"]) == MAX_SLICES
+    assert list(got.later) == gaps(got, bands, "dmr") and got.unreached == ()
+    assert plan([HF, radio()], [], bands).later == ()
+
+
+def test_the_next_plan_searches_the_rest_first():
+    bands = [parse_band(WIDE)]
+    first = plan([HF], [], bands)
+    seen = {(x.systems, round(x.hz)): 100.0 for x in first.looks["hf"]}
+    again = plan([HF], [], bands, seen)
+    assert all(any(x.holds(channel(lo / 1e6 + 0.1, "dmr")) for x in again.looks["hf"])
+               for lo, _ in first.later)  # fmt: skip
+    assert len(again.looks["hf"]) == MAX_SLICES and again.later != first.later
+
+
+def test_a_band_that_no_radio_reaches_is_named():
+    got = plan([HF], [], [parse_band("tetra:250M-270M"), parse_band("tetra-420")])
+    assert got.unreached == ((260e6, 270e6), (420e6, 431e6)) and got.later == ()
+
+
+def test_a_search_slice_is_tuned_inside_the_range_of_its_radio():
+    looks = plan([HF], [], [parse_band("tetra:259M-262M")]).looks["hf"]
+    assert looks and all(HF.reaches(x.hz) for x in looks)
+
+
 def test_slices_of_a_search_leave_nothing_out_between_them():
     # The usable part of an RTL-SDR, 1.92 MHz, is no multiple of the 12.5 kHz raster.
     bands = [parse_band("dmr-vhf")]
     got = plan([radio()], [control(161.044, "dmr")], bands)
     assert any(x.holds(channel(169.725, "dmr")) for x in got.looks["rtl"])
+    assert gaps(got, bands, "dmr") == []
+
+
+def test_an_hf_plus_searches_the_whole_vhf_band_with_its_narrow_view():
+    bands = [parse_band("dmr-vhf")]
+    got = plan([Radio("hf", ((9e3, 31e6), (64e6, 260e6)), RATES["airspyhf"])], [], bands)
+    assert len(got.looks["hf"]) <= MAX_SLICES
     assert gaps(got, bands, "dmr") == []
 
 
@@ -169,7 +208,8 @@ def test_a_new_plan_has_to_be_worth_the_restart():
 
 
 radios_st = st.lists(
-    st.sampled_from(sorted(RATES)), min_size=1, max_size=5
+    # An HF+ ends at 260 MHz, below most of these targets and bands.
+    st.sampled_from(sorted(set(RATES) - {"airspyhf"})), min_size=1, max_size=5
 ).map(lambda kinds: [radio(f"r{k}", kind) for k, kind in enumerate(kinds)])  # fmt: skip
 targets_st = st.lists(
     st.builds(
@@ -191,7 +231,8 @@ def test_every_target_is_visited_and_every_band_searched(radios, targets, bands)
     staying = [name for name, looks in got.looks.items() if any(x.role == "stay" for x in looks)]
     assert len(staying) < len(radios)  # one radio is always left to roam
     assert all(len(got.looks[name]) == 1 for name in staying)
-    assert gaps(got, bands, "tetra") == gaps(got, bands, "dmr") == []
+    if not got.later:
+        assert gaps(got, bands, "tetra") == gaps(got, bands, "dmr") == []
     for looks in got.looks.values():
         assert sum(x.role != "search" for x in looks) <= MAX_SLICES
         assert sum(x.role == "search" for x in looks) <= MAX_SLICES

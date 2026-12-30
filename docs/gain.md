@@ -29,6 +29,8 @@ libbladeRF). `sdrbox gain stages <driver>` prints the same.
 | RTL-SDR (R820T/R828D) | TUNER | 0 to 49.6 dB in 29 fixed steps | no setting: tuner AGC |
 | Airspy R2 | LNA, MIX, VGA | 0 to 15 each (register steps of about 1 to 1.5 dB) | or a preset, below |
 | Airspy R2 | linearity / sensitivity preset | 0 to 21 | libairspy's tables of LNA/MIX/VGA; airspy_adsb, AIS-catcher and acarsdec take presets |
+| [Airspy HF+](airspy-hf.md#gain) | LNA, RF | 0 or 6; -48 to 0 dB, 6 dB steps | the radio sets them itself; no tuning at the start of a station |
+| [SDRplay RSP](sdrplay.md#gain) | IFGR, RFGR | 20 to 59 dB and 0 to 27 at most, both of reduction: 0 is the most gain | the radio sets them itself; `gain: 0` to `39` is 59 minus IFGR |
 | HackRF One | AMP | off or on: about 11 dB (SoapySDR setting 0 or 14) | in front of everything: best noise figure, first to overload |
 | HackRF One | LNA | 0 to 40 dB, 8 dB steps | |
 | HackRF One | VGA | 0 to 62 dB, 2 dB steps | baseband |

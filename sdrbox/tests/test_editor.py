@@ -14,7 +14,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import editor, oscompat
+from sdrbox import editor, goodcopy, oscompat
 
 
 @pytest.fixture
@@ -176,6 +176,7 @@ def test_serve_names_the_newest_backup_that_loads(sf, monkeypatch):
         return code, out.getvalue()
 
     good = sf.set_location(46.2, 6.14).backup
+    goodcopy.place(sf.path, sf.backup_dir).unlink()  # as on a box that comes from 0.28.0
     (sf.backup_dir / "stations.yaml.20990101-000000-000000.bak").write_text("devices: [")
     (sf.backup_dir / "stations.yaml.20980101-000000-000000.bak").write_text("")
     older = sf.path.with_name("stations.yaml.20200101-120000.bak")  # by `sdrbox setup`

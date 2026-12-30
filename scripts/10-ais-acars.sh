@@ -36,7 +36,6 @@ ACARS_DEPS=(libxml2-dev libcjson-dev)
 AIS_CMAKE=(-DSOAPYSDR=OFF -DSDRPLAY=OFF -DAIRSPYHF=OFF -DHYDRASDR=OFF -DZMQ=OFF -DPSQL=OFF
            -DSQLITE=OFF -DSOXR=OFF -DSAMPLERATE=OFF -DOPENSSL=OFF -DNMEA2000=OFF)
 ACARSDEC_CMAKE=(-DSOAPYSDR=OFF -DSDRPLAY=OFF -DALSA=OFF -DSNDFILE=OFF -DMQTT=OFF)
-SRC=/opt/sdr-box/src
 STAMP=/usr/local/share/sdr-box
 
 ais=1; acars=1; dry=0
@@ -60,38 +59,6 @@ if [[ $dry == 1 ]]; then
   exit 0
 fi
 need_root
-
-# fetch NAME URL TAG COMMIT: clone or update $SRC/NAME at TAG, refuse another commit.
-fetch() {
-  local dir="$SRC/$1"
-  install -d -m 2775 -g plugdev "$SRC"
-  [[ -d "$dir/.git" ]] || git_download "Cloning $1" clone -q "$2" "$dir"
-  git_download "Fetching $1 tags" -C "$dir" fetch -q --tags origin
-  git -C "$dir" checkout -q "$3"
-  local got; got=$(git -C "$dir" rev-parse HEAD)
-  [[ $got == "$4" ]] || die "$1 $3 is $got, expected $4; not building"
-}
-
-# cmake_install NAME ARGS...: out-of-tree build and install to /usr/local.
-cmake_install() {
-  info "Building $1"
-  local dir="$SRC/$1"; shift
-  rm -rf "$dir/build"
-  cmake -S "$dir" -B "$dir/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local "$@" >/dev/null
-  cmake --build "$dir/build" -j"$(nproc)" >/dev/null
-  cmake --install "$dir/build" >/dev/null
-}
-
-# Keep the runtime libraries a built program links to when the build
-# headers are removed later (image/purge-build-tools.sh, apt autoremove).
-keep_libs() {
-  local pkgs
-  # (libacars lives in /usr/local, which no package owns: dpkg -S fails there.)
-  pkgs=$(ldd "$1" 2>/dev/null | awk '/=> \//{print $3}' | xargs -r readlink -f \
-         | { xargs -r dpkg -S 2>/dev/null || true; } | cut -d: -f1 | sort -u | tr '\n' ' ')
-  # shellcheck disable=SC2086
-  [[ -z $pkgs ]] || apt-mark manual $pkgs >/dev/null
-}
 
 installed() { [[ -f "$STAMP/$1.version" && $(cat "$STAMP/$1.version") == "$2" ]] && have "$3"; }
 deps_done=0

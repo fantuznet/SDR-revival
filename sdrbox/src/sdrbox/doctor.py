@@ -23,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, oscompat
+from . import __version__, components, oscompat
 from .paths import native
 from .processio import run_control
 
@@ -150,12 +150,24 @@ SDR_USB = {
     ("0bda", "2838"): ("RTL-SDR", 480),
     ("0bda", "2832"): ("RTL-SDR", 480),
     ("1d50", "60a1"): ("Airspy R2", 480),
+    ("03eb", "800c"): ("Airspy HF+", 480),
     ("1d50", "6089"): ("HackRF One", 480),
     ("1fc9", "000c"): ("HackRF One in DFU recovery", 12),
     ("2cf0", "5246"): ("bladeRF 1 (x40/x115)", 5000),
     ("2cf0", "5250"): ("bladeRF 2.0 micro", 5000),
     ("1d50", "6066"): ("bladeRF (old FX3 firmware)", 5000),
+    ("1df7", "2500"): ("SDRplay RSP", 480),  # RSP1
+    ("1df7", "3000"): ("SDRplay RSP", 480),  # RSP1A
+    ("1df7", "3010"): ("SDRplay RSP", 480),  # RSP2
+    ("1df7", "3020"): ("SDRplay RSP", 480),  # RSPduo
+    ("1df7", "3030"): ("SDRplay RSP", 480),  # RSPdx
+    ("1df7", "3050"): ("SDRplay RSP", 480),  # RSP1B
+    ("1df7", "3060"): ("SDRplay RSP", 480),  # RSPdx-R2
 }
+
+
+# Radios whose SoapySDR driver is a component of its own (components.txt).
+DRIVER_COMPONENTS = {"Airspy HF+": "airspy-hf", "SDRplay RSP": "sdrplay"}
 
 
 def local_overrides(root: Path = Path("/")) -> str:
@@ -235,13 +247,19 @@ def usb_links(sysfs: Path = Path("/sys/bus/usb/devices")) -> str:
             )
         elif holder == "usbfs":
             line += "  (open by a program: OpenWebRX+, an sdrbox job or a capture)"
+        driver = DRIVER_COMPONENTS.get(label)
+        if driver and not components.installed(driver):
+            line += (
+                "  WARN: its SoapySDR driver is missing, so sdrbox cannot see it. "
+                f"Run: {components.add_hint(driver)}"
+            )
         lines.append(line)
     return "\n".join(lines) or "(no radio found on the USB bus)"
 
 
 # Kernel drivers that bind a radio and keep libusb tools away from it; the
 # sdr-box blacklist (system/modprobe-sdr-box-blacklist.conf) keeps them unloaded.
-KERNEL_SDR_DRIVERS = frozenset({"airspy", "hackrf", "dvb_usb_rtl28xxu", "rtl2832_sdr"})
+KERNEL_SDR_DRIVERS = frozenset({"airspy", "hackrf", "dvb_usb_rtl28xxu", "rtl2832_sdr", "msi2500"})
 
 
 def usb_holder(dev: Path) -> str:

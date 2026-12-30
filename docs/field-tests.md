@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 49 of 316 points proven.
+Compared with the issues on 2026-12-30: 49 of 358 points proven.
 
 ### The computer and its radios
 
@@ -108,6 +108,78 @@ It takes a PC with Debian 13 or Ubuntu 26.04.
 - [ ] “02-check-devices.sh airspy” passes.
 - [ ] Short wave through a SpyVerter works in OpenWebRX+, with its power from the bias tee.
 - [x] The schedule for the Meteor satellites records a real pass. *2026-12-26, Airspy R2: Meteor-M2-3 at 45°, the full 15 minutes, and the radio given back*
+
+#### First run of an Airspy HF+
+
+[Issue 563](https://github.com/fantuznet/sdr-revival/issues/563) · 0 of 10 proven · Airspy HF+ · [how it works](airspy-hf.md)
+
+It takes an antenna for short wave and one for VHF.
+
+- [ ] “sudo sdrbox extras install airspy-hf” installs the driver, and “sdrbox devices” lists the radio.
+- [ ] “02-check-devices.sh airspyhf” passes for a minute.
+- [ ] The live spectrum shows a known station at the right frequency, without gaps.
+- [ ] Short wave works in OpenWebRX+: a broadcast is at its frequency.
+- [ ] The APRS station receives packets from the air.
+- [ ] The ship or ACARS station receives messages from the air.
+- [ ] WSPR or FT8 stations are decoded on short wave.
+- [ ] A recording of 15 minutes at 768 kS/s has no lost samples.
+- [ ] “gain: 6” and “gain: -12” make a steady signal stronger and weaker by about that much.
+- [ ] The Windows bundle finds the radio, and its live spectrum runs.
+
+#### Two Airspy R2 on one computer
+
+[Issue 564](https://github.com/fantuznet/sdr-revival/issues/564) · 0 of 5 proven · Airspy R2 / Mini · [how it works](hardware.md#two-airspys-on-one-computer)
+
+It takes two Airspy R2 on one computer.
+
+- [ ] Both are found by serial, and each station keeps its radio when the cables are swapped.
+- [ ] “02-check-devices.sh airspy --together” passes with each radio in its own port.
+- [ ] Behind one USB 2 hub samples are lost, and “sdrbox board” has said so beforehand.
+- [ ] Two stations at 10 MS/s run for an hour without lost samples.
+- [ ] With “bitpack: true” the same signals come in with a quarter less USB traffic.
+
+#### First run of an SDRplay RSP
+
+[Issue 572](https://github.com/fantuznet/sdr-revival/issues/572) · 0 of 11 proven · SDRplay RSP · [how it works](sdrplay.md)
+
+It takes SDRplay's API service, installed by hand, and an antenna for the bands you test.
+
+- [ ] “sudo sdrbox extras install sdrplay” explains the API service when it is missing, and builds the driver once it is there.
+- [ ] “sdrbox devices” lists the radio with its serial, and “sdrbox doctor” names it.
+- [ ] The live spectrum shows a known FM station at the right frequency, without gaps, at 2 and at 10 MS/s.
+- [ ] “antenna: Antenna B” listens at the other input of a model with several.
+- [ ] “gain: 10” and “gain: 30” make a steady signal weaker and stronger by about 20 dB.
+- [ ] Aircraft are decoded at 1090 MHz.
+- [ ] A sensor and the APRS station receive messages from the air.
+- [ ] A recording of 15 minutes at 2 MS/s has no lost samples.
+- [ ] “bias_tee: true” powers an amplifier, and “false” takes the power away. Measure it first.
+- [ ] OpenWebRX+ opens the radio while the computer's own API service is running.
+- [ ] An RSPduo with “mode: ST” keeps its tuner.
+
+#### Short wave on an RTL-SDR Blog V4
+
+[Issue 573](https://github.com/fantuznet/sdr-revival/issues/573) · 0 of 6 proven · RTL-SDR · [how it works](more-radios.md)
+
+It takes an RTL-SDR Blog V4 and an antenna for short wave.
+
+- [ ] “sdrbox devices” and “About this radio” name the V4 and its range from 500 kHz.
+- [ ] The live spectrum at 7.1 MHz shows short wave stations at their frequencies.
+- [ ] It refuses 7.1 MHz on a plain stick beside it, and says why.
+- [ ] WSPR or FT8 stations are decoded on 40 m.
+- [ ] Aircraft at 1090 MHz come in as well as on a V3.
+- [ ] “bias_tee: true” powers an amplifier.
+
+#### First run of a HackRF Pro
+
+[Issue 574](https://github.com/fantuznet/sdr-revival/issues/574) · 0 of 5 proven · HackRF One · [how it works](more-radios.md)
+
+It takes a HackRF Pro and an antenna for medium wave.
+
+- [ ] “sdrbox devices” names the HackRF Pro, and “About this radio” says 100 kHz to 6 GHz.
+- [ ] The live spectrum at 1 MHz shows a medium wave station at its frequency.
+- [ ] A decoder for the HackRF One receives messages from the air.
+- [ ] “sdrbox firmware status” names the board and offers only images for the Pro.
+- [ ] With an older libhackrf it still works as a HackRF One.
 
 #### First run of the bladeRF x115 with its XB-200
 
@@ -745,6 +817,18 @@ It takes a box with some weeks of messages, best a Raspberry Pi 3 or 4.
 - [x] After a restart in the middle it goes on where it was. *2026-12-27, a PC from 2012: on a copy of a real log it went on where it was, and every place was there*
 - [x] How long a search around the box over the whole log takes is written down. *2026-12-27, a PC from 2012: 0.2 seconds over 46,637 messages, up to 0.4 over twenty times as many*
 - [x] The Map over 7 days shows the aircraft of all of it, or says “in view” and brings those of each part when it is moved. *2026-12-27, a PC from 2012: 250 aircraft instead of the 73 of the newest 25,000 messages, in 0.2 seconds*
+
+#### A power cut, a full card and a wrong clock
+
+[Issue 566](https://github.com/fantuznet/sdr-revival/issues/566) · 0 of 5 proven · [how it works](maintenance.md#when-something-breaks)
+
+It takes a Raspberry Pi 3 or 4 with a card you can write anew, and two or three stations on it.
+
+- [ ] Ten times without power in the middle of its work: each time the stations are back by themselves.
+- [ ] After that the health panel names each file that was damaged, and nothing is lost without a word.
+- [ ] With a full card the stations go on, and the decodes of that time are in the message log once there is room.
+- [ ] Without a network the clock is wrong after a start: no message is deleted, and the stations start.
+- [ ] A radio is unplugged while the network cable is out: the alert comes when the network is back.
 
 #### Windows with real radios
 

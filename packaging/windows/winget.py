@@ -39,8 +39,8 @@ SHORT = "Dashboard and tools for software-defined radio receivers"
 DESCRIPTION = (
     "SDR box runs several software-defined radios at once and shows what they receive in the "
     "browser: aircraft, ships, APRS, pagers, wireless sensors and a spectrum. It supports the "
-    "RTL-SDR, Airspy, HackRF and bladeRF, and brings GNU Radio, SoapySDR, the drivers and the "
-    "decoders, which keep their own licenses."
+    "RTL-SDR, Airspy, Airspy HF+, HackRF and bladeRF, and brings GNU Radio, SoapySDR, the "
+    "drivers and the decoders, which keep their own licenses."
 )
 # winget installs silently, which skips the last page with its two steps.
 NOTES = (

@@ -93,7 +93,8 @@ errors", the live spectrum says "The radio is losing samples", or OpenWebRX+
 shows gaps. [monitoring.md](monitoring.md#lost-samples) says what the numbers
 mean for each radio.
 
-- USB bandwidth: `lsusb -t` shows which controller each radio is on. Put the
+- USB bandwidth: `sdrbox board` names radios that share one USB 2 link and
+  stream more than it carries, `lsusb -t` shows where each one is. Put the
   bladeRF on a USB 3 (blue, `5000M`) port, give HackRF and Airspy their own
   ports, let the two RTL sticks share. If HackRF and Airspy still drop, add a
   PCIe USB 3 card for a second controller.
@@ -271,6 +272,39 @@ the noise. Since 0.25.0 it chose 18 three times in a row. Update, then press **T
 | Names, notes or measurements are gone, and a file `….broken` is beside theirs | the file was damaged, for example by a power cut. Repair the JSON in the `.broken` file, stop sdrbox, and give it its old name again |
 | No Edit buttons | editing is off by default: see [dashboard.md](dashboard.md#editing-stations) |
 | A station keeps restarting | press **Log** on its row: the job's own output says why (wrong device, missing program). After 5 restarts sdrbox gives up and shows "failed" |
+
+## The box runs with an old stations file
+
+The health panel says `stations file` FAIL: [the present one is damaged or has a
+mistake](maintenance.md#a-damaged-stations-file), and the box started with the last
+one that worked. `sdrbox check` shows the mistake. Correct it, then
+`sudo systemctl restart sdrbox`.
+
+## A damaged message log
+
+A power cut or a worn SD card can damage the message database
+(`/var/lib/sdrbox/messages.db`). The service then moves it aside as
+`messages.db.damaged-DATE-TIME`, starts an empty one and goes on. Decodes
+that arrive during the change wait in memory. The two newest damaged files
+stay, and the health panel names the last one for a week.
+
+The old messages are not in the new log. `sqlite3` can often save most of a
+damaged file (package `sqlite3`):
+
+```bash
+cd /var/lib/sdrbox
+sudo sqlite3 messages.db.damaged-20260114-031500 .recover | sudo sqlite3 rescued.db
+sudo sdrbox messages search --db rescued.db --limit 20
+```
+
+Delete the damaged files once you no longer need them.
+
+| The health panel says | What it means |
+| --- | --- |
+| `messages are only in memory` | The database cannot be opened, for example on a full or read-only disk. The newest 32 MB stay in memory. The service tries the file again every minute and then stores them there |
+| `the disk may be failing` | The log was damaged four times in a day. Replace the SD card or disk |
+| `… is not writable, messages go to …` | The service has no right to write to the usual place. Correct the owner of the folder, then restart the service |
+| `the clock is … days after the last look` | The clock jumped ahead. No message is deleted because of its age for a day, so that a wrong clock cannot empty the log |
 
 ## OpenWebRX+
 

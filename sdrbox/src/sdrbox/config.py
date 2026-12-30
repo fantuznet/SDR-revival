@@ -354,7 +354,8 @@ def parse(data: dict[str, Any]) -> Config:
             raise ConfigError(f"device {name!r}: needs a non-empty 'match' mapping")
         ppm = _ppm(name, raw.get("ppm", 0))
         options = {
-            str(k): str(v)
+            # SoapySDR's drivers compare a switch with "true"
+            str(k): str(v).lower() if isinstance(v, bool) else str(v)
             for k, v in _mapping(f"device {name!r}: options", raw.get("options")).items()
         }
         try:
@@ -413,6 +414,8 @@ def load(path: str | Path = DEFAULT_PATH) -> Config:
         text = Path(path).read_text()
     except FileNotFoundError:
         raise ConfigError(f"stations file not found: {path}") from None
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path} is not UTF-8 text: {exc}") from None
     try:
         data = yaml.safe_load(text)
     except (yaml.YAMLError, RecursionError) as exc:

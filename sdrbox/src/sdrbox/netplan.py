@@ -37,7 +37,14 @@ DWELL_S = (2.5, 3600.0)
 DEFAULT_DWELL_S = 10.0
 # The rate `sdrdsp netwatch` picks for each radio, and how much of it counts:
 # the filters of these radios fall off towards the edges.
-RATES = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "hackrf": 4e6, "bladerf": 5e6}
+RATES = {
+    "rtlsdr": 2.4e6,
+    "airspy": 2.5e6,
+    "airspyhf": 768e3,
+    "hackrf": 4e6,
+    "bladerf": 5e6,
+    "sdrplay": 2e6,
+}
 USABLE = 0.8
 STEP_HZ = 12_500
 CENTRE_CLEAR_HZ = 15_000  # keep a channel off the middle, where radios have a spike
@@ -189,6 +196,10 @@ class Radio:
     def reaches(self, low: float, high: float | None = None) -> bool:
         return any(lo <= low and (low if high is None else high) <= hi for lo, hi in self.ranges)
 
+    def end(self, hz: float) -> float:
+        """Where the range that holds `hz` ends."""
+        return max(hi for lo, hi in self.ranges if lo <= hz <= hi)
+
 
 @dataclass(frozen=True)
 class Target:
@@ -246,6 +257,9 @@ class Look:
 class Plan:
     looks: dict[str, tuple[Look, ...]]  # by radio
     missed: tuple[Target, ...] = ()  # no radio left that reaches them
+    # Parts of the bands, as (low, high) in Hz, that this plan does not search:
+    unreached: tuple[tuple[float, float], ...] = ()  # outside the range of every free radio
+    later: tuple[tuple[float, float], ...] = ()  # over MAX_SLICES; the next plan begins there
 
     def of(self, radio: str, *roles: str) -> list[Look]:
         return [x for x in self.looks.get(radio, ()) if x.role in roles]
@@ -362,8 +376,10 @@ def _union(spans: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
 
 def _search(
     roamers: list[Radio], bands: Iterable[Band], looks: dict, last_seen: Mapping[tuple, float]
-) -> None:
-    """Tile what is left of the bands, the parts looked at longest ago first."""
+) -> tuple[list, list]:
+    """Tile what is left of the bands, the parts looked at longest ago first.
+
+    Returns the parts that no radio reaches, and those beyond MAX_SLICES of a radio."""
     taken = [x for xs in looks.values() for x in xs]
     wanted = {}
     for system in SYSTEMS:
@@ -372,24 +388,29 @@ def _search(
             if system in x.systems:
                 spans = _without(spans, x.low, x.high)
         wanted[system] = spans
-    tiles: dict[str, list[Look]] = {r.name: [] for r in roamers}
+    tiles: dict[str, list[tuple[Look, float, float]]] = {r.name: [] for r in roamers}
+    unreached, later = [], []
     for lo, hi in _union(s for spans in wanted.values() for s in spans):
         at = lo
         while hi - at >= ROUNDING_HZ:
-            able = [r for r in roamers if r.reaches(at) and len(tiles[r.name]) < MAX_SLICES]
+            able = [r for r in roamers if r.reaches(at) and r.end(at) - at >= ROUNDING_HZ]
             if not able:
-                at += min(hi - at, STEP_HZ * 40)
+                starts = [lo for r in roamers for lo, _ in r.ranges if at < lo < hi]
+                unreached.append((at, end := min(starts, default=hi)))
+                at = end
                 continue
             radio = min(able, key=lambda r: (len(tiles[r.name]), -r.width))
-            end = min(hi, at + radio.width)
+            end = min(hi, at + radio.width, radio.end(at))
             here = [s for s in SYSTEMS if any(a < end and b > at for a, b in wanted[s])]
             # Off the raster: a slice moved onto it would leave a gap to the next one.
             hz = float(round((at + end) / 2))
-            tiles[radio.name].append(Look("search", tuple(here), hz, radio.width))
+            tiles[radio.name].append((Look("search", tuple(here), hz, radio.width), at, end))
             at = end
     for name, found in tiles.items():
-        found.sort(key=lambda x: (last_seen.get((x.systems, round(x.hz)), 0.0), x.hz))
-        looks[name] += found
+        found.sort(key=lambda t: (last_seen.get((t[0].systems, round(t[0].hz)), 0.0), t[0].hz))
+        looks[name] += [look for look, _, _ in found[:MAX_SLICES]]
+        later += [(low, high) for _, low, high in found[MAX_SLICES:]]
+    return _union(unreached), _union(later)
 
 
 def _second_ears(radios: list[Radio], looks: dict) -> None:
@@ -422,9 +443,10 @@ def plan(
         if not any(x.holds(t) and name not in t.deaf for name, x in stays.items())
     ]
     missed = _follow(roamers, rest, looks)
-    _search(roamers, bands, looks, last_seen or {})
+    unreached, later = _search(roamers, bands, looks, last_seen or {})
     _second_ears(radios, looks)
-    return Plan({name: tuple(xs) for name, xs in looks.items()}, tuple(missed))
+    done = {name: tuple(xs) for name, xs in looks.items()}
+    return Plan(done, tuple(missed), tuple(unreached), tuple(later))
 
 
 def better(old: Plan | None, new: Plan, targets: Iterable[Target]) -> bool:

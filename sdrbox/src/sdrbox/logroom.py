@@ -26,6 +26,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import storecare
+
 if TYPE_CHECKING:
     from .store import Store
 
@@ -94,13 +96,21 @@ class LogRoom:
         tick: Callable[[], float] = time.monotonic,
     ):
         self.store = store
-        self.chosen = limit is not None
-        self.limit = default_limit(store.path) if limit is None else limit
+        self._asked = limit
+        self.follow()
         self.days = float(retention_days or 0)
         self.wait = wait
         self.tick = tick
         self._next = -math.inf
         self._tidy = 0  # steps left in clearing the search index
+
+    def follow(self) -> None:
+        """Set the limit for the place where the store keeps its messages now."""
+        limit = self._asked
+        if self.store.path == storecare.MEMORY:
+            limit = min(limit or math.inf, storecare.MEMORY_BYTES)
+        self.chosen = limit is not None
+        self.limit = default_limit(self.store.path) if limit is None else limit
 
     def _drop(self, rows: float, before: float | None = None) -> tuple[int, bool]:
         """Delete the `rows` oldest messages, or as many as one turn has time for.

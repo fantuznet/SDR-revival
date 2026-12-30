@@ -218,11 +218,7 @@ def stages_of(st: Station) -> dict | None:
 # -- running the tuner ----------------------------------------------------------------
 
 
-def sdrdsp_target(dev: Device) -> str:
-    args = [f"serial={dev.serial}"] if dev.serial else []
-    if dev.remote:
-        args.append(f"remote={dev.remote}")
-    return f"{dev.driver}:{','.join(args)}" if args else dev.driver
+sdrdsp_target = sdrdsp_jobs.target
 
 
 def tune_argv(python: str, target: str, freq: float, rate: int | None, cands: list[dict], *,
@@ -379,7 +375,7 @@ def launch(path: Path, out=sys.stdout, execute=None, runner=None, calibrator=Non
         rxamp.about_to_try(store, plan, cands)
         argv = tune_argv(
             settings.sdrdsp_python,
-            sdrdsp_target(dev),
+            sdrdsp_target(dev, spec.options),
             plan["freq"] + plan["offset"],
             plan["rate"],
             cands,
@@ -918,7 +914,7 @@ class Gain(Extension):
         simulate = r.device.serial.startswith("SIM") or m.settings.demo
         argv = tune_argv(
             m.settings.sdrdsp_python,
-            "simulate" if simulate else sdrdsp_target(r.device),
+            "simulate" if simulate else sdrdsp_target(r.device, r.spec.options),
             freq + offset,
             TUNE_RATE[driver],
             cands,
@@ -1383,7 +1379,7 @@ def cmd_gain(args, out) -> int:
     cands = candidates(driver, rungs)
     argv = tune_argv(
         sdrdsp_jobs.default_python(),
-        "simulate" if args.simulate is not None else sdrdsp_target(r.device),
+        "simulate" if args.simulate is not None else sdrdsp_target(r.device, r.spec.options),
         freq + offset,
         TUNE_RATE[driver],
         cands,

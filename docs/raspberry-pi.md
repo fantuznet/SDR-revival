@@ -17,6 +17,7 @@ common reports. `sdrbox bench` measures the real figures on your hardware.
 | USB | one USB 2 link, **shared with Ethernet**, ~30 MB/s usable in total | USB 3 controller on one PCIe lane, ~350 MB/s for all ports; Gigabit Ethernet on its own link |
 | RTL-SDR (2.4 MS/s ≈ 5 MB/s) | 1–2 sticks with decoders (ADS-B, rtl_433, APRS) | 3 sticks with decoders |
 | Airspy R2 (10 MS/s ≈ 40 MB/s) | 2.5 MS/s at most, as a remote receiver | 10 MS/s recording or remote receiver |
+| [Airspy HF+](airspy-hf.md) (768 kS/s ≈ 6 MB/s) | works like an RTL-SDR | works like an RTL-SDR |
 | HackRF One (USB 2, 2 bytes/sample) | ~4 MS/s, only while Ethernet is quiet | ~8–10 MS/s; TX of prepared files works |
 | bladeRF x115 (USB 3, 4 bytes/sample) | works over USB 2 at a few MS/s; not worth it | 5–10 MS/s recording or remote receiver; needs its 5 V jack or a powered hub |
 | OpenWebRX+ | no | possible with one RTL stick and few listeners, not set up by the image |
@@ -50,7 +51,7 @@ Zero 2 W:
 Both images contain the same software, installed by `scripts/01-install.sh
 --edge`:
 
-- drivers and SoapySDR modules for the RTL-SDR, Airspy, HackRF and bladeRF
+- drivers and SoapySDR modules for the RTL-SDR, Airspy, Airspy HF+, HackRF and bladeRF
   (with an x115 FPGA image that [keeps receiving](bladerf.md#pick-an-fpga-image-that-keeps-receiving)),
   and the **SoapyRemote server**;
 - the sdrbox controller and dashboard (port 8080), and readsb, rtl_433,
@@ -158,7 +159,7 @@ The edge profile (`sdrbox setup --profile edge`, automatic on a Pi):
 | 1st RTL stick | ADS-B (readsb) | ADS-B (readsb) |
 | 2nd RTL stick | rtl_433 (433.92 MHz) | rtl_433 (433.92 MHz) |
 | 3rd RTL stick | left free (USB budget) | APRS (direwolf, 144.800 MHz) |
-| Airspy, bladeRF, HackRF | free, shared with the main box | free, shared with the main box |
+| Airspy, Airspy HF+, bladeRF, HackRF | free, shared with the main box | free, shared with the main box |
 
 Over a stations file that has stations already, the profile counts only for
 radios that are new. `sudo sdrbox setup --profile edge --new-stations` makes the

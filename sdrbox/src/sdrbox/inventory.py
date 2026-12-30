@@ -47,6 +47,22 @@ def blog_v4(identity: Device | dict[str, str]) -> bool:
     )
 
 
+# Models that a driver serves with a plainer one, and that tune lower (sdrdsp/devices.py
+# WIDER has the same): their name and range. A HackRF Pro has its name from libhackrf
+# 2026.01 on, before that it counts as a HackRF One.
+HACKRF_PRO_RANGE = (100_000, 6_000_000_000)
+
+
+def wider_model(identity: Device | dict[str, str] | None) -> tuple[str, tuple[int, int]] | None:
+    if identity is None:
+        return None
+    if blog_v4(identity):
+        return "RTL-SDR Blog V4", RTL_V4_RANGE
+    if identity.get("driver") == "hackrf" and identity.get("device") == "HackRF Pro":
+        return "HackRF Pro", HACKRF_PRO_RANGE
+    return None
+
+
 def local_drivers(
     devices: Iterable[DeviceSpec], *, configured_only: bool = False
 ) -> tuple[str, ...]:
