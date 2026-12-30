@@ -57,6 +57,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Boxes can [find each other on one network](docs/fleet.md#find-boxes-on-this-network)
+  (`sdrbox fleet announce on`, off by default, and `sdrbox fleet nearby`). A paired box
+  with a new address is found again by its fingerprint (#478).
+- A box behind a router can
+  [call the main box](docs/fleet.md#without-a-vpn-a-box-that-calls) instead of being asked,
+  without a VPN and for looking only (`sdrbox fleet invite`, `sdrbox fleet call`) (#351).
 - [What goes online](docs/privacy.md): one page and one panel (System) list every public
   service that the box asks by itself, and one switch stops them all (`sdrbox online off`).
   The Windows setup program shows the list and offers the switch. The weather service

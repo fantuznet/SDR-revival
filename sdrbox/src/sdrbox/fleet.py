@@ -54,14 +54,14 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from . import __version__, fleetlog, fleetnode, online, origin, remotes
+from . import __version__, fleetcall, fleetlog, fleetnode, nearby, online, origin, remotes
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
@@ -86,6 +86,7 @@ INTERVAL = 10.0  # between two questions to a box that answers
 RETRY = 30.0  # to one that has not answered for a while
 TIMEOUT = 6.0
 ACT_TIMEOUT = 25.0  # stopping one station and starting the next takes its time
+SEARCH = 60.0  # between two looks on the network for boxes that are gone
 LATE = 60.0  # no answer for this long: down, not late
 CLOCK_LIMIT = 2.0  # seconds between two boxes' clocks worth a warning
 MAX_HEARD = 60
@@ -362,6 +363,7 @@ class Box:
     report: dict | None = None
     rtt_ms: int | None = None
     offset_s: float | None = None
+    moved: str | None = None  # it answers at this address instead of the one in the file
 
 
 class Watcher:
@@ -421,6 +423,27 @@ class Watcher:
         """Its line in the stations file changed, but not how to reach it."""
         with self._lock:
             self.box.remote = remote
+        self._soon.set()
+
+    def lost(self) -> str | None:
+        """Its pin, when it is worth looking for on the network: it was down for a while."""
+        box = self.view()
+        gone = box.state == "down" and self.clock() - box.since > RETRY
+        return box.remote.dashboard_pin if gone else None
+
+    def found(self, there: nearby.Found) -> None:
+        """Ask it at another address. The pin is checked there before anything is sent,
+        so whoever pretends to be this box gets nothing."""
+        box = self.view()
+        if (there.host, there.port) == (box.moved or box.remote.host, box.remote.dashboard):
+            return
+        ask = Asker(replace(box.remote, host=there.host, dashboard=there.port))
+        if ask("GET", REPORT_PATH, TIMEOUT)[0] != 200:
+            return
+        with self._asking:
+            self.ask = ask
+        with self._lock:
+            self.box.moved = there.host
         self._soon.set()
 
     def look(self) -> None:
@@ -591,6 +614,7 @@ class Fleet:
         self._map_asked = -math.inf
         self._stop = threading.Event()
         self._stamp = self._file_stamp()
+        self.post: fleetcall.Post | None = None  # the boxes that call this one
         self.use(found)
 
     # -- which boxes ---------------------------------------------------------------
@@ -665,8 +689,30 @@ class Fleet:
             threading.Thread(target=self._follow_file, name="fleet-file", daemon=True).start()
 
     def _follow_file(self) -> None:
+        search = time.monotonic() + SEARCH
         while not self._stop.wait(2.0):
             self.reread()
+            if time.monotonic() >= search:
+                self.search()
+                search = time.monotonic() + SEARCH
+
+    def search(self) -> None:
+        """Look on this network for paired boxes that are gone from their address."""
+        with self._lock:
+            watchers = list(self._watchers.values())
+        lost = {pin: w for w in watchers if (pin := w.lost())}
+        if not lost:
+            return
+        with contextlib.suppress(OSError, ValueError):
+            for there in nearby.look():
+                if there.pin in lost:
+                    lost[there.pin].found(there)
+
+    def around(self) -> list[dict]:
+        """The boxes that say they are on this network, for the page."""
+        paired = {b.remote.dashboard_pin: b.remote.name for b in self.boxes() if b.remote.key_file}
+        return [{**b._asdict(), "paired": paired.get(b.pin) if b.pin else None}
+                for b in nearby.look()]  # fmt: skip
 
     def stop(self) -> None:
         self._stop.set()
@@ -687,7 +733,12 @@ class Fleet:
                 out.append(Box(r, "limit", f"only {MAX_BOXES} boxes are watched"))
             else:
                 out.append(Box(r, "unpaired", "in remotes: but not paired yet"))
+        if self.post:
+            out += [b for b in self.post.boxes() if b.remote.name not in watchers]
         return out
+
+    def _calls(self, name: str) -> bool:
+        return self.post is not None and name in self.post.keys and name not in self._watchers
 
     def others(self) -> bool:
         """Is there another box that may have something for the map?"""
@@ -773,6 +824,7 @@ class Fleet:
             """The newest release, when a box with `version` has an older one."""
             return latest if latest and other_version(version, latest) == "older" else None
 
+        callers = set(self.post.keys) - set(self._watchers) if self.post else set()
         rows = [
             {
                 "name": here["host"],
@@ -795,7 +847,11 @@ class Fleet:
                     "message": b.message,
                     "since": b.since or None,
                     "seen": b.seen,
-                    "url": b.remote.dashboard_url,
+                    "url": b.remote.host
+                    if b.remote.name in callers
+                    else replace(b.remote, host=b.moved or b.remote.host).dashboard_url,
+                    "moved": b.moved,
+                    "calls": b.remote.name in callers,
                     "encrypted": b.remote.dashboard_tls,
                     "lends": b.remote.radios,
                     "rtt_ms": b.rtt_ms,
@@ -907,6 +963,11 @@ class Fleet:
     def act(self, name: str, station: str, verb: str) -> tuple[int, str]:
         with self._lock:
             watcher = self._watchers.get(name)
+        if watcher is None and self._calls(name):
+            return (
+                409,
+                f"{clip(name, 80)} calls this box, so nothing can be started there from here",
+            )
         if watcher is None:
             return 404, f"no paired box named {clip(name, 80)}"
         return watcher.act(station, verb)
@@ -930,7 +991,7 @@ class Pairing:
     pin: str  # of its certificate's key (tlspin.py)
     key: str
 
-    def code(self) -> str:
+    def code(self, prefix: str = CODE_PREFIX) -> str:
         data = {
             "n": self.host,
             "a": list(self.addresses),
@@ -941,7 +1002,7 @@ class Pairing:
         raw = json.dumps(data, separators=(",", ":")).encode()
         # A short check so a code cut off while copying says so.
         raw += hashlib.sha256(raw).digest()[:4]
-        return CODE_PREFIX + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+        return prefix + base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
 def _address(value: Any) -> bool:
@@ -953,11 +1014,11 @@ def _address(value: Any) -> bool:
     )
 
 
-def read_code(text: str) -> Pairing:
+def read_code(text: str, prefix: str = CODE_PREFIX) -> Pairing:
     text = "".join(text.split())
-    if len(text) > MAX_CODE or not text.startswith(CODE_PREFIX):
-        raise PairingError(f"a pairing code starts with {CODE_PREFIX}")
-    body = text[len(CODE_PREFIX) :]
+    if len(text) > MAX_CODE or not text.startswith(prefix):
+        raise PairingError(f"a code for this starts with {prefix}")
+    body = text[len(prefix) :]
     try:
         raw = base64.b64decode(body + "=" * (-len(body) % 4), altchars=b"-_", validate=True)
         data, check = raw[:-4], raw[-4:]
@@ -1308,6 +1369,36 @@ def cmd_status(args, out) -> int:
     return 1 if bad else 0
 
 
+def cmd_announce(args, out) -> int:
+    try:
+        nearby.announce(args.choice == "on")
+    except OSError as exc:
+        out.write(f"error: {exc} (sudo?)\n")
+        return 2
+    if args.choice == "on":
+        out.write(
+            "This box answers now when another one on the same network looks for boxes. It says\n"
+            "its name, port, version and fingerprint. Pairing still needs the code of\n"
+            "`sudo sdrbox fleet share`.\n"
+        )
+    else:
+        out.write("This box says nothing any more when somebody looks for boxes.\n")
+    return 0
+
+
+def cmd_nearby(args, out) -> int:
+    try:
+        found = nearby.look(3.0)
+    except OSError as exc:
+        out.write(f"error: cannot ask this network: {exc}\n")
+        return 2
+    for b in found:
+        out.write(f"{b.name:<20} {b.host}:{b.port}  sdrbox {b.version or '?'}  {b.pin[:16]}\n")
+    if not found:
+        out.write("No box answers. On the other one: sudo sdrbox fleet announce on\n")
+    return 0
+
+
 def add_commands(sub) -> None:
     from .cli import DEFAULT_TLS_CERT_FILE
 
@@ -1354,6 +1445,26 @@ def add_commands(sub) -> None:
     p.add_argument("--backup-dir", default=backups, help="where the old stations file is kept")
     p.set_defaults(func=cmd_join)
 
+    p = parts.add_parser("invite", help="on the main box: let a box without an address call it")
+    p.add_argument("name", nargs="?", help="its name here; without one: who is invited")
+    p.add_argument("--host", help="address of this box as the other one sees it")
+    p.add_argument("--port", type=int, help=f"port for reports (default: {fleetcall.PORT})")
+    p.add_argument("--off", action="store_true", help="shut this box out again")
+    p.add_argument("--file", default=str(fleetcall.INVITED), help="where the invitations are")
+    p.add_argument("--cert-file", default=str(DEFAULT_TLS_CERT_FILE), help="this box's certificate")
+    p.set_defaults(func=fleetcall.cmd_invite)
+    p = parts.add_parser("call", help="on a box without an address: report to the main box")
+    p.add_argument("code", nargs="?", help="the code of `fleet invite` (asked for when left out)")
+    p.add_argument("--off", action="store_true", help="call nobody any more")
+    p.add_argument("--file", default=str(fleetcall.CALL), help="where the code is kept")
+    p.set_defaults(func=fleetcall.cmd_call)
+
+    p = parts.add_parser("nearby", help="look for other boxes on this network")
+    p.set_defaults(func=cmd_nearby)
+    p = parts.add_parser("announce", help="may other boxes on this network find this one?")
+    p.add_argument("choice", choices=["on", "off"], help="off is the default")
+    p.set_defaults(func=cmd_announce)
+
     p = parts.add_parser("leave", help="on the main box: stop watching a box")
     p.add_argument("name", help="its name on the Fleet page")
     p.add_argument("--store", default=str(STORE), help="folder of its key")
@@ -1374,7 +1485,8 @@ class FleetExtension(Extension):
     script = "fleet.js"
     page = "fleet"
 
-    def __init__(self, fleet: Fleet, grant: fleetnode.Grant):
+    def __init__(self, fleet: Fleet, grant: fleetnode.Grant, helpers: Iterable[Any] = ()):
+        self.helpers = list(helpers)  # nearby.Announcer and fleetcall's two, start() and stop()
         self.fleet = fleet
         self.grant = grant
 
@@ -1385,9 +1497,13 @@ class FleetExtension(Extension):
 
     def start(self) -> None:
         self.fleet.start()
+        for h in self.helpers:
+            h.start()
 
     def stop(self) -> None:
         self.fleet.stop()
+        for h in self.helpers:
+            h.stop()
 
     def status(self) -> dict:
         return self.fleet.summary()
@@ -1403,6 +1519,14 @@ class FleetExtension(Extension):
         @app.get("/api/fleet")
         def fleet():
             return self.fleet.page()
+
+        @app.get("/api/fleet/nearby")
+        def around():
+            try:
+                found = self.fleet.around()
+            except OSError as exc:
+                raise HTTPException(502, f"cannot ask this network: {exc.strerror}") from None
+            return {"boxes": found, "announced": nearby.announced()}
 
         @app.post("/api/fleet/boxes/{name:path}/stations/{station:path}/{verb}")
         def act(name: str, station: str, verb: str):
@@ -1427,6 +1551,21 @@ class FleetExtension(Extension):
             return {"ok": True}
 
 
+def _announcer(args) -> nearby.Announcer | None:
+    """None for a simulation, and for a dashboard that no other computer can open."""
+    from .cli import loopback_bind
+
+    port, host = getattr(args, "port", None), getattr(args, "host", None)
+    if not port or getattr(args, "simulate", None) is not None or loopback_bind(host or ""):
+        return None
+    cert = getattr(args, "ssl_certfile", None)
+
+    def pin() -> str:
+        return pin_of_file(cert) if cert else ""
+
+    return nearby.Announcer(fleetnode.clip(socket.gethostname(), 40) or "sdrbox", port, pin)
+
+
 def make_extension(args, config, manager):
     instead: list[Remote] = []
     make_asker: Callable[[Remote], Any] = Asker
@@ -1440,14 +1579,30 @@ def make_extension(args, config, manager):
 
         backups = getattr(args, "backup_dir", None)
         stations = StationsFile(Path(args.config), Path(backups) if backups else None)
+    fleet = Fleet(
+        remotes.of(config) or instead,
+        fleetnode.Reporter(manager),
+        config_path=getattr(args, "config", None),
+        instead=instead,
+        make_asker=make_asker,
+        stations=stations,
+    )
+    helpers: list[Any] = []
+    if getattr(args, "simulate", None) is None:
+        fleet.post = fleetcall.Post(fleetcall.INVITED, fleet._changed)
+        helpers = [
+            fleetcall.Reception(
+                getattr(args, "host", None) or "0.0.0.0",
+                getattr(args, "ssl_certfile", None),
+                getattr(args, "ssl_keyfile", None),
+                fleet.post,
+            ),
+            fleetcall.Caller(fleet.reporter.report, fleetcall.CALL),
+        ]
+        if announcer := _announcer(args):
+            helpers.append(announcer)
     return FleetExtension(
-        Fleet(
-            remotes.of(config) or instead,
-            fleetnode.Reporter(manager),
-            config_path=getattr(args, "config", None),
-            instead=instead,
-            make_asker=make_asker,
-            stations=stations,
-        ),
+        fleet,
         fleetnode.Grant(getattr(args, "fleet_key", None) or fleetnode.DEFAULT_KEY_FILE),
+        helpers,
     )

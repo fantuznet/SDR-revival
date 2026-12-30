@@ -1581,6 +1581,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
 | `GET /api/fleet` | this box and every paired one: state, health, radios, stations, newest decodes ([fleet.md](fleet.md)) |
+| `GET /api/fleet/nearby` | the boxes on this network that [let themselves be found](fleet.md#find-boxes-on-this-network); takes 1.5 s |
 | `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it; 409 for a station with a slash in its name, which only that box's own dashboard starts |
 | `POST /api/fleet/boxes/{name}/messages/keep`, `/stop` | keep a copy of a paired box's [message log](fleet.md#one-message-log) here, or stop (with `--allow-edit`) |
 | `GET /api/fleet/box/messages?source=&after=&at=&since=&limit=` | one page of this box's own message log, as another box asks for it; only with a key that may read it |

@@ -123,10 +123,13 @@
     if (b.offset_s != null && Math.abs(b.offset_s) > data.clock_limit) {
       lines.push(`<div class="small warn-text">Its clock is ${Math.abs(b.offset_s).toFixed(1)} s ${b.offset_s > 0 ? "ahead of" : "behind"} this box's.</div>`);
     }
+    if (b.calls) lines.push('<div class="small muted">It calls this box, so it can be looked at only.</div>');
+    if (b.moved) lines.push(`<div class="small muted">Found at ${esc(b.moved)}. The stations file has another address.</div>`);
     if (!b.here) lines.push(logLine(b));
     if (b.encrypted === false) lines.push('<div class="small warn-text">Not encrypted: only inside a VPN tunnel.</div>');
     const foot = [];
     if (b.here) foot.push('<a href="/">Overview</a>');
+    else if (b.calls) foot.push(`<span class="muted" title="Where its last call came from">from ${esc(b.url)}</span>`);
     else {
       foot.push(`<a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer" title="Its own dashboard, with its own login">Open ↗</a>`);
       if (r) foot.push(r.control ? '<span class="tag" title="This box may start and stop its stations">may start and stop</span>'
@@ -208,7 +211,7 @@
     const up = b.state === "up", verb = BUSY.includes(s.state) ? "stop" : "start";
     const may = b.report.control;
     const key = JSON.stringify([b.here, b.name, s.name, verb]);
-    const why = !up ? "The box does not answer" : !may ? `This box may only look. Allow it there: ${sudo(b)}sdrbox fleet share --control` : "";
+    const why = !up ? "The box does not answer" : b.calls ? "It calls this box, so nothing can be sent there" : !may ? `This box may only look. Allow it there: ${sudo(b)}sdrbox fleet share --control` : "";
     const wait = acting === key ? "…" : "";
     return `<tr class="${up ? "" : "muted"}"><td class="fl-on">${esc(b.name)}</td>
       <td class="st-name"><b>${esc(s.name)}</b><br><span class="small muted">${esc(s.device)}</span></td>
@@ -292,6 +295,8 @@
          <code>--messages</code> to keep a copy of its message log here.</span></li>
        <li>On this box: <code><span class="fl-sudo">sudo </span>sdrbox fleet join</code> and paste the code.<br><span class="small muted">It shows up here in a few seconds.</span></li>
      </ol>
+     <div class="row" style="align-items:center;gap:8px"><button id="fl-near">Look on this network</button><span class="small muted" id="fl-near-say"></span></div>
+     <div style="overflow-x:auto"><table id="fl-near-list"></table></div>
      <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report and the places it heard
        (and Start and Stop or its message log, if allowed), never its settings, files or transmitter. This box sends the key only to the machine with that fingerprint.
        To end it: <code><span class="fl-sudo">sudo </span>sdrbox fleet leave NAME</code> here, <code>sudo sdrbox fleet share --off</code> there. On Windows leave <code>sudo</code> out.
@@ -300,6 +305,17 @@
       const here = data?.boxes.find((b) => b.here);
       for (const word of document.querySelectorAll(".fl-sudo")) word.hidden = !!here && !sudo(here);
     });
+
+  $("fl-near").addEventListener("click", async () => {
+    $("fl-near").disabled = true;
+    $("fl-near-say").textContent = "asking …";
+    const r = await api("/api/fleet/nearby").catch(() => null), got = await r?.json().catch(() => null);
+    $("fl-near").disabled = false;
+    if (!r?.ok || !got) { $("fl-near-say").textContent = got?.detail || "no answer"; return; }
+    $("fl-near-say").innerHTML = (got.boxes.length ? "" : "No box answers. On the other one: <code>sudo sdrbox fleet announce on</code>. ") +
+      `This box ${got.announced ? "answers too" : "itself stays silent"} when another one looks.`;
+    $("fl-near-list").innerHTML = got.boxes.length ? `<tr><th>Box</th><th>Address</th><th>sdrbox</th><th></th></tr>${got.boxes.map((b) => `<tr><td>${esc(b.name)}</td><td>${esc(b.host)}:${esc(b.port)}</td><td>${esc(b.version)}</td><td>${b.paired ? `paired as ${esc(b.paired)}` : "not paired"}</td></tr>`).join("")}` : "";
+  });
 
   // -- Heard lately ------------------------------------------------------------------
   panel(true, "p-fleet-heard", "Heard on all boxes", "newest first",

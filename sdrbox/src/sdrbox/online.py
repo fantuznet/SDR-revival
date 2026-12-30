@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import threading
 import time
@@ -82,15 +83,26 @@ class Offline(OSError):
 # -- the switches --------------------------------------------------------------------
 
 
-def _is(name: str) -> bool:
+def is_on(name: str) -> bool:
     with contextlib.suppress(OSError):
         return (FOLDER / name).exists()
     return False
 
 
-def _put(name: str, on: bool) -> None:
+def _folder() -> None:
+    """Made by root (`sudo sdrbox online off`), it still belongs to the service, which
+    has to change the switches too."""
+    if FOLDER.is_dir():
+        return
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        above = FOLDER.parent.stat()
+        os.chown(FOLDER, above.st_uid, above.st_gid)
+
+
+def put(name: str, on: bool) -> None:
     if on:
-        FOLDER.mkdir(parents=True, exist_ok=True)
+        _folder()
         (FOLDER / name).write_text("on\n", encoding="utf-8")
     else:
         (FOLDER / name).unlink(missing_ok=True)
@@ -98,7 +110,7 @@ def _put(name: str, on: bool) -> None:
 
 def off() -> bool:
     """Whether the box keeps from asking anything by itself."""
-    return _is("offline")
+    return is_on("offline")
 
 
 def need() -> None:
@@ -108,7 +120,7 @@ def need() -> None:
 
 
 def releases_wanted() -> bool:
-    return _is("releases") and not off()
+    return is_on("releases") and not off()
 
 
 # -- a new version -------------------------------------------------------------------
@@ -134,7 +146,7 @@ def ask_release(ask: Callable[[str], bytes] = _ask) -> dict[str, Any]:
     known = {"version": found[1], "published": str(raw.get("published_at") or "")[:10],
              "asked": round(time.time())}  # fmt: skip
     with contextlib.suppress(OSError):  # shown now, asked again after a restart
-        FOLDER.mkdir(parents=True, exist_ok=True)
+        _folder()
         (FOLDER / "release.json").write_text(json.dumps(known), encoding="utf-8")
     return known
 
@@ -218,7 +230,7 @@ class Watcher:
 def state() -> dict[str, Any]:
     return {
         "offline": off(),
-        "releases": _is("releases"),
+        "releases": is_on("releases"),
         "version": __version__,
         "release": release(),
         "newest": newest(),
@@ -254,7 +266,7 @@ def make_extension(args: Any, config: Any, manager: Any):
                 return answer()
 
             @app.post("/api/online")
-            def put(body: dict) -> dict:
+            def change(body: dict) -> dict:
                 if not editable:
                     raise HTTPException(403, "changing it needs serve --allow-edit")
                 wanted = {k: v for k, v in body.items() if k in ("offline", "releases")}
@@ -266,7 +278,7 @@ def make_extension(args: Any, config: Any, manager: Any):
                     raise HTTPException(422, "offline or releases: true or false")
                 try:
                     for name, on in wanted.items():
-                        _put(name, on is True)
+                        put(name, on is True)
                 except OSError as exc:
                     raise HTTPException(500, f"cannot save it: {exc.strerror}") from None
                 self.watcher.wake()
@@ -298,12 +310,12 @@ def _version_line() -> str:
 def cmd_online(args: Any, out: Any) -> int:
     try:
         if args.what in ("on", "off"):
-            _put("offline", args.what == "off")
+            put("offline", args.what == "off")
         elif args.what == "releases":
             if args.value not in ("on", "off"):
                 out.write("error: sdrbox online releases on, or off\n")
                 return 2
-            _put("releases", args.value == "on")
+            put("releases", args.value == "on")
         elif args.what == "check":
             ask_release()
     except (OSError, ValueError) as exc:
@@ -319,10 +331,10 @@ def cmd_online(args: Any, out: Any) -> int:
     if args.what != "status":
         out.write("The box asks online by itself: sdrbox online lists it.\n")
     else:
-        for s in SERVICES + (CHOSEN[1:] if _is("releases") else ()):
+        for s in SERVICES + (CHOSEN[1:] if is_on("releases") else ()):
             out.write(f"{s.what} ({s.who})\n  sent: {s.sent}\n  when: {s.when}\n  off:  {s.off}\n")
         out.write("All of it off: sdrbox online off\n")
-    out.write(f"New versions: {'asked for once a day' if _is('releases') else 'not asked for'}; "
+    out.write(f"New versions: {'asked for once a day' if is_on('releases') else 'not asked for'}; "
               f"{_version_line()}\n")  # fmt: skip
     return 0
 

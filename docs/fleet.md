@@ -120,6 +120,29 @@ a node behind a reverse proxy with a certificate of its own: leave
 `dashboard_pin` out and set `dashboard_ca` to its CA file, or neither when the
 system trusts it.
 
+## Find boxes on this network
+
+A box can say that it is there when another one looks for boxes. It stays silent until
+somebody allows it:
+
+```bash
+sudo sdrbox fleet announce on    # on the box that may be found; off again with `off`
+sdrbox fleet nearby              # on any other box: who is there?
+```
+
+**Look on this network** in the panel **Add a box** does the same as `nearby`. A box answers with its
+name, port, version and the fingerprint of its certificate, never with a key or a pairing code.
+Everybody on that network can ask, so leave it off on a guest network or at the club if nobody
+needs to know that a receiver is there. Being found is not being trusted: pairing still
+takes the code of `sudo sdrbox fleet share`.
+
+A paired box that does not answer at its address any more is looked for in the same way, once a
+minute. If it is found by its fingerprint, the main box asks it at the new address and says so on its card.
+
+The question goes by multicast DNS (mDNS, port 5353, service `_sdrbox._tcp`), so programs like
+`avahi-browse` see the boxes too. It stays within one network: not through a router, a guest WiFi
+that keeps its devices apart, or [WireGuard](wireguard.md). There, use names or addresses.
+
 ## Boxes at other sites
 
 The main box connects to the node, so the node needs an address that the main
@@ -130,6 +153,33 @@ for nodes behind any router. Then put the VPN address first in the code:
 ```bash
 sudo sdrbox fleet share --host 10.8.0.2
 ```
+
+### Without a VPN: a box that calls
+
+A box behind a router, for example on a mobile connection, can call the main box instead. Then only the
+main box needs an address that can be reached, and one port:
+
+```bash
+sudo sdrbox fleet invite cabin --host box.example.org   # on the main box: prints a code
+sudo sdrbox fleet call                                  # on the other box: paste it
+```
+
+The main box listens on TCP port 8443 (`--port` changes it) while somebody is invited. If it is behind a
+router, forward that port to it, and never the one of the dashboard. On this port it takes reports
+of invited boxes and nothing else: no dashboard, no login. Whoever else knocks gets the same
+answer, "nothing here". The other box knows the main box by the fingerprint in the code
+and sends nothing to another machine.
+
+- **Only for looking.** The Fleet page, its health check and its alerts show the box, with
+  its radios, stations, plans and newest decodes. Nothing can be started there, and its message
+  log and its places on the map stay there. For that, use a VPN.
+- It calls every 30 seconds with about 10 kB. After 100 seconds without a call it counts as down.
+- `sudo sdrbox fleet invite cabin --off` shuts it out, and the port closes with the last
+  invitation. `sudo sdrbox fleet call --off` on the other box ends the calls there.
+
+This ran between programs on one computer so far, not across a real router.
+
+### What it costs the network
 
 A paired node costs the network about 10 kB per question, one question
 every 10 seconds. While a map with the other boxes is open it also sends its

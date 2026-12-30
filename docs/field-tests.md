@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 49 of 316 points proven.
+Compared with the issues on 2026-12-27: 49 of 319 points proven.
 
 ### The computer and its radios
 
@@ -697,7 +697,7 @@ It takes an iPhone or an Android phone, and a dark place outside.
 
 #### A Raspberry Pi on the Fleet page
 
-[Issue 349](https://github.com/fantuznet/sdr-revival/issues/349) · 0 of 7 proven · [how it works](fleet.md)
+[Issue 349](https://github.com/fantuznet/sdr-revival/issues/349) · 0 of 10 proven · [how it works](fleet.md)
 
 It takes a Raspberry Pi 3 or 4 with sdrbox.
 
@@ -710,6 +710,9 @@ Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, 
 - [ ] With another address the Pi is still found by its name.
 - [ ] Pairing over WireGuard.
 - [ ] What it costs a Pi 3 to be watched.
+- [ ] After “fleet announce on” another computer finds the box, also over WiFi and from Windows.
+- [ ] A box that was paired by its address is found again after the address changed.
+- [ ] A box on another internet connection calls the main box through its router.
 
 #### The Raspberry Pi images
 
