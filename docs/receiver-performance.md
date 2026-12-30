@@ -21,9 +21,35 @@ queueing can also delay the first samples after retuning.
 
 ## Airspy R2 design review
 
-The [stock release](https://github.com/airspy/airspyone_firmware/releases/tag/v1.0.0-rc10-6)
-comes from `400818502ffe782d81d561122f3e4b73390564d7`. Its
-[USB completion code](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/usb_queue.c#L217-L249)
+Airspy published [v1.0.0-rc10-6](https://github.com/airspy/airspyone_firmware/releases/tag/v1.0.0-rc10-6)
+on 8 May 2020. The earlier [rc10](https://github.com/airspy/airspyone_firmware/releases/tag/v1.0.0-rc10)
+dates to 24 September 2016. The reference here is **rc10-6**, the latest
+official Airspy One release at review. Its tag and the lab source pin
+both point to `400818502ffe782d81d561122f3e4b73390564d7`.
+
+| Property | Stock rc10-6 | SDR-revival alpha.2 linked preview |
+| --- | --- | --- |
+| Standard I/Q rates | 10 and 2.5 MS/s, 12-bit ADC | Same rates and resolution |
+| Internal reference | 25 MHz TCXO to tuner, PLL B to processor | Same clock table and stored tuner correction |
+| External reference | At startup, 10 MHz feeds PLL A for the tuner and PLL B for the processor | Same choice, stops on observed input loss after selection or a required PLL unlock after settling |
+| Sample ownership | ADC and USB share a 32 KiB ring | Two 8 KiB ADC halves and two 8 KiB USB slots in the same space |
+| Backpressure | One bulk IN descriptor, waits for service | One descriptor, retains an owned slot and counts drops when full |
+| Bias and maintenance | Vendor commands support bias control and firmware maintenance | Dedicated bias OFF only, no flash erase or programming commands |
+| Physical evidence | [Stock R2 and Leo Bodnar observations](clock-reference.md) | ARM emulation and host models only |
+
+The official ZIP and its 21,556-byte firmware payload matched the
+[archive pin](../sdrbox/src/sdrbox/firmware.py) and
+[payload pin](../sdrbox/src/sdrbox/firmware_airspy.py). The embedded version
+is `v1.0.0-rc10-6-g4008185 2020-05-08`. The entire 620-byte NOS configuration
+at offsets `[0x50dc, 0x5348)` matched the linked preview byte for byte.
+The [startup test](../firmware/airspy-r2/tests/check_startup.py) pins its
+digest independently of the preview's placement. This comparison covers
+the default configuration. It excludes the unit's separate calibration
+sector and does not establish an identical executable.
+
+### Shared limits and fault handling
+
+The [stock USB completion code](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/usb_queue.c#L217-L249)
 can loop indefinitely on flagged transfer errors. This source observation
 does not diagnose an R2 that fails to enumerate on a particular clock or
 host. A streaming fix runs too late to fix an initial USB enumeration failure.
@@ -51,12 +77,17 @@ clean completion and requires a confirmed flush to reuse a stopped endpoint.
 The deadlines use synthetic ticks. The test exercises the proposed policy,
 without running the microcontroller code or modelling DMA timing.
 
-The C preview leaves automatic restart to a later experiment. It retains
+The linked preview leaves automatic restart disabled. A separate
+[32 KiB staging simulation](../firmware/airspy-r2/NO_FLASH.md#coordinated-pause-under-load)
+resumes only after a controlled drain with fresh confirmations. It cannot
+rescue a stalled physical clock. The linked preview retains
 the stock [startup clock readings](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L471-L516)
 for a debugger. Playback tests exercise the clock choice and calibration
-branch using simulated register values. An external signal can change
-after the selection. A future read-only query can only help after USB
-enumeration succeeds.
+branch using simulated register values. The processor and USB both depend
+on the selected clock. Once it stops, firmware may be unable to run the
+next check or report the fault. A [short stock trial](https://github.com/fantuznet/SDR-revival/issues/10#issuecomment-7889798560)
+reported no overflows at 2.5 MS/s over ten seconds. That cannot establish
+continuous sample delivery or explain a different boot's USB error.
 
 ### What can be learned before a hardware trial
 
@@ -74,10 +105,39 @@ receiver clock selection and independent GPSDO readings.
 At 10 MS/s I/Q the ADC produces 20 million real samples per second. Each
 alpha.2 block contains 4,096 real samples. That gives 204.8 µs between
 blocks, or 28,672 core cycles at the nominal 140 MHz. GCC 14.2.1 emitted
-code that took 6,263 instruction events for the raw handler and 13,954
-for packed under Unicorn 2.1.4. Other compilers can produce different
-counts. Branches, memory wait states, interrupts and competing DMA users
-affect the actual cycle cost.
+code that took 1,148 instruction events for the raw handler and 8,313
+for packed under Unicorn 2.1.4. The earlier counts of 6,263 and 13,954
+belong to [the previous lab revision](https://github.com/fantuznet/SDR-revival/commit/6f1ca0917fe26f4ed08fca3e4f4a7b8b352468ce).
+
+### Matched M4 comparison
+
+The control was a rebuild of the rc10-6 source using the lab's
+[build compatibility edits](../firmware/airspy-r2/build.py) without the
+receive overlay. The official binary was used only for byte comparisons.
+Both builds used Arm GCC 14.2.1 and Unicorn 2.1.4. Stock does its
+[packing outside the interrupt](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/airspy_m4/airspy_m4.c#L492-L506),
+so counting only interrupt instructions would miss most of the work.
+
+| M4 work in steady state | Rebuilt rc10-6 | Linked alpha.2 |
+| --- | ---: | ---: |
+| Raw, 8,192 real samples | 18 instructions in one interrupt | 2 × 1,148 = 2,296 instructions |
+| Packed, 4,096 real samples | 16 in the interrupt plus 9,748–9,749 in the foreground | 8,313 in the interrupt |
+
+Each side received eight blocks of 4,096 samples per format. Sample
+`j` of block `b` was `(53*j + 137*b) & 4095`. All payloads matched an
+independent reference, allowing for the previous packed slot announced
+by stock. The one-instruction range comes from the two foreground wake
+paths. Counts exclude idle wakes, exception entry and return, M0, USB
+service and retries. Packed work fell by about **14.9%** in this replay.
+Raw stock hands off an offset without a CPU sample copy. The preview
+spends more instructions on raw capture to isolate the USB reader.
+Neither result measures elapsed time, real sample loss or RF performance.
+
+A separate input test set bit 12 in one of eight otherwise zero sample
+words. In seven positions the rebuilt stock packer carried that bit into
+another sample. The preview masked it in all eight positions. This is
+a synthetic test outside the 12-bit data range. It does not establish
+that an R2 supplies such words during reception.
 
 | 10 MS/s I/Q | Stock raw | Alpha.2 raw | Packed, both |
 | --- | ---: | ---: | ---: |
@@ -102,6 +162,11 @@ and a [laptop power-state report](https://github.com/airspy/airspyone_host/issue
 illustrate why host conditions matter. A host drop counter alone cannot
 observe ADC blocks that never reached USB.
 
+The [OpenWebRX+ band-change trial](openwebrx-devices.md) illustrates a
+different limit. On one R2, a fixed 10 MS/s rate avoided seven timeouts
+in ten band changes. Whole-machine CPU use on 2 m rose from 6% to 14%.
+Keep host policy fixed in any firmware comparison.
+
 The [libairspy start and stop sequence](https://github.com/airspy/airspyone_host/blob/229d5a5045b890621cd9cc200a19b1541c6021ae/libairspy/src/airspy.c#L1115-L1155)
 enables RX before starting the I/O threads and stops the threads before
 sending RX OFF. The linked M0 test models a reclaimed queue with the last
@@ -112,7 +177,15 @@ client compatibility with bias disabled. The [host bias helper](https://github.c
 uses GPIO writes even for OFF. The lab disables raw GPIO commands and
 accepts only OFF through the separate dedicated bias request.
 
-### Why the existing community branch needs more work
+### Later upstream and community work
+
+[Eight later upstream commits](https://github.com/airspy/airspyone_firmware/compare/400818502ffe782d81d561122f3e4b73390564d7...cf1a37440d40e4229e9b474077e9fdd56f4926b1)
+include a packing selector change, R820T tuning arithmetic and a different
+external clock plan. The [revised configuration](https://github.com/airspy/airspyone_firmware/commit/3685715d6f229f685fee25e1ee1c7a2fcf989530)
+uses 800/640 MHz for PLL A/B instead of 900/880 MHz. Both plans target
+25 MHz for the tuner and 20 MHz for the processor. Neither the release
+nor the linked preview includes that later change. Compare tuning time,
+frequency residuals, spurs and phase noise separately from USB delivery.
 
 An independent source review covered [firmware PR 27](https://github.com/airspy/airspyone_firmware/pull/27)
 at `c0da065f4cc63814407384505cbba8a9106d09fe` and

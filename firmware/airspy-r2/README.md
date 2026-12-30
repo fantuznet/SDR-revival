@@ -178,6 +178,17 @@ byte counts are unchanged. The reduction cannot be converted directly to
 cycles, throughput or RF quality. The scheduling studies below keep their
 original assumed delays.
 
+These reductions compare **two lab revisions**. For the separate stock
+comparison, the published rc10-6 image and the preview have the same
+620-byte R2 configuration. The startup test checks its SHA-256 against
+bytes `[0x50dc, 0x5348)` of the official `airspy_rom_to_ram.bin`.
+The stock raw interrupt hands off a buffer without copying samples.
+Stock packing runs in the foreground. With the same compiler and emulator,
+the packed interrupt plus productive foreground pass took 9,764–9,765
+instructions in a rebuild of the tagged source. The preview took 8,313
+inside its interrupt. The change reduces total packed work in this test
+but puts more work in the interrupt handler.
+
 The GitHub Actions **Airspy R2 source preview** workflow packages the reviewed
 paths first and tests that archive. Its `airspy-r2-lab-source` artifact
 contains a tarball and `SHA256SUMS`. After unzipping, run

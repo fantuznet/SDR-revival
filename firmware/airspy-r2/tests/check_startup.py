@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Replay the linked, flash-dependent preview. Separate from the SRAM-only probes."""
 
+import hashlib
 import re
 import struct
 import subprocess
@@ -98,6 +99,12 @@ def image(root, name):
         # must be the only object after .text in this preview.
         assert symbols["_etext"] == symbols["airspy_nos_conf"] == len(payload) - 620
         assert zlib.crc32(payload[-620:]) == 0xF820B338
+        # Exact NOS bytes from the published rc10-6 airspy_rom_to_ram.bin
+        # at [0x50dc, 0x5348). The preview relocates this object. A change
+        # to clocks or rates would invalidate the stock comparison.
+        assert hashlib.sha256(payload[-620:]).hexdigest() == (
+            "f9642701d2a098ec8fb1d4de0986bf8e7137e6b60199ac95c11da1d3c58a620d"
+        )
     return symbols, payload, wait_address(elf, "main")
 
 
