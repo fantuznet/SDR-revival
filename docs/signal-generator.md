@@ -72,7 +72,7 @@ strongest signal in the cable is then the lower one. The highest is 1.44 GHz.
 
 The board has a plain crystal, up to about 30 ppm off, so at 100 MHz the signal may be 3 kHz
 beside. Good enough to see whether a radio hears, not to set its clock. With a radio that runs on
-[the GPS clock](gpsdo.md) (`clock: external` in the stations file) the box can measure that error
+[the GPS clock](clock-reference.md) (`clock: external` in the stations file) the box can measure that error
 once and correct it from then on:
 
 ```bash
