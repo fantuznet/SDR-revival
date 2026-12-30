@@ -328,9 +328,8 @@ it, and with [alerts](#alerts) at `level: WARN` so does your phone.
 | Somebody or a time server sets the clock | Waiting times move along. After a jump of more than two days no message is deleted because of its age for a day |
 | Power is cut | Settings are on the disk before they replace the old ones |
 
-A box without power or with a dead network says nothing. Look at it from
-another box on the [Fleet page](fleet.md), or see
-[issue 567](https://github.com/fantuznet/sdr-revival/issues/567).
+A box without power or with a dead network says nothing. A service outside or
+another box can [notice that](#when-the-whole-box-falls-silent).
 
 These faults were provoked with simulated radios on a server. A real power cut on a real SD card
 is still to be tried ([issue 566](https://github.com/fantuznet/sdr-revival/issues/566)).

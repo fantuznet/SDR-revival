@@ -11,6 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.29.0] - 2026-12-30
+
+[SDR box v0.29.0](docs/releases/v0.29.0.md) keeps an unattended station running
+through damaged files, full disks and clock jumps, adds the Airspy HF+, SDRplay
+RSP, RTL-SDR Blog V4 and HackRF Pro, plays clear calls on Windows and has one switch
+for everything the box asks online. The new receivers and most of the rest have run on
+simulated radios only.
+
 ### Added
 
 - A station that moves (car, boat, camper) takes its place from a GPS receiver all the time:
@@ -108,6 +118,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - [More radio models](docs/more-radios.md): which receivers could come next
   and what each of them needs.
 
+### Changed
+
+- A new [README](README.md): it starts with what SDR box is and with real
+  reception, shows charts of measurements, compares with similar programs and
+  says how to take part. The badges stand in groups. The list of all guides is now
+  [docs/README.md](docs/README.md), and what each package contains is in
+  [Installation](docs/install.md#what-gets-installed).
+- The [website](https://fantuznet.github.io/SDR-revival/) opens with the real
+  coverage of an antenna, turning. **Real measurements** also shows a satellite
+  picture and the box's own aircraft decoder beside dump1090x.
+- The hardware report on GitHub offers more radios, Windows and the Raspberry Pi.
+
 ### Fixed
 
 - The network watch names the parts of a band that it does not search, because
@@ -180,7 +202,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Use the RTL tuner gain ladder in the standalone search.
 - Require the full sample window before `sdrdsp listen` reports a free channel.
   Use a shared simulated clock to test unreported losses on busy CI workers.
-
 - Require a recent internal-clock measurement from the same receiver for
   `sdrbox firmware calibrate airspy --from-log`. Older logs remain readable.
 - Distinguish an external signal from the selected clock source. Compare

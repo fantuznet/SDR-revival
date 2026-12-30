@@ -13,8 +13,8 @@ What is left to try is in [Field tests](field-tests.md) and in
 | Models | RSP1, RSP1A, RSP1B, RSP2, RSPduo, RSPdx, RSPdx-R2. The network receiver nRSP-ST has no such driver |
 | Range | 1 kHz to 2 GHz in one piece, the RSP1 from 10 kHz |
 | Rate | 2, 2.048 and whole numbers from 3 to 10 MS/s, and some rates below |
-| Resolution | [14 bit up to 6 MS/s](https://www.sdrplay.com/docs/RSP1BdatasheetV1.0.pdf), then 12, 10 and 8 bit as the rate rises |
-| Strongest input | [0 dBm](https://www.sdrplay.com/docs/RSP1BdatasheetV1.0.pdf) all the time |
+| Resolution | [14 bit up to 6 MS/s](https://sdrplay.com/wp-content/uploads/2026/06/RSP1B_Datasheet.pdf), then 12, 10 and 8 bit as the rate rises |
+| Strongest input | [0 dBm](https://sdrplay.com/wp-content/uploads/2026/06/RSP1B_Datasheet.pdf) all the time |
 | Clock input | on some models; SDR box does not use it |
 
 It covers short wave without a converter and aircraft at 1090 MHz with one radio. All the
