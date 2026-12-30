@@ -295,7 +295,12 @@ def inspect_elf(source: Path, core: str) -> tuple[dict[str, int], list[Segment],
         if len(fields) != 3:  # Skip unnamed debug sections.
             continue
         addr, _, symbol = fields
-        addresses[symbol.split(".")[0]] = int(addr, 16)
+        # Prefer the actual object over a later weak file marker with the
+        # same stem (airspy_nos_conf.c.<hash>), retaining LTO aliases.
+        if "." in symbol:
+            addresses.setdefault(symbol.split(".")[0], int(addr, 16))
+        else:
+            addresses[symbol] = int(addr, 16)
     if bad := FORBIDDEN.intersection(addresses):
         raise ValueError(f"{core} contains forbidden flash or USB functions {sorted(bad)}")
     if core == "airspy_m0" and not {"r2_complete", "r2_diag"} <= addresses.keys():

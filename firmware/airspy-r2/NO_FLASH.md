@@ -63,6 +63,32 @@ different bank. It checks the expected bank, trial and contents before
 dispatch. The emulator supplies the bank identity. A real receiver still
 needs an independent way to verify the ROM handoff and address mapping.
 
+### Can an incomplete load look correct?
+
+Yes. A previous run of the same build can leave all the expected bytes in
+SRAM. A comparison with the linked image would then pass even if the new
+transfer stopped halfway. The [handoff test](tests/check_handoff.py)
+requires both a complete sequence for the current run and a comparison
+of each mapped image with the linked bytes.
+
+The coordinator splits the two cores' code and initial data into pieces
+of up to 256 bytes, at most 92 pieces altogether. It cuts the sequence
+before each piece and tries short, stale, reordered, duplicate, missing
+and extra reports. A rejected transfer cannot resume. Both simulated
+CPUs stay parked, with no executable mapping and no change to the mailbox
+or sample buffers. A new trial requires a simulated return to stock.
+
+The coordinator checks both banks before M4 starts, again before M0APP
+starts and once more before both proceed. Tests alter vectors, instructions,
+initial data and stack guards on each core, and substitute an old boot
+record and profile that agree with each other. A fault after the M4 offer
+leaves M4 suspended with DMA idle. Successful controls start with deliberately
+wrong bytes, replace all four regions and observe a raw or packed transfer.
+
+The chunk size, completion reports and execute permissions belong to the
+test harness. They do not describe the LPC4370 ROM protocol or establish
+which memory regions it reserves. No program is sent to a device.
+
 ### Repeated transfers and fault handling
 
 Before reset or interrupt dispatch, the emulator compares the mapped
@@ -155,6 +181,23 @@ and cannot authenticate an external report. The test cannot restore a radio,
 demonstrate power loss or recover a lost inventory. Missing evidence
 leaves the trial unresolved. See the [negative cases](tests/test_return_check.py).
 
+### If the inventory process also stops
+
+The [Linux inventory test](tests/test_inventory.py) interrupts one writer
+halfway through a temporary file, after file sync, after rename, after
+directory sync and after acknowledgement. The test parent retains the
+pending run, highest reserved ID and an eight-byte acknowledgement
+independently. It allows one child at a time, a five-second wait and
+two bounded files containing synthetic observations.
+
+A complete local file can be too old, or newer than the last acknowledged
+reservation. Either case blocks recovery. A staging file, missing receipt,
+unreadable baseline or delayed report also leaves the hold in place.
+After two acknowledged restarts a replacement still needs a fresh ID
+and all four return observations. These process exits cannot establish
+power-loss durability. If every copy rolls back together, the test has no
+independent evidence to establish freshness.
+
 ## Why loading bytes into RAM is insufficient
 
 - **Boot mode.** The [R2 board diagram](https://airspy.com/downloads/AirSpy_NOS_R2_PinAssignment.jpg)
@@ -171,9 +214,35 @@ leaves the trial unresolved. See the [negative cases](tests/test_return_check.py
   even a successful read could return the wrong table. An RX request
   check runs too late to protect startup.
 
-The linked startup can also wait indefinitely for
-[the USB PLL](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L556-L567)
-or [a recognised flash ID](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100).
+## Linked preview startup
+
+The [linked preview test](tests/check_startup.py) executes the experimental
+16 KiB build against synthetic flash and registers. It checks both remap
+requests and the SRAM copy while keeping the address-zero alias fixed.
+Once M4 reaches its event wait, the emulator starts M0APP from the copied
+image and a snapshot of shared memory. It records the bias latch clear
+before output enable, the two possible Si5351 programming sequences, the
+serial flash commands and the USB controller run bit. The test covers
+neither physical pin levels nor host enumeration.
+
+- Two starts exercise the crystal and external reference. Three more
+  allow the low-speed PLL1 lock, USB PLL unlock or USB PLL lock to respond
+  on the final poll. The [startup guard](rx_boot.h) caps each of these
+  waits at 65,536 register reads. This simulation budget replaces the
+  [upstream USB PLL wait](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L556-L567).
+  A board-specific deadline still requires measurement.
+- Four bad probe replies, a stalled I²C probe returning stale data,
+  thirteen changed configuration bytes tested separately and three
+  unresponsive PLL transitions park M4 before peer release. Interrupts
+  are masked and `r2_boot_fault` records the reason in RAM. The CRC covers
+  the pinned NOS object before pointer fixups. It cannot establish board
+  identity or authenticate hardware. Later I²C transfers assume a response.
+- Five more faults require the **test harness** to stop execution. The
+  linked preview can still wait indefinitely for ADC reset, M0 release,
+  USB peripheral or controller reset, or
+  [a recognised flash ID](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100).
+  These tests demonstrate outstanding dependencies.
+
 A volatile receiver needs finite waits, a safe source of configuration,
 calibration and identity, and an error path independent of those reads.
 Review [NXP reset errata RESET.1–3](https://cache.nxp.com/docs/en/errata/ES_LPC43X0.pdf#page=32)

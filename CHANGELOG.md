@@ -62,6 +62,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   It tests swapped SRAM banks, faults while starting DMA, interruptions
   inside a USB callback and loss of the recovery observer. Recovery after
   observer loss requires the original stock baseline and fresh evidence.
+  The emulator checks both processor images before startup, including
+  interrupted loads that leave correct old bytes in SRAM. Linux tests
+  also cover losing the process that records recovery attempts.
+  Separate linked startup tests check configuration integrity, bias
+  latch ordering, clock programming and PLL timeouts. USB simulations
+  compare 32 and 48 KiB staging during bus contention and host pauses.
   The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with

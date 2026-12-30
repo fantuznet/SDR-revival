@@ -127,14 +127,17 @@ class Trial:
             # The old mailbox may still contain arbitrary data before init.
             assert self.u.mem_read(PIPE + 8, 4) != words(1)
 
-    def offer(self):
-        execute(self.m4, M4, "wait")
+    def offer(self, base=M4):
+        # Validate the other bank before M4 can touch the mailbox or staging.
+        # execute() checks each bank again at its actual vector fetch.
+        self.m0.vector(1)
+        execute(self.m4, base, "wait")
         self.expect(OFFERED, 0)
         assert self.m4.initialized
         assert not any(self.shared[1].raw)
 
-    def accept(self):
-        execute(self.m0, M0, "answer")
+    def accept(self, base=M0):
+        execute(self.m0, base, "answer")
         self.expect(OFFERED, ACCEPTED)
         assert self.m0.initialized
 

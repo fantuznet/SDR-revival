@@ -99,8 +99,8 @@ def exercise(images):
             route.page[0] = original
 
         # Fetch the initial SP and PC from address zero on each isolated CPU.
-        execute(trial.m4, 0, "wait")
-        execute(trial.m0, 0, "answer")
+        trial.offer(0)
+        trial.accept(0)
         execute(trial.m4, None, "confirm")
         execute(trial.m0, None)
         execute(trial.m4, None)
