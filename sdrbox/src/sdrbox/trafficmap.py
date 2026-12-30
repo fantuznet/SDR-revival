@@ -52,7 +52,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import landing, places, regions
+from . import faults, landing, places, regions
 from .adsb import read_json
 from .fileio import FileBoundaryError, find_line_back
 from .paths import native
@@ -837,7 +837,8 @@ def make_extension(args, config, manager):
             if self._stop.wait(5):  # let the box start first
                 return
             while True:
-                self._refresh_orbits()
+                with faults.guard(manager, "trafficmap", "satellites are not renewed"):
+                    self._refresh_orbits()
                 if self._stop.wait(SAT_REFRESH_S):
                     return
 

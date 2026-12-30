@@ -28,6 +28,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from . import clocks
 from . import config as cfg
 from .extensions import Extension
 from .processio import bounded_run
@@ -107,6 +108,7 @@ class PowerExtension(Extension):
         self.settle = settle
         self.runner = runner
         self.clock = clock
+        self._set = clocks.Shift(clock)
         self.history: dict[str, list[float]] = {}
         self.last: dict[str, dict] = {}
         self._was_active: dict[str, str] = {}
@@ -136,6 +138,8 @@ class PowerExtension(Extension):
         return result
 
     def allowed(self, device: str) -> bool:
+        if by := self._set.moved():
+            self.history = {d: [t + by for t in times] for d, times in self.history.items()}
         now = self.clock()
         recent = [t for t in self.history.get(device, []) if now - t < 86400]
         if recent and now - recent[-1] < self.cooldown:

@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aprsparse, logroom, places, safejson
+from . import aprsparse, clocks, logroom, places, safejson, storecare
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
@@ -504,8 +504,6 @@ class Store:
 
     def __init__(self, path: str | Path = DEFAULT_DB, fts: bool | None = None):
         self.path = str(path)
-        if self.path != ":memory:":
-            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._want_fts = fts
         self.box_bytes = MAX_BOX_BYTES
@@ -515,35 +513,107 @@ class Store:
         self._idle_lock = threading.Lock()
         self._readers = threading.BoundedSemaphore(READERS)
         self._closed = False
-        self._db = sqlite3.connect(
-            self.path, timeout=BUSY_WAIT, check_same_thread=False, isolation_level=None
-        )
-        self._db.row_factory = sqlite3.Row
-        places.functions(self._db)
-        with self._lock:
+        self._files = 0  # grows with every file opened: connections to an old one go
+        # What SQLite said when it found the file damaged (storecare.py repairs it).
+        self.damage: str | None = None
+        self._db, self._wal, self.fts = self._open(self.path)
+
+    # -- the file --------------------------------------------------------
+    def _open(self, path: str) -> tuple[sqlite3.Connection, bool, bool]:
+        """A connection to write with, whether readers can work beside it, and whether
+        it has a search index."""
+        if path != storecare.MEMORY:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(path, timeout=BUSY_WAIT, check_same_thread=False, isolation_level=None)
+        try:
+            db.row_factory = sqlite3.Row
+            places.functions(db)
             # Two processes opening a new database at once (the service and a
             # `sdrbox messages` export) race to switch it to WAL, and SQLite
             # answers "database is locked" at once instead of waiting.
             for attempt in range(50):
                 try:
-                    self._setup()
-                    break
+                    return db, *self._setup(db, path)
                 except sqlite3.OperationalError as exc:
                     if "locked" not in str(exc) or attempt == 49:
                         raise
                     time.sleep(0.05 + 0.01 * attempt)
+        except BaseException:
+            db.close()
+            raise
 
-    def _use_wal(self) -> bool:
-        """Whether readers and the writer can work side by side on this file."""
-        if self.path == ":memory:":
-            return False
-        return self._db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    def open_file(self, path: str) -> None:
+        """Go on with the database at `path`. Messages kept in memory move there. If it
+        cannot be opened, or they cannot be written, this one stays."""
+        with self._lock:
+            db, wal, fts = self._open(path)
+            try:
+                if self.path == storecare.MEMORY and self._db is not None:
+                    self._move(self._db, db, fts)
+            except BaseException:
+                db.close()
+                raise
+            old, self._db = self._db, db
+            self.path, self._wal, self.fts = path, wal, fts
+            self._count, self.damage = None, None
+            if old is not None:
+                old.close()
+        self._forget_readers()
 
-    def _setup(self) -> None:
-        self._wal = self._use_wal()
-        if self.path != ":memory:":
-            self._db.execute("PRAGMA synchronous=NORMAL")
-        self._db.executescript(
+    @staticmethod
+    def _move(old: sqlite3.Connection, new: sqlite3.Connection, fts: bool) -> None:
+        # Without their runs: those are numbered anew in each database.
+        new.execute("BEGIN IMMEDIATE")
+        for row in old.execute(
+            "SELECT ts, station, kind, ident, label, text, data FROM messages ORDER BY id"
+        ):
+            Store._insert(new, (*row, None), fts)
+        new.execute("COMMIT")
+
+    def shut(self) -> None:
+        """Let go of the file, so that it can be moved. Until `open_file`, reading and
+        writing fail as they do with a file that is not there."""
+        with self._lock:
+            if self._db is not None:
+                self._db.close()
+            self._db = None
+        self._forget_readers()
+
+    def _forget_readers(self) -> None:
+        with self._idle_lock:
+            self._files += 1
+            while self._idle:
+                self._idle.pop().close()
+
+    @contextlib.contextmanager
+    def _noticing(self) -> Iterator[None]:
+        """Remember that the file is damaged, whoever comes across it."""
+        try:
+            yield
+        except sqlite3.DatabaseError as exc:
+            if storecare.is_damaged(exc):
+                self.damage = str(exc)
+            raise
+
+    def _writer(self) -> sqlite3.Connection:
+        """The connection to write with; under _lock."""
+        if self._db is None:
+            gone = sqlite3.OperationalError("the message log is being repaired")
+            gone.sqlite_errorcode = sqlite3.SQLITE_CANTOPEN
+            raise gone
+        return self._db
+
+    @staticmethod
+    def _use_wal(db: sqlite3.Connection) -> bool:
+        return db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+
+    def _setup(self, db: sqlite3.Connection, path: str) -> tuple[bool, bool]:
+        wal = False
+        if path != storecare.MEMORY:
+            # Readers and the writer can work side by side then.
+            wal = self._use_wal(db)
+            db.execute("PRAGMA synchronous=NORMAL")
+        db.executescript(
             """
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY,
@@ -601,35 +671,39 @@ class Store:
             CREATE INDEX IF NOT EXISTS box_messages_ident ON box_messages(ident);
             """
         )
-        if not self._identity(self._db):
-            self._db.execute(
+        if not self._identity(db):
+            db.execute(
                 "INSERT OR IGNORE INTO store_meta VALUES ('identity', ?)", (secrets.token_hex(8),)
             )
-        cols = {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}
+        cols = {r[1] for r in db.execute("PRAGMA table_info(messages)")}
         if "run_id" not in cols:  # databases from sdrbox 0.4 and older
             try:
-                self._db.execute("ALTER TABLE messages ADD COLUMN run_id INTEGER")
+                db.execute("ALTER TABLE messages ADD COLUMN run_id INTEGER")
             except sqlite3.OperationalError as exc:  # another process just added it
                 if "duplicate column" not in str(exc):
                     raise
-        self._db.execute("CREATE INDEX IF NOT EXISTS messages_run ON messages(run_id, ts)")
-        places.setup(self._db)
-        self.fts = self._setup_fts() if self._want_fts is not False else False
+        db.execute("CREATE INDEX IF NOT EXISTS messages_run ON messages(run_id, ts)")
+        places.setup(db)
+        return wal, self._setup_fts(db) if self._want_fts is not False else False
 
-    def _setup_fts(self) -> bool:
+    @staticmethod
+    def _setup_fts(db: sqlite3.Connection) -> bool:
         try:
             for table in ("messages_fts", "box_messages_fts"):
-                self._db.execute(
+                db.execute(
                     f"CREATE VIRTUAL TABLE IF NOT EXISTS {table}"
                     " USING fts5(text, tokenize='unicode61')"
                 )
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            if "no such module" not in str(exc):  # a full disk says nothing about SQLite
+                raise
             return False
         return True
 
     def close(self) -> None:
         with self._lock:
-            self._db.close()
+            if self._db is not None:
+                self._db.close()
         with self._idle_lock:
             self._closed = True
             while self._idle:
@@ -639,11 +713,12 @@ class Store:
     def _reading(self) -> Iterator[sqlite3.Connection]:
         """A connection to read from; every statement on it sees the same moment."""
         if not self._wal:
-            with self._lock:
-                yield self._db
+            with self._lock, self._noticing():
+                yield self._writer()
             return
-        with self._readers:
+        with self._readers, self._noticing():
             with self._idle_lock:
+                files = self._files
                 if self._closed:
                     raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
                 db = self._idle.pop() if self._idle else None
@@ -661,7 +736,7 @@ class Store:
             finally:
                 # After an error nothing is known about the connection: a new one next time.
                 with self._idle_lock:
-                    if keep and not self._closed:
+                    if keep and not self._closed and files == self._files:
                         self._idle.append(db)
                     else:
                         db.close()
@@ -675,13 +750,17 @@ class Store:
         IMMEDIATE takes the turn to write at once. A transaction that reads before it
         writes would otherwise fail without any waiting when another program wrote in
         between, because it can no longer build on what it read."""
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
+        with self._lock, self._noticing():
+            db = self._writer()
+            db.execute("BEGIN IMMEDIATE")
             try:
-                yield self._db
-                self._db.execute("COMMIT")
+                yield db
+                db.execute("COMMIT")
             except BaseException:  # left open, it would refuse every message from then on
-                self._db.execute("ROLLBACK")
+                # A full or failing disk has ended it already, and that error counts.
+                if db.in_transaction:
+                    with contextlib.suppress(sqlite3.Error):
+                        db.execute("ROLLBACK")
                 self._count = None  # what was added to it did not happen
                 raise
 
@@ -726,19 +805,22 @@ class Store:
         ids: list[int] = []
         with self.writing() as db:
             for row in ready:
-                cur = db.execute(
-                    "INSERT INTO messages(ts, station, kind, ident, label, text, data, run_id)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    row,
-                )
-                if self.fts:
-                    db.execute(
-                        "INSERT INTO messages_fts(rowid, text) VALUES (?, ?)",
-                        (cur.lastrowid, row[5]),
-                    )
-                ids.append(cur.lastrowid)
+                ids.append(self._insert(db, row, self.fts))
             self._counted(len(ids))
         return ids
+
+    @staticmethod
+    def _insert(db: sqlite3.Connection, row: tuple, fts: bool) -> int:
+        cur = db.execute(
+            "INSERT INTO messages(ts, station, kind, ident, label, text, data, run_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            row,
+        )
+        if fts:
+            db.execute(
+                "INSERT INTO messages_fts(rowid, text) VALUES (?, ?)", (cur.lastrowid, row[5])
+            )
+        return cur.lastrowid
 
     def purge(self, older_than: float) -> int:
         """Delete messages received before the given epoch time, here or by another box."""
@@ -850,7 +932,7 @@ class Store:
 
     def _note_deleted(self, newest: float | None) -> None:
         """The own messages up to `newest` go now: a run from that time is not whole."""
-        if newest is not None and newest > self._deleted_to(self._db):
+        if newest is not None and newest > self._deleted_to(self._writer()):
             self._set_meta(DELETED_TO, repr(newest))
 
     def _deleted_to(self, db) -> float:
@@ -872,7 +954,7 @@ class Store:
             self._set_meta(key, value)
 
     def _set_meta(self, key: str, value: str) -> None:
-        self._db.execute("INSERT OR REPLACE INTO store_meta VALUES (?, ?)", (key, value))
+        self._writer().execute("INSERT OR REPLACE INTO store_meta VALUES (?, ?)", (key, value))
 
     # -- reading ---------------------------------------------------------
     @staticmethod
@@ -1200,7 +1282,7 @@ class Store:
         return added
 
     def _count_of_box(self, box: str, messages: int, size: int) -> None:
-        self._db.execute(
+        self._writer().execute(
             "UPDATE box_log SET messages = messages + ?, bytes = bytes + ? WHERE box = ?",
             (messages, size, box),
         )
@@ -1209,7 +1291,7 @@ class Store:
         """Delete the messages of other boxes that the condition `which` selects."""
         with self._lock:
             any_ = f"SELECT 1 FROM box_messages WHERE {which} LIMIT 1"
-            if self._db.execute(any_, params).fetchone() is None:
+            if self._writer().execute(any_, params).fetchone() is None:
                 return 0
         with self.writing() as db:
             counts = db.execute(
@@ -1259,7 +1341,7 @@ class Store:
         """How much is kept of each other box. Like count(), for the live status: it
         does not wait until a long search gives up its connection."""
         with self._lock:
-            return self._boxes(self._db)
+            return self._boxes(self._writer())
 
     @staticmethod
     def _boxes(db) -> dict[str, dict]:
@@ -1274,7 +1356,7 @@ class Store:
         self, kind: str, station: str, source: str, meta: dict, started: float | None = None
     ) -> int:
         with self._lock:
-            cur = self._db.execute(
+            cur = self._writer().execute(
                 "INSERT INTO runs(kind, station, source, started, state, meta)"
                 " VALUES (?, ?, ?, ?, 'running', ?)",
                 (kind, station, source, started or time.time(), json.dumps(meta, default=str)),
@@ -1297,24 +1379,32 @@ class Store:
         keep = [int(k) for k in keep]
         skip = f" AND id NOT IN ({','.join('?' * len(keep))})" if keep else ""
         with self._lock:
-            return self._db.execute(
-                "UPDATE runs SET state = 'interrupted', ended = coalesce(ended, ?)"
-                " WHERE state = 'running'" + skip,
-                (time.time(), *keep),
-            ).rowcount
+            return (
+                self._writer()
+                .execute(
+                    "UPDATE runs SET state = 'interrupted', ended = coalesce(ended, ?)"
+                    " WHERE state = 'running'" + skip,
+                    (time.time(), *keep),
+                )
+                .rowcount
+            )
 
     def drop_old_runs(self, before: float, most: int = 500) -> int:
         """Delete at most `most` runs that ended before the given time and have no
         messages (any more). The newest run stays: SQLite would give its number to the
         next one, and annotations in recordings name their run by it."""
         with self._lock:
-            return self._db.execute(
-                "DELETE FROM runs WHERE id IN (SELECT id FROM runs r"
-                " WHERE state != 'running' AND coalesce(ended, started) < ?"
-                " AND id < (SELECT max(id) FROM runs)"
-                " AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.run_id = r.id) LIMIT ?)",
-                (before, most),
-            ).rowcount
+            return (
+                self._writer()
+                .execute(
+                    "DELETE FROM runs WHERE id IN (SELECT id FROM runs r"
+                    " WHERE state != 'running' AND coalesce(ended, started) < ?"
+                    " AND id < (SELECT max(id) FROM runs)"
+                    " AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.run_id = r.id) LIMIT ?)",
+                    (before, most),
+                )
+                .rowcount
+            )
 
     def _run_row(
         self, r: sqlite3.Row, counts: dict | None = None, deleted_to: float = -math.inf
@@ -1513,9 +1603,9 @@ class Store:
         """Messages stored. The live status asks every second, so it is kept, and
         counted again only after another process has written to the file."""
         with self._lock:
-            version = self._db.execute("PRAGMA data_version").fetchone()[0]
+            version = self._writer().execute("PRAGMA data_version").fetchone()[0]
             if self._count is None or self._count[0] != version:
-                n = self._db.execute("SELECT count(*) FROM messages").fetchone()[0]
+                n = self._writer().execute("SELECT count(*) FROM messages").fetchone()[0]
                 self._count = version, n
             return self._count[1]
 
@@ -1671,9 +1761,9 @@ class AircraftPoller:
 
 class Waiting:
     """Decodes on their way into the store. When another program holds the database for
-    longer than a write waits (BUSY_WAIT), they stay in memory, in their order, until
-    `store` gets through. Meanwhile no decoder waits: a station whose output nobody
-    reads loses samples.
+    longer than a write waits (BUSY_WAIT), when the disk is full or the file damaged, they
+    stay in memory, in their order, until `store` gets through. Meanwhile no decoder
+    waits: a station whose output nobody reads loses samples.
     """
 
     def __init__(self, store: Store, most: int = MAX_WAITING, room: int = MAX_WAITING_BYTES):
@@ -1683,7 +1773,8 @@ class Waiting:
         self._bytes = 0
         self._lost = 0
         self._lost_at = -math.inf
-        self._lock = threading.Lock()  # of the four above
+        self._why = ""  # they wait for something else than another program
+        self._lock = threading.Lock()  # of the five above
         self._turn = threading.Lock()  # only one at a time finds out that the database is held
 
     def __len__(self) -> int:
@@ -1700,9 +1791,10 @@ class Waiting:
                 try:
                     self.target.add_many(rows, run_id=run_id)
                     return
-                except sqlite3.OperationalError as exc:
-                    if not is_busy(exc):
+                except sqlite3.DatabaseError as exc:
+                    if not storecare.can_wait(exc):
                         raise
+                    self._why = "" if is_busy(exc) else str(exc)
             now = time.time()
             with self._lock:
                 for station, data, received, decoder in rows:
@@ -1727,15 +1819,21 @@ class Waiting:
             try:
                 self.target.add_many(some, run_id=run)
                 stored += len(some)
-            except sqlite3.OperationalError as exc:
-                if is_busy(exc):
-                    break
-                self._drop(len(some))  # a full disk: they must not stand in the way of a clean-up
+            except sqlite3.DatabaseError as exc:
+                if storecare.can_wait(exc):
+                    self._why = "" if is_busy(exc) else str(exc)
+                    break  # and what comes next, a clean-up of a full disk, has its turn
+                self._drop(len(some))  # it is about these: they must not stand in the way
                 with self._lock:
                     self._lose(len(some))
                 raise
             self._drop(len(some))
         return stored
+
+    def new_file(self) -> None:
+        """The store has another database now, in which the runs have other numbers."""
+        with self._lock:
+            self._rows = deque((row, None, size) for row, _run, size in self._rows)
 
     def _drop(self, n: int) -> None:
         with self._lock:
@@ -1747,10 +1845,8 @@ class Waiting:
 
         said = []
         if n := len(self):
-            said.append(
-                f"another program writes to {self.target.path} without a pause:"
-                f" {n} decodes wait in memory"
-            )
+            why = self._why or f"another program writes to {self.target.path} without a pause"
+            said.append(f"{why}: {n} decodes wait in memory")
         if self._lost and time.monotonic() - self._lost_at < LOST_SHOWN:
             said.append(f"{self._lost} decodes could not be stored and are lost")
         return [Result("sdrbox", "message log", "WARN", "; ".join(said))] if said else []
@@ -1800,6 +1896,7 @@ def _usable(path: Path) -> bool:
 
 
 RUN_DAYS = 365  # a run without messages (any more) is kept this long, or as long as messages
+CLOCK_SEEN = "clock_seen"  # in the database: the time at the last clean-up by age
 MAX_LIVE_PARSERS = 256  # also bound station churn across configuration reloads
 
 
@@ -1817,8 +1914,11 @@ class StoreExtension(Extension):
         aircraft_interval: float = 60.0,
         boxes_max_mb: float = MAX_BOX_BYTES / 1e6,
         max_mb: float | None = None,
+        care: storecare.Care | None = None,
     ):
         self.store = store
+        self.care = care or storecare.Care(store.path)
+        self.clock = clocks.Ahead()
         self.room = logroom.LogRoom(store, logroom.limit_bytes(max_mb), retention_days)
         store.box_days = float(retention_days or 0)
         store.box_bytes = int(boxes_max_mb * 1e6)
@@ -1854,6 +1954,7 @@ class StoreExtension(Extension):
         if checks is not None:
             checks.append(self.room.health)
             checks.append(self.waiting.health)
+            checks.append(self.health)
         self.poller.on_rows = self._aircraft_decoded
         manager.subscribe("message", self.on_message)
         manager.subscribe("line", self.on_line)
@@ -1911,10 +2012,38 @@ class StoreExtension(Extension):
                 n += self.poller.poll_file(name, path)
         return n
 
+    def health(self) -> list:
+        from .health import Result
+
+        out = self.care.health()
+        if self.clock.by:
+            out.append(
+                Result(
+                    "sdrbox",
+                    "clock",
+                    "WARN",
+                    f"the clock is {self.clock.by / 86400:.0f} days after the last look at the"
+                    " message log. If it is wrong, set it right: for a day no message is deleted"
+                    " because of its age",
+                )
+            )
+        return out
+
+    def _time_is_right(self, now: float) -> bool:
+        """Whether messages may be deleted by age. A clock that ran ahead would take all."""
+        try:
+            seen = float(self.store.meta(CLOCK_SEEN) or now)
+        except ValueError:
+            seen = now
+        if not self.clock.trusted(now, seen):
+            return False
+        self.store.set_meta(CLOCK_SEEN, f"{now:.0f}")
+        return True
+
     def purge(self, now: float | None = None) -> int:
         now = self._last_purge = time.time() if now is None else now
         self.store.trim_boxes(200)  # the limit may be lower than it was
-        if not self.retention_days:
+        if not self.retention_days or not self._time_is_right(now):
             return 0
         before = now - float(self.retention_days) * 86400
         # The own ones in small steps, the decoders store in between; and for a few
@@ -1931,6 +2060,7 @@ class StoreExtension(Extension):
     def tick(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         try:
+            self._mend()
             self.waiting.store()
             self.poll_aircraft()
             if now - self._last_purge >= 3600 or self._too_old_left:
@@ -1939,6 +2069,14 @@ class StoreExtension(Extension):
                 self.room.turn(now)
         except Exception:
             self.errors += 1
+
+    def _mend(self) -> None:
+        if self.care.turn(self.store):
+            self.waiting.new_file()
+            self.room.follow()
+            emit = getattr(self.manager, "emit", None)
+            if emit is not None:
+                emit("new_log")
 
     def fill_places(self) -> None:
         """Go on with the index by place (places.py), after all that is more urgent."""
@@ -2053,19 +2191,24 @@ def make_extension(args, config, manager) -> StoreExtension | None:
     if conf.get("enabled") is False:
         return None
     explicit = getattr(args, "db", None) or conf.get("path")
-    path = default_path(config, getattr(args, "db", None))
+    path = asked = default_path(config, getattr(args, "db", None))
+    instead_of = ""
     if not explicit and not _usable(path):
         fallback = Path.home() / ".local/share/sdrbox/messages.db"
         print(f"sdrbox: {path} is not writable, keeping messages in {fallback}", file=sys.stderr)
         path = fallback
+        instead_of = str(asked)
+    care = storecare.Care(path)
+    care.instead_of = instead_of
     return StoreExtension(
-        Store(path),
+        care.open(Store),
         manager,
         retention_days=conf.get("retention_days", 30),
         poll_interval=float(conf.get("poll_interval", 5)),
         aircraft_interval=float(conf.get("aircraft_interval", 60)),
         boxes_max_mb=_boxes_max_mb(conf.get("boxes_max_mb", MAX_BOX_BYTES / 1e6)),
         max_mb=conf.get("max_mb"),
+        care=care,
     )
 
 
@@ -2122,7 +2265,11 @@ def _open_for_cli(args) -> Store | None:
     path = default_path(_config_for_cli(args), args.db)
     if not path.exists():
         return None
-    return Store(path)
+    try:
+        return Store(path)
+    except sqlite3.DatabaseError as exc:
+        # Only the service repairs it: it knows whether somebody else writes there.
+        sys.exit(f"sdrbox: cannot open {path}: {exc} (docs/troubleshooting.md)")
 
 
 def _fmt_ts(ts: float | None) -> str:

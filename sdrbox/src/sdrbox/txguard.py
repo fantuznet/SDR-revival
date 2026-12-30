@@ -35,7 +35,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import origin, rxamp
+from . import faults, origin, rxamp
 from .config import Config, ConfigError, Station
 from .extensions import Extension
 from .leases import DeviceBusy
@@ -229,6 +229,7 @@ def automation_session(manager: Any) -> Iterator[Session | None]:
 
 class TxGuard(Extension):
     name = "tx_guard"
+    required = True
 
     def __init__(
         self,
@@ -430,7 +431,8 @@ class TxGuard(Extension):
     # -- extension --------------------------------------------------------
     def _loop(self) -> None:
         while not self._stop.wait(self.check_every):
-            self.expire()
+            with faults.guard(self.manager, "tx_guard", "a transmission may not end by itself"):
+                self.expire()
 
     def start(self) -> None:
         if self._thread is None:
@@ -506,17 +508,35 @@ def add_serve_args(parser) -> None:
     )
 
 
+def _off(manager, exc: ConfigError) -> str:
+    if hasattr(manager, "faults"):
+        manager.faults.add("transmitting", "it is off, the guard uses its defaults", exc, "FAIL")
+    return str(exc)
+
+
 def make_extension(args, config: Config, manager) -> TxGuard:
     from .txconsole import TxConsole
     from .txconsole import parse_section as console_section
 
-    guard = TxGuard(manager, parse_section(config.sections.get("tx_guard"), config.stations))
+    # A mistake in these sections must not keep the receivers silent: the guard goes on
+    # with its defaults then, and nothing here transmits until the mistake is corrected.
+    off = str(getattr(args, "tx_off", "") or "")
+    try:
+        conf = parse_section(config.sections.get("tx_guard"), config.stations)
+    except ConfigError as exc:
+        conf, off = GuardConfig(), _off(manager, exc)
+    try:
+        page = console_section(config.sections.get("tx_console"))
+    except ConfigError as exc:
+        page, off = console_section(None), _off(manager, exc)
+    guard = TxGuard(manager, conf)
     guard.console = TxConsole(
         manager,
         guard,
-        console_section(config.sections.get("tx_console")),
+        page,
         allow_tx=bool(getattr(args, "allow_tx", False)),
         token_set=bool(getattr(args, "token_set", False)),
+        off=off,
     )
     return guard
 
