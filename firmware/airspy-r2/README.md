@@ -172,7 +172,7 @@ not authenticate the archive.
 | Sample integrity | Split USB reads across 1,024 more ADC completions in each format, pending interrupt at startup, mid-copy changes, reset while busy and exhaustive 12-bit packing lanes |
 | Mixed traffic | 1,000,000 deterministic events with a separate host queue, raw and packed sample comparison, delayed completions and stream restarts |
 | ARM cross-link | Two clean builds from one download with matching loadable segments, vector addresses, reset handlers, image size budgets, required and forbidden symbols, labelled M0 embedded in M4. The separate M0s links but stays halted by upstream design |
-| Linked preview startup | 5 runs to USB controller start, 21 firmware stops and 5 observer stops on synthetic peripherals |
+| Linked preview startup | 24 runs to USB controller start and 40 firmware stops on synthetic peripherals, including boundary cases for 22 waits |
 | M4 clock replay | 4,096 combinations of status, reference changes and calibration validity using the staged selection code with simulated reads |
 | M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs, plus 128 USB interrupt snapshots using the staged handlers |
 
@@ -335,6 +335,27 @@ extra 160 µs of interrupt delay every seventeenth block. Even eight lose
 At 2.5 MS/s a single 1 ms pause costs no blocks at any tested depth.
 For continuity, compare the lower rate first when bandwidth permits.
 
+### Interrupt delays during sustained acquisition
+
+Eight additional [native service trials](tests/test_service.c) model the
+two-slot preview for 8.192 seconds each. They use an uncontended bus with
+immediate USB rearming to isolate the cost of the M4 interrupt and copy.
+The fixed schedule assumes 10–36 µs of interrupt delay and 70–109 µs
+for a raw copy or 120–159 µs for packing. The paired runs add a 160 µs
+interrupt delay on selected blocks. A late copy also delays the next
+interrupt. The model excludes merged interrupts.
+
+| I/Q rate | Blocks per run | Extra delays | Raw misses | Packed misses |
+| --- | ---: | ---: | ---: | ---: |
+| 10 MS/s | 40,000 | 283 | 283 | 638 |
+| 2.5 MS/s | 10,000 | 65 | 0 | 0 |
+
+The matching controls without extra delays delivered every block. No
+USB queue filled in any of these runs. All losses came from missing the
+ADC copy deadline. Additional USB staging cannot recover those samples.
+Each delivered block is checked against a unique sample marker. The
+assumed costs do not predict the timing of an LPC4370.
+
 ### Bus contention and slow host callbacks
 
 The [native queue replay](tests/test_sram32.c) runs 32,768 high-speed
@@ -362,6 +383,34 @@ each packet through its descriptor, accounts for gaps and excludes the
 last partial read from completed callbacks. Copies and priming take zero
 simulated time. Actual host scheduling, USB retries and DMA contention
 remain unmeasured.
+
+### Adaptive host read experiment
+
+The same replay varies **host** read size between stopped acquisitions
+at 10 MS/s I/Q with packing. It keeps 16 reads within a 4 MiB payload
+budget. If all reads fill during a 4.096 s window, the next run grows
+one step. Two consecutive windows below half occupancy shrink it one
+step. Bus losses alone cannot grow the allocation. The queue must first
+drain and every simulated cancellation must be acknowledged, including
+the last partial read. A duplicate acknowledgement cannot release it.
+
+Ten windows per staging size exercise growth, a single quiet interval,
+overload at the cap and gradual shrinkage. With four 128 ms callback
+pauses per window the results were as follows.
+
+| Blocks per read | Host payload | Drops at 32 KiB | Drops at 48 KiB | Mean oldest sample age at callback, 32 KiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 24 | 2,304 KiB | 1,299 | 1,209 | 12.60 ms |
+| 32 | 3,072 KiB | 827 | 713 | 15.03 ms |
+| 42 | 4,032 KiB | 340 | 215 | 16.52 ms |
+
+At 42 blocks the pauses add no loss beyond bus contention in this
+schedule. Extending each pause to 192 ms raises the counts to 1,395 and
+1,337. Larger reads also increase sample age. For 32 KiB with ordinary
+callbacks the mean rises from 5.22 to 8.96 ms. Age includes acquisition
+and callback delay and excludes cancelled reads. The host library is
+unchanged. Real driver limits and asynchronous cancellation need separate
+testing.
 
 ### Stop and restart
 

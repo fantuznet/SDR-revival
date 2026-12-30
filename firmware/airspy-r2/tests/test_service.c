@@ -189,6 +189,116 @@ static unsigned copy_budget(bool packed)
     return runs;
 }
 
+// Keep the bus uncontended to isolate M4 interrupt and copy delays. Each
+// accepted block gets the next 12 or 16 consecutive packet opportunities.
+// A slot stays occupied from ISR entry to the end of the final packet.
+struct scheduled {
+    unsigned id, first, end;
+};
+
+static uint32_t tagged_samples(unsigned id)
+{
+    assert(id < (1u << 24));
+    return (id & 4095u) | ((id >> 12) << 16) | 0xa000b000u;
+}
+
+static void serve_until(struct scheduled queue[2], unsigned published, unsigned until)
+{
+    // At most two scheduled blocks. On a tie USB retires before ISR entry.
+    assert(published - pipe_state->retired <= 2);
+    for (unsigned i = 0; i < 2 && pipe_state->retired < published; i++) {
+        unsigned retired = pipe_state->retired, head = retired & 1u;
+        struct scheduled s = queue[head];
+        if (s.first > until)
+            break;
+        if (!q->active)
+            r2_service();
+        assert(q->active && pipe_state->slots[head].sequence == s.id);
+        assert(slot.maximum_length == (use_packing ? PACKED : RAW));
+        if (s.end > until)
+            break;
+        // Two 12-bit samples encode one unique block number. In packed
+        // order the resulting 24-bit marker repeats every three words.
+        uint32_t pair = ((s.id & 4095u) << 12) | (s.id >> 12);
+        uint32_t words[] = {(pair << 8) | (pair >> 16), (pair << 16) | (pair >> 8),
+                            (pair << 24) | pair};
+        uint32_t raw = tagged_samples(s.id);
+        assert(usb_bytes() == (const uint8_t *)&r2_usb_base[head * R2_WORDS]);
+        assert(slot.td.buffer_pointer_page[1] == BASE + head * RAW + 4096u);
+        for (unsigned j = 0; j < slot.maximum_length / 4; j++)
+            assert(r2_usb_base[head * R2_WORDS + j] == (use_packing ? words[j % 3] : raw));
+        finish();
+        assert(pipe_state->retired == retired + 1);
+    }
+}
+
+// One fixed draw per capture, including drops. Use the delay ranges in
+// test_buffers.c, but vary them independently of USB phase. The paired
+// trial adds 160 us of interrupt interference on roughly 1 in 128 blocks.
+// These are assumed costs, not timings measured on an LPC4370.
+static void jitter(unsigned period, bool packed, bool interference)
+{
+    enum { US = 130, DURATION = 8192000 * US }; // 8.192 simulated seconds
+    assert((period == FAST || period == SLOW) && DURATION % period == 0);
+    unsigned blocks = DURATION / period, cpu = 0, usb = 0;
+    unsigned published = 0, full = 0, late = 0, delayed = 0;
+    uint32_t seed = 0x52324d34u;
+    struct scheduled queue[2] = {0};
+    boot(packed);
+    for (unsigned id = 1; id <= blocks; id++) {
+        seed = seed * 1664525u + 1013904223u;
+        unsigned irq = 10 + ((seed >> 8) % 27);
+        unsigned copy = (packed ? 120 : 70) + ((seed >> 16) % 40);
+        if (interference && (seed >> 25) == 0) {
+            irq += 160;
+            delayed++;
+        }
+        unsigned adc = (id - 1) * period;
+        unsigned start = adc + irq * US;
+        if (start < cpu)
+            start = cpu; // a late copy also delays the following interrupt
+        assert(start < adc + period); // no coalesced interrupts in this model
+        serve_until(queue, published, start);
+        bool busy = published - pipe_state->retired == 2;
+        cpu = start + (busy ? 0 : copy * US);
+        // The fixture executes each ISR atomically. Model a reused ADC
+        // half via the real mid-copy terminal-count check. The next ISR
+        // consumes that pending interrupt. Never expose a draft to M0.
+        inject = cpu >= adc + period ? LAP : NONE;
+        unsigned half = (id - 1) & 1;
+        position(half);
+        uint32_t tag = tagged_samples(id);
+        for (unsigned j = 0; j < R2_WORDS; j++)
+            r2_adc_base[half * R2_WORDS + j] = tag;
+        dma.INTTCSTAT |= 1;
+        dma_isr();
+        assert(!locked && dma.INTTCSTAT == (inject == LAP));
+        if (busy)
+            full++;
+        else if (inject == LAP)
+            late++;
+        else {
+            unsigned first = (cpu + SLOT_TICKS - 1) / SLOT_TICKS * SLOT_TICKS;
+            if (first < usb)
+                first = usb;
+            usb = first + (packed ? PACKED : RAW) / PACKET * SLOT_TICKS;
+            queue[published++ & 1] = (struct scheduled){id, first, usb};
+        }
+        assert(pipe_state->observed == id && pipe_state->published == published);
+        assert(pipe_state->full == full && pipe_state->unstable == late);
+        assert(!pipe_state->dma_fault && !r2_diag.fault);
+    }
+    serve_until(queue, published, DURATION + 2 * 16 * SLOT_TICKS);
+    assert(r2_idle() && primes == published && pipe_state->retired == published);
+    assert(published + full + late == blocks && !full && !dma.INTTCSTAT);
+    // Pin this schedule, including misses on the captures following a spike.
+    assert(delayed == (interference ? (period == FAST ? 283u : 65u) : 0u));
+    assert(late == (period == FAST && interference ? (packed ? 638u : 283u) : 0u));
+    printf("8.192 s %s MS/s IQ %s: %u IRQ spikes, %u late, %u full, %u/%u delivered.\n",
+           period == FAST ? "10" : "2.5", packed ? "packed" : "raw",
+           delayed, late, full, published, blocks);
+}
+
 int main(void)
 {
     const unsigned budgets[] = {7, 8, 9, 10, 13};
@@ -211,5 +321,11 @@ int main(void)
     runs += copy_budget(true);
     assert(runs == 6552);
     puts("6552 USB schedules passed (256 blocks each, 13 phases).");
+    for (int packed = 0; packed < 2; packed++) {
+        jitter(FAST, packed, false);
+        jitter(FAST, packed, true);
+        jitter(SLOW, packed, false);
+        jitter(SLOW, packed, true);
+    }
     return 0;
 }
