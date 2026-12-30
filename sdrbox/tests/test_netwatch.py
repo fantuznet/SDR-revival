@@ -430,6 +430,16 @@ def test_a_plan_starts_nothing(box):
     assert not box.manager.quick
 
 
+def test_a_plan_says_what_stays_unsearched(box, monkeypatch):
+    monkeypatch.setattr(netplan, "MAX_SLICES", 2)
+    ask = {"radios": ["nesdr"], "bands": ["dmr:430M-440M"]}
+    got = box.post("/api/netwatch/plan", json=ask).json()
+    (later,) = got["later"]
+    assert 430e6 < later["low_hz"] < later["high_hz"] == 440e6 and got["unreached"] == []
+    box.post("/api/netwatch/start", json=ask)
+    assert box.get("/api/netwatch").json()["watch"]["later"] == got["later"]
+
+
 def test_changing_the_radios_stops_the_ones_left_out(box):
     m = box.manager
     box.post("/api/netwatch/start", json={"radios": RADIOS})

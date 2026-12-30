@@ -137,6 +137,9 @@ within ten minutes of the start still joins.
 Write your own as `tetra:423M-428M`, `dmr:438M-440M` or `tetra+dmr:460M-470M`.
 In a wide band one radio takes long: `dmr-uhf` with an RTL-SDR has 16 slices of 10
 seconds. The panel says how long a round and a whole search take.
+It also names the parts of a band that are not searched: those that no radio reaches, as
+with an Airspy HF+ above 260 MHz, and those beyond the 64 slices of one radio. The next start
+begins with the parts not seen for longest.
 
 ## What the view shows
 

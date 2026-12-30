@@ -15,6 +15,7 @@ the USB arithmetic and common reports; `sdrbox bench` measures the real ones.
 
 `sdrbox board` shows the detected board and how much of its USB budget the
 autostart stations take; the same check runs with the periodic health check.
+A PC has no such budget: there usbload.py looks at the radios that share a port.
 """
 
 from __future__ import annotations
@@ -30,7 +31,14 @@ from .processio import run_control
 MODEL_FILES = (Path("/proc/device-tree/model"), Path("/sys/firmware/devicetree/base/model"))
 
 # Bytes per complex sample on the USB link, per driver.
-BYTES_PER_SAMPLE = {"rtlsdr": 2, "hackrf": 2, "airspy": 4, "bladerf": 4}
+BYTES_PER_SAMPLE = {
+    "rtlsdr": 2,
+    "hackrf": 2,
+    "airspy": 4,
+    "airspyhf": 4,
+    "bladerf": 4,
+    "sdrplay": 4,
+}
 
 # Sample rate a station uses when the stations file gives none (decoder defaults).
 DEFAULT_RATE = {
@@ -65,7 +73,14 @@ PI3 = Board(
     "Raspberry Pi 3",
     edge=True,
     usb_budget=30e6,
-    max_rate={"rtlsdr": 2_400_000, "airspy": 2_500_000, "hackrf": 4_000_000, "bladerf": 4_000_000},
+    max_rate={
+        "rtlsdr": 2_400_000,
+        "airspy": 2_500_000,
+        "airspyhf": 768_000,
+        "sdrplay": 2_000_000,
+        "hackrf": 4_000_000,
+        "bladerf": 4_000_000,
+    },
     advice=(
         "USB 2 shared with Ethernet: one or two RTL sticks with decoders (ADS-B, rtl_433, "
         "APRS); Airspy at 2.5 MS/s at most; HackRF and bladeRF only at a few MS/s"
@@ -79,6 +94,8 @@ PI4 = Board(
     max_rate={
         "rtlsdr": 2_400_000,
         "airspy": 10_000_000,
+        "airspyhf": 768_000,
+        "sdrplay": 6_000_000,
         "hackrf": 10_000_000,
         "bladerf": 10_000_000,
     },
@@ -247,11 +264,14 @@ def cmd_board(args, out) -> int:
 
         found = make_backend(args.simulate).enumerate()
     worst = 0
-    for f in assess(board, conf, _drivers(conf, found)):
+    from . import usbload
+
+    links = usbload.check(conf, cfg.resolve(conf, found)) if not board.edge else []
+    for f in [*assess(board, conf, _drivers(conf, found)), *links]:
         out.write(f"  {f.status:<4} {f.station}: {f.detail}\n")
         worst = max(worst, {"PASS": 0, "WARN": 0, "FAIL": 1}[f.status])
-    if not board.edge:
-        out.write("  No USB budget check on a PC.\n")
+    if not board.edge and not links:
+        out.write("  Fewer than two radios on USB 2: nothing for them to share.\n")
     return worst
 
 
@@ -264,11 +284,21 @@ def add_commands(sub) -> None:
 
 
 def make_extension(args, conf, manager):
-    """Adds the board check and Pi power flags to the periodic health check."""
-    board = detect()
-    if not board.edge:
-        return None
+    """Adds the board check and Pi power flags, or a PC's shared USB links, to the
+    periodic health check."""
+    from . import usbload
     from .health import Result
+
+    board = detect()
+
+    def shared_links() -> list:
+        running = {st.device: st for st in manager.running_stations()}
+        found = usbload.check(manager.config, manager.resolved, running=running)
+        return [Result("board", f.station, f.status, f.detail) for f in found]
+
+    if not board.edge:
+        manager.health_checks.append(shared_links)
+        return None
 
     def check() -> list:
         found = [r.device for r in manager.resolved.values() if r.device]

@@ -28,6 +28,7 @@ class CommandError(ValueError):
 # What a recorder station does without `seconds:` and `rate:`.
 RECORDER_SECONDS = 60
 RECORDER_RATE = 2_400_000
+RECORDER_RATES = {"airspyhf": 768_000, "sdrplay": 2_000_000}  # what each of the models has
 
 
 # Where the .deb puts record-iq.sh and friends.
@@ -196,6 +197,11 @@ def _sdrdsp_adsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
     """Aircraft with sdrdsp's own decoder, which reads weaker messages: on Windows, where
     readsb and dump1090-fa do not run, and with `own_decoder: true` everywhere. It keeps
     the same aircraft.json, but serves no Beast port."""
+    if dev.driver == "airspyhf":
+        raise CommandError(
+            f"station {st.name!r}: airspyhf tunes up to 260 MHz; aircraft at 1090 MHz need "
+            "another radio"
+        )
     try:
         radio = sdrdsp_jobs.device_spec(st, dev, spec, s)
     except ValueError as exc:
@@ -238,6 +244,8 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         return _readsb_hackrf(st, dev, spec, s, where)
     if dev.driver == "bladerf":
         return _readsb_bladerf(st, dev, spec, s, where)
+    if dev.driver == "sdrplay":  # readsb has no driver for it
+        return _sdrdsp_adsb(st, dev, spec, s)
     if dev.driver != "rtlsdr":
         _local_only(st, dev, "readsb")
         raise CommandError(
@@ -303,6 +311,15 @@ def _readsb_hackrf(
     ]
 
 
+def runs_airspy_adsb(st: Station) -> bool:
+    return st.decoder in ("readsb", "dump1090") and not own_decoder(st)
+
+
+def airspy_adsb_mhz(st: Station) -> int:
+    """Its sample rate in millions of real samples a second."""
+    return int(st.extra.get("mlat_freq", 12))
+
+
 def _readsb_airspy(
     st: Station, dev: Device, spec: DeviceSpec, s: Settings, where: list[str]
 ) -> list[str]:
@@ -337,7 +354,8 @@ def _readsb_airspy(
         "-g",
         gain,
         "-m",
-        str(int(st.extra.get("mlat_freq", 12))),
+        str(airspy_adsb_mhz(st)),
+        *(["-p"] if spec.options.get("bitpack") == "true" else []),
         *(["-b"] if biastee.wanted(st, spec) else []),
         "-c",
         f"127.0.0.1:{airspy_in(spec, s)}:beast",
@@ -508,8 +526,11 @@ RTL433_RATES = {"airspy": (2_500_000, 3_000_000, 6_000_000, 10_000_000)}
 RTL433_ALONE = {"airspy": 2_500_000, "hackrf": 2_000_000}
 
 
+SLICED = ("airspyhf", "bladerf", "sdrplay")  # rtl_433 never opens these itself
+
+
 def _rtl_433_sliced(st: Station, dev: Device) -> bool:
-    return dev.driver == "bladerf" or (dev.driver in RTL433_ALONE and st.rate is None)
+    return dev.driver in SLICED or (dev.driver in RTL433_ALONE and st.rate is None)
 
 
 def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -519,14 +540,16 @@ def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> l
     A bladeRF adds a constant about ten times its noise at the tuned frequency,
     a HackRF one of 3 to 50 times, depending on the gain (issue 268): so tune
     beside the sensors, as for AIS and ACARS."""
-    width = st.rate or RTL433_SLICE  # what rtl_433 reads (only a bladeRF sets it here)
+    own = dev.driver in ("airspyhf", "sdrplay")  # `rate:` is the radio's own, as in its other jobs
+    # What rtl_433 reads (only a bladeRF sets it here).
+    width = RTL433_SLICE if own else st.rate or RTL433_SLICE
     if width > RTL433_SLICE_MAX:
         raise CommandError(
             f"station {st.name!r}: on a bladeRF rtl_433 reads up to "
             f"{RTL433_SLICE_MAX / 1e6:g}M, not {width}"
         )
     beside = max(DC_OFFSET_HZ, width // 2 + 100_000)
-    rate = None  # an Airspy: the lowest rate it has, 2.5M or 3M
+    rate = st.rate if own else None  # an Airspy: the lowest rate it has, 2.5M or 3M
     if dev.driver in FM_PIPE_RATE:
         # The slice has to end within 80 % of the sampled band: the filter's edges.
         need = max(FM_PIPE_RATE[dev.driver], int((beside + width / 2) / 0.4))
@@ -627,8 +650,9 @@ DIREWOLF_VOLUME = ("--volume", "0.25")
 
 # Zero-IF radios (RTL-SDR, HackRF, bladeRF) have a spike at the tuned
 # frequency: sdrdsp tunes this far off and picks the channel out of the band.
-# The Airspy samples a real IF and has no such spike.
+# The Airspy samples a real IF and has no such spike, and libairspyhf takes it out.
 DC_OFFSET_HZ = 250_000
+CLEAN_MIDDLE = ("airspy", "airspyhf")
 
 # One 12.5 kHz channel needs little bandwidth: run the wideband radios at a
 # low rate they do well instead of sdrdsp's defaults (8 and 5 MS/s).
@@ -666,7 +690,7 @@ def _sdrdsp_pipe(
     alone: list[str] | None = None,
 ) -> list[str]:
     """`sdrdsp <command> <radio> <freq> ... --out fd:3 | consumer`: sdrdsp
-    opens the radio (any of the four, local or on an edge node) and hands the
+    opens the radio (any it knows, local or on an edge node) and hands the
     decoder FM audio (rx) or a slice of raw IQ (iq) on fd 3. `alone` is what
     runs instead where GNU Radio is missing, for a decoder that can do without."""
     decoder = st.decoder or ""
@@ -685,7 +709,7 @@ def _sdrdsp_pipe(
         st = replace(st, rate=FM_PIPE_RATE[dev.driver])
     center = st.extra.get("center")
     live = st.extra.get("source") is None  # `source: file:` replays a recording
-    if center is None and live and dev.driver != "airspy":
+    if center is None and live and dev.driver not in CLEAN_MIDDLE:
         center = freq + dc_offset
     argv = [
         "env",
@@ -775,22 +799,23 @@ def direwolf_ports(st: Station) -> dict[str, int]:
     return ports
 
 
-def check_direwolf_ports(st: Station, others: Iterable[Station]) -> None:
+def check_ports(st: Station, others: Iterable[Station]) -> None:
     """Refuse a port that another station has: the second Dire Wolf would run
-    without it and say so only in its log."""
-    mine = set(direwolf_ports(st).values())
+    without it and say so only in its log, the second AIS-catcher stops."""
+    mine = {*direwolf_ports(st).values(), *ais_ports(st, 0)}
     for other in others if mine else ():
         # Two stations on one radio never run together.
         if other.name == st.name or other.device == st.device:
             continue
         try:
-            theirs = mine & set(direwolf_ports(other).values())
+            theirs = mine & {*direwolf_ports(other).values(), *ais_ports(other, 0)}
         except CommandError:
             continue  # its own start says what is wrong
         if theirs:
+            ship_map = min(theirs) in ais_ports(st, 0)
             raise CommandError(
                 f"station {st.name!r}: port {min(theirs)} belongs to station {other.name!r} "
-                "already; give each its own kiss_port and agw_port"
+                f"already; give each its own {'map_port' if ship_map else 'kiss_port and agw_port'}"
             )
 
 
@@ -842,6 +867,28 @@ AIS_SLICE = 288_000
 AIS_MAP_PORT = 8100
 
 
+def ais_ports(st: Station, default: int = AIS_MAP_PORT) -> tuple[int, ...]:
+    """The port of this station's ship map, none for another kind of station.
+    `default` is for one that names none; 0 leaves it out."""
+    if st.run != "decoder" or st.decoder != "ais-catcher":
+        return ()
+    port = st.extra.get("map_port", default)
+    try:
+        return (int(port),) if port else ()
+    except (TypeError, ValueError):
+        raise CommandError(f"station {st.name!r}: map_port is a port, not {port!r}") from None
+
+
+def share_ship_map(st: Station, running: Iterable[Station]) -> Station:
+    """A second AIS-catcher on the usual port would stop at once: it runs without a
+    ship map of its own, unless the station names a port for one."""
+    if "map_port" in st.extra or not ais_ports(st):
+        return st
+    if any(o.name != st.name and AIS_MAP_PORT in ais_ports(o) for o in running):
+        return replace(st, extra={**st.extra, "map_port": 0})
+    return st
+
+
 def _ais_freq(st: Station) -> None:
     if st.freq and abs(st.freq - AIS_CENTER) > 100_000:
         raise CommandError(
@@ -865,9 +912,8 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
     `sdrdsp iq`: AIS-catcher reads a 288 kS/s slice around 162 MHz on stdin."""
     _ais_freq(st)
     out = ["-o", "5"]  # one JSON line per message
-    port = st.extra.get("map_port", AIS_MAP_PORT)
-    if port:
-        out += ["-N", str(int(port))]
+    for port in ais_ports(st):
+        out += ["-N", str(port)]
         if oscompat.WINDOWS:
             # The dashboard is for this computer only there, too. Open to others,
             # Windows Firewall asks the person about it.
@@ -1027,27 +1073,34 @@ DECODERS = {
 }
 
 
+def _records_with_sdrdsp(driver: str) -> bool:
+    """Where record-iq.sh cannot run, and for a radio whose own recorder it does not know."""
+    return oscompat.WINDOWS or driver in RECORDER_RATES
+
+
 def _sdrdsp_recorder(st: Station, dev: Device, s: Settings, spec: DeviceSpec) -> list[str]:
-    """A recorder on Windows: record-iq.sh needs awk, df and Unix pipes. The file is of
-    the same kind, in recordings/<station> instead of iq/<day>."""
+    """A recorder without record-iq.sh (it needs awk, df and Unix pipes, and the radio's own
+    recorder). The file is of the same kind, in recordings/<station> instead of iq/<day>."""
     seconds = int(st.extra.get("seconds", RECORDER_SECONDS))
     extra = {**st.extra, "command": "record", "seconds": seconds}
-    job = replace(st, run="sdrdsp", rate=st.rate or RECORDER_RATE, extra=extra)
+    rate = st.rate or RECORDER_RATES.get(dev.driver, RECORDER_RATE)
+    job = replace(st, run="sdrdsp", rate=rate, extra=extra)
     try:
         return sdrdsp_jobs.build(job, dev, spec, s)
     except ValueError as exc:
         raise CommandError(f"station {st.name!r}: {exc}") from None
 
 
-def check_room(st: Station, s: Settings) -> None:
+def check_room(st: Station, s: Settings, driver: str = "") -> None:
     """Refuse a recorder's start when the disk would get too full. record-iq.sh does
-    this itself, so it is only for the recorder that replaces it on Windows. The demo
-    records nothing."""
-    if not oscompat.WINDOWS or st.run != "recorder" or s.demo:
+    this itself, so it is only for the recorder that replaces it. The demo records
+    nothing."""
+    if not _records_with_sdrdsp(driver) or st.run != "recorder" or s.demo:
         return
     from . import clean
 
-    need = (st.rate or RECORDER_RATE) * 4 * int(st.extra.get("seconds", RECORDER_SECONDS))
+    rate = st.rate or RECORDER_RATES.get(driver, RECORDER_RATE)
+    need = rate * 4 * int(st.extra.get("seconds", RECORDER_SECONDS))
     disk = shutil.disk_usage(next(p for p in (s.data_dir, *s.data_dir.parents) if p.exists()))
     spare = clean.min_free_bytes(disk.total)
     if disk.free - need < spare:
@@ -1059,7 +1112,7 @@ def check_room(st: Station, s: Settings) -> None:
 
 
 def recorder(st: Station, dev: Device, s: Settings, spec: DeviceSpec | None = None) -> list[str]:
-    if oscompat.WINDOWS and spec is not None:
+    if spec is not None and _records_with_sdrdsp(dev.driver):
         return _sdrdsp_recorder(st, dev, s, spec)
     _local_only(st, dev, "record-iq.sh")
     seconds = int(st.extra.get("seconds", RECORDER_SECONDS))

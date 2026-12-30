@@ -17,7 +17,7 @@
 #   proven  only when the issue says so: {date, with, said}
 # `python3 scripts/ci/field_tests.py compare` compares this file with the issues.
 # An id is stored with the results on a box, so it never changes and is never reused.
-checked: 2026-12-27
+checked: 2026-12-30
 
 areas:
   radios: The computer and its radios
@@ -75,6 +75,83 @@ tests:
         line: "Meteor recorder"
         text: "The schedule for the Meteor satellites records a real pass."
         proven: {date: 2026-12-26, with: Airspy R2, said: "Meteor-M2-3 at 45°, the full 15 minutes, and the radio given back"}
+  - id: airspyhf
+    issue: 563
+    area: radios
+    title: First run of an Airspy HF+
+    needs: an antenna for short wave and one for VHF
+    with: [airspyhf]
+    doc: airspy-hf.md
+    checks:
+      - {id: driver, line: "sudo sdrbox extras install airspy-hf", text: "“sudo sdrbox extras install airspy-hf” installs the driver, and “sdrbox devices” lists the radio."}
+      - {id: device, line: "02-check-devices.sh airspyhf", text: "“02-check-devices.sh airspyhf” passes for a minute."}
+      - {id: spectrum, line: "The live spectrum shows", text: "The live spectrum shows a known station at the right frequency, without gaps."}
+      - {id: shortwave, line: "Short wave works", text: "Short wave works in OpenWebRX+: a broadcast is at its frequency."}
+      - {id: aprs, line: "The APRS station", text: "The APRS station receives packets from the air."}
+      - {id: ships, line: "The ship or ACARS", text: "The ship or ACARS station receives messages from the air."}
+      - {id: wspr, line: "WSPR or FT8", text: "WSPR or FT8 stations are decoded on short wave."}
+      - {id: record, line: "A recording at 768", text: "A recording of 15 minutes at 768 kS/s has no lost samples."}
+      - {id: gain, line: "gain: 6 and", text: "“gain: 6” and “gain: -12” make a steady signal stronger and weaker by about that much."}
+      - {id: windows, line: "The Windows bundle", text: "The Windows bundle finds the radio, and its live spectrum runs."}
+  - id: two-airspy
+    issue: 564
+    area: radios
+    title: Two Airspy R2 on one computer
+    needs: two Airspy R2 on one computer
+    with: [airspy]
+    doc: hardware.md#two-airspys-on-one-computer
+    checks:
+      - {id: serials, line: "Both radios are found", text: "Both are found by serial, and each station keeps its radio when the cables are swapped."}
+      - {id: together, line: "02-check-devices.sh airspy --together", text: "“02-check-devices.sh airspy --together” passes with each radio in its own port."}
+      - {id: hub, line: "The same behind one", text: "Behind one USB 2 hub samples are lost, and “sdrbox board” has said so beforehand."}
+      - {id: hour, line: "Two stations at 10", text: "Two stations at 10 MS/s run for an hour without lost samples."}
+      - {id: bitpack, line: "options: {bitpack: true}", text: "With “bitpack: true” the same signals come in with a quarter less USB traffic."}
+  - id: sdrplay
+    issue: 572
+    area: radios
+    title: First run of an SDRplay RSP
+    needs: SDRplay's API service, installed by hand, and an antenna for the bands you test
+    with: [sdrplay]
+    doc: sdrplay.md
+    checks:
+      - {id: driver, line: "sudo sdrbox extras install sdrplay", text: "“sudo sdrbox extras install sdrplay” explains the API service when it is missing, and builds the driver once it is there."}
+      - {id: device, line: "sdrbox devices", text: "“sdrbox devices” lists the radio with its serial, and “sdrbox doctor” names it."}
+      - {id: spectrum, line: "The live spectrum shows", text: "The live spectrum shows a known FM station at the right frequency, without gaps, at 2 and at 10 MS/s."}
+      - {id: antenna, line: "antenna: Antenna B", text: "“antenna: Antenna B” listens at the other input of a model with several."}
+      - {id: gain, line: "gain: 10 and", text: "“gain: 10” and “gain: 30” make a steady signal weaker and stronger by about 20 dB."}
+      - {id: aircraft, line: "Aircraft are decoded", text: "Aircraft are decoded at 1090 MHz."}
+      - {id: decoders, line: "A sensor (433.92", text: "A sensor and the APRS station receive messages from the air."}
+      - {id: record, line: "A recording at 2", text: "A recording of 15 minutes at 2 MS/s has no lost samples."}
+      - {id: bias, line: "bias_tee: true", text: "“bias_tee: true” powers an amplifier, and “false” takes the power away. Measure it first."}
+      - {id: container, line: "OpenWebRX+ in its container", text: "OpenWebRX+ opens the radio while the computer's own API service is running."}
+      - {id: duo, line: "An RSPduo with", text: "An RSPduo with “mode: ST” keeps its tuner."}
+  - id: rtl-v4
+    issue: 573
+    area: radios
+    title: Short wave on an RTL-SDR Blog V4
+    needs: an RTL-SDR Blog V4 and an antenna for short wave
+    with: [rtlsdr]
+    doc: more-radios.md
+    checks:
+      - {id: named, line: "sdrbox devices", text: "“sdrbox devices” and “About this radio” name the V4 and its range from 500 kHz."}
+      - {id: shortwave, line: "The live spectrum at 7.1", text: "The live spectrum at 7.1 MHz shows short wave stations at their frequencies."}
+      - {id: plain, line: "The live spectrum refuses", text: "It refuses 7.1 MHz on a plain stick beside it, and says why."}
+      - {id: wspr, line: "WSPR or FT8", text: "WSPR or FT8 stations are decoded on 40 m."}
+      - {id: aircraft, line: "Aircraft at 1090", text: "Aircraft at 1090 MHz come in as well as on a V3."}
+      - {id: bias, line: "bias_tee: true", text: "“bias_tee: true” powers an amplifier."}
+  - id: hackrf-pro
+    issue: 574
+    area: radios
+    title: First run of a HackRF Pro
+    needs: a HackRF Pro and an antenna for medium wave
+    with: [hackrf]
+    doc: more-radios.md
+    checks:
+      - {id: named, line: "sdrbox devices", text: "“sdrbox devices” names the HackRF Pro, and “About this radio” says 100 kHz to 6 GHz."}
+      - {id: medium, line: "The live spectrum at 1", text: "The live spectrum at 1 MHz shows a medium wave station at its frequency."}
+      - {id: decoder, line: "A decoder that uses", text: "A decoder for the HackRF One receives messages from the air."}
+      - {id: firmware, line: "sdrbox firmware status", text: "“sdrbox firmware status” names the board and offers only images for the Pro."}
+      - {id: older, line: "With an older", text: "With an older libhackrf it still works as a HackRF One."}
   - id: bladerf
     issue: 11
     area: radios

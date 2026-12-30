@@ -36,7 +36,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import biastee, fileio, oscompat, rfmeasure
+from . import biastee, fileio, oscompat, rfmeasure, sdrdsp_jobs
 from .extensions import Extension
 from .leases import DeviceBusy
 from .processio import run_control
@@ -559,7 +559,7 @@ class Checkup(Extension):
                         if time.monotonic() >= until:
                             raise CheckupError(f"{name} is busy: {exc}") from None
                         time.sleep(0.2)
-                target = f"{r.device.driver}:serial={r.device.serial}"
+                target = sdrdsp_jobs.target(r.device, r.spec.options)
                 settings = options(r, getattr(self.manager, "config", None))
             code, text = self.runner(command(target, freq, rx["gain"], settings), TIMEOUT_S)
             if self._cancel.is_set():
@@ -707,7 +707,7 @@ def cmd_checkup(args: Any, out: Any = None, runner: Callable | None = None) -> i
         )
     settings = {} if args.simulate else options(r, conf)
     gain = NOISE_GAIN.get(r.device.driver, 20.0) if args.gain is None else args.gain
-    target = "simulate" if args.simulate else f"{r.device.driver}:serial={r.device.serial}"
+    target = "simulate" if args.simulate else sdrdsp_jobs.target(r.device, r.spec.options)
     argv = command(target, freq, gain, settings)
     _, said = (runner or bench.run)(argv, TIMEOUT_S)
     try:

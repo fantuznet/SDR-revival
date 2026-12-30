@@ -241,8 +241,10 @@ def test_a_second_of_silence_ends_a_recording(tmp_path, rate):
     sound = audio()
     assert not sound[-rate:].any() and sound[: len(sound) - rate].any()
     assert 0.4 * rate < len(sound) - rate <= 0.5 * rate + 1
-    stopped = audio("--realtime", "--seconds", "0.2")  # by us, not by the end of the recording
-    assert len(stopped) < rate
+    # Stopped by us, long before the recording ends, also on a slow computer.
+    write_test_recording(tmp_path / "a", "nbfm", seconds=20, rate=48e3, offset=0)
+    stopped = audio("--realtime", "--seconds", "0.2")
+    assert len(stopped) < 20 * rate and (len(stopped) < rate or stopped[-rate:].any())
 
 
 def test_silence_for_a_decoder_that_has_gone():

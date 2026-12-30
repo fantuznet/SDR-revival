@@ -41,6 +41,8 @@ the live and Pi image builds), else from the board (`sdrbox board`); set
 | `decoders` | ISM sensors (rtl_433), pagers (multimon-ng), APRS (Dire Wolf) | default | default | default | default |
 | `adsb` | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb; on Windows sdrdsp) | default | default | default | default |
 | `ais-acars` | Ships (AIS-catcher) and aircraft messages (ACARS, acarsdec) | default | default | default | default |
+| `airspy-hf` | Airspy HF+ driver for SoapySDR: a package where the distribution has it, else built from source | default | default | default | default |
+| `sdrplay` | SDRplay RSP driver for SoapySDR: needs SDRplay's own API service, which you install by hand first | add | add | add | - |
 | `more-decoders` | Weather satellites (SatDump), FT8/WSPR (WSJT-X), digital modes (fldigi), DAB radio (welle.io), GNSS (gnss-sdr), cubesats (gr-satellites) | default | default | add | - |
 | `desktop` | Desktop SDR apps: SDR++, Gqrx, Inspectrum | default | default | - | - |
 | `gpu` | GPU acceleration for sdrdsp (Vulkan, sdrdsp accel) | add | default | - | - |
@@ -113,57 +115,57 @@ does not replace a physical qualification record for that radio, driver and
 operation.
 
 <!-- radios:start -->
-| Feature | RTL-SDR | Airspy R2 / Mini | HackRF One | bladeRF x115 |
-| --- | --- | --- | --- | --- |
-| Free for SDR++ / GNU Radio (explore) | yes | yes | yes | yes |
-| Live spectrum and waterfall | yes | yes | yes | yes |
-| Aircraft (ADS-B, readsb) | yes | yes | yes | yes |
-| ISM sensors 433 MHz (rtl_433) | yes | yes | yes | yes |
-| ISM sensors 868 MHz (rtl_433) | yes | yes | yes | yes |
-| APRS 144.800 MHz (Dire Wolf) | yes | yes | yes | with XB-200 |
-| Ships (AIS 162 MHz, AIS-catcher) | yes | yes | yes | with XB-200 |
-| Aircraft messages (ACARS 131.5-131.8 MHz, acarsdec) | yes | yes | yes | with XB-200 |
-| Pagers, DAPNET 439.9875 MHz (multimon-ng) | yes | yes | yes | yes |
-| Watch 2 m calling 145.500 MHz (signal events) | yes | yes | yes | with XB-200 |
-| Watch 70 cm 433.500 MHz (signal events) | yes | yes | yes | yes |
-| Airband guard 121.500 MHz (AM, signal events) | yes | yes | yes | with XB-200 |
-| Burst hunter 433 MHz (gadget hunt) | yes | yes | yes | yes |
-| Burst hunter 868 MHz (gadget hunt) | yes | yes | yes | yes |
-| Record Meteor-M LRPT pass (137.9 MHz, 15 min) | yes | yes | yes | with XB-200 |
-| Experiment: meteors (live) | yes | yes | yes | with XB-200 |
-| Experiment: hydrogen (live) | yes | yes | yes | yes |
-| Experiment: presence (live) | yes | yes | yes | yes |
-| Experiment: navaids (live) | yes | yes | yes | with XB-200 |
-| Experiment: trunk-id (live) | yes | yes | yes | yes |
-| Experiment: sync-id (live) | yes | yes | yes | yes |
-| Experiment: tetra (live) | yes | yes | yes | yes |
-| Experiment: dmr (live) | yes | yes | yes | yes |
-| Experiment: radiosonde (live) | yes | yes | yes | yes |
-| Experiment: fm-stations (live) | yes | yes | yes | with XB-200 |
-| Experiment: known-senders (live) | yes | yes | yes | with XB-200 |
-| Experiment: doppler-pass (live) | yes | yes | yes | with XB-200 |
-| Experiment: sid (live) | no | with SpyVerter | no | no |
-| Experiment: sferics (live) | no | with SpyVerter | no | no |
-| Experiment: clocks (live) | with direct sampling | with SpyVerter | yes | with XB-200 |
-| Experiment: wspr (live) | with direct sampling | with SpyVerter | yes | with XB-200 |
-| Experiment: gps-tof (live) | yes | yes | yes | yes |
-| Experiment: echo-tof (live) | yes | yes | yes | with XB-200 |
-| Experiment: moon-echo (live) | yes | yes | yes | with XB-200 |
-| Experiment: faraday (live) | yes | yes | yes | with XB-200 |
-| Experiment: radio-check (live) | yes | yes | yes | with XB-200 |
-| Experiment: talk-o-meter (live) | yes | yes | yes | with XB-200 |
-| Experiment: band-music (live) | yes | yes | yes | with XB-200 |
-| Experiment: ism-census (live) | yes | yes | yes | yes |
-| Experiment: aprs (live) | yes | yes | yes | with XB-200 |
-| Experiment: spectrum-watch (live) | no | no | yes | yes |
-| Experiment: pmr446 (live) | yes | yes | yes | yes |
-| Experiment: coax-light (live) | yes | yes | yes | yes |
-| FT8 on 20 m, 14.074 MHz USB (WSJT-X) | with direct sampling | with SpyVerter | yes | with XB-200 |
-| DAB+ digital radio, Band III (welle.io) | yes | yes | yes | with XB-200 |
-| Weather satellite images, Meteor-M 137.9 MHz (SatDump) | yes | yes | yes | with XB-200 |
-| Amateur cubesats, 435-438 MHz (gr-satellites) | yes | yes | yes | yes |
-| GPS L1 1575.42 MHz (gnss-sdr) | yes | yes | yes | yes |
-| Transmit | no, receive only | no, receive only | yes (TX guard) | yes (TX guard) |
+| Feature | RTL-SDR | Airspy R2 / Mini | Airspy HF+ | SDRplay RSP | HackRF One | bladeRF x115 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Free for SDR++ / GNU Radio (explore) | yes | yes | yes | yes | yes | yes |
+| Live spectrum and waterfall | yes | yes | yes | yes | yes | yes |
+| Aircraft (ADS-B, readsb) | yes | yes | no | yes | yes | yes |
+| ISM sensors 433 MHz (rtl_433) | yes | yes | no | yes | yes | yes |
+| ISM sensors 868 MHz (rtl_433) | yes | yes | no | yes | yes | yes |
+| APRS 144.800 MHz (Dire Wolf) | yes | yes | yes | yes | yes | with XB-200 |
+| Ships (AIS 162 MHz, AIS-catcher) | yes | yes | yes | yes | yes | with XB-200 |
+| Aircraft messages (ACARS 131.5-131.8 MHz, acarsdec) | yes | yes | yes | yes | yes | with XB-200 |
+| Pagers, DAPNET 439.9875 MHz (multimon-ng) | yes | yes | no | yes | yes | yes |
+| Watch 2 m calling 145.500 MHz (signal events) | yes | yes | yes | yes | yes | with XB-200 |
+| Watch 70 cm 433.500 MHz (signal events) | yes | yes | no | yes | yes | yes |
+| Airband guard 121.500 MHz (AM, signal events) | yes | yes | yes | yes | yes | with XB-200 |
+| Burst hunter 433 MHz (gadget hunt) | yes | yes | no | yes | yes | yes |
+| Burst hunter 868 MHz (gadget hunt) | yes | yes | no | yes | yes | yes |
+| Record Meteor-M LRPT pass (137.9 MHz, 15 min) | yes | yes | yes | yes | yes | with XB-200 |
+| Experiment: meteors (live) | yes | yes | yes | yes | yes | with XB-200 |
+| Experiment: hydrogen (live) | yes | yes | no | yes | yes | yes |
+| Experiment: presence (live) | yes | yes | no | yes | yes | yes |
+| Experiment: navaids (live) | yes | yes | yes | yes | yes | with XB-200 |
+| Experiment: trunk-id (live) | yes | yes | no | yes | yes | yes |
+| Experiment: sync-id (live) | yes | yes | no | yes | yes | yes |
+| Experiment: tetra (live) | yes | yes | no | yes | yes | yes |
+| Experiment: dmr (live) | yes | yes | no | yes | yes | yes |
+| Experiment: radiosonde (live) | yes | yes | no | yes | yes | yes |
+| Experiment: fm-stations (live) | yes | yes | no | yes | yes | with XB-200 |
+| Experiment: known-senders (live) | yes | yes | no | yes | yes | with XB-200 |
+| Experiment: doppler-pass (live) | yes | yes | yes | yes | yes | with XB-200 |
+| Experiment: sid (live) | no | with SpyVerter | yes | yes | no | no |
+| Experiment: sferics (live) | no | with SpyVerter | yes | yes | no | no |
+| Experiment: clocks (live) | with direct sampling | with SpyVerter | yes | yes | yes | with XB-200 |
+| Experiment: wspr (live) | with direct sampling | with SpyVerter | yes | yes | yes | with XB-200 |
+| Experiment: gps-tof (live) | yes | yes | no | yes | yes | yes |
+| Experiment: echo-tof (live) | yes | yes | no | yes | yes | with XB-200 |
+| Experiment: moon-echo (live) | yes | yes | yes | yes | yes | with XB-200 |
+| Experiment: faraday (live) | yes | yes | yes | yes | yes | with XB-200 |
+| Experiment: radio-check (live) | yes | yes | no | yes | yes | with XB-200 |
+| Experiment: talk-o-meter (live) | yes | yes | yes | yes | yes | with XB-200 |
+| Experiment: band-music (live) | yes | yes | no | yes | yes | with XB-200 |
+| Experiment: ism-census (live) | yes | yes | no | yes | yes | yes |
+| Experiment: aprs (live) | yes | yes | yes | yes | yes | with XB-200 |
+| Experiment: spectrum-watch (live) | no | no | no | no | yes | yes |
+| Experiment: pmr446 (live) | yes | yes | no | yes | yes | yes |
+| Experiment: coax-light (live) | yes | yes | yes | yes | yes | yes |
+| FT8 on 20 m, 14.074 MHz USB (WSJT-X) | with direct sampling | with SpyVerter | yes | yes | yes | with XB-200 |
+| DAB+ digital radio, Band III (welle.io) | yes | yes | no | yes | yes | with XB-200 |
+| Weather satellite images, Meteor-M 137.9 MHz (SatDump) | yes | yes | yes | yes | yes | with XB-200 |
+| Amateur cubesats, 435-438 MHz (gr-satellites) | yes | yes | no | yes | yes | yes |
+| GPS L1 1575.42 MHz (gnss-sdr) | yes | yes | no | yes | yes | yes |
+| Transmit | no, receive only | no, receive only | no, receive only | no, receive only | yes (TX guard) | yes (TX guard) |
 <!-- radios:end -->
 
 A feature whose programs are not installed on the box shows

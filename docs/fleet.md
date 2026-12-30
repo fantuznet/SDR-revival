@@ -77,6 +77,30 @@ does not bring it back. The page names what ended, so that you can start it
 again. A station that shows **ready** has started and opens its radio when
 somebody uses it, as `hackrf-web` does.
 
+## Share the radios out over several computers
+
+Install SDR box on every computer that has a radio, let each one do its own decoding, and pair
+them. That needs hardly any network, and a computer that is off takes only its own radios with it.
+The main box can be any of them.
+
+| Radio | Where it fits best |
+| --- | --- |
+| Airspy R2 at 10 MS/s | a PC, straight in a port of its own ([two on one PC](hardware.md#two-airspys-on-one-computer)) |
+| HackRF, bladeRF, [SDRplay RSP](sdrplay.md) | a PC |
+| [Airspy HF+](airspy-hf.md), RTL-SDR | any computer, also a Raspberry Pi. An HF+ belongs far from switching power supplies and monitors, so a small computer near its antenna is a good place |
+
+What works across computers, and what does not:
+
+- The **Fleet** page, its map and the message log show the stations of all of them, whatever the
+  radio.
+- Each computer plans its own radios. The [network watch](network-watch.md) divides the bands
+  between the radios of one computer, not between computers: give each its own bands.
+- A computer can [lend its radios](raspberry-pi.md#using-the-pis-radios-from-the-main-box) to
+  another over the network. The samples then cross the cable: about 3 MB/s for an HF+, 10 MB/s for
+  an RTL-SDR and 40 MB/s for an Airspy R2 at 10 MS/s, a third of a gigabit link.
+
+An HF+ lent over the network was tried with a stand-in driver on one computer only.
+
 ## Who trusts whom
 
 A dashboard login opens everything on a box, so handing the main box the

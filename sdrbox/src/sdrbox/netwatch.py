@@ -44,7 +44,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -184,7 +184,14 @@ def plan_view(plan: netplan.Plan, dwell: float) -> dict:
             }
         )
     missed = [{"label": t.label, "frequency_hz": t.hz} for t in plan.missed]
-    return {"radios": radios, "missed": missed, "dwell": dwell}
+    spans = lambda parts: [{"low_hz": lo, "high_hz": hi} for lo, hi in parts]  # noqa: E731
+    return {
+        "radios": radios,
+        "missed": missed,
+        "unreached": spans(plan.unreached),
+        "later": spans(plan.later),
+        "dwell": dwell,
+    }
 
 
 @dataclass
@@ -377,7 +384,7 @@ class Coordinator:
                 continue
             looks[name] = mine
             watch.left.pop(name, None)
-        watch.plan = netplan.Plan(looks, plan.missed)
+        watch.plan = replace(plan, looks=looks)
         watch.planned = self.clock()
 
     def _start_job(self, st: Station) -> None:
@@ -966,6 +973,13 @@ def cmd_plan(args, out) -> int:
     _table(rows, out)
     for m in shown["missed"]:
         out.write(f"No radio reaches {m['label']}\n")
+    for part in shown["unreached"]:
+        out.write(f"Not searched: {_span(part)}. No free radio reaches it\n")
+    for part in shown["later"]:
+        out.write(
+            f"Not searched: {_span(part)}. A radio takes {netplan.MAX_SLICES} slices; "
+            "add one or choose fewer bands. The next start begins there\n"
+        )
     out.write("\nAs stations, if you want to keep this plan:\n")
     for r in shown["radios"]:
         if r["fields"]:
@@ -975,6 +989,10 @@ def cmd_plan(args, out) -> int:
             fields["autostart"] = False
             out.write(f"  nets-{r['device']}: {json.dumps(fields)}\n")
     return 0
+
+
+def _span(part: dict) -> str:
+    return f"{part['low_hz'] / 1e6:.3f} to {part['high_hz'] / 1e6:.3f} MHz"
 
 
 def cmd_bands(args, out) -> int:

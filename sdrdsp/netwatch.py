@@ -143,7 +143,7 @@ class SoapyRadio:
 
             hackrf.restore_for(spec)  # another program can have left it beside every frequency
         from . import gainenv
-        from .devices import DEVICES, airspy_native_rate, check_tuning, driver_settings
+        from .devices import DEVICES, OWN_RATES, check_tuning, driver_settings, native_rate
         from .inventions.live import pick_rate
         from .spectrum import confirm_rate
 
@@ -157,8 +157,8 @@ class SoapyRadio:
         self.rx = rx = soapy.SOAPY_SDR_RX
         rate = chosen = float(hw.get("rate") or 0)
         self.dev = dev = soapy.Device(spec.soapy_args())
-        if spec.kind == "airspy":  # an R2 and a Mini differ
-            rate = airspy_native_rate(dev, rx, rate or None)
+        if spec.kind in OWN_RATES:  # an R2 and a Mini differ
+            rate = native_rate(spec.kind, dev, rx, rate or None)
         self.rate = rate = rate or pick_rate(spec.kind, WANTED_RATE)
         if rate > MAX_RATE:
             raise WatchError(f"at most {MAX_RATE / 1e6:g} MS/s")
@@ -166,7 +166,7 @@ class SoapyRadio:
         if callable(first_hz):
             first_hz = first_hz(rate)
         self.centre_hz = first_hz
-        check_tuning(spec.kind, first_hz + self.up, rate, self.settings)
+        check_tuning(spec, first_hz + self.up, rate, self.settings)
         for key, value in self.settings.items():
             dev.writeSetting(key, str(value))
         self.times, width = 1, 0.0  # how much faster the radio itself runs, and its filter
@@ -557,7 +557,7 @@ def _check_reach(spec, plan: list[Slice], hw: dict) -> None:
 
     for s in plan:
         # Samples are all that these monitors need, so what holds for one holds for each.
-        why = radio_check("tetra", spec.kind, hw["upconverter"], hw["settings"], s.hz)
+        why = radio_check("tetra", spec, hw["upconverter"], hw["settings"], s.hz)
         if why:
             raise WatchError(f"slice {s}: {why}")
 
@@ -632,7 +632,10 @@ def add_parser(sub) -> None:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("radio", help="rtlsdr, airspy, hackrf, bladerf (:serial=...), sim, or demo")
+    p.add_argument(
+        "radio",
+        help="rtlsdr, airspy, airspyhf, hackrf, bladerf, sdrplay (:serial=...), sim, or demo",
+    )
     p.add_argument("--slice", action="append", help="visit every round, e.g. tetra+dmr:460M")
     p.add_argument("--search", action="append", help="visit in turn, one per round")
     p.add_argument("--dwell", type=float, default=10.0, help="seconds per visit (default 10)")

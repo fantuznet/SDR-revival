@@ -356,7 +356,14 @@ def guide(name: str, module=None, country: str | None = None) -> dict:
     return out
 
 
-RADIO_ORDER = ("airspy", "hackrf", "rtlsdr", "bladerf")  # the example picks the first that can
+RADIO_ORDER = (
+    "airspy",
+    "hackrf",
+    "rtlsdr",
+    "bladerf",
+    "airspyhf",
+    "sdrplay",
+)  # the example picks the first that can
 
 
 def example_radio(name: str) -> str:

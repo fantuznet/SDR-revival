@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   1. Creates a conda environment from environment.yml (Python, GNU Radio,
-     SoapySDR and the RTL-SDR, Airspy, HackRF and bladeRF drivers, conda-forge).
+     SoapySDR and the RTL-SDR, Airspy, Airspy HF+, HackRF and bladeRF drivers, conda-forge).
   2. pip-installs sdrbox into it and packs it relocatable with conda-pack
      (the launchers run conda-unpack on first start), without the files that
      exclude.txt names.

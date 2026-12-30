@@ -671,3 +671,13 @@ def test_windows_setup_without_radios(tmp_path, monkeypatch):
     a = args(tmp_path, yes=True, firstboot=True, simulate=nothing)
     assert wizard.run_setup(a, out, runner=run) == 0
     assert "sdrbox drivers" in out.getvalue() and run.calls == []
+
+
+def test_two_airspys_get_their_own_stations():
+    two = [
+        Device("airspy", s, f"AirSpy R2 [{s}]") for s in ("a74068c82f531693", "b7f3b2c9a1d0e8f6")
+    ]
+    p = wizard.propose(two, wizard.Prompter(io.StringIO(), assume_yes=True))
+    assert {d["match"]["serial"] for d in p.devices.values()} == {d.serial for d in two}
+    ships = [s for s in p.stations.values() if s.get("decoder") == "ais-catcher"]
+    assert [s["device"] for s in ships] == ["airspy", "airspy-2"]

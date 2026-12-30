@@ -87,9 +87,39 @@ cut one: [docs/releasing.md](docs/releasing.md).
   inputs and a simulated HF+ pilot](docs/airspy-families.md).
 - Plan converter paths for Airspy R2 and Mini, plus the published Ranger
   design targets, with separate checks for each antenna input.
+- Two Airspys on one computer: `sdrbox board` and the periodic health check of
+  a PC name radios that share one USB 2 link and stream more than it carries,
+  with the ways out. `02-check-devices.sh airspy` tests every Airspy by its
+  serial, a Mini at its own highest rate, and all at once with `--together`.
+  Not yet tried on two real ones.
+- [Airspy HF+ Dual Port and Discovery](docs/airspy-hf.md) from the USB
+  permission to the decoders: live spectrum, APRS, ships, ACARS, airband,
+  WSPR, satellite recordings, network watch, planner, setup, health check and
+  OpenWebRX+. `sdrbox extras install airspy-hf` adds the driver where the
+  distribution has none. Not yet tried on a real one.
+- [SDRplay RSP](docs/sdrplay.md) in `sdrdsp` and the decoders, not only in
+  OpenWebRX+: live spectrum, aircraft, sensors, APRS, ships, ACARS, pagers,
+  recordings, network watch, inputs and bias tee.
+  `sdrbox extras install sdrplay` builds the driver once you have installed
+  SDRplay's own API service by hand. Not yet tried on a real one.
+- An RTL-SDR Blog V4 reaches short wave from 500 kHz in `sdrdsp`, the spectrum
+  view and the planner. A HackRF Pro reaches down to 100 kHz. Not yet tried
+  on real ones.
+- [More radio models](docs/more-radios.md): which receivers could come next
+  and what each of them needs.
 
 ### Fixed
 
+- The network watch names the parts of a band that it does not search, because
+  no radio reaches them or because one radio would need more than 64 slices.
+  Before, it left them out without a word (#565).
+- `sdrdsp` says in a sentence that the computer of a lent radio does not answer.
+  Before, it ended with a traceback.
+- `options: {bitpack: true}` on an Airspy had no effect: the driver got `True`,
+  and it takes `true`. It now reaches OpenWebRX+, `sdrdsp` and `airspy_adsb`.
+- A second AIS-catcher, on another radio, stopped at once because the first
+  had port 8100. It now runs without a ship map of its own, unless
+  `map_port:` names one.
 - The long wave profile of OpenWebRX+ starts on 225 kHz (Polish Radio): the BBC left 198 kHz
   in June 2026. In Great Britain the 23 cm profile goes to 1325 MHz, like the licence (#373).
 - The box's own aircraft decoder says how much of the signal is lost when a computer is too

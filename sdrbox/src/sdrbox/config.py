@@ -354,7 +354,8 @@ def parse(data: dict[str, Any]) -> Config:
             raise ConfigError(f"device {name!r}: needs a non-empty 'match' mapping")
         ppm = _ppm(name, raw.get("ppm", 0))
         options = {
-            str(k): str(v)
+            # SoapySDR's drivers compare a switch with "true"
+            str(k): str(v).lower() if isinstance(v, bool) else str(v)
             for k, v in _mapping(f"device {name!r}: options", raw.get("options")).items()
         }
         try:

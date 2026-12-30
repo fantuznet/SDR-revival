@@ -27,7 +27,7 @@ https://github.com/fantuznet/sdr-revival/releases/latest
 
 What is in it
   python\   Python with GNU Radio 3.10, SoapySDR and the RTL-SDR, Airspy,
-            HackRF and bladeRF drivers and tools (conda-forge)
+            Airspy HF+, HackRF and bladeRF drivers and tools (conda-forge)
   app\      sdrdsp, GNU Radio flowgraphs, example configs
   bin\      decoders with official Windows builds
   THIRD-PARTY.txt lists every program and library with its version, licence and

@@ -48,9 +48,17 @@ from .inventory import Device
 
 # SoapySDR setting that switches it, per driver (SoapyAirspy, SoapyRTLSDR,
 # SoapyHackRF, SoapyBladeRF).
-SOAPY_KEY = {"airspy": "biastee", "rtlsdr": "biastee", "hackrf": "bias_tx", "bladerf": "biastee_rx"}
+SOAPY_KEY = {
+    "airspy": "biastee",
+    "rtlsdr": "biastee",
+    "hackrf": "bias_tx",
+    "bladerf": "biastee_rx",
+    "sdrplay": "biasT_ctrl",
+}
 # Every spelling found in a radio's options or a station's settings.
-SOAPY_KEYS = ("biastee", "bias_tx", "biastee_rx", "bias_tee")
+SOAPY_KEYS = ("biastee", "bias_tx", "biastee_rx", "bias_tee", "biast_ctrl")
+# Options of an SDRplay that choose its input and mode when it is opened. No settings.
+CHOICES = ("mode", "antenna")
 
 
 @dataclass(frozen=True)
@@ -91,6 +99,13 @@ SUPPORT: dict[str, Support] = {
         "see Nuand",
         "bladeRF 2.0 micro (xA4/xA9) only",
         "the bladeRF 1 (x40, x115) has no bias tee: use an external bias tee or powered splitter",
+    ),
+    "sdrplay": Support(
+        "some",
+        "4.7 V",
+        "100 mA",
+        "SDRplay RSP models after the RSP1",
+        "on one input only where there are several: antenna B of an RSPdx or RSPdx-R2",
     ),
 }
 
@@ -167,6 +182,12 @@ def strip_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in settings.items() if str(k).lower() not in SOAPY_KEYS}
 
 
+def _no_choices(settings: dict[str, str], driver: str) -> dict[str, str]:
+    if driver != "sdrplay":
+        return settings
+    return {k: v for k, v in settings.items() if k not in CHOICES}
+
+
 def radio_settings(st, spec, driver: str) -> dict[str, str]:
     """The radio's SoapySDR settings for station `st` with the bias tee as wanted:
     options, then the station's settings, bias spelt for the driver. The bias
@@ -174,7 +195,7 @@ def radio_settings(st, spec, driver: str) -> dict[str, str]:
     is not asked to switch it."""
     raw = {**spec.options, **{str(k): v for k, v in (st.extra.get("settings") or {}).items()}}
     out = {k: ("true" if v is True else "false" if v is False else str(v)) for k, v in raw.items()}
-    out = strip_settings(out)
+    out = _no_choices(strip_settings(out), driver)
     on = wanted(st, spec)
     if on or (explicit(st, spec) and support(driver).can == "yes"):
         out.update(soapy_setting(driver, on))
@@ -185,6 +206,7 @@ def device_settings(spec, driver: str) -> dict[str, str]:
     """A radio's options with its own bias tee (views that open the radio
     without a station: spectrum, survey, bench, calibration, gain tuning)."""
     out = strip_settings({str(k): str(v) for k, v in spec.options.items()})
+    out = _no_choices(out, driver)
     # Views bypass the station launch hook. A previous job can leave DC on.
     on = bool(getattr(spec, "bias_tee", None))
     if on or support(driver).can == "yes":
