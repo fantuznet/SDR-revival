@@ -1,7 +1,7 @@
 # sdrbox and sdrdsp on Windows
 
 For Windows 10 and 11 (x64): sdrbox, the dashboard, sdrdsp, GNU Radio 3.10,
-SoapySDR and the drivers and tools for the RTL-SDR, Airspy, HackRF and bladeRF,
+SoapySDR and the drivers and tools for the RTL-SDR, Airspy, Airspy HF+, HackRF and bladeRF,
 a POSIX shell (MSYS2 sh, dd) for the decoder pipelines, and the decoders that
 publish official Windows builds. As a setup program, or as a zip that runs
 without installing.
@@ -68,8 +68,8 @@ From the zip to the setup program: copy the folders inside `data\` to
 
 ## Radio drivers
 
-Windows reaches a radio through a generic USB driver, WinUSB. An Airspy and a
-HackRF ask for it themselves. An RTL-SDR comes up as a TV receiver or without
+Windows reaches a radio through a generic USB driver, WinUSB. An Airspy, an
+Airspy HF+ and a HackRF ask for it themselves. An RTL-SDR comes up as a TV receiver or without
 a driver, and a bladeRF without one.
 
 ```text
@@ -164,7 +164,7 @@ is a record of one RTL-SDR on Windows 11, on 2026-12-26. These worked:
   after it is closed;
 - Ctrl-C in the dashboard's window, also after an APRS station.
 
-The ship and APRS stations ran only briefly. An Airspy, a HackRF and a bladeRF have not been tried on Windows
+The ship and APRS stations ran only briefly. An Airspy, an [HF+](airspy-hf.md), a HackRF and a bladeRF have not been tried on Windows
 ([#336](https://github.com/fantuznet/SDR-revival/issues/336), [docs/bringup.md](bringup.md) applies).
 
 | Part | Windows | Notes |
@@ -172,13 +172,13 @@ The ship and APRS stations ran only briefly. An Airspy, a HackRF and a bladeRF h
 | sdrbox jobs, leases, supervisor, health | yes | a stop is a Ctrl-Break, then whatever is left of the station is ended, also when only part of it obeyed (a Windows job object holds all its programs). They end with sdrbox too |
 | Dashboard, API, message store, schedules | yes | listens on 127.0.0.1 unless you pass `--host 0.0.0.0`; a network listener also needs a login token (`sdrbox token`) and `--ssl-certfile`/`--ssl-keyfile`, or it refuses to start |
 | sdrdsp (rx, record, multi, spectrum, invent, gadgets, weak, TDOA) | yes | GNU Radio 3.10 from conda-forge |
-| SoapySDR: RTL-SDR, Airspy, HackRF, bladeRF | yes | WinUSB with `sdrbox drivers` ([above](#radio-drivers)) |
-| Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`) | yes | |
+| SoapySDR: RTL-SDR, Airspy, Airspy HF+, HackRF, bladeRF | yes | WinUSB with `sdrbox drivers` ([above](#radio-drivers)) |
+| Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `airspyhf_info`, `bladeRF-cli`) | yes | |
 | Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled MSYS2 `sh` |
 | Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
 | Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it plays nothing of its own and keys nothing (with [`kiss_port`](../sdrbox/README.md#aprs-packets-for-other-programs) another program can make it play packets). CI has no sound card, so it is not decoded there |
-| Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio | on an Airspy, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
-| Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
+| Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio (the HF+: ships only) | on an Airspy, an HF+, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
+| Aircraft (ADS-B) | yes, on every radio but the HF+ | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
 | Recorder stations (`run: recorder`) | yes | `sdrdsp record` instead of `record-iq.sh`: the same kind of file, in `srv\sdr\recordings\<station>`; one that a schedule started is in `recordings\<schedule>` |
 | [Amateur satellites and the ISS](amateur-satellites.md) | yes | recorded, decoded and planned as on Linux; gr-satellites is not in the bundle |
 | [Clear DMR and TETRA calls](clear-traffic.md#on-windows), text messages | without sound | calls are recorded and their quality is measured. There is no voice decoder for Windows yet ([#466](https://github.com/fantuznet/SDR-revival/issues/466)) |

@@ -108,7 +108,13 @@ def load_shared(text: str) -> dict:
     return {"receiver": [r]}
 
 
-BIAS_KEYS = {"airspy": "biastee", "rtlsdr": "biastee", "hackrf": "bias_tx", "bladerf": "biastee_rx"}
+BIAS_KEYS = {
+    "airspy": "biastee",
+    "rtlsdr": "biastee",
+    "hackrf": "bias_tx",
+    "bladerf": "biastee_rx",
+    "sdrplay": "biasT_ctrl",
+}
 MAX_MULTI_BIAS = 64
 BIAS_NAMES = (*BIAS_KEYS.values(), "bias_tee")
 BIAS_STATES = ("on", "off", "default", "unresolved")

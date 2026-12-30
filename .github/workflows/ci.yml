@@ -399,6 +399,9 @@ jobs:
         uses: ./.github/actions/harden
       - name: Build AIS-catcher and acarsdec, decode a synthetic recording
         run: scripts/ci/ais-acars-test.sh
+      - name: Install the Airspy HF+ driver, from a package or from source, and load it
+        # Twice: the second run has to find it and build nothing.
+        run: scripts/14-airspy-hf.sh && scripts/14-airspy-hf.sh | tee /dev/stderr | grep "already installed\|soapysdr-module-airspyhf .*ok"
 
   gps-fix:
     # GPS on a real recording (docs/gps.md): the packaged GNSS-SDR fixes

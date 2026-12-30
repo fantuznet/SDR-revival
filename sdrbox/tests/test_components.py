@@ -60,6 +60,22 @@ def test_state_first_program_decides():
     assert comp.state(c, fake_which({"acarsdec"}))[0] == "missing"
 
 
+@linux_only
+def test_a_soapy_module_proves_a_driver(monkeypatch, tmp_path):
+    """The distribution and our own build put the module in different folders."""
+    c = comp.by_id("airspy-hf")
+    assert c.proves[0] == "soapy:airspyhf"
+    monkeypatch.setattr(comp, "LIB_DIRS", (tmp_path / "usr/lib", tmp_path / "usr/local/lib"))
+    monkeypatch.setattr(comp.shutil, "which", lambda prog: f"/usr/bin/{prog}")
+    assert comp.state(c, comp.shutil.which)[0] == "missing"
+    for folder in ("usr/lib/x86_64-linux-gnu", "usr/local/lib"):
+        module = tmp_path / folder / "SoapySDR/modules0.8/libairspyhfSupport.so"
+        module.parent.mkdir(parents=True)
+        module.touch()
+        assert comp.state(c, comp.shutil.which) == ("installed", [])
+        module.unlink()
+
+
 @pytest.mark.usefixtures("as_linux")
 def test_problems_list_only_missing_defaults():
     everything = {p for c in comp.load() for p in c.proves}
@@ -82,10 +98,10 @@ def test_windows_is_its_own_platform(monkeypatch):
 def test_windows_zip_carries_its_base_components():
     """The win column matches what packaging/windows builds."""
     base = {c.id for c in comp.load() if c.level("win") == "base"}
-    assert base == {"sdrdsp", "decoders", "adsb", "ais-acars"}
+    assert base == {"sdrdsp", "decoders", "adsb", "ais-acars", "airspy-hf"}
     pins = json.loads((ROOT / "packaging/windows/decoders.json").read_text(encoding="utf-8"))
     exes = {d["exe"].removesuffix(".exe") for d in pins["decoders"]}
-    for cid in base - {"sdrdsp"}:
+    for cid in base - {"sdrdsp", "airspy-hf"}:
         assert comp.WINDOWS_PROVES.get(cid, comp.by_id(cid).proves)[0] in {*exes, "sdrdsp"}, cid
 
 

@@ -255,13 +255,15 @@ has completed physical qualification; follow the linked support record above.
 | Airspy R2 (+ SpyVerter R2 for HF) | OpenWebRX+: 2 m / 70 cm, or HF with the SpyVerter |
 | [bladeRF x115 + XB-200](docs/bladerf.md) (XB-300 spare) | OpenWebRX+: 6 m, 2 m, 1.25 m; TX bench |
 | HackRF One + PortaPack (Mayhem) | Free for SDR++ exploring and GNU Radio TX |
+| [Airspy HF+](docs/airspy-hf.md) (planned, not tried on a real one) | OpenWebRX+: short wave without a converter, 2 m |
 
 **Overview** shows [matched receivers](docs/dashboard.md#which-receivers-are-shown).
 Select **Show unavailable** to check a missing USB serial, or open
 [Guided setup](docs/monitoring.md#guided-setup) to check clocks and converters.
 The full Linux setup also offers manual [OpenWebRX+ profiles](docs/openwebrx-devices.md#manual-hf-and-vhf-stations)
-for the RTL-SDR Blog V4, Airspy HF+ and SDRplay RSP. Check driver support on the
-host and in the container before starting.
+for the RTL-SDR Blog V4, Airspy HF+ and [SDRplay RSP](docs/sdrplay.md). Check driver
+support on the host and in the container before starting.
+[More radio models](docs/more-radios.md) says which others work, and what the rest would need.
 
 **Ham radio → [HF listening](docs/ham-info.md#hf-listening)** helps plan a
 shortwave session. Pick a dial frequency, check the converter offset and
@@ -325,11 +327,14 @@ Detailed reference:
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
 | [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver and TX sequence (Mermaid) |
 | [docs/bringup.md](docs/bringup.md) | **The first run on the radios**: steps with pass marks, `sdrbox bench`, the 10 MHz GPSDO as clock reference |
-| [docs/windows.md](docs/windows.md) | **Windows (setup program or zip)**: sdrbox, dashboard, sdrdsp, GNU Radio, SoapySDR and the four radios' drivers, decoders with Windows builds, aircraft with sdrdsp; the driver step without Zadig, updates, where files go, what works |
+| [docs/windows.md](docs/windows.md) | **Windows (setup program or zip)**: sdrbox, dashboard, sdrdsp, GNU Radio, SoapySDR and the radios' drivers, decoders with Windows builds, aircraft with sdrdsp; the driver step without Zadig, updates, where files go, what works |
 | [docs/raspberry-pi.md](docs/raspberry-pi.md) | **Raspberry Pi 3 / 4 edge node**: what each Pi can carry (bladeRF only on a Pi 4), SD-card images (Raspberry Pi OS or Ubuntu), the Pi's radios used from the main box |
 | [docs/kiosk.md](docs/kiosk.md) | **Touch kiosk**: the dashboard full screen on a Pi touch screen (official 7", HDMI or SPI panels) or any monitor, with an idle screensaver of live data; settings from the SD card |
 | [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
-| [docs/ais-acars.md](docs/ais-acars.md) | Ships (AIS-catcher) and aircraft messages (acarsdec) on any of the four radios |
+| [docs/airspy-hf.md](docs/airspy-hf.md) | **Airspy HF+** Dual Port and Discovery: what it can receive, its driver, rates and gain |
+| [docs/sdrplay.md](docs/sdrplay.md) | **SDRplay RSP**: the program of its maker that you install by hand, inputs, rates, gain and bias tee |
+| [docs/more-radios.md](docs/more-radios.md) | **More radio models**: which ones work, which could come next and what each needs, which one to buy |
+| [docs/ais-acars.md](docs/ais-acars.md) | Ships (AIS-catcher) and aircraft messages (acarsdec) on any of the radios |
 | [docs/bias-tee.md](docs/bias-tee.md) | **Bias tee (antenna port power)**: which of the radios has one (voltage, current, revision), `bias_tee:` on a radio or a station, how every job gets it, safety with DC-shorted antennas |
 | [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas and which radio gets which, filters, LNAs and bias tee, input limits, ADS-B near an airport, dish converters, scope and logic analyzer, TX guard, 10 MHz reference, grounding, interference, heat |
 | [docs/workbench.md](docs/workbench.md) | **Capture workbench** ("Wireshark for radio"): recordings with rich SigMF metadata, replay through any station's decoder, live and replay runs side by side, waterfall with decodes |

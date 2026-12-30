@@ -21,6 +21,10 @@ from pathlib import Path
 
 TABLE = Path(__file__).with_name("decoder-pins.txt")
 UNKNOWN = "unknown version"
+MODULES = (
+    "SoapyAirspyHF",
+    "SoapySDRPlay3",
+)  # drivers for SoapySDR: no program, only their stamp says so
 
 
 @dataclass(frozen=True)
@@ -113,7 +117,11 @@ def outdated(component: str | None = None, *, prefix: Path | None = None) -> lis
         first = group[0]
         if component not in (None, first.component):
             continue
-        if not os.access(prefix / "bin" / first.program, os.X_OK):
+        if first.program in MODULES:
+            there = (prefix / "share" / "sdr-box" / first.stamp).is_file()
+        else:
+            there = os.access(prefix / "bin" / first.program, os.X_OK)
+        if not there:
             continue
         installed = _installed(first, group, prefix)
         if installed is not None:

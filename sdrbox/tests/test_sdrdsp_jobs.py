@@ -222,8 +222,8 @@ def test_file_source_replaces_device():
 
 def test_unsupported_driver():
     st, spec = rx()
-    with pytest.raises(commands.CommandError, match="no source for sdrplay"):
-        commands.build(st, Device("sdrplay", "1"), spec, S)
+    with pytest.raises(commands.CommandError, match="no source for plutosdr"):
+        commands.build(st, Device("plutosdr", "1"), spec, S)
 
 
 def test_device_without_serial():
@@ -381,10 +381,10 @@ def test_manager_runs_demo_sdrdsp_station():
 def test_manager_reports_command_errors():
     conf = cfg.parse(
         {
-            "devices": {"sdrplay": {"match": {"driver": "sdrplay"}}},
+            "devices": {"pluto": {"match": {"driver": "plutosdr"}}},
             "stations": {
                 "x": {
-                    "device": "sdrplay",
+                    "device": "pluto",
                     "run": "sdrdsp",
                     "command": "rx",
                     "freq": "1M",
@@ -393,8 +393,8 @@ def test_manager_reports_command_errors():
             },
         }
     )
-    mgr = Manager(conf, SimulatedBackend([{"driver": "sdrplay", "serial": "1"}]))
-    with pytest.raises(StationError, match="no source for sdrplay"):
+    mgr = Manager(conf, SimulatedBackend([{"driver": "plutosdr", "serial": "1"}]))
+    with pytest.raises(StationError, match="no source for plutosdr"):
         mgr.start_station("x")
 
 

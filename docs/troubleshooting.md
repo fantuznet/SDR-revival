@@ -93,7 +93,8 @@ errors", the live spectrum says "The radio is losing samples", or OpenWebRX+
 shows gaps. [monitoring.md](monitoring.md#lost-samples) says what the numbers
 mean for each radio.
 
-- USB bandwidth: `lsusb -t` shows which controller each radio is on. Put the
+- USB bandwidth: `sdrbox board` names radios that share one USB 2 link and
+  stream more than it carries, `lsusb -t` shows where each one is. Put the
   bladeRF on a USB 3 (blue, `5000M`) port, give HackRF and Airspy their own
   ports, let the two RTL sticks share. If HackRF and Airspy still drop, add a
   PCIe USB 3 card for a second controller.

@@ -42,7 +42,9 @@ def add_parser(sub) -> None:
     actions = p.add_subparsers(dest="calls_cmd", required=True)
     actions.add_parser("allowed", help="what may be opened here, and why, as JSON")
     lv = actions.add_parser("live", help="record with a radio until stopped")
-    lv.add_argument("radio", help="rtlsdr, airspy, hackrf, bladerf (:serial=...)")
+    lv.add_argument(
+        "radio", help="rtlsdr, airspy, airspyhf, hackrf, bladerf, sdrplay (:serial=...)"
+    )
     lv.add_argument("--rate", help="sample rate (default: the radio's slowest from 1 MS/s)")
     lv.add_argument("--gain", type=float, help="radio gain (dB)")
     lv.add_argument("--setting", action="append", help="Soapy setting key=value (biastee=true)")
@@ -106,7 +108,7 @@ def _centre(spec, hw, channels, rate: float) -> float:
         raise ValueError(f"live recording supports at most {netwatch.MAX_RATE / 1e6:g} MS/s")
     live.Channelizer.check(rate, (), 0)
     centre = live.middle([c.hz for c in channels], rate)
-    check_tuning(spec.kind, centre + hw["upconverter"], rate, hw["settings"])
+    check_tuning(spec, centre + hw["upconverter"], rate, hw["settings"])
     if why := radios.radio_check(
         channels[0].system, spec.kind, hw["upconverter"], hw["settings"], centre
     ):

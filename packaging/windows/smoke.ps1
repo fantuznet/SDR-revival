@@ -38,10 +38,10 @@ Check 'the Python code came compiled' {
 }
 Check 'sdrdsp --help' { cmd /d /c "`"$Home_\sdrdsp.cmd`" --help" }
 Check 'GNU Radio imports' { InEnv 'python -c "from gnuradio import gr, blocks, analog, filter, soapy; print(gr.version())"' }
-Check 'SoapySDR loads RTL-SDR, Airspy, HackRF and bladeRF modules' {
+Check 'SoapySDR loads RTL-SDR, Airspy, Airspy HF+, HackRF and bladeRF modules' {
   $info = InEnv 'SoapySDRUtil --info' | Out-String
   Write-Output $info
-  foreach ($m in 'rtlsdr', 'airspy', 'hackrf', 'bladerf') {
+  foreach ($m in 'rtlsdr', 'airspy', 'airspyhf', 'hackrf', 'bladerf') {
     if ($info -notmatch "(?i)$m") { throw "SoapySDR module $m missing" }
   }
 }
@@ -50,7 +50,7 @@ Write-Output 'radio tools in python\Library\bin:'
 Get-ChildItem "$Home_\python\Library\bin\*.exe" | Where-Object { $_.Name -match '(?i)rtl|hackrf|airspy|blade|soapy' } |
   ForEach-Object { "    $($_.Name)" }
 Check 'driver tools on PATH' {
-  foreach ($t in 'rtl_test', 'rtl_fm', 'hackrf_info', 'airspy_info', 'bladeRF-cli', 'SoapySDRUtil', 'sox') {
+  foreach ($t in 'rtl_test', 'rtl_fm', 'hackrf_info', 'airspy_info', 'airspyhf_info', 'bladeRF-cli', 'SoapySDRUtil', 'sox') {
     $p = InEnv "where $t" | Select-Object -First 1
     if (-not $p) { throw "$t not found" }
     Write-Output "$t -> $p"

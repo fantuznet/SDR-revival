@@ -40,7 +40,7 @@ def validate_station(st, spec) -> None:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}", st.name):
         raise ValueError("edge-iq needs a short station name (1-48 letters, digits, . _ -)")
     if (
-        spec.match.get("driver") not in ("rtlsdr", "airspy", "hackrf", "bladerf")
+        spec.match.get("driver") not in ("rtlsdr", "airspy", "airspyhf", "hackrf", "bladerf")
         or not re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", spec.match.get("serial", ""))
         or "node" in spec.match
         or "remote" in spec.match

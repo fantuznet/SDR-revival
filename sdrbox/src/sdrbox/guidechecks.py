@@ -83,7 +83,9 @@ class Box:
         """Radios that receive at least a part of `span` (Hz)."""
         out = []
         for name, s in (self.radios if among is None else among).items():
-            bands = capabilities.ranges(s.match.get("driver", ""), s.options, s.upconverter)
+            bands = capabilities.ranges(
+                s.match.get("driver", ""), s.options, s.upconverter, s.match
+            )
             if any(lo <= span[1] and hi >= span[0] for lo, hi in bands):
                 out.append(name)
         return out

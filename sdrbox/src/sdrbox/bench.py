@@ -44,7 +44,14 @@ from .units import format_hz, parse_freq, parse_hz
 
 DEFAULT_REPORT_DIR = native("/var/lib/sdrbox/bench")
 # A tuning frequency every radio reaches without a converter.
-DEFAULT_FREQ = {"rtlsdr": 100e6, "airspy": 100e6, "hackrf": 100e6, "bladerf": 433.92e6}
+DEFAULT_FREQ = {
+    "rtlsdr": 100e6,
+    "airspy": 100e6,
+    "airspyhf": 100e6,
+    "sdrplay": 100e6,
+    "hackrf": 100e6,
+    "bladerf": 433.92e6,
+}
 # Tuning range without converters (Hz); the bladeRF reaches lower with the XB-200.
 RANGE = {
     "rtlsdr": (24e6, 1766e6),
@@ -146,13 +153,13 @@ def plan(
         # upconverter shifts both the tuned centre and any expected carrier.
         offset = 0
         if not simulate:
-            ranges = capabilities.ranges(dev.driver, r.spec.options)
+            ranges = capabilities.ranges(dev.driver, r.spec.options, radio=dev)
             if not capabilities.reaches(ranges, f):
                 offset = r.spec.upconverter
                 if not capabilities.reaches(ranges, f + offset):
                     skipped.append(f"{name}: {format_hz(f)} is outside its range")
                     continue
-        target = "simulate" if simulate else f"{dev.driver}:serial={dev.serial}"
+        target = "simulate" if simulate else sdrdsp_jobs.target(dev, r.spec.options)
         argv = [
             "env",
             f"PYTHONPATH={sdrdsp_dir}",

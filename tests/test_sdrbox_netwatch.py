@@ -12,10 +12,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "sdrbox" / "src"))
 pytest.importorskip("yaml")
 
+from types import SimpleNamespace
+
 from sdrbox.store import Store
 
 from sdrbox import dmr_heard, netdemo, netplan, networks, tetra, tetrapol
 from sdrdsp import netwatch, netwatch_sim
+from sdrdsp.devices import OWN_RATES, native_rate
 from sdrdsp.dmr import link, synth
 from sdrdsp.inventions.live import pick_rate
 
@@ -31,7 +34,13 @@ def test_both_sides_write_slices_the_same_way():
 
 
 def test_the_planner_knows_the_rate_every_radio_gets():
-    rates = {kind: pick_rate(kind, netwatch.WANTED_RATE) for kind in netplan.RATES}
+    """A radio with a list of its own is asked for it, the others get the nearest rate."""
+    rates = {
+        kind: native_rate(kind, SimpleNamespace(listSampleRates=lambda *_, k=kind: OWN_RATES[k]), 1)
+        if kind in OWN_RATES
+        else pick_rate(kind, netwatch.WANTED_RATE)
+        for kind in netplan.RATES
+    }
     assert rates == netplan.RATES
 
 

@@ -71,7 +71,7 @@ def _worker_args(args, fd: int) -> list[str]:
     if spec.kind == "file" or not -200 <= args.ppm <= 200:
         raise ValueError("edge-iq needs a local receiver and a correction within 200 ppm")
     rate = {"hackrf": 2e6, "bladerf": 2e6}.get(spec.kind, spec.device.default_rate)
-    check_tuning(spec.kind, args.freq, rate)
+    check_tuning(spec, args.freq, rate)
     argv = [
         sys.executable,
         "-m",

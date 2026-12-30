@@ -9,7 +9,16 @@ import sys
 import time
 
 import pytest
-from test_dashboard import FIXTURES, expect, go, hover_centre, log_in, page, server, show  # noqa: F401
+from test_dashboard import (  # noqa: F401
+    FIXTURES,
+    expect,
+    go,
+    hover_centre,
+    log_in,
+    page,
+    server,
+    show,
+)
 from test_dashboard_polish import browser_page
 
 SITE = {

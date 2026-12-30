@@ -47,11 +47,14 @@ col() {  # col <platform> -> column number in rows
 
 row_of() { rows | awk -F'|' -v id="$1" '$1 == id' ; }
 
-# One proof: a program on PATH, an absolute path, py:MODULE, or docker:NAME
+# One proof: a program on PATH, an absolute path, py:MODULE, soapy:DRIVER, or docker:NAME
 # (a container of that name exists; false where Docker cannot be asked).
 proof_ok() {
   case "$1" in
     py:*) (cd / && python3 -c "import ${1#py:}") >/dev/null 2>&1 ;;
+    soapy:*) compgen -G "/usr/lib/*/SoapySDR/modules*/lib${1#soapy:}Support.so" >/dev/null \
+      || compgen -G "/usr/local/lib/SoapySDR/modules*/lib${1#soapy:}Support.so" >/dev/null \
+      || compgen -G "/usr/local/lib/*/SoapySDR/modules*/lib${1#soapy:}Support.so" >/dev/null ;;
     docker:*) have docker && [[ -n $(timeout 20 docker ps -aq --filter "name=^${1#docker:}\$" 2>/dev/null) ]] ;;
     /*) [[ -x "$1" ]] ;;
     sdrdsp) have sdrdsp || { [[ -f "$REPO/sdrdsp/__main__.py" ]] && (cd / && python3 -c 'from gnuradio import gr') >/dev/null 2>&1; } ;;

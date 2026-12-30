@@ -45,14 +45,17 @@ SIMD features, memory, Python, NumPy, GNU Radio, VOLK and container details.
 | Radio | Sample rate | On the USB link | Recording (ci16) | Bus |
 | --- | --- | --- | --- | --- |
 | RTL-SDR (V3, NESDR) | 2.4 MS/s | 4.8 MB/s (8-bit) | 9.6 MB/s | USB 2 |
-| Airspy R2 | 10 MS/s | about 30 MB/s (12-bit packed) | 40 MB/s | USB 2 |
+| Airspy R2 | 10 MS/s | 40 MB/s, 30 MB/s with `bitpack` (12-bit packed) | 40 MB/s | USB 2 |
 | HackRF One | 20 MS/s | 40 MB/s (8-bit) | 80 MB/s | USB 2 (its ceiling) |
 | bladeRF x115 | 40 MS/s | 160 MB/s (12-bit in 16) | 160 MB/s | USB 3 only |
 
-- **USB 2** moves about 35–40 MB/s in practice, per controller, not per
-  port. Several RTL sticks fit on one controller. An Airspy at 10 MS/s and
-  a HackRF at 20 MS/s do not fit together on the same one. The HackRF alone
-  already runs at the limit of USB 2.
+- **USB 2** moves about 35–40 MB/s in practice on one link. On a USB 3
+  (xHCI) controller each port of the computer is a link of its own, on a
+  USB 2 (EHCI) controller all ports share one, and a hub always shares the
+  link of its port. Several RTL sticks fit on one link. An Airspy at 10 MS/s and
+  a HackRF at 20 MS/s do not. The HackRF alone already runs at the limit of
+  USB 2. `sdrbox board` lists what shares a link
+  ([hardware.md](hardware.md#two-airspys-on-one-computer)).
 - **bladeRF** needs a USB 3 port. On USB 2 it is limited to a few MS/s.
 - **Recording.** Add the recording rates of all simultaneous streams
   and check sustained writes with `sdrbox perf run --data-dir /srv/sdr` on the

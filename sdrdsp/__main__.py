@@ -770,7 +770,8 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
 
     def hw(sp):
         sp.add_argument(
-            "device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, file:<x.sigmf-meta>"
+            "device",
+            help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, sdrplay, file:<x.sigmf-meta>",
         )
         sp.add_argument("freq", help="frequency, e.g. 145.5M")
         sp.add_argument("--rate", help="sample rate (default per device)")
@@ -1109,6 +1110,11 @@ def main(argv=None):
             raise SystemExit(
                 f"error: {getattr(args, 'device', 'radio')} not found (plugged in? used by OpenWebRX+? "
                 "try: SoapySDRUtil --find)"
+            ) from exc
+        if "SoapyRemote" in str(exc) and "connect FAIL" in str(exc):
+            raise SystemExit(
+                f"error: the computer of {getattr(args, 'device', 'the radio')} does not answer "
+                "(is it on, and is soapyremote-server running there?)"
             ) from exc
         raise
 

@@ -365,9 +365,10 @@ class Manager:
         key = self.device_key(st.device)
         r = self.resolved[st.device]
         try:
+            run_as = commands.share_ship_map(run_as, self.running_stations())
             argv = commands.build(run_as, r.device, r.spec, self.settings)
-            commands.check_direwolf_ports(run_as, self._running_stations())
-            commands.check_room(run_as, self.settings)
+            commands.check_ports(run_as, self.running_stations())
+            commands.check_room(run_as, self.settings, r.device.driver)
             watch = flowhealth.for_station(run_as, self.settings)
         except ValueError as exc:
             raise StationError(str(exc)) from None
@@ -449,9 +450,9 @@ class Manager:
         if st is None or r is None or r.device is None or st.device not in conf.devices:
             return
         commands.build(st, r.device, conf.devices[st.device], self.settings)
-        commands.check_direwolf_ports(st, conf.stations.values())
+        commands.check_ports(st, conf.stations.values())
 
-    def _running_stations(self) -> list[Station]:
+    def running_stations(self) -> list[Station]:
         ended = ("stopped", "finished", "failed")
         names = [n for n, job in self.supervisor.jobs().items() if job.state not in ended]
         return [st for st in map(self.station, names) if st is not None]
@@ -665,7 +666,7 @@ class Manager:
             except Exception as exc:
                 results[name] = f"error: {exc}"
         if (now := self.settings.deemphasis_us) != treble:
-            for st in self._running_stations():
+            for st in self.running_stations():
                 if st.name not in results and commands.countrys_treble(st):
                     results[st.name] = (
                         f"keeps the treble for {treble} µs until its next start, then {now} µs"

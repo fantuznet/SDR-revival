@@ -2,6 +2,7 @@
 # Ubuntu 26.04 and Debian 13; CI fails if one is missing.
 rtl-sdr
 airspy
+airspyhf
 hackrf
 # HackRF recovery from its DFU bootloader (sdrbox firmware recover hackrf)
 dfu-util
