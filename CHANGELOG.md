@@ -13,6 +13,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Keep the station running when its [message log is
+  damaged](docs/troubleshooting.md#a-damaged-message-log), deleted or cannot
+  be opened. A damaged database is set aside and a new one started; before,
+  the service did not start at all. Decodes wait in memory while the disk is
+  full. A clock that jumps ahead no longer empties the log.
 - Update references for RF mapping, aircraft messages, satellite tracking
   and radio networks. Clarify local dashboard access and CodeQL coverage.
 - Keep scheduled satellite recovery pending when another process briefly

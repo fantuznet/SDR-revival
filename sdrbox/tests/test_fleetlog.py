@@ -867,7 +867,8 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
         "drop_old_runs",  # own runs too (test_logroom.py)
         "add", "add_many", "add_from_box", "trim_boxes", "purge", "close", "writing",
         "index_places", "places_known_from",  # of each table apart (test_places.py)
-        "own_room", "drop_oldest", "tidy_search", "meta", "set_meta",  # own messages (test_logroom.py)
+        "open_file", "shut",  # the database as a whole (test_storecare.py)
+            "own_room", "drop_oldest", "tidy_search", "meta", "set_meta",  # own messages (test_logroom.py)
     }  # fmt: skip
     assert {n: k["count"] for n, k in mixed.stats()["boxes"].items()} == {"attic": 42, "garden": 42}
 
