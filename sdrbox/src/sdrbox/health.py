@@ -28,6 +28,21 @@ class Result:
         return f"{now}\t{self.device}\t{self.check}\t{self.status}\t{self.detail}\n"
 
 
+LONGEST_S = 120.0  # all the checks together, also on a slow computer
+LONGEST_START_S = 45.0  # the dashboard comes up without them then
+
+
+def stuck(minutes: float) -> Result:
+    """The checks do not end: most often a driver waits for a radio that hangs."""
+    return Result(
+        "sdrbox",
+        "health checks",
+        "FAIL",
+        f"the checks have not ended for {max(1, round(minutes))} min, what the others say is"
+        " older. Unplug a radio that hangs, or restart sdrbox",
+    )
+
+
 def check(manager: Manager) -> list[Result]:
     manager.refresh()
     snap = manager.snapshot()
@@ -73,6 +88,8 @@ def check(manager: Manager) -> list[Result]:
             results.extend(extra())
         except Exception as exc:  # one broken check must not hide the others
             results.append(Result("sdrbox", "health check", "WARN", f"check failed: {exc}"))
+    if faults := getattr(manager, "faults", None):
+        results.extend(faults.health())
     return results
 
 

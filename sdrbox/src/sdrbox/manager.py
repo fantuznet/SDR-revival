@@ -12,6 +12,7 @@ from typing import Any
 
 from . import biastee, commands, flowhealth, location, origin, regions
 from .config import Config, Resolved, Station, edge_iq, resolve, unconfigured
+from .faults import Faults
 from .inventory import Backend, discover_radios, not_in_use
 from .leases import DeviceBusy, LeaseManager
 from .supervisor import HANDOVER, Job, Supervisor
@@ -84,6 +85,7 @@ class Manager:
         self._listeners: dict[str, list[Callable[..., None]]] = {}
         # Extra health checks from features: each returns a list of health.Result.
         self.health_checks: list[Callable[[], list]] = []
+        self.faults = Faults()  # parts that failed; the others go on
         # Called with (device key, reason) before a station takes a radio or
         # Free is pressed: views that borrowed the radio (the live spectrum)
         # let go, so stations always win.
@@ -121,7 +123,15 @@ class Manager:
         # A radio sdrbox itself has open is not in another program. Left in, that
         # mark would outlive the station and block the radio until the next look.
         own = self._own_use()
-        found = discover_radios(self.backend, self.config)
+        try:
+            found = discover_radios(self.backend, self.config)
+        except Exception as exc:  # a broken driver: what runs goes on, what was found stays
+            self.faults.add("radios", "the list of radios cannot be read", exc, "FAIL")
+            if self.resolved:
+                return self.resolved
+            found = []
+        else:
+            self.faults.over("radios")
         own |= self._own_use()
         found = [not_in_use(d) if d.key in own else d for d in found]
         with self._lock:

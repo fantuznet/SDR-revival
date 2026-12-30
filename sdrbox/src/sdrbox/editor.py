@@ -35,6 +35,7 @@ from typing import Any
 import yaml
 
 from . import config as cfg
+from . import goodcopy
 from .yamledit import flow, newline_of, revise
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
@@ -138,7 +139,12 @@ class StationsFile:
             self._text = self.path.read_text()
         except FileNotFoundError:
             raise EditError(f"stations file not found: {self.path}") from None
-        data = yaml.safe_load(self._text) or {}
+        except (OSError, UnicodeDecodeError) as exc:
+            raise EditError(f"cannot read {self.path}: {exc}") from None
+        try:
+            data = yaml.safe_load(self._text) or {}
+        except (yaml.YAMLError, RecursionError) as exc:
+            raise EditError(f"{self.path} is not valid YAML: {exc}") from None
         if not isinstance(data, dict):
             raise EditError("stations file must be a mapping")
         return data
@@ -390,7 +396,12 @@ class StationsFile:
             raise EditError("internal error: the rewritten file does not match the change")
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup = self.backup_dir / f"{self.path.name}.{stamp}.bak"
-        shutil.copy2(self.path, backup)
+        try:
+            shutil.copy2(self.path, backup)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                backup.unlink(missing_ok=True)  # half of it
+            raise EditError(f"cannot write to {self.backup_dir}: {exc}") from None
         newline = newline_of(self.path)
         # An editor, `sdrbox setup` or `fleet join` may have written it meanwhile.
         if self.path.read_text() != self._text:
@@ -412,6 +423,7 @@ class StationsFile:
         finally:
             with contextlib.suppress(OSError):
                 self.pending.unlink(missing_ok=True)
+        goodcopy.keep(self.path, self.backup_dir, text)
         # The dashboard's position (sdrbox.location) still wins over `location:`.
         conf = replace(cfg.with_location(conf), edit_order=next(_SAVES))
         lost = changed is None and re.search(r"(^|\s)#", self._text)

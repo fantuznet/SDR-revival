@@ -1023,6 +1023,56 @@ def test_turning_it_off_stops_what_is_on_the_air(tmp_path, sdrdsp_env):
     assert "switched off" in audit(tmp_path)[-1]["stopped"]
 
 
+def test_a_check_that_fails_stops_what_is_on_the_air(tmp_path, sdrdsp_env, monkeypatch):
+    """An unreadable disk must end the transmission, not the watchdog that ends it."""
+    _, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    tx = c.current
+
+    def broken():
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(c, "switched_on", broken)
+    assert wait_for(lambda: c.current is None and guard.session is None)
+    assert "Input/output error" in tx.stop_reason
+    assert "Input/output error" in audit(tmp_path)[-1]["stopped"]
+
+
+def test_the_page_is_free_again_when_the_receivers_do_not_start(tmp_path, sdrdsp_env, monkeypatch):
+    m, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    real = guard.end
+
+    def broken(*a, **k):
+        real(*a, **k)
+        raise RuntimeError("surprise")
+
+    monkeypatch.setattr(guard, "end", broken)
+    c.stop("x")
+    assert wait_for(lambda: c.current is None)
+    assert audit(tmp_path)[-1]["resume_errors"] == {"tx_guard": "surprise"}
+    assert not m.leases.all()
+
+
+def test_a_switch_that_cannot_be_read_is_off(tmp_path, sdrdsp_env):
+    class Unreadable:
+        def is_file(self):
+            raise OSError(5, "Input/output error")
+
+    _, _, c = make(tmp_path, allow_tx=False, switch=Unreadable())
+    assert c.switched_on() is None
+
+
+def test_nothing_transmits_while_the_station_runs_with_an_old_file(tmp_path, sdrdsp_env):
+    _, _, c = make(tmp_path, off="the stations file is damaged")
+    c.switch.write_text("on\n")
+    assert c.switched_on() is None and "file is damaged" in c.reasons()[0]
+    with pytest.raises(txconsole.ConsoleError, match="file is damaged"):
+        c.arm(GOOD, "x")
+
+
 def test_plain_numbers_are_mhz():
     assert txconsole.parse_freq("432.5") == 432_500_000
     assert txconsole.parse_freq("144.8M") == 144_800_000

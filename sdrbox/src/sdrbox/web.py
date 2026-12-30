@@ -11,6 +11,7 @@ import json
 import re
 import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -26,16 +27,17 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import NotModifiedResponse
 
-from . import capabilities, health, origin, regions, safejson
+from . import capabilities, faults, health, origin, regions, safejson
 from .commands import DECODERS
 from .config import RUN_TYPES
 from .editor import EditError, StationsFile
-from .extensions import PAGES, Extension, in_page_order
+from .extensions import OFF, PAGES, Extension, in_page_order
 from .leases import DeviceBusy
 from .manager import Manager, StationError
 
@@ -462,6 +464,15 @@ def create_app(
     stop = threading.Event()
     due = getattr(manager, "health_due", None) or threading.Event()
 
+    def part(ext: Extension, work: Callable[[], None]) -> None:
+        """One step of a part of the box; the others go on without it when it fails."""
+        try:
+            work()
+        except Exception as exc:
+            if getattr(ext, "required", False) or not hasattr(manager, "faults"):
+                raise
+            manager.faults.add(ext.name, OFF, exc, "FAIL")
+
     def run_health() -> None:
         results = health.check(manager)
         state["health"] = [asdict(r) for r in results]
@@ -472,23 +483,43 @@ def create_app(
             with contextlib.suppress(OSError):
                 health.append_log(results, health_log)
 
+    def guarded_health() -> None:
+        with faults.guard(manager, "health check", "the checks were given up"):
+            run_health()
+
+    def check_health(limit: float) -> None:
+        """Run the checks, or say that they do not end. One round at a time."""
+        running = state.get("checking")
+        if running is None or not running.is_alive():
+            running = threading.Thread(target=guarded_health, name="health check", daemon=True)
+            state["checking"], state["checking_since"] = running, time.monotonic()
+            running.start()
+        running.join(limit)
+        if running.is_alive():
+            waited = (time.monotonic() - state["checking_since"]) / 60
+            stuck = health.stuck(waited)
+            others = [r for r in state["health"] if r["check"] != stuck.check]
+            state["health"] = [*others, asdict(stuck)]
+            if hasattr(manager, "emit"):
+                manager.emit("health", results=state["health"])
+
     def health_loop() -> None:
         while True:
             due.wait(health_interval)
             due.clear()
             if stop.is_set():
                 return
-            run_health()
+            check_health(health.LONGEST_S)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if autostart:
             manager.autostart()
-        run_health()
+        check_health(health.LONGEST_START_S)
         thread = threading.Thread(target=health_loop, name="health", daemon=True)
         thread.start()
         for ext in extensions:
-            ext.start()
+            part(ext, ext.start)
         from . import watchdog
 
         watchdog.notify("READY=1")
@@ -692,7 +723,9 @@ def create_app(
         snap["panels"] = list(panel_pages)
         snap["panel_pages"] = panel_pages
         for ext in extensions:
-            extra = ext.status()
+            extra = None
+            with faults.guard(manager, f"{ext.name} panel", "it has nothing to show"):
+                extra = ext.status()
             if extra is not None:
                 snap[ext.name] = extra
         if "features" in snap:
@@ -855,16 +888,21 @@ def create_app(
             raise HTTPException(400, "body must be JSON") from None
         if not isinstance(body, dict) or not isinstance(body.get("station"), dict):
             raise HTTPException(400, 'body must be {"station": {...}}')
-        try:
-            saved = ed.upsert(
-                name,
-                body["station"],
-                rename_from=body.get("rename_from"),
-                check=manager.check_command,
-            )
-        except EditError as exc:
-            raise HTTPException(422, str(exc)) from None
-        return apply(saved)
+
+        def edit() -> dict:
+            try:
+                saved = ed.upsert(
+                    name,
+                    body["station"],
+                    rename_from=body.get("rename_from"),
+                    check=manager.check_command,
+                )
+            except EditError as exc:
+                raise HTTPException(422, str(exc)) from None
+            return apply(saved)
+
+        # A slow disk and a station that takes long to stop hold up nobody else.
+        return await run_in_threadpool(edit)
 
     @app.delete("/api/stations/{name:path}")
     def delete_station(name: str):
@@ -897,6 +935,6 @@ def create_app(
         return manager.snapshot()
 
     for ext in extensions:
-        ext.routes(app)
+        part(ext, lambda ext=ext: ext.routes(app))
 
     return app

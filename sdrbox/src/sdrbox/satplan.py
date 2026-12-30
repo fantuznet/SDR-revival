@@ -39,7 +39,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import fileio, satcatalog, satpass, satpictures
+from . import faults, fileio, satcatalog, satpass, satpictures
 from .paths import native
 
 log = logging.getLogger(__name__)
@@ -622,9 +622,10 @@ def make_extension(args, config, manager):
             def loop():
                 while not self._stop.is_set():
                     # Reports are asked for only where they are used.
-                    if self.planner.scheduled() or self._asked.is_set():
-                        self._asked.clear()
-                        self.planner.reports.refresh()
+                    with faults.guard(manager, "satplan", "satellite reports are not renewed"):
+                        if self.planner.scheduled() or self._asked.is_set():
+                            self._asked.clear()
+                            self.planner.reports.refresh()
                     self._asked.wait(60)
 
             self._thread = threading.Thread(target=loop, name="satellite reports", daemon=True)

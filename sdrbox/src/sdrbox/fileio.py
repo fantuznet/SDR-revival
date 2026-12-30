@@ -64,7 +64,14 @@ def _patiently(do: Callable[[], Any]) -> Any:
 
 
 def replace(new: str | os.PathLike, path: str | os.PathLike) -> None:
-    """`os.replace` for a file that others may read just now."""
+    """`os.replace` for a file that others may read just now. What is in it reaches the
+    disk first: after a power cut there is the old file or the new one, never an empty one."""
+    with contextlib.suppress(OSError):  # a folder, or a disk that cannot promise it
+        fd = os.open(new, os.O_RDWR | getattr(os, "O_BINARY", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     _patiently(lambda: os.replace(new, path))
 
 

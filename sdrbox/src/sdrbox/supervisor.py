@@ -7,6 +7,8 @@ kept free for SDR++ and GNU Radio.
 
 from __future__ import annotations
 
+import errno
+import logging
 import os
 import re
 import signal
@@ -37,6 +39,11 @@ NOT_FOUND = re.compile(
     r"(?:: line \d+)?:(?: \d+:)? [\u2018'\"]?((?:\S*/)?[\w.+-]+)[\u2019'\"]?: "
     r"(?:command not found|not found|No such file or directory)$"
 )
+log = logging.getLogger(__name__)
+# What a start can lack for a moment: tried again like a program that ended with an error,
+# not given up like one that is not installed.
+PASSING = {errno.ENOMEM, errno.EAGAIN, errno.EMFILE, errno.ENFILE, errno.EIO, errno.ENOSPC}
+SHORT_OF_SOMETHING = 75
 # A radio just handed over from another job (or from OpenWebRX+, which lets
 # go only when the bridge restarts it) can still be open for a few seconds.
 # A job that exits during this window is retried every HANDOVER_RETRY
@@ -351,6 +358,24 @@ class Supervisor:
 
     # -- internals --------------------------------------------------------
     def _run(self, job: Job, stop: threading.Event) -> None:
+        try:
+            self._keep_running(job, stop)
+        except Exception as exc:
+            # Its thread ends here. The radio must be free, and the job is one that failed,
+            # which recovery starts again; not one that runs for ever on paper.
+            log.exception("%s: the supervision of the station failed", job.name)
+            job.log.append(f"sdrbox could not go on with it: {exc}")
+            proc = self._procs.get(job.name)
+            if proc is not None:
+                _force_stop(job, proc)
+                proc.wait()  # as long as it lives, it has the radio
+                with self._lock:
+                    if self._procs.get(job.name) is proc:
+                        del self._procs[job.name]
+            job.pid, job.state = None, "failed"
+        self._over(job, stop)
+
+    def _keep_running(self, job: Job, stop: threading.Event) -> None:
         while not stop.is_set():
             job.missing = None
             job.stall_error = False
@@ -382,9 +407,9 @@ class Supervisor:
                 code = 126
             except OSError as exc:
                 job.log.append(f"cannot start: {exc}")
+                code = SHORT_OF_SOMETHING if exc.errno in PASSING else 127
                 if isinstance(exc, FileNotFoundError) and job.argv:
                     job.missing = os.path.basename(job.argv[0])
-                code = 127
             else:
                 job._tree = wintree.around(proc)
                 with self._lock:
@@ -429,9 +454,11 @@ class Supervisor:
                     output_error = True
                     job.log.append(f"{exc}; decoder stopped")
                     _force_stop(job, proc)
-                except OSError as exc:
+                except Exception as exc:  # whatever it is, nobody reads the pipe any more
                     output_error = True
                     job.log.append(f"cannot read decoder output: {exc}; decoder stopped")
+                    if not isinstance(exc, OSError):
+                        log.exception("%s: its output could not be used", job.name)
                     _force_stop(job, proc)
                 code = proc.wait()
                 if output_error and code == 0:
@@ -503,6 +530,8 @@ class Supervisor:
             job.log.append(f"exited with {code}; restart {job.restarts} in {delay:g}s")
             if stop.wait(delay):
                 break
+
+    def _over(self, job: Job, stop: threading.Event) -> None:
         with self._lock:
             if self._stops.get(job.name) is stop:
                 del self._stops[job.name], self._threads[job.name]
