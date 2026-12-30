@@ -35,6 +35,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - The udev rules let the group plugdev use a MCP2221A USB to I2C adapter, for `sdrbox siggen`.
 
+### Fixed
+
+- `THIRD-PARTY.txt` in the Windows zip and setup program also lists what the decoders bring
+  along, with its licence text: OpenSSL, libusb, soxr and others beside AIS-catcher and rtl_433,
+  Mongoose and the tar1090 page in dump1090. A build with a DLL that nobody has named fails (#581).
+- The Windows zip says what goes online by itself, as the setup program does. [What the box asks
+  online](docs/privacy.md) now also names the map pages of AIS-catcher and tar1090 (#581).
+
 ## [0.29.0] - 2026-12-30
 
 [SDR box v0.29.0](docs/releases/v0.29.0.md) keeps an unattended station running

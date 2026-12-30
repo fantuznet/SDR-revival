@@ -66,6 +66,9 @@ Check 'the licence of every part is in the bundle' {
   foreach ($d in $pins.decoders) {
     if (-not (Test-Path "$Home_\bin\decoders\$($d.name)\LICENSE.txt")) { throw "$($d.name) has no licence text" }
     if ($list -notmatch [regex]::Escape("$($d.name) $($d.version)")) { throw "$($d.name) is not in THIRD-PARTY.txt" }
+    foreach ($p in $d.parts) {
+      if ($list -notmatch [regex]::Escape("with $($p.name)")) { throw "$($p.name) of $($d.name) is not in THIRD-PARTY.txt" }
+    }
   }
   Write-Output "$(@(Get-ChildItem "$Home_\licences" -Directory).Count) packages with their licence texts"
 }
