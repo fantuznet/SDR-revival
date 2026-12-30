@@ -376,7 +376,7 @@ Detailed reference:
 | [Shared capture](docs/shared-capture.md) and [edge IQ](docs/edge-iq.md) | Multiple receive channels on one radio or a fixed stream to a restricted SSH reader |
 | [Dashboard backups](docs/security.md#dashboard-backups) | Request a private snapshot from the System page and check it on the host |
 | [docs/radio-plan.md](docs/radio-plan.md) | **Who gets which radio** (dashboard Overview, `sdrbox plan`): what holds each radio now, what is planned, who wins and why, warnings ahead of time; book a radio for a while or for one program |
-| [docs/maintenance.md](docs/maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, recovery of failed stations and radios plugged in late, rules that react to decodes (alert, start a station), schedules that retry and refresh orbital elements, the sdrbox and Raspberry Pi watchdogs |
+| [docs/maintenance.md](docs/maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, what the box does when a file, the disk, the network or the clock fails, recovery of failed stations and radios plugged in late, rules that react to decodes (alert, start a station), schedules that retry and refresh orbital elements, the sdrbox and Raspberry Pi watchdogs |
 | [docs/monitoring.md](docs/monitoring.md) | Lost samples and what they mean for each radio, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
 | [SECURITY.md](SECURITY.md) | Supported security-fix policy and vulnerability reporting without publishing sensitive details |

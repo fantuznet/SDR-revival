@@ -268,6 +268,10 @@ different ones: the second does not start on a port that is taken.
 
 ## Unattended stations
 
+The box goes on when [something breaks](../docs/maintenance.md#when-something-breaks):
+a damaged stations file or message log, a full disk, a lost network, a clock
+that is set. The health panel says what happened.
+
 Enable [progress checks](../docs/station-health.md) only for stations
 with a periodic indicator. Linux hosts can also apply [per-station
 budgets](../docs/station-limits.md). The dashboard displays the operator’s

@@ -34,14 +34,15 @@ import sys
 import threading
 import time
 import urllib.request
+from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, clocks
 from .paths import native
 
 LEVELS = {"PASS": 0, "WARN": 1, "FAIL": 2}
@@ -190,14 +191,111 @@ class Open:
     sent: float
 
 
+MOST_WAITING = 50  # messages for a target that cannot be reached
+RETRY_S = (240.0, 600.0, 1800.0, 3600.0)
+MAX_TEXT = 3500  # characters; ntfy takes 4096 bytes
+
+
+class Outbox:
+    """Sends, and keeps what did not get through: the alert that the network was away is
+    worth nothing if it was lost with the network. Later all of it comes in one message."""
+
+    def __init__(self, s: Settings, sender=send, tick=time.monotonic):
+        self.s = s
+        self.sender = sender
+        self.tick = tick
+        self.waiting: dict[str, deque[tuple[float, str, str, str]]] = {}
+        self._tries: dict[str, int] = {}
+        self._next: dict[str, float] = {}
+        self._errors: dict[str, str] = {}
+        self._lock = threading.Lock()
+
+    def _only(self, targets: list[str]) -> Settings:
+        drop = {t: None for t in ("ntfy", "webhook", "email") if t not in targets}
+        return replace(self.s, **drop) if drop else self.s
+
+    def send(self, title: str, text: str, priority: str = "high") -> dict[str, str]:
+        with self._lock:
+            behind = [t for t in self.s.targets if self.waiting.get(t)]
+            results: dict[str, str] = {}
+            if len(behind) < len(self.s.targets) or not self.s.targets:
+                free = [t for t in self.s.targets if t not in behind]
+                results = self.sender(self._only(free) if behind else self.s, title, text, priority)
+            for target in behind:  # in their order
+                results[target] = f"waits: {self._errors.get(target, '')}"
+            for target, result in results.items():
+                if result != "ok":
+                    self._keep(target, (time.time(), title, text, priority), result)
+        self.again()
+        return results
+
+    def _keep(self, target: str, message: tuple[float, str, str, str], why: str) -> None:
+        if target not in self.s.targets:
+            return
+        if not self.waiting.get(target):
+            self.waiting[target] = deque(maxlen=MOST_WAITING)
+            self._put_off(target, why)
+        self.waiting[target].append(message)
+
+    def _put_off(self, target: str, why: str) -> None:
+        n = self._tries.get(target, 0)
+        self._tries[target], self._errors[target] = n + 1, why
+        self._next[target] = self.tick() + RETRY_S[min(n, len(RETRY_S) - 1)]
+
+    def again(self) -> None:
+        """Try what waits, for each target whose time has come."""
+        with self._lock:
+            for target, kept in self.waiting.items():
+                if not kept or self.tick() < self._next[target]:
+                    continue
+                title, text, priority = self._joined(list(kept))
+                result = self.sender(self._only([target]), title, text, priority)
+                if (said := result.get(target, "ok")) == "ok":
+                    kept.clear()
+                    self._tries.pop(target, None)
+                else:
+                    self._put_off(target, said)
+
+    @staticmethod
+    def _joined(kept: list[tuple[float, str, str, str]]) -> tuple[str, str, str]:
+        parts = [
+            f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(when))} {title}\n{text}"
+            for when, title, text, _ in kept
+        ]
+        text = "\n\n".join(parts)
+        if len(text) > MAX_TEXT:  # the newest say most
+            text = "(older ones left out)\n" + text[-MAX_TEXT:].partition("\n")[2]
+        if len(kept) == 1:
+            title = f"{kept[0][1]} (sent late)"
+        else:
+            title = f"sdrbox: {len(kept)} messages that could not be sent before"
+        urgent = any(p == "high" for *_, p in kept)
+        return title, text, "high" if urgent else "default"
+
+    def health(self) -> list:
+        from .health import Result
+
+        return [
+            Result(
+                "sdrbox",
+                "alerts",
+                "WARN",
+                f"{len(kept)} messages wait for {target}: {self._errors[target]}",
+            )
+            for target, kept in list(self.waiting.items())
+            if kept
+        ]
+
+
 class Alerter:
     """Turns health results into new / reminder / resolved messages."""
 
     def __init__(self, s: Settings, host: str | None = None, sender=send, clock=time.time):
         self.s = s
         self.host = host or platform.node() or "sdrbox"
-        self.sender = sender
+        self.outbox = Outbox(s, sender)
         self.clock = clock
+        self._set = clocks.Shift(clock)
         self.open: dict[tuple[str, str], Open] = {}
         self.last: dict[str, Any] = {}
         self._lock = threading.Lock()
@@ -208,6 +306,9 @@ class Alerter:
     def evaluate(self, results: list[dict], *, plan_known: bool = True) -> list[tuple[str, str]]:
         """Messages (title, text) for these results; sends them. Thread-safe."""
         with self._lock:
+            if by := self._set.moved():
+                for cur in self.open.values():
+                    cur.since, cur.sent = cur.since + by, cur.sent + by
             now = self.clock()
             floor = LEVELS[self.s.level]
             seen: set[tuple[str, str]] = set()
@@ -244,8 +345,10 @@ class Alerter:
             self.last = {
                 "time": now,
                 "title": title,
-                "results": self.sender(self.s, title, text, prio),
+                "results": self.outbox.send(title, text, prio),
             }
+        if not msgs:
+            self.outbox.again()
         return msgs
 
     def status(self) -> dict[str, Any]:
@@ -257,6 +360,7 @@ class Alerter:
                 for k, v in self.open.items()
             ],
             "last": self.last,
+            "waiting": {t: len(kept) for t, kept in list(self.outbox.waiting.items()) if kept},
         }
 
 
@@ -303,6 +407,8 @@ def make_extension(args, config, manager):
 
         def attach(self, manager: Any) -> None:
             manager.subscribe("health", self.on_health)
+            if (checks := getattr(manager, "health_checks", None)) is not None:
+                checks.append(alerter.outbox.health)
 
         def on_health(self, results: list[dict]) -> None:
             # Sending can take seconds (SMTP): never hold up the health loop.

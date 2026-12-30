@@ -43,6 +43,10 @@ class CertificateError(RuntimeError):
     pass
 
 
+class MarkerDamaged(CertificateError):
+    """What says that sdrbox made the pair cannot be read, as after a power cut."""
+
+
 @dataclass(frozen=True)
 class PairInfo:
     key_public: bytes | None
@@ -377,7 +381,7 @@ def _managed(fd: int | None) -> dict | None:
     try:
         value = json.loads(_read_fd(fd, 64 * 1024))
     except (UnicodeDecodeError, ValueError, CertificateError) as exc:
-        raise CertificateError(f"managed TLS marker is corrupt: {exc}") from exc
+        raise MarkerDamaged(f"managed TLS marker is corrupt: {exc}") from exc
     if (
         not isinstance(value, dict)
         or value.get("managed_by") != "sdrbox"
@@ -553,6 +557,14 @@ def ensure_certificate(
                 stack.callback(os.close, fd)
         try:
             marker = _managed(marker_fd)
+        except MarkerDamaged as exc:
+            # The pair itself may be sound. The dashboard starts with it then, and it is
+            # not replaced, as one that somebody else made.
+            if not force and not if_missing:
+                raise
+            if not force:
+                out.write(f"note: {exc}. `sudo sdrbox certificate --force` makes a new pair\n")
+            marker = None
         except CertificateError:
             if not force:
                 raise

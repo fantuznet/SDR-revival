@@ -14,6 +14,7 @@ import secrets
 import stat
 from pathlib import Path
 
+from . import fileio
 from .paths import native
 
 DEFAULT_FILE = "/var/lib/sdrbox/wigle.json"
@@ -58,7 +59,7 @@ def remember(name: str, token: str) -> None:
     try:
         with os.fdopen(fd, "w") as fh:
             json.dump({"name": name, "token": token}, fh)
-        os.replace(tmp, p)
+        fileio.replace(tmp, p)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

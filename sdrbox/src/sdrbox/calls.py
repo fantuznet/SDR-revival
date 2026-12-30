@@ -36,7 +36,7 @@ from math import inf
 from pathlib import Path
 from typing import Any
 
-from . import boxconf, callsdemo, capabilities, fileio, location, oscompat
+from . import boxconf, callsdemo, capabilities, faults, fileio, location, oscompat
 from .callchannels import NAME, CallsError, folder, frequencies, parse_channels, recording_options
 from .config import Station
 from .extensions import Extension
@@ -182,7 +182,8 @@ class Calls(Extension):
         def loop() -> None:
             wait = FIRST_TIDY_S  # the box has enough to do while it starts
             while not self._stop.wait(wait):
-                self.tidy()
+                with faults.guard(self.manager, NAME, "old recordings may stay too long"):
+                    self.tidy()
                 wait = TIDY_S
 
         self.tidying = threading.Thread(target=loop, name=NAME, daemon=True)

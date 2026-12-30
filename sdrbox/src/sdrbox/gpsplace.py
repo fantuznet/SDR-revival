@@ -54,7 +54,10 @@ def stamp() -> tuple:
 def _write(path: Path, data: dict) -> None:
     """The whole file replaced, so that a reader never sees half."""
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, allow_nan=False) + "\n", encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, allow_nan=False) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
     for left in range(TRIES, 0, -1):
         try:
             os.replace(tmp, path)

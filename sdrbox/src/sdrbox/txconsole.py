@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -74,6 +75,7 @@ from .txguard import GuardBusy
 from .units import format_hz
 
 OWNER = "TX console"
+log = logging.getLogger(__name__)
 DEFAULT_AUDIT = native("/var/lib/sdrbox/tx-audit.jsonl")
 # `sudo sdrbox tx on` creates it: the same as `serve --allow-tx`, without a restart.
 TX_SWITCH = native("/etc/sdrbox/tx-enabled")
@@ -448,9 +450,11 @@ class TxConsole:
         control_popen: Callable[..., Any] = subprocess.Popen,
         clock: Callable[[], float] = time.time,
         simulate: bool | None = None,
+        off: str = "",
     ):
         self.manager = manager
         self.guard = guard
+        self.off = off  # why nothing transmits, whatever the switch says
         self.conf = conf
         self.allow_tx = allow_tx
         self.switch = TX_SWITCH if switch is None else switch
@@ -517,16 +521,21 @@ class TxConsole:
 
     def switched_on(self) -> str | None:
         """How TX was turned on: the serve flag or the switch file (checked live)."""
+        if self.off:
+            return None
         if self.allow_tx:
             return "sdrbox serve --allow-tx"
-        if self.switch.is_file():
-            return f"{self.switch} (sudo sdrbox tx on)"
+        with contextlib.suppress(OSError):  # a disk that cannot be read says no
+            if self.switch.is_file():
+                return f"{self.switch} (sudo sdrbox tx on)"
         return None
 
     def reasons(self) -> list[str]:
         """Why the page cannot transmit; empty when it can."""
         out = []
-        if not self.switched_on():
+        if self.off:
+            out.append(f"TX is off: {self.off}")
+        elif not self.switched_on():
             out.append("TX is off: run `sudo sdrbox tx on` (or start sdrbox serve with --allow-tx)")
         if not self.token_set:
             out.append("no dashboard token: create one with `sudo sdrbox token` first")
@@ -1554,10 +1563,15 @@ class TxConsole:
         interrupted_at = None
         while tx.proc.poll() is None:
             now = self.clock()
-            # sdrdsp was handed the position and cannot see that the saved one changed.
-            moved = self._moved(tx.armed)
-            if tx.stop_reason is None and not self.switched_on():
-                self.stop("switch", "switched off (sudo sdrbox tx off)")
+            try:
+                # sdrdsp was handed the position and cannot see that the saved one changed.
+                moved = self._moved(tx.armed)
+                if tx.stop_reason is None and not self.switched_on():
+                    self.stop("switch", "switched off (sudo sdrbox tx off)")
+            except Exception as exc:  # what cannot be checked does not stay on the air
+                log.exception("a check of the transmission failed")
+                moved = False
+                tx.stop_reason = tx.stop_reason or f"a check failed: {exc}"
             with self._transition_lock:
                 with self._lock:
                     overdue = now >= tx.until or time.monotonic() >= tx.deadline
@@ -1592,9 +1606,12 @@ class TxConsole:
         with self._transition_lock:
             if leased is not None:
                 self.manager.leases.release(tx.armed.device_key, OWNER, leased)
-            resumed = self.guard.end(
-                f"TX console: {tx.stop_reason or 'transmission ended'}", console_arm_id=tx.armed.id
-            )
+            why = f"TX console: {tx.stop_reason or 'transmission ended'}"
+            try:
+                resumed = self.guard.end(why, console_arm_id=tx.armed.id)
+            except Exception as exc:  # the page must be free again whatever happens
+                log.exception("the receivers were not started again")
+                resumed = {"errors": {"tx_guard": str(exc)}}
             try:
                 ended_data = {
                     "arm_id": tx.armed.id,
@@ -1614,7 +1631,7 @@ class TxConsole:
                 if tx.output_error:
                     ended_data["output_error"] = tx.output_error
                 self.audit("ended", **ended_data)
-            except ConsoleError as exc:
+            except Exception as exc:
                 ended_error = str(exc)
                 tx.audit_error = (
                     f"{tx.audit_error}; {ended_error}" if tx.audit_error else ended_error

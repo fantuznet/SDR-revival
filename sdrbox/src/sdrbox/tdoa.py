@@ -75,7 +75,7 @@ from typing import Any
 
 import yaml
 
-from . import bench, boxconf, fileio, sdrdsp_jobs
+from . import bench, boxconf, faults, fileio, sdrdsp_jobs
 from . import config as cfg
 from .leases import DeviceBusy, Lease
 from .paths import native
@@ -1426,7 +1426,8 @@ class Hunter:
     def _loop(self) -> None:
         while not self._stop.is_set():
             t0 = time.monotonic()
-            self.run()
+            with faults.guard(None, "tdoa", "one measurement failed"):
+                self.run()
             self._stop.wait(max(0.0, self.hc.every - (time.monotonic() - t0)))
 
     def status(self) -> dict:

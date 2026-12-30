@@ -21,7 +21,7 @@ from sdrbox.system import SystemExtension
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import health, logroom, workbench
+from sdrbox import health, logroom, storecare, workbench
 
 NOW = 1_800_000_000.0
 DAY = 86400.0
@@ -381,7 +381,7 @@ def test_the_default_without_a_disk_to_ask(store, monkeypatch):
     monkeypatch.setattr(logroom.shutil, "disk_usage", broken)
     assert LogRoom(store).limit == logroom.MAX_BYTES
     memory = Store(":memory:")
-    assert LogRoom(memory).limit == logroom.MAX_BYTES
+    assert LogRoom(memory).limit == storecare.MEMORY_BYTES
     assert LogRoom(memory).view(NOW)["state"] == "ok"
     memory.close()
 

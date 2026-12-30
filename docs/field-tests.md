@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 353 points proven.
+Compared with the issues on 2026-12-30: 49 of 358 points proven.
 
 ### The computer and its radios
 
@@ -817,6 +817,18 @@ It takes a box with some weeks of messages, best a Raspberry Pi 3 or 4.
 - [x] After a restart in the middle it goes on where it was. *2026-12-27, a PC from 2012: on a copy of a real log it went on where it was, and every place was there*
 - [x] How long a search around the box over the whole log takes is written down. *2026-12-27, a PC from 2012: 0.2 seconds over 46,637 messages, up to 0.4 over twenty times as many*
 - [x] The Map over 7 days shows the aircraft of all of it, or says “in view” and brings those of each part when it is moved. *2026-12-27, a PC from 2012: 250 aircraft instead of the 73 of the newest 25,000 messages, in 0.2 seconds*
+
+#### A power cut, a full card and a wrong clock
+
+[Issue 566](https://github.com/fantuznet/sdr-revival/issues/566) · 0 of 5 proven · [how it works](maintenance.md#when-something-breaks)
+
+It takes a Raspberry Pi 3 or 4 with a card you can write anew, and two or three stations on it.
+
+- [ ] Ten times without power in the middle of its work: each time the stations are back by themselves.
+- [ ] After that the health panel names each file that was damaged, and nothing is lost without a word.
+- [ ] With a full card the stations go on, and the decodes of that time are in the message log once there is room.
+- [ ] Without a network the clock is wrong after a start: no message is deleted, and the stations start.
+- [ ] A radio is unplugged while the network cable is out: the alert comes when the network is back.
 
 #### Windows with real radios
 

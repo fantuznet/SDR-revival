@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import doctor, firmware, origin
+from . import doctor, faults, fileio, firmware, origin
 from .extensions import Extension
 from .inventory import SYSFS_USB
 from .manager import RadioKept, StationError
@@ -253,11 +253,11 @@ class RadioPlan:
                 "next": self._next,
                 "log": self.log.last(),
             }
-            with contextlib.suppress(OSError):
+            with faults.guard(self.manager, "radio plan", "bookings are not saved"):
                 self.state_file.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self.state_file.with_suffix(".tmp")
                 tmp.write_text(json.dumps(state))
-                tmp.replace(self.state_file)
+                fileio.replace(tmp, self.state_file)
 
     # -- bookings ------------------------------------------------------------
     def booked(self) -> list[Run]:

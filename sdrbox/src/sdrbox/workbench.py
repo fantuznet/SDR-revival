@@ -1595,6 +1595,16 @@ class WorkbenchExtension(Extension):
             manager.run_ids = {}
         manager.subscribe("started", self.on_started)
         manager.subscribe("stopped", self.on_stopped)
+        manager.subscribe("new_log", self.on_new_log)
+
+    def on_new_log(self) -> None:
+        """The message log began anew: so do the runs of what is on the air."""
+        with self._lock:
+            names = list(self.manager.run_ids)
+            self.manager.run_ids.clear()
+        jobs = self.manager.supervisor.jobs()
+        for name in names:
+            self.on_started(name, jobs.get(name))
 
     def on_started(self, station: str, job: Any = None) -> None:
         store = self.store

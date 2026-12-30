@@ -72,6 +72,21 @@ def test_managed_certificate_is_valid_private_and_idempotent(tmp_path, monkeypat
     context.load_cert_chain(cert, key)
 
 
+def test_a_sound_pair_is_kept_when_its_marker_is_damaged(tmp_path):
+    """A power cut must not keep the dashboard, and the radios with it, from starting."""
+    cert, _key, _ = generate(tmp_path / "tls", if_missing=True)
+    before, marker = cert.read_bytes(), cert.parent / certificates.MANAGED_NAME
+    marker.write_bytes(b"\0" * 300)
+    os.chmod(marker, 0o600)
+    assert generate(tmp_path / "tls", if_missing=True)[2] is False
+    assert cert.read_bytes() == before
+    with pytest.raises(certificates.CertificateError, match="marker is corrupt"):
+        generate(tmp_path / "tls")
+    cert.write_bytes(b"")  # now it is not sound either: nothing is replaced unasked
+    with pytest.raises(certificates.CertificateError, match="refusing to replace"):
+        generate(tmp_path / "tls", if_missing=True)
+
+
 def test_operator_material_is_preserved_or_requires_explicit_force(tmp_path):
     managed_cert, managed_key, _ = generate(tmp_path / "source", if_missing=True)
     target = tmp_path / "operator"
