@@ -79,7 +79,12 @@ def _url_magobs(lat, lon, now, obs):
     return geomag.url_observatory(code, now), code
 
 
+COARSE = 0.0  # degrees: what the place in the question about the weather is rounded to
+
+
 def _url_weather(lat, lon, now, obs):
+    if COARSE:  # a station that moves: its questions of a day must not be a track
+        lat, lon = round(lat / COARSE) * COARSE, round(lon / COARSE) * COARSE
     return localwx.url(lat, lon), f"{lat:.2f},{lon:.2f}"
 
 

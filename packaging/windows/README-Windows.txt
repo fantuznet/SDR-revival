@@ -30,6 +30,8 @@ What is in it
             Airspy HF+, HackRF and bladeRF drivers and tools (conda-forge)
   app\      sdrdsp, GNU Radio flowgraphs, example configs
   bin\      decoders with official Windows builds
+  THIRD-PARTY.txt lists every program and library with its version, licence and
+  source. The licence texts are in licences\ and beside each decoder.
 
 Not in the Windows version: OpenWebRX+ (Linux/Docker), firmware flashing,
 the kiosk, data-disk and system tuning commands, and acarsdec. Aircraft are

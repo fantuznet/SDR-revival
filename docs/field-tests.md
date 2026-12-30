@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 358 points proven.
+Compared with the issues on 2026-12-30: 49 of 382 points proven.
 
 ### The computer and its radios
 
@@ -477,7 +477,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 #### What the Doppler shift of a pass tells
 
-[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
+[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 12 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
@@ -488,6 +488,11 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 - [ ] “Details” says where to tune during a pass, and a second receiver tuned there hears the satellite.
 - [ ] A pass that is said to be visible is seen with the eyes.
 - [ ] The picture of a pass and the planner's details are readable on a phone outdoors.
+- [ ] `sdrbox satpictures orbit` tells the next pass of a new satellite better than its published orbit.
+- [ ] The time in which a steady signal fades is the same in two passes of one day.
+- [ ] The curve of a Meteor-M pass gives the same error of the radio as its calibration or the GPS clock.
+- [ ] “Frequency over the weeks” shows the passes of one satellite for two weeks, in the sun and in the shadow.
+- [ ] A signal of a new satellite gets its name from the launches of the last 30 days, or comes again when the box says.
 
 #### L-band: safety bulletins of Inmarsat, and Iridium
 
@@ -513,6 +518,19 @@ It takes an antenna for 403 MHz, one for FM, and some hours of aircraft.
 - [ ] The time of the last scan moves on every few seconds, also on a Raspberry Pi.
 - [ ] GPS interference stays green on a normal day.
 - [ ] A day agrees with gpsjam.org for the same region.
+
+#### A station that moves takes its place from GPS
+
+[Issue 576](https://github.com/fantuznet/sdr-revival/issues/576) · 0 of 6 proven · [how it works](gps.md#a-station-that-moves)
+
+It takes a GPS receiver that gpsd reads, and one drive.
+
+- [ ] Standing for an hour, the place does not change.
+- [ ] On a drive the GPS panel says “Under way”, and the place is right within 200 m.
+- [ ] The aircraft decoder readsb takes the new place without a restart.
+- [ ] AIS-catcher or dump1090 starts again after 40 km, once.
+- [ ] Ten minutes after the stop the panel says “Standing”, and the 3D reception map counts again.
+- [ ] Back home, the map goes on with the setup from before the drive.
 
 #### Experiments that found nothing yet
 
@@ -649,6 +667,23 @@ It takes some days of aircraft from the box's own antenna; a second radio, a bal
 - [ ] The STL file is printed without support, and the .glb file opens in Blender.
 - [ ] On a Raspberry Pi: times, load and size of the database after a week.
 
+#### Known senders judge the antenna
+
+[Issue 577](https://github.com/fantuznet/sdr-revival/issues/577) · 0 of 10 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#known-senders)
+
+It takes one radio, and for each check an antenna for that band.
+
+- [ ] One look at a slice between 108 and 118 MHz names at least one VOR of an airport, and the angle fits the direction on a map.
+- [ ] A DAB+ block with several transmitters shows their codes, and a register or list that has them names the nearest.
+- [ ] Amateur beacons on 144 or 432 MHz are read with their call.
+- [ ] An FM repeater with a CTCSS tone is found on its frequency while somebody talks.
+- [ ] Short-wave beacons on 14.1 MHz are named, and ncdxf.org agrees about who sent at that time.
+- [ ] DCF77 on 77.5 kHz is recognised, with a radio and antenna for long wave.
+- [ ] After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land.
+- [ ] With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon.
+- [ ] The Inmarsat satellite in the south is heard.
+- [ ] An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right.
+
 #### Every band, and one radio for every source in turn
 
 [Issue 520](https://github.com/fantuznet/sdr-revival/issues/520) · 0 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](antenna-survey.md#every-source-in-turn)
@@ -769,7 +804,7 @@ It takes an iPhone or an Android phone, and a dark place outside.
 
 #### A Raspberry Pi on the Fleet page
 
-[Issue 349](https://github.com/fantuznet/sdr-revival/issues/349) · 0 of 7 proven · [how it works](fleet.md)
+[Issue 349](https://github.com/fantuznet/sdr-revival/issues/349) · 0 of 10 proven · [how it works](fleet.md)
 
 It takes a Raspberry Pi 3 or 4 with sdrbox.
 
@@ -782,6 +817,9 @@ Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, 
 - [ ] With another address the Pi is still found by its name.
 - [ ] Pairing over WireGuard.
 - [ ] What it costs a Pi 3 to be watched.
+- [ ] After “fleet announce on” another computer finds the box, also over WiFi and from Windows.
+- [ ] A box that was paired by its address is found again after the address changed.
+- [ ] A box on another internet connection calls the main box through its router.
 
 #### The Raspberry Pi images
 

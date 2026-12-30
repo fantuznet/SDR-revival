@@ -247,6 +247,10 @@ def _add_device(p: Proposal, name: str, dev: Device, found: list[Device]) -> str
 
 
 def _add_station(p: Proposal, name: str, **fields: Any) -> None:
+    if fields.get("decoder") in ("readsb", "dump1090"):
+        # It writes its list of aircraft every second, also under an empty sky: when that
+        # stops for so long, it hangs (docs/station-health.md).
+        fields["stall_timeout"] = 300
     if fields["device"] not in p.settled:
         p.stations[_unique(name, p.stations)] = fields
 

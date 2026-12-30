@@ -11,6 +11,105 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- A station that moves (car, boat, camper) takes its place from a GPS receiver all the time:
+  tick **This station moves** on the GPS panel. The map, distances, satellite passes and the
+  aircraft decoder follow, the reception map and surveys pause under way, and no track is
+  kept (#427, [gps.md](docs/gps.md#a-station-that-moves)).
+- More free test signals for an antenna: the experiment `known-senders` finds the VOR of airports,
+  DAB+ transmitters by their own code, amateur beacons and FM repeaters, the short-wave beacons of the
+  NCDXF, time senders, and Orbcomm, Iridium and Inmarsat satellites. The 3D reception map says
+  which of them should have been heard, and the antenna survey takes turns with them. Not
+  tried on a radio yet (#521, #577, [inventions.md](docs/inventions.md#known-senders)).
+- Several passes of a satellite tell more: `sdrbox satpictures orbit NAME` corrects a poor
+  orbit, the Decoders page shows the frequency over the weeks in the sun and in the shadow,
+  a steady signal says how fast its satellite turns, Meteor-M passes check the radio's clock,
+  and unknown signals are compared with the last 30 days' launches
+  (#455, [amateur-satellites.md](docs/amateur-satellites.md#the-doppler-shift)).
+- Recorded clear calls can be heard on Windows: `sdrdsp calls codecs dmr` and `tetra` build
+  the voice decoders there, from the same sources and after the same notes as on Linux. The
+  same call has the same samples on both (#466, [clear-traffic.md](docs/clear-traffic.md#sound)).
+- `alerts: heartbeat:` sends [a sign of life](docs/maintenance.md#when-the-whole-box-falls-silent)
+  to healthchecks.io, Uptime Kuma or the like after every health check, so that somebody
+  hears when the whole box is dead (#567).
+- The health panel warns when a running station decodes [nothing for an
+  hour](docs/station-health.md#stations-without-an-indicator) that used to be busy every
+  day, and `sdrbox setup` watches new ADS-B stations with `stall_timeout` (#568).
+- Boxes can [find each other on one network](docs/fleet.md#find-boxes-on-this-network)
+  (`sdrbox fleet announce on`, off by default, and `sdrbox fleet nearby`). A paired box
+  with a new address is found again by its fingerprint (#478).
+- A box behind a router can
+  [call the main box](docs/fleet.md#without-a-vpn-a-box-that-calls) instead of being asked,
+  without a VPN and for looking only (`sdrbox fleet invite`, `sdrbox fleet call`) (#351).
+- [What goes online](docs/privacy.md): one page and one panel (System) list every public
+  service that the box asks by itself, and one switch stops them all (`sdrbox online off`).
+  The Windows setup program shows the list and offers the switch. The weather service
+  now learns the place of the box to about 1 km instead of 100 m (#562).
+- The box can [ask once a day for a new version](docs/privacy.md#a-new-version), off by
+  default. The Fleet page then names the boxes with an older one (#351).
+- A schedule whose radio is taken can go to [another free radio or record a shorter
+  time](docs/radio-plan.md#another-radio-or-a-shorter-run) (`station:` as a list,
+  `at_least:`). A station that lent its radio no longer comes back for a moment between
+  two runs. The Fleet page shows
+  [what all boxes have planned](docs/fleet.md#planned-on-all-boxes) (#452).
+- [Optional ADS-B interference suppression](docs/adsb.md) for the
+  standalone decoder, with a synthetic comparison and CPU costs.
+- [Optional schedule conflict alerts](docs/maintenance.md) for the next
+  15 minutes and a [station offset warning](docs/gps.md) for fresh GPS fixes.
+- [Airspy R2 lab 0.1.0-alpha.2](firmware/airspy-r2/README.md) separates
+  USB staging from ADC capture and tests startup, delayed reads, clock
+  selection and interrupted recovery on simulated hardware. The CLI
+  explains why lab firmware is ineligible for stock maintenance. The
+  source archive contains no installable image. Preflight tests now execute
+  linked ARM routines, simulate USB scheduling and reconstruct interrupted
+  maintenance sessions in memory. The [SRAM experiment](firmware/airspy-r2/NO_FLASH.md)
+  compares 16, 32 and 48 KiB of staging in emulation only. The 32 KiB
+  test interleaves both active cores after reset, checks a simulated receiver
+  profile and follows repeated blocks through simulated DMA and USB interrupts.
+  It tests swapped SRAM banks, faults while starting DMA, interruptions
+  inside a USB callback and loss of the recovery observer. Recovery after
+  observer loss requires the original stock baseline and fresh evidence.
+  The emulator checks both processor images before startup, including
+  interrupted loads that leave correct old bytes in SRAM. Linux tests
+  also cover losing the process that records recovery attempts.
+  The linked preview bounds startup waits for clocks, ADC, peer cores,
+  USB and serial flash. It checks configuration integrity and bias latch
+  ordering. The simulations reject delayed handoffs after observer loss,
+  compare host buffering at 32 and 48 KiB staging and separate ADC copy
+  deadline misses from USB congestion.
+  The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
+  explains how to identify missing samples and stale clock evidence.
+- Save the Airspy One sector and clock correction to disk with
+  `sdrbox firmware backup airspy` without writing the receiver.
+- [Compare saved receiver reports](docs/receiver-performance.md) offline
+  with optional R2 and Leo Bodnar GPSDO checks. Document [Airspy clock
+  inputs and a simulated HF+ pilot](docs/airspy-families.md).
+- Plan converter paths for Airspy R2 and Mini, plus the published Ranger
+  design targets, with separate checks for each antenna input.
+- Two Airspys on one computer: `sdrbox board` and the periodic health check of
+  a PC name radios that share one USB 2 link and stream more than it carries,
+  with the ways out. `02-check-devices.sh airspy` tests every Airspy by its
+  serial, a Mini at its own highest rate, and all at once with `--together`.
+  Not yet tried on two real ones.
+- [Airspy HF+ Dual Port and Discovery](docs/airspy-hf.md) from the USB
+  permission to the decoders: live spectrum, APRS, ships, ACARS, airband,
+  WSPR, satellite recordings, network watch, planner, setup, health check and
+  OpenWebRX+. `sdrbox extras install airspy-hf` adds the driver where the
+  distribution has none. Not yet tried on a real one.
+- [SDRplay RSP](docs/sdrplay.md) in `sdrdsp` and the decoders, not only in
+  OpenWebRX+: live spectrum, aircraft, sensors, APRS, ships, ACARS, pagers,
+  recordings, network watch, inputs and bias tee.
+  `sdrbox extras install sdrplay` builds the driver once you have installed
+  SDRplay's own API service by hand. Not yet tried on a real one.
+- An RTL-SDR Blog V4 reaches short wave from 500 kHz in `sdrdsp`, the spectrum
+  view and the planner. A HackRF Pro reaches down to 100 kHz. Not yet tried
+  on real ones.
+- [More radio models](docs/more-radios.md): which receivers could come next
+  and what each of them needs.
+
+### Fixed
+
 - The network watch names the parts of a band that it does not search, because
   no radio reaches them or because one radio would need more than 64 slices.
   Before, it left them out without a word (#565).
@@ -21,7 +120,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - A second AIS-catcher, on another radio, stopped at once because the first
   had port 8100. It now runs without a ship map of its own, unless
   `map_port:` names one.
-
+- The dashboard no longer shows an old state for a moment when one of its panels
+  finishes loading just after an update came in.
+- The long wave profile of OpenWebRX+ starts on 225 kHz (Polish Radio): the BBC left 198 kHz
+  in June 2026. In Great Britain the 23 cm profile goes to 1325 MHz, like the licence (#373).
+- The box's own aircraft decoder says how much of the signal is lost when a computer is too
+  slow for it even without the weakest messages (#413).
+- The Windows zip and setup program bring the licence texts of the decoders and
+  libraries in them, and `THIRD-PARTY.txt` lists each with its version, licence and
+  source. A build without one of the texts fails (#561).
+- Read the message log of an installed box without `sudo`. `sdrbox messages`,
+  `runs`, `calls`, `netwatch` and `survey analyse` ended in a traceback for a
+  member of `plugdev`, because the log belongs to the user `sdr`. A file that
+  cannot be read, or is no message log, now gives one sentence (#558).
+- `sdrbox plan --at 08:00` stays at 8 o'clock when the clocks change before it.
+  A duration or a time window that is far too long gives a sentence instead of
+  a traceback, and so does a recording's name that the disk refuses.
+- A clock that runs ahead no longer empties the network history, and hours it wrote in
+  the future do not stop the history once it is set right (#569).
+- The CSV export of 80,000 messages takes 1 s instead of 24 s. Each line went through the
+  web server by itself (#570).
+- The 3D map answers clicks while it plays a day on a slow computer. Between two pictures it
+  now rests as long as the last one took to draw (#548).
 - Keep the station running when its [message log is
   damaged](docs/troubleshooting.md#a-damaged-message-log), deleted or cannot
   be opened. A damaged database is set aside and a new one started; before,
@@ -75,65 +195,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Require a reported serial for serial-pinned receivers. Keep older entries
   for review if only a label or device ID matches. Recognise the single-tuner
   mode of an idle RSPduo when its driver lists multiple modes.
-
-### Added
-
-- Two Airspys on one computer: `sdrbox board` and the periodic health check of
-  a PC name radios that share one USB 2 link and stream more than it carries,
-  with the ways out. `02-check-devices.sh airspy` tests every Airspy by its
-  serial, a Mini at its own highest rate, and all at once with `--together`.
-  Not yet tried on two real ones.
-- [Airspy HF+ Dual Port and Discovery](docs/airspy-hf.md) from the USB
-  permission to the decoders: live spectrum, APRS, ships, ACARS, airband,
-  WSPR, satellite recordings, network watch, planner, setup, health check and
-  OpenWebRX+. `sdrbox extras install airspy-hf` adds the driver where the
-  distribution has none. Not yet tried on a real one.
-- [SDRplay RSP](docs/sdrplay.md) in `sdrdsp` and the decoders, not only in
-  OpenWebRX+: live spectrum, aircraft, sensors, APRS, ships, ACARS, pagers,
-  recordings, network watch, inputs and bias tee.
-  `sdrbox extras install sdrplay` builds the driver once you have installed
-  SDRplay's own API service by hand. Not yet tried on a real one.
-- An RTL-SDR Blog V4 reaches short wave from 500 kHz in `sdrdsp`, the spectrum
-  view and the planner. A HackRF Pro reaches down to 100 kHz. Not yet tried
-  on real ones.
-- [More radio models](docs/more-radios.md): which receivers could come next
-  and what each of them needs.
-
-- [Optional ADS-B interference suppression](docs/adsb.md) for the
-  standalone decoder, with a synthetic comparison and CPU costs.
-- [Optional schedule conflict alerts](docs/maintenance.md) for the next
-  15 minutes and a [station offset warning](docs/gps.md) for fresh GPS fixes.
-
-- [Airspy R2 lab 0.1.0-alpha.2](firmware/airspy-r2/README.md) separates
-  USB staging from ADC capture and tests startup, delayed reads, clock
-  selection and interrupted recovery on simulated hardware. The CLI
-  explains why lab firmware is ineligible for stock maintenance. The
-  source archive contains no installable image. Preflight tests now execute
-  linked ARM routines, simulate USB scheduling and reconstruct interrupted
-  maintenance sessions in memory. The [SRAM experiment](firmware/airspy-r2/NO_FLASH.md)
-  compares 16, 32 and 48 KiB of staging in emulation only. The 32 KiB
-  test interleaves both active cores after reset, checks a simulated receiver
-  profile and follows repeated blocks through simulated DMA and USB interrupts.
-  It tests swapped SRAM banks, faults while starting DMA, interruptions
-  inside a USB callback and loss of the recovery observer. Recovery after
-  observer loss requires the original stock baseline and fresh evidence.
-  The emulator checks both processor images before startup, including
-  interrupted loads that leave correct old bytes in SRAM. Linux tests
-  also cover losing the process that records recovery attempts.
-  The linked preview bounds startup waits for clocks, ADC, peer cores,
-  USB and serial flash. It checks configuration integrity and bias latch
-  ordering. The simulations reject delayed handoffs after observer loss,
-  compare host buffering at 32 and 48 KiB staging and separate ADC copy
-  deadline misses from USB congestion.
-  The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
-  explains how to identify missing samples and stale clock evidence.
-- Save the Airspy One sector and clock correction to disk with
-  `sdrbox firmware backup airspy` without writing the receiver.
-- [Compare saved receiver reports](docs/receiver-performance.md) offline
-  with optional R2 and Leo Bodnar GPSDO checks. Document [Airspy clock
-  inputs and a simulated HF+ pilot](docs/airspy-families.md).
-- Plan converter paths for Airspy R2 and Mini, plus the published Ranger
-  design targets, with separate checks for each antenna input.
 
 ## [0.28.0] - 2026-12-28
 

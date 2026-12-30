@@ -28,6 +28,7 @@ it goes after a pass that gave a picture, by the rules of the clean-up panel
     sdrbox satpictures [list]
     sdrbox satpictures decode RECORDING --satellite METEOR-M2-4
     sdrbox satpictures doppler [PASS or RECORDING]
+    sdrbox satpictures orbit SATELLITE [--out FILE]
 
 Passes of amateur satellites go the same way, with other decoders: satsignals.py.
 """
@@ -174,9 +175,13 @@ def _brief(note: dict) -> dict:
     if links := note.get("downlinks"):
         out["downlinks"] = [{k: v for k, v in d.items() if k != "levels"} for d in links]
     if curves := note.get("doppler"):
+        from .satdoppler import sentences
+
         out["doppler"] = [
             {k: t.get(k) for k in ("satellite", "expected", "freq", "every_s")} for t in curves
         ]
+        if note.get("kind") != "signals":  # no page of its own for the curve
+            out["curve"] = "; ".join(sentences(curves[0]))
     return out
 
 
@@ -350,6 +355,8 @@ class Decoder:
         # recording, and who sends on which frequency. Both ask the internet.
         self.sky: Callable[[Path, int | None], dict] | None = None
         self.transmitters: Callable[[int], list[dict]] | None = None
+        # For the wide signal of a weather satellite: its middle against its orbit.
+        self.carrier: Callable[[str, dict, datetime, float], dict | None] | None = None
         self._proc: subprocess.Popen | None = None
         self._stopped = threading.Event()
         self._lock = threading.Lock()
@@ -574,7 +581,7 @@ class Decoder:
         meta = self.recording(note)
         if not meta.is_file():
             raise PictureError("the recording is gone")
-        centre, _, _ = describe(meta)
+        centre, _, began = describe(meta)
         step(REDUCING)
         small = folder / ".reduced"
         for old in (small.with_name(small.name + ".sigmf-data"), Path(f"{small}{SUFFIX}")):
@@ -591,7 +598,7 @@ class Decoder:
         if reduced is None:
             why = words.strip().splitlines()[-1:] or [f"exit code {got.returncode}"]
             raise PictureError(f"could not reduce the recording: {why[0].removeprefix('error: ')}")
-        step(DECODING, seconds=reduced["seconds"])
+        step(DECODING, seconds=reduced["seconds"], doppler=self._carrier(note, reduced, began, how))
         work = folder / ".satdump"
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir()
@@ -612,6 +619,20 @@ class Decoder:
             note["full"] = note["recording"]
             note["recording"] = self._keep_reduced(meta, small)
         step(DONE if shown else EMPTY, frames=count, pictures=shown)
+
+    def _carrier(self, note: dict, reduced: dict, began: datetime, how: Decode) -> list[dict]:
+        """The curve of a weather satellite: how far off the radio's clock is. A pass that
+        was followed before keeps what it had."""
+        followed = reduced.get("followed") or {}
+        if not followed.get("track") or self.carrier is None or not note.get("satellite"):
+            return note.get("doppler") or []
+        try:
+            freq = how.freq or round(followed["centre"], -5)  # LRPT stays on whole 100 kHz
+            got = self.carrier(str(note["satellite"]), followed, began, freq)
+        except Exception as exc:  # no orbit, no internet: the picture is what counts
+            log.warning("%s: no Doppler curve: %s", note["id"], exc)
+            return note.get("doppler") or []
+        return [got] if got else []
 
     def _keep_reduced(self, meta: Path, small: Path) -> str:
         """Put the small recording beside the full one, which may go later."""
@@ -865,6 +886,23 @@ class Worker:
         return out
 
 
+def carrier_of(config: Any, tle_file: str | None = None) -> Callable:
+    """For Decoder.carrier: compares a wide signal's middle with the satellite's orbit."""
+
+    def look(name: str, followed: dict, began: datetime, freq: float) -> dict | None:
+        from . import satorbit, satpass
+        from .scheduler import element_source
+
+        place = (getattr(config, "sections", None) or {}).get("location")
+        orbit = element_source(config, tle_file).orbits([name]).get(name) if place else None
+        if orbit is None:
+            return None
+        got = satorbit.carrier(followed, orbit, satpass.Location.parse(place), began, freq)
+        return {**got, "satellite": name} if got else None
+
+    return look
+
+
 def make_extension(args, config, manager):
     from .extensions import Extension
 
@@ -894,6 +932,7 @@ def make_extension(args, config, manager):
                 m.subscribe("run_unstarted", self.worker.history.unstarted)
             m.subscribe("run_finished", self.finished)
             m.subscribe("reloaded", self._follow)
+            m.subscribe("moved", self._follow)
 
         def _follow(self, config):
             """The place and the list of satellites, for the Doppler curves."""
@@ -909,6 +948,7 @@ def make_extension(args, config, manager):
 
             self.decoder.sky = sky
             self.decoder.transmitters = satdoppler.transmitters()
+            self.decoder.carrier = carrier_of(config, getattr(args, "tle_file", None))
 
         def finished(self, run):
             """The scheduler ended a run (it holds its lock: only take a note)."""
@@ -958,7 +998,7 @@ def make_extension(args, config, manager):
 
             @app.get("/api/satpictures")
             def overview():
-                from . import satdoppler
+                from . import satdoppler, satorbit
 
                 notes = self.decoder.passes()
                 return {
@@ -968,6 +1008,7 @@ def make_extension(args, config, manager):
                     "passes": [_brief(n) for n in notes],
                     "observations": self.worker.history.recent(notes),
                     "radios": [satdoppler.radio_words(r) for r in satdoppler.across(notes)],
+                    "weeks": satorbit.weeks(notes),
                 }
 
             @app.get("/api/satpictures/{rid}/doppler")
@@ -1036,7 +1077,14 @@ def add_commands(sub) -> None:
     c.add_argument("--offline", action="store_true", help="do not ask SatNOGS who sends where")
     c.add_argument("--json", action="store_true")
     c.set_defaults(func=cmd_doppler)
-    for q in (p, ls, d, c):
+    o = ssub.add_parser(
+        "orbit", help="a better orbit of a satellite, from the Doppler curves of its passes"
+    )
+    o.add_argument("satellite", help="as the list of passes has it")
+    o.add_argument("--out", metavar="FILE", help="write the corrected elements (TLE)")
+    o.add_argument("--tle-file", help="the published elements, instead of CelesTrak")
+    o.set_defaults(func=cmd_orbit)
+    for q in (p, ls, d, c, o):
         q.add_argument("--data", help="data folder (default: SDR_DATA)")
     p.set_defaults(func=cmd_list)
     ls.set_defaults(func=cmd_list)
@@ -1097,6 +1145,15 @@ def _signals(args, decoder: Decoder, meta: Path, satellite: str | None) -> dict 
     return satsignals.add(decoder, meta, work) if work else None
 
 
+def _carrier_by_hand(args) -> Callable | None:
+    from . import config as cfg
+
+    path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
+    with contextlib.suppress(cfg.ConfigError, OSError):
+        return carrier_of(cfg.load(path), args.tle_file) if path.exists() else None
+    return None
+
+
 def cmd_decode(args, out) -> int:
     meta = Path(args.recording)
     if meta.name.endswith(".sigmf-data"):
@@ -1115,6 +1172,7 @@ def cmd_decode(args, out) -> int:
                 raise PictureError("name the satellite (--satellite) or a SatDump pipeline")
             how = parse({k: v for k, v in options.items() if v}, satellite or "")
             note = decoder.add(meta, how, satellite)
+        decoder.carrier = _carrier_by_hand(args)
         note = decoder.decode(note)
     except KeyboardInterrupt:
         decoder.stop()
@@ -1172,7 +1230,7 @@ def cmd_doppler(args, out) -> int:
 
 
 def _doppler_list(decoder: Decoder, out) -> int:
-    from . import satdoppler
+    from . import satdoppler, satorbit
 
     notes = decoder.passes()
     for n in notes:
@@ -1180,9 +1238,65 @@ def _doppler_list(decoder: Decoder, out) -> int:
             out.write(f"{n['id']}  {'; '.join(satdoppler.sentences(t))}\n")
     for radio in satdoppler.across(notes):
         out.write(f"{satdoppler.radio_words(radio)}\n")
+    for row in satorbit.weeks(notes):
+        if len(row["points"]) > 1:
+            out.write(f"{row['satellite']}: {row['said']}\n")
     if not any(n.get("doppler") for n in notes):
         out.write("No pass with a Doppler curve yet.\n")
     return 0
+
+
+def cmd_orbit(args, out) -> int:
+    from . import config as cfg
+    from . import satcatalog, satorbit, satpass
+    from .scheduler import element_source
+
+    decoder = Decoder(_data(args))
+    try:
+        path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
+        conf = cfg.load(path) if path.exists() else cfg.parse({})
+        sat = satcatalog.load(conf).find(args.satellite)
+        name = sat.name if sat else args.satellite
+        source = element_source(conf, args.tle_file)
+        orbit = source.orbits([name]).get(name)
+        if orbit is None:
+            raise PictureError("; ".join(source.errors[:1]) or f"no orbital elements for {name}")
+        place = satpass.Location.parse(conf.sections.get("location"))
+        got = satorbit.correct(orbit, place, _seen(decoder, name, place))
+    except (cfg.ConfigError, satcatalog.CatalogError, satpass.SatError, ValueError, OSError) as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    for line in satorbit.words(got):
+        out.write(f"{line}\n")
+    text = satorbit.tle(got.orbit)
+    if args.out:
+        Path(args.out).write_text(text, encoding="ascii")
+        out.write(f"{args.out}: use it with --tle-file\n")
+    else:
+        out.write(f"\n{text}")
+    return 0 if got.better else 1
+
+
+def _seen(decoder: Decoder, name: str, place: Any) -> list:
+    """The passes of a satellite with a curve, of the last two weeks and from this place."""
+    from . import satorbit, satpass
+    from .coverage import distance_km
+
+    out = []
+    oldest = datetime.now(UTC) - timedelta(days=satorbit.DAYS)
+    for note in decoder.passes(MAX_SCAN):
+        began = datetime.fromisoformat(str(note["time"]))
+        if began < oldest or not any(t.get("satellite") == name for t in note.get("doppler") or []):
+            continue
+        with contextlib.suppress(PictureError, OSError, ValueError, KeyError, TypeError):
+            doc = decoder.doppler(note["id"])
+            orbits = decoder.folder(note["id"]) / "orbits.json"
+            at = json.loads(orbits.read_text(encoding="utf-8")).get("place")
+            if at and distance_km(at[0], at[1], place.lat, place.lon) > satpass.NEARBY_KM:
+                continue
+            if got := satorbit.seen(doc, name, began):
+                out.append(got)
+    return out
 
 
 def _doppler_of(args, decoder: Decoder) -> tuple[dict, str]:

@@ -222,3 +222,11 @@ def test_cli_and_panel_json(tmp_path, capsys):
 @pytest.mark.parametrize("cls,flux", [("M5.4", 5.4e-5), ("X1", 1e-4), ("", 0.0), ("Z3", 0.0)])
 def test_class_flux(cls, flux):
     assert sw._class_flux(cls) == pytest.approx(flux)
+
+
+def test_a_station_that_moves_asks_for_the_weather_of_the_region(monkeypatch):
+    url, _ = sw._url_weather(46.5312, 7.4711, None, None)
+    assert "46.53" in url
+    monkeypatch.setattr(sw, "COARSE", 0.5)
+    url, key = sw._url_weather(46.5312, 7.4711, None, None)
+    assert "46.53" not in url and key == "46.50,7.50"

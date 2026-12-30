@@ -473,6 +473,10 @@ class RadioPlan:
                 return {**out, "kind": "view", "text": lease.owner, "since": lease.since}
             if program := self.open_outside(r):
                 return {**out, "kind": "outside", "text": f"open in {_outside(program)}"}
+            if (gap := self.scheduler.between.get(name)) is not None:
+                run, nxt = gap
+                text = f"kept for {nxt.title} at {self.scheduler.hhmm(nxt.start)}"
+                return {**out, "kind": "waiting", "text": text, "back_to": run.previous}
             if name in m.freed:
                 return {**out, "kind": "freed", "text": "freed by hand, for another program"}
             return {**out, "kind": "idle", "text": "nobody", "detail": self._gave_up(r.device.key)}

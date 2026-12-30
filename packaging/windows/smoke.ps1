@@ -61,6 +61,14 @@ Check 'POSIX pipeline (sh, env, dd)' {
   if ($o.Trim() -ne 'abcdef') { throw "got '$o'" }
 }
 $pins = Get-Content -Raw "$PSScriptRoot\decoders.json" | ConvertFrom-Json
+Check 'the licence of every part is in the bundle' {
+  $list = Get-Content -Raw "$Home_\THIRD-PARTY.txt"
+  foreach ($d in $pins.decoders) {
+    if (-not (Test-Path "$Home_\bin\decoders\$($d.name)\LICENSE.txt")) { throw "$($d.name) has no licence text" }
+    if ($list -notmatch [regex]::Escape("$($d.name) $($d.version)")) { throw "$($d.name) is not in THIRD-PARTY.txt" }
+  }
+  Write-Output "$(@(Get-ChildItem "$Home_\licences" -Directory).Count) packages with their licence texts"
+}
 foreach ($d in $pins.decoders) {
   Check "decoder $($d.name) is on PATH" { InEnv "where $($d.exe)" }
 }
@@ -146,7 +154,7 @@ foreach ($shell in $shells.Keys) {
     if ($LASTEXITCODE) { throw "exit code $LASTEXITCODE" }
     if (-not (Test-Path $switch)) { throw "no $switch" }
     if (($out -replace '\s') -notmatch 'data\\+etc\\+sdrdsp\\+clear-traffic\.toml') { throw 'it does not say which file it wrote' }
-    if ($out -notmatch 'no voice decoder for Windows') { throw 'it does not say that there is no voice decoder' }
+    if ($out -notmatch 'sdrdsp calls codecs dmr') { throw 'it does not say how to build a voice decoder' }
     $toml = Get-Content -Raw -Encoding UTF8 $switch
     if ($toml -notmatch [regex]::Escape($who) -or $toml -notmatch [regex]::Escape($why)) { throw $toml }
     $out = & $shells[$shell] 'off' | Out-String
@@ -163,7 +171,7 @@ Check 'the dashboard reads the switch, and takes test mode without a login' {
     }
     if (-not $calls) { throw 'no answer on :8098 after 60 s' }
     if ($calls.demo -or $calls.allowed.permanent) { throw ($calls | ConvertTo-Json -Depth 5) }
-    if (-not $calls.private -or -not $calls.voice_none) { throw 'private or voice_none is wrong' }
+    if (-not $calls.private -or $calls.voice_command -ne 'sdrdsp calls codecs') { throw 'private or voice_command is wrong' }
     if ($calls.terminal.open -notmatch 'sdr-shell\.cmd') { throw $calls.terminal.open }
     $env:SDRBOX_URL = 'http://127.0.0.1:8098'
     $out = & $shells['cmd'] "on --who `"$who`" --reason `"$why`" --yes" | Out-String
@@ -194,6 +202,37 @@ Check 'sdrdsp test suite with the bundled Python' {
   try { $out = InEnv "python -m pytest -q -n auto -p no:cacheprovider -rfs --tb=short --durations=5 tests" } finally { Pop-Location }
   # Passed: only the last lines, what was skipped and why, and the count.
   if ($LASTEXITCODE) { $out } else { $out | Select-Object -Last 30 }
+}
+# The voice decoders for recorded calls, built here as their owner would (docs/clear-traffic.md),
+# must give the same samples as those that Linux builds. They are deleted at the end.
+$codecs = "$Home_\data\usr\local\lib\sdr-box-codecs"
+Check 'calls codecs asks before it builds' {
+  $out = cmd /d /c "echo.| `"$Home_\sdrdsp.cmd`" calls codecs dmr 2>&1" | Out-String
+  $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
+  if ($code -ne 2 -or $out -notmatch '8359197' -or (Test-Path $codecs)) { throw "exit code ${code}: $out" }
+}
+foreach ($system in 'dmr', 'tetra') {
+  Check "calls codecs $system" {
+    $out = cmd /d /c "`"$Home_\sdrdsp.cmd`" calls codecs $system --yes 2>&1" | Out-String
+    $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
+    Write-Output $out
+    if ($system -eq 'tetra' -and $out -match 'could not get https://www\.etsi\.org') {
+      Write-Output "::warning::ETSI's server gave no file: its speech decoder was not tested in this run"
+      return
+    }
+    if ($code -or $out -notmatch '"same_as_on_linux": true') { throw "exit code $code" }
+  }
+}
+Check 'recorded calls with the real voice decoder' {
+  $env:SDRDSP_TEST_VOICE_CODECS = $codecs
+  Push-Location $Repo
+  try { $out = InEnv "python -m pytest -q -p no:cacheprovider -rs tests/test_calls.py tests/test_calls_codecs.py -k `"decoder or wav or silence`"" | Out-String }
+  finally { Pop-Location; Remove-Item Env:\SDRDSP_TEST_VOICE_CODECS }
+  Write-Output $out
+}
+Check 'calls codecs remove' {
+  $out = cmd /d /c "`"$Home_\sdrdsp.cmd`" calls codecs remove 2>&1" | Out-String
+  if ($LASTEXITCODE -or (Test-Path $codecs)) { throw $out }
 }
 Check 'an aircraft station decodes a recording' {
   Push-Location $Repo

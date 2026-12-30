@@ -122,6 +122,47 @@ establish movement. The comparison skips failed fixes, readings older than
 10 minutes and dates over a minute ahead of the browser clock. It keeps
 no track and leaves the saved station in place unless you explicitly save.
 
+### A station that moves
+
+For a car, a boat or a camper, tick **This station moves**. The box then takes its place from
+GPS all the time, and the map, distances, passes of satellites and the lists of what is near
+follow. It is off until you tick it, and `sdrbox serve --lock-location` keeps it off.
+
+It needs a GPS receiver that [gpsd](https://gpsd.io) reads, such as a USB receiver for a few
+francs:
+
+```bash
+sudo apt install gpsd
+```
+
+A gpsd on another computer works too: `gpsd: {host: 192.0.2.10}` in the stations file. A
+position fix that a radio makes here (**Get position**) counts as well, but it takes that radio
+for a minute, so it does not replace a receiver. Windows has no gpsd of its own.
+
+| Part | While the station moves |
+| --- | --- |
+| Place in use | changes in steps of at least 100 m, seen in two readings, so that the noise of a GPS at rest changes nothing |
+| Map, distances, directions, repeaters near you | from the place now |
+| Satellite passes, schedules, weather | worked out again every 10 km |
+| Aircraft decoder readsb | asks gpsd for the place by itself, without a restart |
+| Other decoders with a place (dump1090, AIS-catcher, the box's own aircraft decoder) | start again after 40 km, which takes a few seconds. They can place ships and aircraft on the ground within 83 km of the place they know |
+| 3D reception map, antenna survey, comparison with online data | belong to one place. They count nothing under way, also not later from the message log, and go on ten minutes after the station stopped. A survey that runs ends when it drives off |
+| Transmitting | the rules go on with the **saved** position, and a fix in another country [stops it](countries.md#when-the-gps-says-something-else). Save the new position to go on there |
+
+Without a fix the last place holds for a day, then the saved position. Ten minutes within
+100 m of the saved position and the box counts as home again, at exactly that position.
+
+**Where you drove stays with you.** The box writes no track. It keeps one place, the last, in a
+file of its own. The weather is asked for with the place rounded to half a degree, about 50 km,
+instead of 1 km. The other questions are those in [privacy.md](privacy.md).
+
+`GET /api/moving` says where the box is, how sure that is, how old, and whether it moves.
+`PUT /api/moving` with `{"on": true}` is the tick. The code is
+[moving.py](../sdrbox/src/sdrbox/moving.py). Not yet tried on the road:
+issue [#576](https://github.com/fantuznet/sdr-revival/issues/576).
+
+### What else is kept
+
 The last real fix is also kept in `gps-fix.json` next to that file, for the
 [check before transmitting](countries.md#when-the-gps-says-something-else).
 

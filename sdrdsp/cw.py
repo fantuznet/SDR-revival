@@ -302,15 +302,16 @@ def _text(row: list[tuple[str, int, int]]) -> str:
     return " ".join(out.split())
 
 
-def decode(iq: np.ndarray, rate: float = RATE) -> list[dict]:
-    """Every message in a channel: [{time, seconds, offset_hz, db, wpm, text}]."""
+def decode(iq: np.ndarray, rate: float = RATE, letters: int = MIN_LETTERS) -> list[dict]:
+    """Every message in a channel: [{time, seconds, offset_hz, db, wpm, text}].
+    letters: shorter ones are left out. Who asks for less must know what to expect."""
     iq = np.asarray(iq, np.complex64)
     out = []
     for run in _track(carrier(iq, rate)):
         # First with a width for 25 words a minute, then with the one that fits.
         amp, fs, t0 = _strength(iq, rate, run, 0.03, 0.004)
         marks = _marks(amp, fs, t0, 0.4 * 1.2 / WPM[1])
-        if len(marks) < 2 * MIN_LETTERS:
+        if len(marks) < 2 * letters:
             continue
         shortest, _ = dot(marks)
         best = None
@@ -330,7 +331,7 @@ def decode(iq: np.ndarray, rate: float = RATE) -> list[dict]:
         for part in _parts(row):
             a, b = part[0][1], part[-1][1] + part[-1][2]
             text = _text(part)
-            if not _message(text) or _evidence(power, key, noise, part) < EVIDENCE:
+            if not _message(text, letters) or _evidence(power, key, noise, part) < EVIDENCE:
                 continue
             on = np.concatenate([power[k : k + n] for kind, k, n in part if kind in (".", "-")])
             db = 10 * np.log10(max(float(on.mean()) / noise - 1, 1e-3))
@@ -350,13 +351,13 @@ def decode(iq: np.ndarray, rate: float = RATE) -> list[dict]:
     return out
 
 
-def _message(text: str) -> bool:
+def _message(text: str, least: int = MIN_LETTERS) -> bool:
     """Not what noise or a carrier that blinks makes: a few letters again and
     again, mostly of one or two elements."""
     letters = text.replace(" ", "")
     long = sum(len(morse.CODE.get(c, "")) > 2 for c in letters)
     return (
-        len(letters) >= MIN_LETTERS
+        len(letters) >= least
         and len(set(letters) - {"*"}) >= 4
         and long >= 0.4 * len(letters)
         and letters.count("*") <= MAX_UNKNOWN * len(letters)

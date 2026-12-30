@@ -107,7 +107,8 @@
     else if (!r && !["unpaired", "new", "records"].includes(b.state)) lines.push('<div class="small muted">Never answered since this box started.</div>');
     if (r) {
       lines.push(`<div class="small muted">${esc([r.board.model, "sdrbox " + r.version].filter(Boolean).join(" · "))}</div>`);
-      if (b.version) lines.push(`<div class="small ${b.version === "older" ? "warn-text" : "muted"}">${b.version === "older" ? `Older than this box (${esc(mine)}): update it there.` : `Newer than this box (${esc(mine)}).`}</div>`);
+      if (b.newest) lines.push(`<div class="small warn-text">sdrbox ${esc(b.newest)} is out: update it${b.here ? "" : " there"}.</div>`);
+      else if (b.version) lines.push(`<div class="small ${b.version === "older" ? "warn-text" : "muted"}">${b.version === "older" ? `Older than this box (${esc(mine)}): update it there.` : `Newer than this box (${esc(mine)}).`}</div>`);
       lines.push(`<div class="job">${busyOf(b)} of ${plural(r.stations.length, "station")} running<br><span class="small muted">${plural(r.hour, "decode")} in the last hour</span></div>`);
       if (r.radios.length) lines.push(`<div class="fv-chips">${r.radios.map(radioTag).join("")}</div>`);
       else lines.push('<div class="small muted">No radios set up.</div>');
@@ -122,10 +123,13 @@
     if (b.offset_s != null && Math.abs(b.offset_s) > data.clock_limit) {
       lines.push(`<div class="small warn-text">Its clock is ${Math.abs(b.offset_s).toFixed(1)} s ${b.offset_s > 0 ? "ahead of" : "behind"} this box's.</div>`);
     }
+    if (b.calls) lines.push('<div class="small muted">It calls this box, so it can be looked at only.</div>');
+    if (b.moved) lines.push(`<div class="small muted">Found at ${esc(b.moved)}. The stations file has another address.</div>`);
     if (!b.here) lines.push(logLine(b));
     if (b.encrypted === false) lines.push('<div class="small warn-text">Not encrypted: only inside a VPN tunnel.</div>');
     const foot = [];
     if (b.here) foot.push('<a href="/">Overview</a>');
+    else if (b.calls) foot.push(`<span class="muted" title="Where its last call came from">from ${esc(b.url)}</span>`);
     else {
       foot.push(`<a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer" title="Its own dashboard, with its own login">Open ↗</a>`);
       if (r) foot.push(r.control ? '<span class="tag" title="This box may start and stop its stations">may start and stop</span>'
@@ -207,7 +211,7 @@
     const up = b.state === "up", verb = BUSY.includes(s.state) ? "stop" : "start";
     const may = b.report.control;
     const key = JSON.stringify([b.here, b.name, s.name, verb]);
-    const why = !up ? "The box does not answer" : !may ? `This box may only look. Allow it there: ${sudo(b)}sdrbox fleet share --control` : "";
+    const why = !up ? "The box does not answer" : b.calls ? "It calls this box, so nothing can be sent there" : !may ? `This box may only look. Allow it there: ${sudo(b)}sdrbox fleet share --control` : "";
     const wait = acting === key ? "…" : "";
     return `<tr class="${up ? "" : "muted"}"><td class="fl-on">${esc(b.name)}</td>
       <td class="st-name"><b>${esc(s.name)}</b><br><span class="small muted">${esc(s.device)}</span></td>
@@ -242,6 +246,47 @@
   });
   for (const id of ["fl-pick", "fl-all"]) $(id).addEventListener("change", drawStations);
 
+  // -- Planned on all boxes --------------------------------------------------------
+  // The runs of the next day on every radio of the fleet, on one scale. Who wins on a radio
+  // is that box's own business (its Overview, "Who gets which radio").
+  const AHEAD = 24 * 3600;
+  panel(false, "p-fleet-plan", "Planned on all boxes", "the next 24 hours",
+    `<div class="card"><div id="fl-plan"></div>
+       <details class="small" id="fl-plan-more"><summary>As a list</summary><div style="max-height:320px;overflow:auto"><table id="fl-plan-table"></table></div></details>
+       <div class="small muted" id="fl-plan-note"></div></div>`,
+    drawPlan);
+
+  function drawPlan() {
+    if (!data) return;
+    const rows = [], silent = [];
+    for (const [n, b] of data.boxes.entries()) {
+      if (!b.report) continue;
+      if (!b.report.plan) { silent.push(b.name); continue; }
+      // Its clock may be off: times count from what it calls now.
+      const off = b.here ? 0 : b.offset_s || 0;
+      for (const r of b.report.plan) if (r.end - off > data.now) rows.push({...r, start: r.start - off, end: r.end - off, box: b.name, n, up: b.state === "up"});
+    }
+    rows.sort((a, b) => a.start - b.start);
+    const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    const left = (r) => r.status === "skipped", at = (t) => Math.min(100, Math.max(0, (t - data.now) / AHEAD * 100));
+    const say = (r) => `${r.title}${r.station ? ` (${r.station})` : ""}, ${clock(r.start)} to ${clock(r.end)}${left(r) ? ", left out" : r.status === "running" ? ", runs now" : r.status === "retrying" ? ", tries again" : ""}`;
+    const lanes = new Map();
+    for (const r of rows) { const k = JSON.stringify([r.n, r.radio]); lanes.set(k, [...(lanes.get(k) || []), r]); }
+    const first = new Date(data.now * 1000); first.setMinutes(0, 0, 0); first.setHours(Math.ceil((first.getHours() + 1) / 6) * 6);
+    const ticks = [];
+    for (let t = first.getTime() / 1000; t < data.now + AHEAD; t += 6 * 3600) ticks.push(t);
+    const lines = ticks.map((t) => `<i style="left:${at(t).toFixed(2)}%"></i>`).join("");
+    const scale = `<div class="fl-ticks small muted" aria-hidden="true"><span style="left:0;translate:0">now</span>${ticks.filter((t) => at(t) > 14 && at(t) < 92).map((t) => `<span style="left:${at(t).toFixed(2)}%">${clock(t)}</span>`).join("")}</div>`;
+    sdrbox.patch($("fl-plan"), lanes.size ? [...lanes].sort((a, b) => a[1][0].n - b[1][0].n || (a[0] < b[0] ? -1 : 1)).map(([, runs]) => {
+      const {box, radio} = runs[0], next = runs.find((r) => !left(r)), clashes = next ? runs.filter(left).length : 0;
+      const segs = runs.map((r) => `<div class="fl-seg fl-${esc(r.status)}${r.booked ? " fl-booked" : ""}" title="${esc(say(r))}" style="left:${at(r.start).toFixed(2)}%;width:${Math.max(0.6, at(r.end) - at(r.start)).toFixed(2)}%"></div>`).join("");
+      return `<div class="fl-lane-head small"><b>${esc(box)}</b> ${esc(radio)} <span class="muted">next: ${esc(say(next || runs[0]))}${clashes ? `, ${clashes} left out` : ""}</span></div><div class="fl-lane" role="img" aria-label="${esc(`${box}, ${radio}: ${runs.map(say).join("; ")}`)}">${lines}${segs}</div>`;
+    }).join("") + scale : '<div class="muted">Nothing is planned on any box.</div>');
+    $("fl-plan-more").hidden = !rows.length;
+    sdrbox.patch($("fl-plan-table"), `<tr><th>Box</th><th>Radio</th><th>What</th></tr>${rows.map((r) => `<tr class="${r.up && !left(r) ? "" : "muted"}"><td>${esc(r.box)}</td><td>${esc(r.radio)}</td><td>${esc(say(r))}</td></tr>`).join("")}`);
+    $("fl-plan-note").textContent = silent.length ? `Not known of ${silent.join(", ")}: ${silent.length > 1 ? "their" : "its"} sdrbox is too old to say it.` : "";
+  }
+
   // -- Add a box -------------------------------------------------------------------
   panel(false, "p-fleet-add", "Add a box", "two commands, one on each side",
     `<div class="card"><ol class="fl-steps">
@@ -250,6 +295,8 @@
          <code>--messages</code> to keep a copy of its message log here.</span></li>
        <li>On this box: <code><span class="fl-sudo">sudo </span>sdrbox fleet join</code> and paste the code.<br><span class="small muted">It shows up here in a few seconds.</span></li>
      </ol>
+     <div class="row" style="align-items:center;gap:8px"><button id="fl-near">Look on this network</button><span class="small muted" id="fl-near-say"></span></div>
+     <div style="overflow-x:auto"><table id="fl-near-list"></table></div>
      <div class="small muted">The code carries the other box's address, its fingerprint and a key that opens its report and the places it heard
        (and Start and Stop or its message log, if allowed), never its settings, files or transmitter. This box sends the key only to the machine with that fingerprint.
        To end it: <code><span class="fl-sudo">sudo </span>sdrbox fleet leave NAME</code> here, <code>sudo sdrbox fleet share --off</code> there. On Windows leave <code>sudo</code> out.
@@ -258,6 +305,17 @@
       const here = data?.boxes.find((b) => b.here);
       for (const word of document.querySelectorAll(".fl-sudo")) word.hidden = !!here && !sudo(here);
     });
+
+  $("fl-near").addEventListener("click", async () => {
+    $("fl-near").disabled = true;
+    $("fl-near-say").textContent = "asking …";
+    const r = await api("/api/fleet/nearby").catch(() => null), got = await r?.json().catch(() => null);
+    $("fl-near").disabled = false;
+    if (!r?.ok || !got) { $("fl-near-say").textContent = got?.detail || "no answer"; return; }
+    $("fl-near-say").innerHTML = (got.boxes.length ? "" : "No box answers. On the other one: <code>sudo sdrbox fleet announce on</code>. ") +
+      `This box ${got.announced ? "answers too" : "itself stays silent"} when another one looks.`;
+    $("fl-near-list").innerHTML = got.boxes.length ? `<tr><th>Box</th><th>Address</th><th>sdrbox</th><th></th></tr>${got.boxes.map((b) => `<tr><td>${esc(b.name)}</td><td>${esc(b.host)}:${esc(b.port)}</td><td>${esc(b.version)}</td><td>${b.paired ? `paired as ${esc(b.paired)}` : "not paired"}</td></tr>`).join("")}` : "";
+  });
 
   // -- Heard lately ------------------------------------------------------------------
   panel(true, "p-fleet-heard", "Heard on all boxes", "newest first",

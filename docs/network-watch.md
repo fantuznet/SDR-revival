@@ -252,8 +252,10 @@ TETRAPOL too. One row
 per channel and hour goes into `networks.db` beside the
 [message store](../sdrbox/README.md#how-large-it-may-get), some minutes after the hour
 ended. At the first start it reads back the last seven days from the messages. It
-keeps up to 400 days or one million rows, about 80 MB, and drops the oldest first. The
-file holds networks, sites, frequencies, levels and load, and nothing about who called. It
+keeps up to 400 days or one million rows, about 80 MB, and drops the oldest first.
+After a jump of the clock by more than two days nothing is dropped because of its age for
+a day, and hours written with a clock that ran ahead count for nothing once it is right.
+The file holds networks, sites, frequencies, levels and load, and nothing about who called. It
 is part of [backups](security.md#dashboard-backups) and moves to the data disk with the
 messages. The demo mode shows made-up days.
 

@@ -30,8 +30,9 @@ is no second timetable.
 - **Last changes of hands:** when each radio went from whom to whom, and who asked for it.
 - **Waits, tries again:** a run that has begun but has lost its program, with the reason.
 
-The panel is drawn on the Overview only. The [kiosk](kiosk.md) and the
-[Fleet page](fleet.md) ask the same question before a start (below), without the timeline.
+The panel is drawn on the Overview. The [Fleet page](fleet.md#planned-on-all-boxes) has a line
+for every radio of every paired box, for the next 24 hours. The [kiosk](kiosk.md) and the Fleet page
+ask the same question before a start (below).
 
 ## Who goes first
 
@@ -86,6 +87,29 @@ schedules:
     duration: 2h
     preempt: false        # default: true, take the radio and give it back afterwards
 ```
+
+### Another radio, or a shorter run
+
+A run that something is in the way of is left out, unless its schedule says what else would do:
+
+```yaml
+schedules:
+  sensors-hour:
+    station: [ism-airspy, ism-rtl]   # the first one whose radio is free
+    at: daily 03:00
+    duration: 1h
+    at_least: 40m                    # or record a part of it, if it is this long
+```
+
+- **`station:` takes a list**, one station for each radio. The run goes to the first one whose
+  radio is free for the whole time. A radio that is not plugged in comes last. Once a run has
+  stopped something on a radio, it stays there. This works for satellite passes too.
+- **`at_least:`** lets a run give up its beginning or its end. It gets the longest time that its radio
+  is free, when that is long enough, and the panel says "shortened, … has airspy from 03:48".
+  Another free radio comes first. It does not go with `tune: true`, where another pass is chosen.
+- **No return for a moment.** When the next run on a radio begins within two minutes, the station
+  that lent the radio does not come back in between: its listeners would be cut off twice. The
+  panel says "kept for …". If the next run does not come, the station starts at once.
 
 ## A question before a start
 
@@ -152,9 +176,8 @@ limits are known:
 
 - A program that opens a radio **without** booking it still blocks the next run. The panel
   warns while it is open; the box does not close other people's programs.
-- A run that is left out does not move to another radio, and is not shortened when only its end is
-  in the way. These and other ideas are in
-  [#452](https://github.com/fantuznet/SDR-revival/issues/452).
+- What a run may do when something is in its way (another radio, a shorter time) stands in its
+  schedule. The box does not guess that two stations are alike.
 
 ## How others do it
 

@@ -651,6 +651,11 @@ tests:
       - {id: during, line: "During a pass", text: "“Details” says where to tune during a pass, and a second receiver tuned there hears the satellite."}
       - {id: visible, line: "Sun and shadow", text: "A pass that is said to be visible is seen with the eyes."}
       - {id: phone, line: "On a phone", text: "The picture of a pass and the planner's details are readable on a phone outdoors."}
+      - {id: orbit, line: "Better orbit", text: "`sdrbox satpictures orbit` tells the next pass of a new satellite better than its published orbit."}
+      - {id: turning, line: "Turning", text: "The time in which a steady signal fades is the same in two passes of one day."}
+      - {id: meteor, line: "Weather satellite", text: "The curve of a Meteor-M pass gives the same error of the radio as its calibration or the GPS clock."}
+      - {id: weeks, line: "Over the weeks", text: "“Frequency over the weeks” shows the passes of one satellite for two weeks, in the sun and in the shadow."}
+      - {id: stranger, line: "Unknown signal", text: "A signal of a new satellite gets its name from the launches of the last 30 days, or comes again when the box says."}
   - id: l-band
     issue: 423
     area: satellites
@@ -681,6 +686,22 @@ tests:
       - {id: fm-speed, line: "The last scan time", text: "The time of the last scan moves on every few seconds, also on a Raspberry Pi."}
       - {id: gps, line: "The dot is green", text: "GPS interference stays green on a normal day."}
       - {id: gps-compare, line: "Compare a day with", text: "A day agrees with gpsjam.org for the same region."}
+  - id: moving
+    issue: 576
+    area: decoders
+    title: A station that moves takes its place from GPS
+    needs: a GPS receiver that gpsd reads, and one drive
+    with: []
+    page: track
+    panel: p-gps
+    doc: gps.md#a-station-that-moves
+    checks:
+      - {id: rest, line: "Standing for an hour", text: "Standing for an hour, the place does not change."}
+      - {id: drive, line: "On a drive, the panel says", text: "On a drive the GPS panel says “Under way”, and the place is right within 200 m."}
+      - {id: readsb, line: "readsb takes the new place", text: "The aircraft decoder readsb takes the new place without a restart."}
+      - {id: far, line: "AIS-catcher or dump1090 starts again", text: "AIS-catcher or dump1090 starts again after 40 km, once."}
+      - {id: stop, line: "Ten minutes after the stop", text: "Ten minutes after the stop the panel says “Standing”, and the 3D reception map counts again."}
+      - {id: home, line: "Back home, the map goes on", text: "Back home, the map goes on with the setup from before the drive."}
   - id: experiments
     issue: 313
     area: decoders
@@ -840,6 +861,26 @@ tests:
       - {id: never, line: "Aircraft that are never heard", text: "“Aircraft that are never heard” shows both counts after an hour of “Missed aircraft (online data)”."}
       - {id: solid, line: "A file for a 3D printer or Blender", text: "The STL file is printed without support, and the .glb file opens in Blender."}
       - {id: pi, line: "On a Raspberry Pi", text: "On a Raspberry Pi: times, load and size of the database after a week."}
+  - id: known-senders
+    issue: 577
+    area: antennas
+    title: Known senders judge the antenna
+    needs: one radio, and for each check an antenna for that band
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: lab
+    panel: p-invent
+    doc: inventions.md#known-senders
+    checks:
+      - {id: vor, line: "VOR: one look", text: "One look at a slice between 108 and 118 MHz names at least one VOR of an airport, and the angle fits the direction on a map."}
+      - {id: dab, line: "DAB+: a block", text: "A DAB+ block with several transmitters shows their codes, and a register or list that has them names the nearest."}
+      - {id: beacon, line: "Amateur beacons", text: "Amateur beacons on 144 or 432 MHz are read with their call."}
+      - {id: repeater, line: "An FM repeater", text: "An FM repeater with a CTCSS tone is found on its frequency while somebody talks."}
+      - {id: ncdxf, line: "Short-wave beacons", text: "Short-wave beacons on 14.1 MHz are named, and ncdxf.org agrees about who sent at that time."}
+      - {id: time, line: "DCF77 on 77.5 kHz", text: "DCF77 on 77.5 kHz is recognised, with a radio and antenna for long wave."}
+      - {id: orbcomm, line: "Orbcomm: after an hour", text: "After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land."}
+      - {id: iridium, line: "Iridium on 1626.27 MHz", text: "With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon."}
+      - {id: inmarsat, line: "Inmarsat on 1537.1", text: "The Inmarsat satellite in the south is heard."}
+      - {id: turns, line: "An antenna survey", text: "An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right."}
   - id: every-band
     issue: 520
     area: antennas
@@ -1016,6 +1057,9 @@ tests:
       - {id: address, line: "give the Pi another address", text: "With another address the Pi is still found by its name."}
       - {id: wireguard, line: "over WireGuard", text: "Pairing over WireGuard."}
       - {id: cost, line: "what the questions cost", text: "What it costs a Pi 3 to be watched."}
+      - {id: nearby, line: "sudo sdrbox fleet announce on", text: "After “fleet announce on” another computer finds the box, also over WiFi and from Windows."}
+      - {id: moved, line: "pair a box by its address", text: "A box that was paired by its address is found again after the address changed."}
+      - {id: calls, line: "sudo sdrbox fleet invite", text: "A box on another internet connection calls the main box through its router."}
   - id: pi-images
     issue: 324
     area: boxes

@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import __version__
+from . import __version__, online
 from .fileio import (
     FileBoundaryError,
     anchored_path,
@@ -148,7 +148,7 @@ class TileSource:
             "attribution": self.attribution,
             "min_zoom": 0,
             "max_zoom": self.max_zoom,
-            "offline": time.time() < self._offline_until,
+            "offline": online.off() or time.time() < self._offline_until,
             "cached": self.cache is not None,
         }
 
@@ -240,7 +240,7 @@ class TileSource:
         return pinned[:2] if pinned else None
 
     def _fetch(self, z: str, x: str, y: str) -> tuple[bytes, str] | None:
-        if time.time() < self._offline_until:
+        if online.off() or time.time() < self._offline_until:
             return None
         req = urllib.request.Request(self._url(z, x, y), headers={"User-Agent": USER_AGENT})
         with self._gate:

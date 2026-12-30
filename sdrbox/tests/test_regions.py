@@ -124,6 +124,11 @@ def test_region_1_changes_nothing():
         assert regions.aprs_hz(c) == 144_800_000
 
 
+def test_great_britain_has_23_cm_up_to_1325_mhz():
+    p = openwebrx.section_for(conf(regions=["GB"])).profiles["23cm"]
+    assert (p.low, p.high, p.start_freq) == (1_240_000_000, 1_325_000_000, 1_297_500_000)
+
+
 @pytest.mark.parametrize("sections", [{"licence": {"country": "ca"}}, {"regions": ["US"]}])
 def test_region_2_band_plan(sections):
     c = conf(**sections)

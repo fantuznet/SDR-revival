@@ -1545,13 +1545,13 @@ def test_antenna_survey_with_every_source_in_turn(page):
     turns = hack.locator(".sv-turns")
     expect(turns).to_be_hidden()  # a question for the radio that goes round only
     hack.locator(".sv-job").select_option("all")
-    expect(turns.locator("summary")).to_have_text("9 of 10 sources")
+    expect(turns.locator("summary")).to_have_text("12 of 18 sources")
     turns.locator("summary").click()
     # Polycom and the like only for whoever ticks it.
     expect(turns.locator('[value="tetrapol"]')).not_to_be_checked()
     for source in ("sonde", "acars", "ships", "gps"):
         turns.locator(f'[value="{source}"]').uncheck()
-    expect(turns.locator("summary")).to_have_text("5 of 10 sources")
+    expect(turns.locator("summary")).to_have_text("8 of 18 sources")
     hack.locator(".sv-path summary").click()
     hack.locator(".sv-path-input").fill("Roof A")
     hack.locator(".sv-path-filter").fill("<b>1090 MHz</b>")

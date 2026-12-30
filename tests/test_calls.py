@@ -15,13 +15,12 @@ import tokenize
 import wave
 from pathlib import Path
 
-import ambe_frames
 import numpy as np
 import pytest
 
 from sdrdsp import sigmf_io
 from sdrdsp.__main__ import main
-from sdrdsp.calls import cli, demo, dmr, live, permit, sound, store, terminal
+from sdrdsp.calls import cli, demo, dmr, dmr_voice, live, permit, sound, store, terminal
 from sdrdsp.dmr import link, synth
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -610,7 +609,7 @@ def test_a_radio_that_breaks_ends_the_job(wide):
 
 def test_without_a_voice_decoder_the_call_is_still_kept(tmp_path):
     about = store.keep(tmp_path, _call(), HZ, time.time(), AMATEUR)
-    says = "for Windows yet" if sound.WINDOWS else "13-voice-codecs"
+    says = "calls codecs dmr" if sound.WINDOWS else "13-voice-codecs"
     with pytest.raises(sound.NoDecoder, match=says):
         sound.make(tmp_path, about["id"])
     with pytest.raises(sound.NoDecoder, match="not a usable"):
@@ -672,9 +671,9 @@ def _harmonic_share(x: np.ndarray, pitch: float) -> float:
 def test_the_real_decoder_gives_the_pitch_that_was_sent(number, monkeypatch):
     monkeypatch.setenv("SDRDSP_VOICE_CODECS", str(_codecs()))
     d = sound.Decoder()
-    one = ambe_frames.vowel(number)[0]
+    one = dmr_voice.vowel(number)[0]
     x = np.concatenate([d.burst(one) for _ in range(30)])[4800:].astype(float)
-    pitch = ambe_frames.pitch_hz(number)
+    pitch = dmr_voice.pitch_hz(number)
     others = [_harmonic_share(x, pitch * k) for k in np.linspace(1.1, 1.9, 33)]
     assert d.bad == 0 and x.std() > 300
     assert _harmonic_share(x, pitch) > 0.9 > 0.5 > np.median(others)
@@ -683,7 +682,7 @@ def test_the_real_decoder_gives_the_pitch_that_was_sent(number, monkeypatch):
 @needs_decoder
 def test_from_the_antenna_to_a_wav_file(tmp_path, monkeypatch):
     monkeypatch.setenv("SDRDSP_VOICE_CODECS", str(_codecs()))
-    ch = synth.Channel(HZ, 1, ("voice", "encrypted"), fid=0x10, speech=ambe_frames.vowel(50))
+    ch = synth.Channel(HZ, 1, ("voice", "encrypted"), fid=0x10, speech=dmr_voice.vowel(50))
     x = synth.scene([ch], HZ + 1e5, 250e3, 5, 20, 5)
     lines = []
     job = live.Recorder(tmp_path, 250e3, HZ + 1e5, [live.Wanted(HZ)], lines.append)
@@ -694,7 +693,7 @@ def test_from_the_antenna_to_a_wav_file(tmp_path, monkeypatch):
     with wave.open(str(store.find(tmp_path, whole["id"]).with_suffix(".wav"))) as w:
         assert (w.getframerate(), w.getnchannels(), w.getnframes()) == (8000, 1, 72 * 160)
         sent = np.frombuffer(w.readframes(1 << 20), "<i2").astype(float)
-    assert _harmonic_share(sent[2400:], ambe_frames.pitch_hz(50)) > 0.9
+    assert _harmonic_share(sent[2400:], dmr_voice.pitch_hz(50)) > 0.9
     assert store.listing(tmp_path)[0]["sound"]
 
 
@@ -757,12 +756,12 @@ def test_dsd_fme_reads_the_same_speech(tmp_path, monkeypatch):
     """Two receivers, the same 49 bits in every frame, and those that were sent."""
     monkeypatch.setenv("SDRDSP_VOICE_CODECS", str(_codecs()))
     r = np.random.default_rng(1)
-    sent = [ambe_frames.anything(r) for _ in range(72)]
-    frames = [ambe_frames.frame(*numbers) for numbers in sent]
-    speech = tuple(ambe_frames.burst(*frames[i : i + 3]) for i in range(0, 72, 3))
+    sent = [dmr_voice.anything(r) for _ in range(72)]
+    frames = [dmr_voice.frame(*numbers) for numbers in sent]
+    speech = tuple(dmr_voice.burst(*frames[i : i + 3]) for i in range(0, 72, 3))
     iq = synth.baseband(synth.Channel(HZ, 7, ("voice", "idle"), speech=speech), 8.0)
     ours = _our_frames([c for c in _calls(iq)[0] if len(c.bursts) == 24])
-    want = [_hex(ambe_frames.packed(*numbers)) for numbers in sent]
+    want = [_hex(dmr_voice.packed(*numbers)) for numbers in sent]
     assert ours == want * (len(ours) // 72) and len(ours) >= 3 * 72
     # dsd-fme takes some symbols of a made-up signal wrong: about one bit in a hundred. With
     # another order of the bits, half of them would differ.
@@ -1021,10 +1020,11 @@ def test_the_token_goes_only_where_the_owner_said(running, monkeypatch):
     assert [r.get_header("Authorization") for r in seen] == [None, "Bearer secret-token", "Bearer secret-token"]  # fmt: skip
 
 
-def test_no_voice_decoder_for_windows(monkeypatch):
+def test_how_to_get_a_voice_decoder_on_windows(monkeypatch):
     monkeypatch.setattr(sound, "WINDOWS", True)
-    assert "for Windows yet" in sound.missing(["dmr"]) and "scripts/" not in sound.missing(["dmr"])
-    with pytest.raises(sound.NoDecoder, match="for Windows yet"):
+    assert "sdrdsp calls codecs tetra" in sound.missing(["tetra"])
+    assert "scripts/" not in sound.missing(["dmr"])
+    with pytest.raises(sound.NoDecoder, match="sdrdsp calls codecs dmr"):
         sound.Decoder()
     monkeypatch.setattr(sound, "WINDOWS", False)
     assert "for TETRA is installed" in sound.missing({"tetra"}) and sound.missing([]) == ""

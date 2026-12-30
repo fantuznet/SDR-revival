@@ -29,6 +29,17 @@ def test_matching_receiver_cards_and_unavailable_toggle(dashboard_server):  # no
         picks = [second, duplicate, unverified, busy, remote]
         update([first, *picks])
         expect(cards).to_have_count(4)
+        # A panel's script that arrives before the next picture must not bring the old state back.
+        pg.evaluate(
+            """devices => {
+              apply({...lastStatus, devices}, undefined, ["devices"]);
+              document.querySelector('script[src*="features.js"]').dispatchEvent(new Event("load"));
+            }""",
+            [first, second],
+        )
+        expect(cards).to_have_count(2)
+        update([first, *picks])
+        expect(cards).to_have_count(4)
         menu = pg.locator(".device-choice").nth(1)
         menu.focus()
         update([missing, *picks])

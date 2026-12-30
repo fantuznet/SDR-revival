@@ -161,6 +161,7 @@ What the box reads from the curve:
 | Early or late | Old orbital elements, or a clock of the computer that is off. All satellites late by the same time means the clock |
 | How near it came, and when | From how fast the frequency fell. A few km off, against the distance that the orbit gives |
 | How often it sends | A beacon every 30 seconds, for example |
+| How fast it turns | A steady signal of two minutes or more that grows and fades in time with the satellite's turning. The time given is that of the fading; an antenna with two equal sides fades twice in a turn |
 
 The same for the command line, also for a recording from elsewhere:
 
@@ -200,6 +201,38 @@ On the first evening with the Airspy, which runs from a GPS clock:
 
 The decoder had found a signal in the first of the three recordings only. What is still to
 be tried is in [issue 454](https://github.com/fantuznet/SDR-revival/issues/454).
+
+**What several passes tell.**
+
+- **A better orbit.** In the days after a launch the published orbits are poor. From three or
+  more passes of one satellite within ten days, `sdrbox satpictures orbit` changes the
+  published orbit until all the curves fit: when the satellite comes, how much earlier or
+  later it gets every day, and how its plane lies. It keeps the last pass out, tells it in
+  advance with both orbits, and says when the published one is as good. The two lines that it
+  prints work in every satellite program. [strf](https://github.com/cbassa/strf) (`rffit`)
+  does the same with more unknowns and by hand.
+- **The frequency over the weeks.** A transmitter drifts with its temperature. **Frequency
+  over the weeks** shows a point for each pass of a satellite, filled in the sun and open in
+  the Earth's shadow, with the drift in Hz a week.
+- **Satellites that nobody knows.** A signal without a fitting orbit is compared with
+  CelesTrak's list of the last 30 days' launches. If nothing there fits either, the box says
+  when it may pass again, one round later, from how fast its frequency fell.
+
+```bash
+sdrbox satpictures orbit LASARSAT                # say how good its orbit is, and print a better one
+sdrbox satpictures orbit LASARSAT --out new.tle  # and write it to a file
+```
+
+**Weather satellites.** The middle of the wide signal of a Meteor-M is followed anyway, to cut
+the recording down. It gets the same comparison: how far off the frequency is, from a strong
+signal several times a day, and whether the computer's clock is right. These passes count
+among the three satellites that tell the radio's error from the satellite's.
+
+On 24 made-up satellites, each with four passes of 60 Hz error and an orbit that was up to
+20 s wrong, the orbit a day later was 0 to 25 km off after the correction, and 5 to 334 km
+before. Where the published orbit was within 7 km already, the correction was no gain. Of 150
+steady signals none was said to turn, and of 150 that turned in 6 to 60 s each got the right
+time. None of this has been tried on real passes yet.
 
 **What the lines say when the box is not certain.** "Probably" stands before a name when the
 points lie beside its curve by more than their error, and "but also" names others that fit

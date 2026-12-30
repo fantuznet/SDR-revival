@@ -1076,6 +1076,8 @@ def make_extension(args, config, manager) -> AutopilotExtension:
         settings = parse_settings(sections.get("autopilot"))
         rules = parse_rules(sections.get("rules"), config.stations)
         alert_settings = alerts.parse(sections.get("alerts"))
+        if alert_settings is not None and not alert_settings.targets:
+            alert_settings = None  # a sign of life alone tells nobody anything
     except (RuleError, alerts.AlertError) as exc:
         raise SystemExit(f"error: {exc}") from None
     state = getattr(args, "autopilot_state", None)

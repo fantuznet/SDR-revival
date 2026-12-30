@@ -8,12 +8,13 @@
     python3 -m sdrdsp calls sound 2026-12-26/190233-438.51250-1    # make a WAV file
     python3 -m sdrdsp calls test start --hours 2 --who HB9XYZ --reason "own repeater"
     python3 -m sdrdsp calls switch on      # as root; asks for a name, a reason and channels
+    sdrdsp calls codecs dmr                # on Windows: build the voice decoder for DMR
     python3 -m sdrdsp calls demo                             # self-test, no radio needed
 
 A call or text that is encrypted is never kept. On the amateur bands nothing else is needed.
 Elsewhere the box must have been opened, by its administrator for good or in test
 mode for some hours (docs/clear-traffic.md). Sound needs a voice decoder, which
-scripts/13-voice-codecs.sh builds on the box.
+scripts/13-voice-codecs.sh builds on the box, and `sdrdsp calls codecs` on Windows.
 """
 
 from __future__ import annotations
@@ -76,6 +77,18 @@ def add_parser(sub) -> None:
     sd = actions.add_parser("sound", help="make the WAV file of a call")
     sd.add_argument("id", help="a call as `calls list` names it")
     sd.add_argument("--here", action="store_true", help=argparse.SUPPRESS)  # the helper process
+    cd = actions.add_parser(
+        "codecs",
+        help="on Windows: build the voice decoders; anywhere: check what they sound like",
+        description="Build the voice decoder for DMR or TETRA on this computer, if you may use "
+        "it. Its source and a compiler are downloaded for that. On Linux "
+        "scripts/13-voice-codecs.sh does it.",
+    )
+    cd.add_argument("what", choices=["dmr", "tetra", "remove", "check"])
+    cd.add_argument("--yes", action="store_true", help="you have read the note and may use it")
+    cd.add_argument("--dry-run", action="store_true", help="say what would be done")
+    cd.add_argument("--zip", type=Path, metavar="FILE", help="tetra: ETSI's file, already there")
+    cd.add_argument("--here", action="store_true", help=argparse.SUPPRESS)  # the helper process
     rm = actions.add_parser("delete", help="delete calls and texts")
     rm.add_argument("id", nargs="+")
     ts = actions.add_parser("test", help="test mode: open other channels for some hours")
@@ -272,6 +285,10 @@ def _run(args, person: bool = False) -> dict:
         return demo()
     if args.calls_cmd in ("test", "switch"):
         return _open(args, person)
+    if args.calls_cmd == "codecs":
+        from . import codecs
+
+        return codecs.run(args)
     folder = Path(args.folder) if args.folder else store.default_folder()
     if args.calls_cmd == "read":
         return _read(args, folder)

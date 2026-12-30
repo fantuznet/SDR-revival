@@ -55,6 +55,9 @@ fetch "$tmp/dsd-fme" "$DSD_FME_URL" "$DSD_FME_COMMIT"
 # The header of the library that was just built.
 fetch "$tmp/mbelib" "$(sed -n 's/^MBELIB_URL="\(.*\)"$/\1/p' scripts/13-voice-codecs.sh)" \
   "$(cat "$SDRDSP_TEST_VOICE_CODECS/mbelib.version")"
+# The same samples as the decoder that is built on Windows (packaging/windows/smoke.ps1).
+SDRDSP_VOICE_CODECS="$SDRDSP_TEST_VOICE_CODECS" python3 -m sdrdsp calls codecs check | tee "$tmp/same"
+grep -q '"same_as_on_linux": true' "$tmp/same"
 ln -s libmbe.so "$SDRDSP_TEST_VOICE_CODECS/libmbe.so.1"
 export LD_LIBRARY_PATH="$SDRDSP_TEST_VOICE_CODECS"
 if ! {

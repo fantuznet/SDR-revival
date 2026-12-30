@@ -93,6 +93,8 @@ class Manager:
         # Called with (station, resolved device, argv) once the command is
         # built; each returns the argv to run (the gain launcher wraps it).
         self.launch_hooks: list[Callable[..., list[str] | None]] = []
+        # A station that moves (moving.py): the saved place, while another one counts.
+        self._saved: tuple[Any] | None = None  # (the `location:` section,)
         self.refresh()
 
     # -- events ----------------------------------------------------------
@@ -102,6 +104,7 @@ class Manager:
     # "line"     (station: str, received: float, line: str)  non-JSON output
     # "lost"     (station: str, count: int)  overflows of its radio (streamloss.py)
     # "reloaded" (config: Config)  the stations file changed (reload())
+    # "moved"    (config: Config)  a station that moves is some km further (moving.py)
     # "health"   (results: list[dict])  after each health check (web.py)
     # "gains"    (device: str)  a band's gain was pinned, tuned or forgotten (gain.py)
     # "decoded"  (item: dict)  a feed item with the annotators' meta (kind,
@@ -639,6 +642,9 @@ class Manager:
             self.config = config = regions.settled(config, old)
             treble = self.settings.deemphasis_us
             self.settings = replace(self.settings, **regions.receiving(config))
+            if self._saved is not None:  # under way: the GPS says where, not the file
+                self._saved = (config.sections.get("location"),)
+                self.config = config = self._placed(config, self.settings.location)
             here = commands.location_of(config.sections)
             if here != self.settings.location:
                 self.settings, moved = replace(self.settings, location=here), True
@@ -676,6 +682,48 @@ class Manager:
                 listener(here)
         self.emit("reloaded", config=config)
         return results
+
+    # -- a station that moves (moving.py) ---------------------------------
+    @staticmethod
+    def _placed(config: Config, here: tuple[float, float] | None) -> Config:
+        rest = {k: v for k, v in config.sections.items() if k != "location"}
+        if here is None:
+            return replace(config, sections=rest)
+        return replace(config, sections={**rest, "location": {"lat": here[0], "lon": here[1]}})
+
+    def saved_place(self) -> tuple[float, float] | None:
+        """The position that somebody saved, also while the GPS says another one."""
+        with self._lock:
+            section = (
+                self.config.sections.get("location") if self._saved is None else self._saved[0]
+            )
+        return commands.location_of({"location": section})
+
+    def follow(self, here: tuple[float, float] | None) -> None:
+        """Use this place from now on, without a restart of anything. None: the saved one."""
+        with self._lock:
+            if here is None:
+                if self._saved is None:
+                    return
+                section, self._saved = self._saved[0], None
+                rest = {k: v for k, v in self.config.sections.items() if k != "location"}
+                sections = rest if section is None else {**rest, "location": section}
+                self.config = replace(self.config, sections=sections)
+                here = commands.location_of(sections)
+            else:
+                if self._saved is None:
+                    self._saved = (self.config.sections.get("location"),)
+                self.config = self._placed(self.config, here)
+            moved = here != self.settings.location
+            self.settings = replace(self.settings, location=here)
+        if moved:
+            for listener in location.listeners(self):
+                listener(here)
+
+    def ask_gpsd(self, address: str) -> None:
+        """Decoders started from now on ask gpsd there for the place ("": none does)."""
+        with self._lock:
+            self.settings = replace(self.settings, gpsd=address)
 
     def shutdown(self) -> None:
         self.supervisor.stop_all()

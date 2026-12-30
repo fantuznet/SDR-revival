@@ -62,6 +62,17 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (106.8e6, "105.6-108 MHz: the top of the band"),
         (82e6, "80.8-83.2 MHz: Japan (76-99 MHz) and Brazil (from 76 MHz) only"),
     ],
+    "known-senders": [
+        (113e6, "VOR and ILS of airports, 108-118 MHz: 2.1 MHz of it at a time"),
+        (144.45e6, "amateur beacons 144.4-144.5 MHz (also 432.45, 1296.9, 50.45 and 28.25 MHz)"),
+        (227.36e6, "a DAB+ block, right on its middle: the transmitters of the network"),
+        (439e6, "FM repeaters of the 70 cm band by their tone (2 m: 145.7 MHz)"),
+        (14.1e6, "the 18 NCDXF beacons, 3 minutes (also 18.11, 21.15, 24.93 and 28.2 MHz)"),
+        (77.5e3, "DCF77 (MSF, WWVB and JJY 60 kHz, ALS162 162 kHz)"),
+        (137.5e6, "Orbcomm satellites 137.2-137.8 MHz"),
+        (1626.27e6, "Iridium satellites, the ring alert channel"),
+        (1537.1e6, "Inmarsat over the Indian Ocean (1541.45 and 1537.7 MHz over the others)"),
+    ],
     "doppler-pass": [
         (145.825e6, "ISS APRS digipeater"),
         (437.8e6, "amateur satellite beacons (435-438 MHz)"),
@@ -144,6 +155,7 @@ GET: dict[str, str] = {
     "dmr": "python3 -m sdrdsp record rtlsdr 438.8M --rate 2.4M --seconds 4",
     "radiosonde": "python3 -m sdrdsp record hackrf 403M --rate 8M --seconds 10",
     "fm-stations": "python3 -m sdrdsp record hackrf 98M --rate 20M --seconds 3",
+    "known-senders": "python3 -m sdrdsp record rtlsdr 113M --rate 2.4M --seconds 10",
     "doppler-pass": "python3 -m sdrdsp record rtlsdr 145.825M --rate 1.024M --channel 48k --seconds 600",
     "sid": "python3 -m sdrdsp record rtlsdr 23.4k --setting direct_samp=2 --rate 1.024M --channel 48k --seconds 3600",
     "sferics": "python3 -m sdrdsp record rtlsdr 10k --setting direct_samp=2 --rate 1.024M --channel 96k --seconds 600",
@@ -202,6 +214,9 @@ TIPS: dict[str, str] = {
     "import your own list there. The position tells which band and codes the country uses; "
     "without one say --set country=JP. "
     "--set far=250 is the distance (km) from which a station counts as distant.",
+    "known-senders": "The frequency chooses the kind: rate and length follow from it. A "
+    "repeater sends only while somebody talks. The short-wave beacons go by the clock of this "
+    "computer, which must be right to a second.",
     "wspr": "HF: the HackRF tunes it directly (a long wire, an HF filter helps); the Airspy R2 "
     "needs a SpyVerter. Add --set rx_loc=<your locator> for distances. Spots are public: "
     "`sdrdsp hub fetch wspr` gets them without a receiver.",

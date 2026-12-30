@@ -62,7 +62,7 @@ def test_parse_duration():
     assert parse_duration("10m") == timedelta(minutes=10)
     assert parse_duration("1h30m") == timedelta(minutes=90)
     assert parse_duration("1h 15s") == timedelta(seconds=3615)
-    for bad in ("", "soon", "10x", 0, "-5", True):
+    for bad in ("", "soon", "10x", 0, "-5", True, "9" * 12 + "h", float("inf"), float("nan")):
         with pytest.raises(ScheduleError):
             parse_duration(bad)
 

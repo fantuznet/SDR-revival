@@ -449,6 +449,15 @@ def test_a_busy_computer_leaves_the_weakest_out():
     assert not receiver.phase and "again in a minute" in told[2]
 
 
+def test_a_computer_too_slow_for_the_strong_ones_too_is_told_once():
+    told, receiver = [], adsb.Receiver(2_400_000)
+    pace = adsb.Pace(receiver, told.append)
+    for _ in range(400):
+        pace.add(0.2, 0.1)
+    assert not receiver.phase and len(told) == 2
+    assert "about 50 % of the samples are lost" in told[1]
+
+
 def test_two_masked_lengths():
     long = masked(20, 0x1838, 0x4B1800, size=14)
     [(_, frame)] = receive(signal([long], seconds=0.3), known=[0x4B1800])

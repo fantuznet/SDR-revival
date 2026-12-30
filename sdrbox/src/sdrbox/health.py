@@ -28,6 +28,7 @@ class Result:
         return f"{now}\t{self.device}\t{self.check}\t{self.status}\t{self.detail}\n"
 
 
+STUCK = "health checks"
 LONGEST_S = 120.0  # all the checks together, also on a slow computer
 LONGEST_START_S = 45.0  # the dashboard comes up without them then
 
@@ -36,7 +37,7 @@ def stuck(minutes: float) -> Result:
     """The checks do not end: most often a driver waits for a radio that hangs."""
     return Result(
         "sdrbox",
-        "health checks",
+        STUCK,
         "FAIL",
         f"the checks have not ended for {max(1, round(minutes))} min, what the others say is"
         " older. Unplug a radio that hangs, or restart sdrbox",

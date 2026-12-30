@@ -45,10 +45,18 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import config as cfg
-from . import oscompat
-from .adsbcompare import Comparison, format_table
+from . import location, oscompat
+from .adsbcompare import Comparison, distance_bearing, format_table
 from .adsbmap import MapWatch
-from .commands import BEAST_PORT, FEEDER_PORT, beast_port, live_json_dir, location_of
+from .commands import (
+    BEAST_PORT,
+    FEEDER_PORT,
+    Settings,
+    beast_port,
+    live_json_dir,
+    location_of,
+    readsb_place,
+)
 from .fileio import FileBoundaryError, read_json_object
 from .processio import OutputLineTooLong, bounded_output_lines
 
@@ -136,10 +144,11 @@ def hub_command(
     location: tuple[float, float] | None,
     beast_out: int = BEAST_PORT,
     beast_in: int = HUB_IN_PORT,
+    gpsd: str = "",
 ) -> list[str]:
     """The merged readsb: reads every station's Beast port (reconnecting
     quietly while a station is off) and serves the merged traffic."""
-    where = ["--lat", f"{location[0]:.5f}", "--lon", f"{location[1]:.5f}"] if location else []
+    where = readsb_place(Settings(location=location, gpsd=gpsd))
     cmd = [
         "readsb",
         "--net-only",
@@ -216,7 +225,6 @@ def render(conf: cfg.Config, tz: str) -> tuple[str, list[str]]:
 
 def receiver_ports(conf: cfg.Config, settings=None) -> dict[str, int]:
     """ADS-B station -> the Beast port it serves when merging."""
-    from .commands import Settings
 
     s = settings if settings is not None else Settings(adsb_hub=True)
     if not s.adsb_hub:
@@ -295,7 +303,6 @@ def find_json(station: str, data_dir: Path) -> Path:
 
 def _sources(args, conf: cfg.Config, out) -> dict[str, Path] | int:
     """The aircraft.json files to look at, or an exit code."""
-    from .commands import Settings
 
     data_dir = Path(args.data_dir) if args.data_dir else Settings().data_dir
     sources: dict[str, Path] = {}
@@ -716,6 +723,8 @@ def make_extension(args, config, manager):
 
         def attach(self, m) -> None:
             m.subscribe("reloaded", self.on_reload)
+            m.subscribe("moved", self.on_moved)
+            location.listeners(m).append(self.on_step)
             m.health_checks.append(self.health)
 
         def on_reload(self, config) -> None:
@@ -725,6 +734,22 @@ def make_extension(args, config, manager):
                 if self.hub is not None:
                     self.hub.stop()
                     self.hub = None  # started again with the new ports
+
+        def on_step(self, here) -> None:
+            with self._lock:
+                self.comparison.location = here
+
+        def on_moved(self, config) -> None:
+            """A station that moves. The merged readsb asks gpsd itself; one that was started
+            before the switch, or without a gpsd, starts again after 40 km."""
+            from .moving import FAR_KM, place_in
+
+            here = location_of(config.sections)
+            with self._lock:
+                began = place_in(self.hub.argv) if self.hub is not None else None
+                if began and here and distance_bearing(began, here)[0] >= FAR_KM:
+                    self.hub.stop()
+                    self.hub = None
 
         def running(self) -> list[str]:
             """ADS-B stations running now (stations file and feature menus)."""
@@ -755,6 +780,7 @@ def make_extension(args, config, manager):
                 location_of(conf.sections),
                 beast_out=self.conf["beast_port"],
                 beast_in=self.conf["beast_in"],
+                gpsd=manager.settings.gpsd,
             )
 
         def tick(self, now: float | None = None) -> None:

@@ -522,3 +522,26 @@ def test_a_booking_somebody_ends_is_over_at_once(manager, clock, act):
         assert on(manager) == ("aprs" if act == "start" else None)
     finally:
         ext.stop()
+
+
+def test_a_time_on_the_command_line_is_the_wall_clock(monkeypatch):
+    """Also when the clocks change before it: 8 in the morning stays 8."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("the zone of the process cannot be changed here")
+
+    class Evening(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 3, 27, 21, 0)
+
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:
+        monkeypatch.setattr(plancli, "datetime", Evening)
+        assert plancli._begin("08:00").isoformat() == "2027-03-28T08:00:00+02:00"
+        assert plancli._begin("22:00").isoformat() == "2027-03-27T22:00:00+01:00"
+        with pytest.raises(plancli.ScheduleError):
+            plancli._begin("25:00")
+    finally:
+        monkeypatch.undo()
+        time.tzset()

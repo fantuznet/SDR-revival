@@ -1,14 +1,16 @@
-"""Speech frames as a DMR radio would send them, for the tests of sdrdsp.calls.
+"""Speech frames as a DMR radio would send them, to try a voice decoder with.
 
 A frame holds nine numbers of a voice model: pitch, which bands are voiced, loudness
 and the shape of the spectrum. This packs them, protects them and spreads them over
 72 bits, as the receiving side undoes it. It is no voice encoder: the numbers are
-picked by the test, for example a steady vowel at a known pitch.
+picked by whoever calls it, for example a steady vowel at a known pitch.
 """
+
+from __future__ import annotations
 
 import numpy as np
 
-from sdrdsp.calls import dmr, sound
+from . import dmr, sound
 
 # Where the bits of each number sit among the 49 bits, the highest first.
 PLACES = (
