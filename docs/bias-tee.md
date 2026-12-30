@@ -36,7 +36,7 @@ Bias-Tee"), [FlightAware forum on the Airspy's current](https://discussions.flig
 [HackRF One](https://hackrf.readthedocs.io/en/latest/hackrf_one.html) ("antenna
 port power, max 50 mA at 3.0 to 3.3 V"), [RTL-SDR Blog V3 guide](https://www.rtl-sdr.com/v3)
 (4.5 V, 180 mA), [RTL-SDR Blog V4 datasheet](https://www.rtl-sdr.com/wp-content/uploads/2024/12/RTLSDR_V4_Datasheet_V_1_0.pdf),
-[SDRplay RSP1B](https://www.sdrplay.com/docs/RSP1BdatasheetV1.0.pdf) and
+[SDRplay RSP1B](https://sdrplay.com/wp-content/uploads/2026/06/RSP1B_Datasheet.pdf) and
 [RSPdx-R2 datasheets](https://sdr-kits.net/documents/RSpdx-R2_Datasheet.pdf) (4.7 V, 100 mA),
 [NooElec NESDR SMArt series](https://support.nooelec.com/hc/en-us/articles/360005807694-NESDR-SMArt-Series),
 [NooElec NESDR SMArTee](https://www.nooelec.com/store/sdr/nesdr-smartee.html) (4.5 V, 250 mA, always on),
