@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.30.0] - 2026-12-31
+
+[SDR box v0.30.0](docs/releases/v0.30.0.md) tells Home Assistant what the box hears, takes the
+decodes of OpenWebRX+ into its message log, reports on each day or week, and has programs for a
+weather sensor and a signal generator of your own. All of it has run with simulated radios only.
+
 ### Added
 
 - Home Assistant and other programs that speak MQTT: with an `mqtt:` section in the stations file,
