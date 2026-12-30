@@ -173,6 +173,9 @@ class Capture:
             slot = 7 + half * 3
             assert [self.field(slot + i) for i in range(3)] == [1, self.length, half + 1]
             assert self.cpu.mem_read(self.target, self.length) == reference(data, packed)
+        # Compare successful interrupts against the earlier GCC 14.2.1
+        # scalar loops. These ceilings catch gross instruction regressions.
+        assert max(samples) < (13954 if packed else 6263), samples
         before = self.cpu.mem_read(self.usb, BLOCK * 2)
         self.interrupt(0)
         assert self.field(FULL) == 1 and self.read == self.written == 0

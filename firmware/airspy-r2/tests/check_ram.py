@@ -90,6 +90,7 @@ def validate(base, entry, segments, names, stages, reset=False):
     assert begin < end <= base + text.memory and not end & 1
     if reset:
         assert stages == 4 and names["boot_record"] == PIPE + 160
+        assert names["stream_record"] == PIPE + 208
         sp = build.STACKS["airspy_rom_to_ram" if base == M4 else "airspy_m0"]
         fault, handler = names["lab_fault"] | 1, names["lab_irq"] | 1
         assert sp == names["initial_sp"] and len({entry, fault, handler}) == 3

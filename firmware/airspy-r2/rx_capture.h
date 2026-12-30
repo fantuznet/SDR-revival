@@ -167,6 +167,11 @@ void dma_isr(void)
 #endif
     r2_copy(&r2_adc_base[source * R2_WORDS], &r2_usb_base[target * R2_WORDS], packed);
     r2_barrier();
+#if defined(R2_SRAM_LAB) && defined(LAB_RESET)
+    // A clock or peer failure in the SRAM simulation invalidates the draft.
+    if (!lab_active())
+        return;
+#endif
     r2_lock();
     if (p->epoch != epoch || !p->running || packed != use_packing ||
         source != r2_inactive() || (LPC_GPDMA->INTTCSTAT & 1u) ||
