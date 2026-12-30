@@ -13,6 +13,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- [Community firmware for the Airspy R2](docs/airspy-community-firmware.md): what two others
+  built, what their measurements say about lost samples, and why SDR box does not install it.
+  The Airspy guide names [three rates](docs/airspy-families.md#rates-that-the-r2-does-not-list)
+  that the R2 has and does not list. Read in the source, not tried on a radio (#583 to #586).
 - More weather satellites: the box records MetOp-B and C, Meteor-M on 1700 MHz, Elektro-L3 and the
   Arctic Weather Satellite and decodes them with SatDump. **Weather satellites** on the Decoders page and
   `sdrbox weathersats` say what each one sends today, which antenna and radio it takes and when it comes.
