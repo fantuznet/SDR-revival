@@ -30,6 +30,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   cable and attenuator. It says whether a radio hears it and how far its clock is off, and measures
   its own crystal against a radio on the GPS clock. Not tried on a real board yet
   ([signal-generator.md](docs/signal-generator.md)).
+- [Community firmware for the Airspy R2](docs/airspy-community-firmware.md): what two others
+  built, what their measurements say about lost samples, and why SDR box does not install it.
+  The Airspy guide names [three rates](docs/airspy-families.md#rates-that-the-r2-does-not-list)
+  that the R2 has and does not list. Read in the source, not tried on a radio (#583 to #586).
 
 ### Changed
 
