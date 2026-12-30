@@ -85,6 +85,12 @@ record and profile that agree with each other. A fault after the M4 offer
 leaves M4 suspended with DMA idle. Successful controls start with deliberately
 wrong bytes, replace all four regions and observe a raw or packed transfer.
 
+The handoff belongs to the observer that recorded the original stock
+baseline. Replacing that observer just before the final preload report
+or while M0APP stores its acceptance retires the attempt. Even if all
+bytes and the run ID still match, neither a late acknowledgement nor a
+retry may start capture. A replacement can only complete recovery.
+
 The chunk size, completion reports and execute permissions belong to the
 test harness. They do not describe the LPC4370 ROM protocol or establish
 which memory regions it reserves. No program is sent to a device.
@@ -169,6 +175,9 @@ test loses the first replacement after zero through four observations,
 including a crash after a complete report reached the parent. A later
 replacement starts from the independent read every time. Only a clean exit
 with all four matching observations can clear the simulated hold.
+The inventory test also substitutes an old reader receipt or an old
+sample block into a fresh batch from a process that exited successfully.
+Both substitutions consume the reservation and leave recovery pending.
 
 Each attempt uses one process, a five-second deadline and one fixed-size
 batch of at most 213,322 bytes. A timeout, extra byte, short read or invalid
@@ -225,23 +234,33 @@ before output enable, the two possible Si5351 programming sequences, the
 serial flash commands and the USB controller run bit. The test covers
 neither physical pin levels nor host enumeration.
 
-- Two starts exercise the crystal and external reference. Three more
-  allow the low-speed PLL1 lock, USB PLL unlock or USB PLL lock to respond
-  on the final poll. The [startup guard](rx_boot.h) caps each of these
-  waits at 65,536 register reads. This simulation budget replaces the
-  [upstream USB PLL wait](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L556-L567).
-  A board-specific deadline still requires measurement.
-- Four bad probe replies, a stalled I²C probe returning stale data,
-  thirteen changed configuration bytes tested separately and three
-  unresponsive PLL transitions park M4 before peer release. Interrupts
-  are masked and `r2_boot_fault` records the reason in RAM. The CRC covers
-  the pinned NOS object before pointer fixups. It cannot establish board
-  identity or authenticate hardware. Later I²C transfers assume a response.
-- Five more faults require the **test harness** to stop execution. The
-  linked preview can still wait indefinitely for ADC reset, M0 release,
-  USB peripheral or controller reset, or
-  [a recognised flash ID](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100).
-  These tests demonstrate outstanding dependencies.
+Two starts exercise the crystal and external reference. For each of
+22 startup waits, the test then supplies the response on the last
+permitted poll and withholds it in a separate run. The [guards](rx_boot.h)
+use iteration limits. Board-specific deadlines still require measurement.
+
+| Startup operation | Limit | Cases with a delayed response |
+| --- | ---: | ---: |
+| Low-speed PLL1 lock and USB PLL unlock and lock | 65,536 polls each | 3 |
+| DMA enable, ADC reset and two status clears | 4,096 polls each | 4 |
+| M0SUB halt, M0APP halt and M0APP release | 4,096 polls each | 3 |
+| USB peripheral and controller reset, plus prime and flush for all endpoints, control OUT and control IN | 4,096 polls each | 8 |
+| [Flash identification](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100) | 3 attempts | 1 |
+| Serial flash transmit, busy and receive flags | 4,096 polls per flag per byte | 3 |
+
+Four bad probe replies, a stalled I²C probe returning stale data and
+thirteen separate changes to the pinned NOS configuration add 18 failure
+cases. The CRC covers the object before pointer fixups. It cannot establish
+board identity. Later I²C transfers assume a response.
+
+Across all 64 cases, 24 reach controller start and 40 park the affected
+core with interrupts masked and a reason in its own `r2_boot_fault`.
+The tests check that a failed DMA enable is cleared, a failed M0APP release
+is withdrawn and flash chip select is released even if the last byte
+stalls. Neither a reset request nor an absent reply proves the other core
+is physically stopped. After startup the shared routines retain their
+existing live waits. A streaming timeout needs coordinated shutdown of
+both cores and the host. These tests do not establish that behavior.
 
 A volatile receiver needs finite waits, a safe source of configuration,
 calibration and identity, and an error path independent of those reads.

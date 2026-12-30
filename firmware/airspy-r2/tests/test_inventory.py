@@ -178,6 +178,28 @@ class Inventory(unittest.TestCase):
         self.assertTrue(hold.pending)
         with self.assertRaises(ValueError):
             self.restart()
+
+        # A clean replacement may still deliver part of the old batch.
+        # Keep every current request and phase header. Substitute only the
+        # independent reader's receipt or the second block of received samples.
+        block = (drill.MAX_FRAME - drill.READBACK) // 2
+        for start, end in (
+            (drill.HEADER.size - 8, drill.HEADER.size),
+            (drill.RETURN.size - block, drill.RETURN.size),
+        ):
+            with self.subTest(stale_offset=start):
+                self.highest = hold.reserve()
+                code, current = worker.isolated("recover", self.highest, drill.CLEAN)
+                self.assertEqual((code, len(current)), (0, drill.RETURN.size))
+                mixed = current[:start] + late[start:end] + current[end:]
+                self.assertNotEqual(mixed, current)
+                with self.assertRaises(ValueError):
+                    drill.accept_replacement(hold, self.highest, code, mixed)
+                # Even the intact delayed result cannot reuse that reservation.
+                with self.assertRaises(ValueError):
+                    drill.accept_replacement(hold, self.highest, code, current)
+                self.assertTrue(hold.pending)
+
         self.highest = hold.reserve()
         result = worker.isolated("recover", self.highest, drill.CLEAN)
         drill.accept_replacement(hold, self.highest, *result)

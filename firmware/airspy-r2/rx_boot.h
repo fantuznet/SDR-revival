@@ -12,13 +12,54 @@ enum r2_boot_error {
     R2_PLL1_LOCK,
     R2_USB_UNLOCK,
     R2_USB_LOCK,
+    R2_DMA_ENABLE,
+    R2_ADC_RESET,
+    R2_ADC_STATUS0,
+    R2_ADC_STATUS1,
+    R2_SUB_HALT,
+    R2_PEER_HALT,
+    R2_PEER_RELEASE,
+    R2_USB_RESET,
+    R2_USB_PRIME,
+    R2_USB_FLUSH,
+    R2_USB_CONTROLLER,
+    R2_FLASH_ID,
+    R2_FLASH_TX,
+    R2_FLASH_BUSY,
+    R2_FLASH_RX,
 };
 
+enum { R2_IO_POLLS = 4096, R2_ID_ATTEMPTS = 3 };
+
+/* Shared reset helpers also run during streaming. Keep the original
+ * wait in that case: parking one live core needs coordination with the
+ * other, and these startup-only limits are not hardware deadlines. */
+extern volatile uint32_t r2_live_io;
+#define R2_WAIT_WHILE(condition, reason, cleanup) do { \
+    uint32_t remaining = R2_IO_POLLS; \
+    if (r2_live_io) { \
+        while (condition) {} \
+    } else { \
+        while (condition) { \
+            if (--remaining != 0) \
+                continue; \
+            cleanup; \
+            r2_boot_stop(reason); \
+        } \
+    } \
+} while (0)
+
+/* Each core links its own copy in airspy_core.c. A fault parks only
+ * the affected core. It cannot attest to the state of the other one. */
+__attribute__((noreturn)) void r2_boot_stop(uint32_t reason);
+
+#ifdef R2_BOOT_OWNER
+volatile uint32_t r2_live_io;
 extern const uint32_t r2_nos_size;
 /* Debugger observation only. No flash, retry, USB request or automatic reset. */
 volatile uint32_t r2_boot_fault;
 
-static __attribute__((noreturn, noinline, noclone)) void r2_boot_stop(enum r2_boot_error reason)
+__attribute__((noinline, noclone)) void r2_boot_stop(uint32_t reason)
 {
     __asm__ volatile ("cpsid i" ::: "memory");
     r2_boot_fault = reason;
@@ -50,4 +91,5 @@ static inline void r2_boot_wait(volatile const uint32_t *status, uint32_t mask,
     r2_boot_stop(reason);
 }
 
+#endif /* R2_BOOT_OWNER */
 #endif
