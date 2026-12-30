@@ -27,6 +27,11 @@ enum r2_boot_error {
     R2_FLASH_TX,
     R2_FLASH_BUSY,
     R2_FLASH_RX,
+    R2_CLOCK_TIMEOUT,
+    R2_CLOCK_BUS_ERROR,
+    R2_CLOCK_INITIALIZING,
+    R2_CLOCK_INPUT_LOST,
+    R2_CLOCK_UNLOCKED,
 };
 
 enum { R2_IO_POLLS = 4096, R2_ID_ATTEMPTS = 3 };
@@ -53,6 +58,42 @@ extern volatile uint32_t r2_live_io;
  * the affected core. It cannot attest to the state of the other one. */
 __attribute__((noreturn)) void r2_boot_stop(uint32_t reason);
 
+#ifdef R2_CLOCK_BUS
+/* LPC43xx master states. A completed transfer can still report a
+ * missing ACK, arbitration loss or a bus error. Never consume stale DAT. */
+static uint8_t r2_i2c_state;
+
+static uint8_t r2_address_ack(uint8_t byte)
+{
+    if (r2_i2c_state == 0x08 || r2_i2c_state == 0x10)
+        return (byte & I2C_READ) ? 0x40 : 0x18;
+    return 0x28; /* data byte acknowledged */
+}
+
+static void r2_i2c_wait(uint8_t expected)
+{
+    if (r2_live_io) {
+        /* Preserve the vendor wait for live USB register requests. */
+        uint32_t i = 0;
+        while (!(I2C0_CONSET & I2C_CONSET_SI) && i < I2C_TIMEOUT)
+            ++i;
+        return;
+    }
+    uint32_t fault = R2_CLOCK_TIMEOUT;
+    for (unsigned i = 0; i < I2C_TIMEOUT; ++i) {
+        if (!(I2C0_CONSET & I2C_CONSET_SI))
+            continue;
+        r2_i2c_state = I2C0_STAT;
+        if (r2_i2c_state == expected)
+            return;
+        fault = R2_CLOCK_BUS_ERROR;
+        break;
+    }
+    I2C0_CONCLR = I2C_CONCLR_I2ENC | I2C_CONCLR_STAC | I2C_CONCLR_SIC;
+    r2_boot_stop(fault);
+}
+#endif
+
 #ifdef R2_BOOT_OWNER
 volatile uint32_t r2_live_io;
 extern const uint32_t r2_nos_size;
@@ -65,6 +106,27 @@ __attribute__((noinline, noclone)) void r2_boot_stop(uint32_t reason)
     r2_boot_fault = reason;
     for (;;)
         __asm__ volatile ("wfe" ::: "memory");
+}
+
+/* Only sample the existing four startup points. The selected input
+ * comes from read 1. Read 2 precedes PLL reset, read 3 follows settling.
+ * Si5351 status cannot confirm the external frequency or GPSDO lock. */
+static inline uint8_t r2_clock_read(unsigned index)
+{
+    extern volatile uint8_t si5351c_read[4];
+    enum { SYS_INIT = 0x80, LOL_B = 0x40, LOL_A = 0x20 };
+    const uint8_t status = si5351c_read_single(0);
+    if (status & SYS_INIT)
+        r2_boot_stop(R2_CLOCK_INITIALIZING);
+    if (index >= 2) {
+        const bool external = !si5351c_read[1];
+        if (external && (status & SI5351C_REG0_CLKIN_LOS))
+            r2_boot_stop(R2_CLOCK_INPUT_LOST);
+        /* The pinned crystal table uses only PLL B. CLKIN uses A and B. */
+        if (index == 3 && (status & (external ? LOL_A | LOL_B : LOL_B)))
+            r2_boot_stop(R2_CLOCK_UNLOCKED);
+    }
+    return status;
 }
 
 /* CRC-32 of the 620-byte NOS object in the pinned ARM build, before

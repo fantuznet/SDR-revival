@@ -18,7 +18,9 @@ M4 = "airspy_m4/airspy_m4.c"
 ADC = "airspy_m4/adchs.c"
 GEOMETRY = "airspy_m4/adchs.h"
 IPC = "libopencm3/lib/lpc43xx/ipc.c"
+I2C = "libopencm3/lib/lpc43xx/i2c.c"
 ORIGINAL = {
+    I2C: "859e50a87ec8610e7a5716c77ec501a561aaf12dc860fdd15f43bfb6d9f13846",
     IPC: "14819e2647fd8bef882279f7c0dad48a2578989e5acc3e2fbd2fde3f28743f01",
     NOS: "e11c902b4b92fbbbc7664d2c438682fcf7eccfcd3affad22559d5d6cde3f790e",
     M4: "e277ea76a5d1c4002c71d69b6adc433342f6168ddd76158c9d331aca90a28a7c",
@@ -236,6 +238,11 @@ def startup(source):
 
 """,
     )
+    # Use the four existing status reads without changing the selected table.
+    if source.count("si5351c_read_single(0)") != 4:
+        raise ValueError("unexpected Si5351 status reads")
+    for i in range(4):
+        source = source.replace("si5351c_read_single(0)", f"r2_clock_read({i})", 1)
     # Only the first PLL1 wait is on the low-speed startup path.
     for old, new in (
         (
@@ -263,6 +270,35 @@ def startup(source):
             raise ValueError(f"missing R2 startup statement {old}")
         source = source.replace(old, new, 1)
     return source
+
+
+def clock_bus(source):
+    # The vendor driver returns DAT even after SI times out. Replace only
+    # the three I2C0 waits. I2C1 drives the tuner and remains independent.
+    marker = "#define I2C_TIMEOUT (10000)"
+    source = source.replace(
+        marker, marker + '\n#define R2_CLOCK_BUS\n#include "../../../common/rx_boot.h"'
+    )
+    wait = """  timeout = 0;
+  while( (!(I2C0_CONSET & I2C_CONSET_SI)) && (timeout < I2C_TIMEOUT) )
+  {
+    timeout++;
+  }"""
+    for function, expected in (
+        ("tx_start", "r2_i2c_state ? 0x10 : 0x08"),  # repeated or initial START
+        ("tx_byte", "r2_address_ack(byte)"),
+        ("rx_byte", "0x58"),  # final byte received, master sent NACK
+    ):
+        start = source.index("  uint32_t timeout;", source.index(f"i2c0_{function}("))
+        end = source.index("\n}", start)
+        body = source[start:end]
+        if body.count(wait) != 1:
+            raise ValueError(f"unexpected I2C0 wait in {function}")
+        body = body.replace("  uint32_t timeout;\n\n", "").replace(
+            wait, f"  r2_i2c_wait({expected});"
+        )
+        source = source[:start] + body + source[end:]
+    return source.replace("void i2c0_stop(void)\n{", "void i2c0_stop(void)\n{\n  r2_i2c_state = 0;")
 
 
 def peripheral_waits(sources):
@@ -450,6 +486,7 @@ _Static_assert(ADCHS_DMA_NUM_LLI == 2, "expected alternating DMA halves");
     )
     sources[NOS] += "\nconst uint32_t r2_nos_size = sizeof(airspy_nos_conf);\n"
     sources[CORE] = startup(sources[CORE])
+    sources[I2C] = clock_bus(sources[I2C])
     # Keep the four existing M4 status observations visible to a debugger.
     # Do not introduce I2C traffic, change clock selection or export a USB command.
     sources[CORE] = sources[CORE].replace(
