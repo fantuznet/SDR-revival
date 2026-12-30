@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 290" width="480" height="290" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Two radios on one GPS clock</title>
+<rect x="0.5" y="0.5" width="479" height="289" rx="10" fill="#ffffff" stroke="#e3e6eb"/>
+<text x="18.0" y="30.0" font-size="16" fill="#1d2330" text-anchor="start" font-weight="600">Two radios on one GPS clock</text>
+<text x="18.0" y="49.0" font-size="13" fill="#667085" text-anchor="start">Clock error, checked against digital radio (DAB+)</text>
+<path d="M118.0 74V248" stroke="#e3e6eb"/>
+<text x="118.0" y="264.0" font-size="12" fill="#667085" text-anchor="middle">−0.3</text>
+<path d="M200.0 74V248" stroke="#e3e6eb"/>
+<text x="200.0" y="264.0" font-size="12" fill="#667085" text-anchor="middle">−0.2</text>
+<path d="M282.0 74V248" stroke="#e3e6eb"/>
+<text x="282.0" y="264.0" font-size="12" fill="#667085" text-anchor="middle">−0.1</text>
+<path d="M364.0 74V248" stroke="#667085"/>
+<text x="364.0" y="264.0" font-size="12" fill="#667085" text-anchor="middle">0</text>
+<path d="M446.0 74V248" stroke="#e3e6eb"/>
+<text x="446.0" y="264.0" font-size="12" fill="#667085" text-anchor="middle">0.1</text>
+<text x="282.0" y="280.0" font-size="12" fill="#667085" text-anchor="middle">ppm; 0 is GPS time</text>
+<text x="18.0" y="101.0" font-size="13" fill="#1d2330" text-anchor="start">Airspy R2</text>
+<text x="18.0" y="117.0" font-size="12" fill="#667085" text-anchor="start">GPS clock</text>
+<circle cx="364.0" cy="103.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="364.8" cy="103.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="350.8" y="107.0" font-size="13" fill="#1d2330" text-anchor="end">0.000 and +0.001</text>
+<text x="18.0" y="159.0" font-size="13" fill="#1d2330" text-anchor="start">HackRF One</text>
+<text x="18.0" y="175.0" font-size="12" fill="#667085" text-anchor="start">GPS clock</text>
+<circle cx="363.2" cy="161.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="365.6" cy="161.0" r="6" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="351.6" y="165.0" font-size="13" fill="#1d2330" text-anchor="end">−0.001 and +0.002</text>
+<text x="18.0" y="217.0" font-size="13" fill="#1d2330" text-anchor="start">bladeRF x115</text>
+<text x="18.0" y="233.0" font-size="12" fill="#667085" text-anchor="start">own crystal</text>
+<circle cx="157.4" cy="219.0" r="6" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="171.4" y="223.0" font-size="13" fill="#1d2330" text-anchor="start">−0.252</text>
+</svg>

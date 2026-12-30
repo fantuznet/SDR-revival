@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Ask a question or show your station
+    url: https://github.com/fantuznet/SDR-revival/discussions
+    about: Questions, ideas and stations belong in Discussions. An issue is for a fault, a feature or a report from a radio.
   - name: Report a security vulnerability privately
     url: https://github.com/fantuznet/SDR-revival/security/advisories/new
     about: Do not publish vulnerability details, secrets or affected-host information in an issue.

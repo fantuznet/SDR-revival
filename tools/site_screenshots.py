@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Screenshots of the demo website.
 
-Two sets, both from a site that tools/make_site.py built:
+Three sets, all from a site that tools/make_site.py built:
 
     python3 tools/site_screenshots.py _site            # docs/img/demo-*.png, for README and docs
     python3 tools/site_screenshots.py _site --cards    # _site/img/cards/*.jpg, the site's own cards
+    python3 tools/site_screenshots.py _site --turning  # docs/img/coverage-turning.*, the real 3D capture
 
 The cards are not kept in git: `make_site.py --pictures` takes them at every
 build, so the front page never shows an old dashboard. Both need playwright
@@ -20,6 +21,7 @@ import argparse
 import contextlib
 import functools
 import http.server
+import io
 import os
 import threading
 from dataclasses import dataclass
@@ -70,7 +72,7 @@ MORSE = "#wb-caps tr[data-id]:has-text('cw-beacon') button"  # opens that record
 CARDS = (
     Card("hero", "dashboard/spectrum.html?capture=coverage-0", "#r3-gl", 700, "#r3-gl", scale=2.0),
     Card("realmap", "measured.html", "#coverage-map", 780, "#coverage-map path", below=36),
-    Card("realclock", "measured.html", "#chart-clocks svg", whole=True, narrow=True),
+    Card("realdecoder", "measured.html", "#chart-decoder svg", whole=True, narrow=True),
     Card("realgain", "measured.html", "#sweeps", 745, "#sweeps svg", window=820),
     Card("reception", "dashboard/spectrum.html", "#r3-gl", 700, "#r3-gl"),
     Card("traffic", "dashboard/map.html", "#map", 700, below=70),
@@ -156,6 +158,49 @@ def take_cards(site: Path, only: list[str] | None = None) -> list[str]:
     return [c.name for c in cards]
 
 
+def take_turning(site: Path, frames: int = 72) -> list[Path]:
+    """The real coverage in the dashboard's 3D view, one full turn: a WebP that moves, and its
+    first frame for those who want nothing to move. The README and the front page open with it."""
+    from PIL import Image
+
+    pictures = []
+    with serve(site) as base, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
+        page = browser.new_page(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1.25, color_scheme="dark"
+        )
+        page.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
+        page.goto(f"{base}/dashboard/spectrum.html?capture=coverage-0")
+        page.wait_for_selector("#r3-gl")
+        page.wait_for_timeout(4000)
+        page.add_style_tag(content="#r3-stage button { visibility: hidden !important }")
+        box = page.locator("#r3-gl").bounding_box()
+        y, turn = box["y"] + box["height"] - 20, 360 / 0.35  # reception.js: 0.35 degrees a pixel
+        page.mouse.move(120, y)
+        page.mouse.down()
+        for i in range(frames):
+            page.mouse.move(120 + turn * i / frames, y)
+            page.wait_for_timeout(60)
+            png = page.screenshot(
+                clip={
+                    "x": box["x"],
+                    "y": box["y"] + 40,
+                    "width": box["width"],
+                    "height": box["height"] - 60,
+                }
+            )
+            picture = Image.open(io.BytesIO(png)).convert("RGB")
+            pictures.append(picture.resize((900, round(900 * picture.height / picture.width))))
+        browser.close()
+    moving, still = OUT / "coverage-turning.webp", OUT / "coverage-turning.png"
+    pictures[0].save(
+        moving, save_all=True, append_images=pictures[1:], duration=110, loop=0, quality=60
+    )
+    pictures[0].save(still)
+    shrink(still)
+    return [moving, still]
+
+
 def _by_page(cards) -> dict[tuple, list[Card]]:
     pages: dict[tuple, list[Card]] = {}
     for c in cards:
@@ -198,6 +243,9 @@ def main() -> None:
     ap.add_argument(
         "--cards", action="store_true", help="the site's own cards, into SITE/img/cards"
     )
+    ap.add_argument(
+        "--turning", action="store_true", help="the real 3D capture, one turn, into docs/img"
+    )
     ap.add_argument("--scale", type=float, default=2, help="device pixel ratio (default 2)")
     ap.add_argument(
         "--only",
@@ -208,6 +256,9 @@ def main() -> None:
     args = ap.parse_args()
     if args.cards:
         print(", ".join(take_cards(Path(args.site))))
+        return
+    if args.turning:
+        print(*take_turning(Path(args.site)), sep="\n")
         return
     with serve(Path(args.site)) as base, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)

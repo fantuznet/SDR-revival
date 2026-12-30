@@ -29,6 +29,21 @@
       {"name": "30 / 20 dB", "after": 547, "before": 22}
     ]
   },
+  "decoder": {
+    "doc": "docs/windows.md#aircraft",
+    "quotes": [
+      "| First place of the antenna | 12534 (1906) | 6291 (1262) | 7987 (1715) |",
+      "| Second place | 7749 (1350) | 5069 (1118) | 5621 (1230) |",
+      "| Second place, weaker carrier | 6143 (730) | 3742 (641) | 3880 (658) |",
+      "About a third of sdrdsp's messages had a repaired bit.",
+      "sdrdsp needs far more computing: dump1090x takes 3 s for a minute of these signals."
+    ],
+    "rows": [
+      {"name": "Minute 1", "own": 12534, "other": 6291, "helped": 7987},
+      {"name": "Minute 2", "own": 7749, "other": 5069, "helped": 5621},
+      {"name": "Minute 3", "own": 6143, "other": 3742, "helped": 3880}
+    ]
+  },
   "dab": {
     "doc": "docs/calibration.md#clock-error-ppm",
     "quotes": ["received only noise on 10B at its default 15 dB, and the ensemble with a quality of 0.80 at 30 dB and 0.89 at 45 dB"],

@@ -11,6 +11,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- A new [README](README.md): it starts with what SDR box is and with real
+  reception, shows charts of measurements, compares with similar programs and
+  says how to take part. The badges stand in groups. The list of all guides is now
+  [docs/README.md](docs/README.md), and what each package contains is in
+  [Installation](docs/install.md#what-gets-installed).
+- The [website](https://fantuznet.github.io/SDR-revival/) opens with the real
+  coverage of an antenna, turning. **Real measurements** also shows a satellite
+  picture and the box's own aircraft decoder beside dump1090x.
+- The hardware report on GitHub offers more radios, Windows and the Raspberry Pi.
 - The network watch names the parts of a band that it does not search, because
   no radio reaches them or because one radio would need more than 64 slices.
   Before, it left them out without a word (#565).

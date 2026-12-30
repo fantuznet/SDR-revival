@@ -175,18 +175,21 @@ const month = (text) => new Date(`${text}-01T12:00Z`).toLocaleString("en", {mont
 document.addEventListener("DOMContentLoaded", async () => {
   tips();
   const m = await loadJSON("assets/measured.json");
-  for (const [part, name] of [["clocks", "clocks"], ["offset", "offset"], ["dab", "gain"], ["drive", "drive"]])
+  for (const [part, name] of [["clocks", "clocks"], ["offset", "offset"], ["decoder", "decoder"], ["dab", "gain"], ["drive", "drive"]])
     $(name).querySelector(".source").innerHTML = `Record: <a href="${DOCS}${m[part].doc}">${m[part].doc.split("#")[0]}</a>`;
   for (const el of document.querySelectorAll("[data-doc]"))
     el.querySelector(".source").innerHTML = `Record: <a href="${DOCS}${m[el.dataset.doc].doc}">${m[el.dataset.doc].doc.split("#")[0]}</a>`;
   $("table-clocks").innerHTML = table(["Radio", "Clock", "Readings (ppm)"], m.clocks.rows.map((r) => [r.radio, r.clock, r.ppm.map(signed).join(", ")]));
   $("table-offset").innerHTML = table(["rxvga1 / rxvga2", "Offset removed", "Offset left in"], m.offset.rows.map((r) => [r.name, r.after, r.before]));
+  $("table-decoder").innerHTML = table(["Recording", "sdrdsp", "dump1090x", "dump1090x, carrier taken out for it"], m.decoder.rows.map((r) => [r.name, num(r.own), num(r.other), num(r.helped)]));
   let sweep = null;
   const draw = () => {
     const width = (id) => $(id).clientWidth;
     $("chart-clocks").innerHTML = clocks(width("chart-clocks"), m.clocks.rows);
     $("chart-offset").innerHTML = bars(width("chart-offset"), {rows: m.offset.rows, max: 800, ticks: [0, 400, 800], unit: "messages", label: "ADS-B messages in 9 seconds",
       series: [{key: "after", name: "offset removed", colour: 1}, {key: "before", name: "offset left in", colour: 2}]});
+    $("chart-decoder").innerHTML = bars(width("chart-decoder"), {rows: m.decoder.rows, max: 13000, ticks: [0, 6000, 12000], unit: "messages", label: "Aircraft messages read from three recordings of a minute, by two decoders",
+      series: [{key: "own", name: "SDR box's own decoder", colour: 1}, {key: "other", name: "dump1090x", colour: 2}]});
     $("chart-dab").innerHTML = bars(width("chart-dab"), {rows: m.dab.rows, max: 1, ticks: [0, 0.5, 1], label: "DAB+ quality by gain", series: [{key: "value", name: "", colour: 1}]});
     $("chart-drive").innerHTML = bars(width("chart-drive"), {rows: m.drive.rows, max: 2.5, ticks: [0, 1, 2], unit: "V", label: "Peak-to-peak voltage by drive setting", series: [{key: "value", name: "", colour: 1}]});
     sweep?.();
