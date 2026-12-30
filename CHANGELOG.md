@@ -11,6 +11,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- The network watch names the parts of a band that it does not search, because
+  no radio reaches them or because one radio would need more than 64 slices.
+  Before, it left them out without a word (#565).
 - `options: {bitpack: true}` on an Airspy had no effect: the driver got `True`,
   and it takes `true`. It now reaches OpenWebRX+, `sdrdsp` and `airspy_adsb`.
 - A second AIS-catcher, on another radio, stopped at once because the first
