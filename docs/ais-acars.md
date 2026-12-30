@@ -69,7 +69,7 @@ AIS-catcher -r CS16 . -s 288000`.
 | `gain` | RTL-SDR: tuner gain in dB (default auto). Airspy: linearity step 0 to 21. HackRF: LNA 0 to 40 dB (default 32) |
 | `vga_gain`, `amp` | HackRF: baseband gain 0 to 62 dB (default 40), RF amplifier on |
 | `bias_tee` | `true` powers a mast preamplifier (RTL-SDR Blog V3/V4, Airspy, HackRF; not the bladeRF x115), [bias-tee.md](bias-tee.md) |
-| `map_port` | AIS-catcher's ship map, default `8100` (`http://<box>:8100`; on Windows only on the PC itself, `http://127.0.0.1:8100`); `0` turns it off. A second ship station, on another radio, runs without a ship map unless it names a port of its own here, such as `8101` (open it in the firewall yourself). The dashboard's Map shows the ships of both |
+| `map_port` | AIS-catcher's ship map, default `8100` (`http://<box>:8100`; on Windows only on the PC itself, `http://127.0.0.1:8100`); `0` turns it off. The page loads its background map from [a public map service](privacy.md#only-when-you-press-or-type-it). A second ship station, on another radio, runs without a ship map unless it names a port of its own here, such as `8101` (open it in the firewall yourself). The dashboard's Map shows the ships of both |
 | `rate` | radio sample rate, when the default does not suit |
 
 The stations file's `location:` becomes AIS-catcher's receiver position

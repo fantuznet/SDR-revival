@@ -25,13 +25,21 @@ https://github.com/fantuznet/sdr-revival/releases/latest
      sdrbox devices
      SoapySDRUtil --find
 
+What goes online by itself
+  There is no account and no telemetry. A few parts ask public services: space
+  weather, the weather at the place that you set, pictures of the street map,
+  orbits of satellites. "sdrbox online" in sdr-shell.cmd lists who learns what,
+  "sdrbox online off" stops all of it. The System page of the dashboard has the
+  same switch. All about it:
+  https://github.com/fantuznet/sdr-revival/blob/main/docs/privacy.md
+
 What is in it
   python\   Python with GNU Radio 3.10, SoapySDR and the RTL-SDR, Airspy,
             Airspy HF+, HackRF and bladeRF drivers and tools (conda-forge)
   app\      sdrdsp, GNU Radio flowgraphs, example configs
   bin\      decoders with official Windows builds
-  THIRD-PARTY.txt lists every program and library with its version, licence and
-  source. The licence texts are in licences\ and beside each decoder.
+  THIRD-PARTY.txt lists the programs and libraries with their licences and
+  sources. The licence texts are in licences\ and beside each decoder.
 
 Not in the Windows version: OpenWebRX+ (Linux/Docker), firmware flashing,
 the kiosk, data-disk and system tuning commands, and acarsdec. Aircraft are

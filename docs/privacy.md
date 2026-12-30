@@ -58,6 +58,7 @@ OpenWebRX+ and WSJT-X have their own settings for uploads, such as PSK Reporter.
 | Frequencies of a satellite | SatNOGS | the number of the satellite |
 | `sdrbox firmware`, updates and installation | GitHub, the makers of the radios, the package archives | what is downloaded |
 | `sdrdsp hub`, `sdrdsp context`, `sdrdsp spacewx` | the service that you name | what you type; for weather and earthquakes the place |
+| The ship map of AIS-catcher (port 8100) and the aircraft map tar1090 (port 8078), pages of those programs | the map services of the page, such as OpenFreeMap or OpenStreetMap, from your browser; tar1090 also asks planespotters.net for a photo of an aircraft that you select | which part of the map is looked at, so usually the area of the box; which aircraft |
 | The page `/docs` of the dashboard, which describes its API | jsDelivr and fastapi.tiangolo.com, from your browser | nothing about the box |
 
 ## A new version
