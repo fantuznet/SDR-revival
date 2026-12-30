@@ -2033,7 +2033,7 @@ class StoreExtension(Extension):
         if checks is not None:
             checks.append(self.room.health)
             checks.append(self.waiting.health)
-            checks.append(lambda: silence.check(manager.supervisor.jobs(), self.store.heard))
+            checks.append(self.silent)
             checks.append(self.health)
         self.poller.on_rows = self._aircraft_decoded
         manager.subscribe("message", self.on_message)
@@ -2091,6 +2091,10 @@ class StoreExtension(Extension):
                 path = live_json_dir(settings, name) / "aircraft.json"
                 n += self.poller.poll_file(name, path)
         return n
+
+    def silent(self) -> list:
+        supervisor = getattr(self.manager, "supervisor", None)
+        return silence.check(supervisor.jobs(), self.store.heard) if supervisor else []
 
     def health(self) -> list:
         from .health import Result

@@ -866,6 +866,7 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
         "run", "runs", "run_messages", "start_run", "end_run", "close_dangling_runs",  # own runs
         "drop_old_runs",  # own runs too (test_logroom.py)
         "add", "add_many", "add_from_box", "trim_boxes", "purge", "close", "writing",
+        "heard",  # own messages: is this station of ours silent (silence.py)
         "index_places", "places_known_from",  # of each table apart (test_places.py)
         "open_file", "shut",  # the database as a whole (test_storecare.py)
             "own_room", "drop_oldest", "tidy_search", "meta", "set_meta",  # own messages (test_logroom.py)
