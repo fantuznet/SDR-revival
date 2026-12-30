@@ -22,7 +22,7 @@ import threading
 import time
 import urllib.request
 from collections.abc import Callable
-from typing import Annotated, Any, NamedTuple
+from typing import Any, NamedTuple
 
 from . import __version__
 from .paths import native
@@ -244,7 +244,7 @@ def make_extension(args: Any, config: Any, manager: Any):
             self.watcher = Watcher()
 
         def routes(self, app: Any) -> None:
-            from fastapi import Body, HTTPException
+            from fastapi import HTTPException
 
             def answer() -> dict:
                 return {**state(), "error": self.watcher.error, "editable": editable}
@@ -254,7 +254,7 @@ def make_extension(args: Any, config: Any, manager: Any):
                 return answer()
 
             @app.post("/api/online")
-            def put(body: Annotated[dict, Body()]) -> dict:
+            def put(body: dict) -> dict:
                 if not editable:
                     raise HTTPException(403, "changing it needs serve --allow-edit")
                 wanted = {k: v for k, v in body.items() if k in ("offline", "releases")}
