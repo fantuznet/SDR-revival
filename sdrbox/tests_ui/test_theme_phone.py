@@ -299,8 +299,9 @@ def test_meter_rose_and_button_on_one_screen(page, server, size):
     log_in(page)
     page.goto(server["url"] + "/point")
     expect(page.locator("#act")).to_be_visible()
-    # It comes with an answer of the box, and may start a second row in the header.
+    # Both come with answers of the box, and may start a second row in the header.
     expect(page.locator("#logout")).to_be_visible()
+    expect(page.locator("#demo-tag")).to_be_visible()
     page.evaluate(
         "() => scrollTo(0, document.querySelector('#act').getBoundingClientRect().bottom + scrollY - innerHeight + 4)"
     )
