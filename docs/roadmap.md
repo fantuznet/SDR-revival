@@ -7,12 +7,14 @@ integrity take priority over features.
 
 ## v0.30.0 priorities
 
-[SDR box v0.30.0](releases/v0.30.0.md) tells Home Assistant what the box hears and reports on each
-week. Like most of v0.29.0, this has run with simulated radios only. Records from real ones come first.
+[SDR box v0.30.0](releases/v0.30.0.md) tells Home Assistant what the box hears, reports on each
+week and records the weather satellites at 1.7 GHz. Like most of v0.29.0, this has run with simulated
+radios only. Records from real ones come first.
 
 | Area | Software check | Field follow-up |
 | --- | --- | --- |
 | [Home Assistant and OpenWebRX+ decodes](home-assistant.md) | A real broker and Home Assistant in containers, made-up decodes through OpenWebRX+'s own parsers. | Run it [for a day at home](https://github.com/fantuznet/SDR-revival/issues/589), with a real sensor and real FT8. |
+| [Weather satellites at 1.7 GHz](weather-satellites.md) | Made-up signals of all six kinds, decoded by SatDump. | Aim [a helix or a dish](https://github.com/fantuznet/SDR-revival/issues/595) at Elektro-L3 and MetOp. |
 | Two small boards | The [weather sensor's](../firmware/weather-868/README.md) signal, calculated and read by rtl_433; the [signal generator](signal-generator.md) against a simulated chip. | Build the [sensor](https://github.com/fantuznet/SDR-revival/issues/590) and the [generator](https://github.com/fantuznet/SDR-revival/issues/591). |
 | [More receivers](more-radios.md) | Tune, rate and gain rules for each model, through stand-in drivers. | Try an [Airspy HF+](https://github.com/fantuznet/SDR-revival/issues/563), [two Airspy R2](https://github.com/fantuznet/SDR-revival/issues/564), an [SDRplay RSP](https://github.com/fantuznet/SDR-revival/issues/572), an [RTL-SDR Blog V4](https://github.com/fantuznet/SDR-revival/issues/573) and a [HackRF Pro](https://github.com/fantuznet/SDR-revival/issues/574). |
 | [Faults](maintenance.md#when-something-breaks) | Damaged files, full disks, clock jumps and lost networks, provoked on a server. | Cut the power of a [real Raspberry Pi](https://github.com/fantuznet/SDR-revival/issues/566). |

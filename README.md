@@ -166,7 +166,7 @@ More in [Architecture](docs/architecture.md).
 | Several radios with different jobs, day and night, and to know how well your antennas hear | **SDR box** |
 | To tune by hand and listen in the browser, alone or with others | [OpenWebRX+](https://github.com/luarvique/openwebrx). SDR box sets it up and shares the radios with it |
 | One radio and a fast waterfall on the desktop | [SDR++](https://github.com/AlexandreRouma/SDRPlusPlus), [Gqrx](https://github.com/gqrx-sdr/gqrx) or [SDRangel](https://github.com/f4exb/sdrangel) |
-| Pictures and data from many kinds of satellites | [SatDump](https://github.com/SatDump/SatDump). SDR box runs it after a pass of a Meteor satellite |
+| Pictures and data from many kinds of satellites | [SatDump](https://github.com/SatDump/SatDump). SDR box runs it after a pass of a Meteor, MetOp or other weather satellite that it recorded |
 | WiFi and Bluetooth beside the radio signals | [Intercept](https://github.com/smittix/intercept) |
 
 ## Take part

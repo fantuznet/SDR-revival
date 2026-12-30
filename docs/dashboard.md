@@ -23,7 +23,7 @@ the demo website is this page fed a recording of
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, [Receiver diagnostics](monitoring.md#receiver-diagnostics), Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, [Who gets which radio](radio-plan.md), Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), [Station report](station-report.md), OpenWebRX+ bridge |
 | **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps; [Field tests](field-tests.md): what was tried on real radios and what was not |
-| **Decoders** | `/decode` | Digital decoders overview (networks, channels heard and watched stations at a glance), Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Station watch](station-watch.md), [Decoder test](decoder-test.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
+| **Decoders** | `/decode` | Digital decoders overview (networks, channels heard and watched stations at a glance), Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Station watch](station-watch.md), [Decoder test](decoder-test.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Weather satellites](#weather-satellites-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, [Direction finding](bearing.md#compare-setups-before-recording), RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -832,6 +832,16 @@ a list to look at. **Details** shows a pass by itself: its way across the sky, w
 from its rise to its end and right now, distance, height, sun or shadow. How passes are rated and how to switch the recording on:
 [amateur-satellites.md](amateur-satellites.md).
 
+## Weather satellites panel
+
+The **Weather satellites** panel (Decoders page) says what each weather satellite sends today,
+the antenna it takes and which radios of the box fit, with the passes or broadcasts of the
+next 24 hours. **Record** picks one and **Leave out** drops one; both need a schedule for the
+satellite, and the panel says when there is none. **Point at it** opens the
+[Point page](pointing.md#a-dish) at its frequency. Satellites that were switched off, or that
+nothing here receives, are listed below with the reason. Antennas to build and schedules to
+copy: [weather-satellites.md](weather-satellites.md).
+
 ## Satellite pictures panel
 
 The **Satellite pictures** panel (Decoders page) lists the satellite passes that were
@@ -1560,6 +1570,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
 | `GET /api/satplan?hours=24` (1 to 48), `GET /api/satplan/pass?satellite=&start=`, `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; one pass every few seconds (direction, distance, Doppler shift, sun); record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
+| `GET /api/weathersats`, `POST /api/weathersats/choose` | weather satellites: signals, radios that fit, next passes; record one or leave it out: `{"satellite", "start", "record": true}` or `false` ([Weather satellites panel](#weather-satellites-panel)) |
 | `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `GET /api/satpictures/{id}/doppler`, `GET /api/satpictures/{id}/doppler.png`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); the [Doppler curves](amateur-satellites.md#the-doppler-shift) in a pass and the recording as a picture; decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
 | `GET /api/adsb/online`, `POST /api/adsb/online` (`{"minutes": 10}`), `POST /api/adsb/online/stop` | Aircraft that the antenna misses, against online data; asks the service only after the POST ([adsb.md](adsb.md#what-the-antenna-misses)) |
 | `GET /api/adsb/meter`, `POST /api/adsb/meter/zero` | Level of senders that stand still, and the change since zero, for moving the antenna ([adsb.md](adsb.md#a-meter-for-turning-and-moving-it)) |

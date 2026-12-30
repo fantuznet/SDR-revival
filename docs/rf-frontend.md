@@ -23,7 +23,7 @@ on which antenna through its serial number.
 To name the unknown satellite antenna, look at its shape and measure it: a
 QFH (two twisted loops) or a turnstile (crossed dipoles over reflectors) of
 about 50–70 cm is for 137 MHz; a helix or a small patch is for L band
-(1.5–1.7 GHz, Inmarsat, GOES/HRIT); a dish feed is for 2.4 GHz or above. Its
+(1.5–1.7 GHz, Inmarsat, [MetOp, Meteor and Elektro](weather-satellites.md)); a dish feed is for 2.4 GHz or above. Its
 resonance on an antenna analyser, or a noise-floor sweep with `sdrdsp`,
 settles it.
 

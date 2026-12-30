@@ -106,6 +106,7 @@ FEATURES: list[str] = [
     # after scheduler: rates its passes, then decodes the ones it recorded
     "sdrbox.satplan",
     "sdrbox.satpictures",
+    "sdrbox.weathersats",
     # after satpictures: counts its passes
     "sdrbox.report",
     "sdrbox.fmstations",
@@ -182,6 +183,7 @@ COMMANDS = {
     "tune": "sdrbox.tune",
     "tx": "sdrbox.txguard",
     "usb-reset": "sdrbox.refwatch",
+    "weathersats": "sdrbox.weathersats",
 }
 
 

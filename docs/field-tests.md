@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 402 points proven.
+Compared with the issues on 2026-12-30: 49 of 411 points proven.
 
 ### The computer and its radios
 
@@ -487,6 +487,22 @@ It takes an antenna for 137 MHz outdoors, SatDump.
 - [x] With “one_rate: true” an Airspy changes bands in OpenWebRX+ without a gap of 6 seconds. *2026-12-26, Airspy R2: 0.3 to 0.4 s in ten changes*
 - [x] Processor load with “one_rate”, against the load without. *2026-12-26, Airspy R2: 14 % instead of 6 % on 2 m, 16 % both ways on DAB+*
 - [x] APRS and ACARS still decode at the high rate. *2026-12-26, Airspy R2: 6 APRS messages in 4 minutes, 4 of ACARS in 110 seconds*
+
+#### Weather satellites at 1.7 GHz
+
+[Issue 595](https://github.com/fantuznet/sdr-revival/issues/595) · 0 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](weather-satellites.md#the-first-evening-at-17-ghz)
+
+It takes a dish with a helix feed or a long helix, and a filtered amplifier for 1.7 GHz.
+
+- [ ] The carrier of Elektro-L3 at 1693 MHz shows on the Point page, strongest where the panel says it is.
+- [ ] “Beam above the phone” has the number at which the page says “On the aim” where the signal is strongest.
+- [ ] A chosen pass of MetOp is recorded and gives a picture.
+- [ ] The meter reads along while the station records, and no samples are lost by it.
+- [ ] A pass of Meteor-M N2-4 on 1700 MHz gives a picture. Is N2-3 there too?
+- [ ] A broadcast of Elektro-L3 gives a picture of the whole Earth, at the time in the list.
+- [ ] The Arctic Weather Satellite on 1707 MHz gives a picture.
+- [ ] “keep: frames” deletes the recording and keeps the frames, from which SatDump makes the pictures again.
+- [ ] How long one MetOp pass takes to decode, and how much memory.
 
 #### Amateur satellites and the ISS
 

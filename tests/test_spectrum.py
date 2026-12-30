@@ -545,3 +545,50 @@ def test_near_reads_every_sample_of_a_radio(monkeypatch, capsys):
     # Read before its time was taken: the middle is half a row earlier.
     assert row["at"] - row["t"] == pytest.approx(-0.05, abs=0.002)
     assert row["overflows"] == 0
+
+
+def test_a_growing_recording_shows_its_newest_samples(tmp_path):
+    rate, n = 1e6, 4096
+    base = write_tone(tmp_path, "ci16_le", rate=rate, seconds=0.05)
+    data, _ = sigmf_io.paths(base)
+    whole = data.read_bytes()
+    data.write_bytes(whole[: 4 * 1000])  # not a row's worth yet
+    now = [0.0]
+
+    def sleep(s):
+        now[0] += s
+        if now[0] < 1:
+            size = data.stat().st_size
+            with open(data, "ab") as f:
+                f.write(
+                    whole[size : size + 4 * 5000 + 2]
+                )  # half a sample too: a block ends anywhere
+
+    got = list(sp.growing(base, n, clock=lambda: now[0], sleep=sleep))
+    assert len(got) > 5 and all(len(iq) == n for _, iq in got)
+    times = [t for t, _ in got]
+    assert times == sorted(times) and len(set(times)) == len(times)
+    assert times[-1] == pytest.approx((len(whole) // 4 - n) / rate)
+    assert 5 < now[0] < 8  # it ended some seconds after the last samples
+    spectrum = np.abs(np.fft.fft(got[-1][1]))
+    assert np.argmax(spectrum) / n * rate == pytest.approx(200e3, abs=rate / n)
+
+
+def test_the_command_reads_a_growing_recording(tmp_path):
+    base = write_tone(tmp_path, "ci8", rate=1e6, seconds=0.3)
+    argv = [
+        sys.executable,
+        "-m",
+        "sdrdsp",
+        "spectrum",
+        "--source",
+        f"growing:{base}",
+        "--frames",
+        "1",
+    ]
+    argv += ["--bins", "1024", "--near", "145M:100k"]
+    out = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=60, check=True)
+    head, row, end = map(json.loads, out.stdout.splitlines())
+    assert head["source"] == "growing" and end["reason"] == "frames"
+    top = int(np.argmax(row["near"]["mean"]))
+    assert row["near"]["hz"] + top * row["near"]["step"] == pytest.approx(145e6, abs=1e3)

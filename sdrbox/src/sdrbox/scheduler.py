@@ -24,7 +24,10 @@ station that ran before. Runs on the same device that overlap are settled
 by priority (then by who starts first); the loser is skipped and listed
 with the reason. Satellite passes need `location:` (top level or per entry)
 and orbital elements: see satpass.ElementSource and the `satellites:`
-section. `tune: true` (always so for `satellites: amateur`) tunes the station
+section. A weather satellite that stands still (weathersats.py) has no passes: it is
+recorded at the times of its broadcasts, `services: [lrit]` picks among them.
+`passes: chosen` leaves it to people which passes are recorded, for a dish that
+somebody has to turn. `tune: true` (always so for `satellites: amateur`) tunes the station
 for each pass to what that satellite sends (satcatalog.tuning).
 
 For a box left alone for weeks: orbital elements are fetched again every
@@ -56,7 +59,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from . import origin, satcatalog, satpass, satpictures, satsignals
+from . import origin, satcatalog, satpass, satpictures, satsignals, weathersats
 from .extensions import Extension
 from .paths import native
 from .txguard import automation_session
@@ -219,6 +222,8 @@ class Schedule:
     span: tuple[float, float] | None = None  # frequencies the antenna is for
     preempt: bool = True  # false: waits while anything but the start-at-boot station runs
     others: tuple[tuple[str, str], ...] = ()  # (station, radio) to use when `device` is taken
+    services: tuple[str, ...] = ()  # of a satellite that stands still; none: all it sends
+    chosen_only: bool = False  # only passes that somebody asked for
     at_least: timedelta | None = None  # a run that something is in the way of may be this short
 
     @property
@@ -281,12 +286,18 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
             _tuned(e, other, sats, config)
         if not tune:
             for sat in sats:
-                satpictures.parse(e.get("decode"), str(sat))
+                known = weathersats.find(str(sat))
+                if known and known.state != "on":
+                    what = "is switched off" if known.state == "off" else "is not for this box"
+                    log.warning("schedule %s: %s %s. %s", name, known.name, what, known.note)
+                satpictures.parse(e.get("decode"), str(sat), st.freq)
             for key in ("per_day", "range"):
                 if key in e:
                     raise ScheduleError(f"{key} needs tune: true")
         return Schedule(
             **common,
+            services=_services(e.get("services"), sats),
+            chosen_only=_chosen_only(e, tune),
             **{
                 "satellites": tuple(str(s) for s in sats),
                 "min_elevation": float(e.get("min_elevation", 10)),
@@ -302,6 +313,36 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
     if "duration" not in e:
         raise ScheduleError("needs 'duration' (e.g. 10m)")
     return Schedule(**common, rule=CronRule.parse(e["at"]), duration=parse_duration(e["duration"]))
+
+
+def _services(raw: Any, sats: list) -> tuple[str, ...]:
+    """Which broadcasts of a satellite that stands still."""
+    if raw is None:
+        return ()
+    names = tuple(str(n).lower() for n in (raw if isinstance(raw, list) else [raw]))
+    timed = {
+        d.service.key
+        for sat in sats
+        if (known := weathersats.find(str(sat)))
+        for d in known.downlinks
+        if d.every
+    }
+    if not timed:
+        raise ScheduleError("services is for satellites that stand still, such as ELEKTRO-L3")
+    if unknown := set(names) - timed:
+        raise ScheduleError(
+            f"services: unknown {', '.join(sorted(unknown))} (use {', '.join(sorted(timed))})"
+        )
+    return names
+
+
+def _chosen_only(e: dict, tune: bool) -> bool:
+    which = e.get("passes", "all")
+    if which not in ("all", "chosen"):
+        raise ScheduleError("passes must be all or chosen")
+    if tune and "passes" in e:
+        raise ScheduleError("passes does not go with tune: per_day: 0 records chosen passes only")
+    return which == "chosen"
 
 
 def _stations(raw: Any, config: Any) -> tuple[str, Any, list]:
@@ -366,7 +407,10 @@ def element_source(config: Any, tle_file: str | None = None) -> satpass.ElementS
     local = raw.get("tle_file")
     catalog = satcatalog.load(config)
     return satpass.ElementSource(
-        numbers={n: s.norad for s in catalog.satellites for n in s.names},
+        numbers={
+            **weathersats.numbers(),
+            **{n: s.norad for s in catalog.satellites for n in s.names},
+        },
         file=tle_file or (native(local) if local else None),
         cache_dir=native(raw.get("cache_dir") or "/var/lib/sdrbox/tle"),
         max_age=parse_duration(max_age).total_seconds(),
@@ -482,6 +526,20 @@ def _overflow_base(manager: Any, station: str) -> tuple[dict[str, int], int] | N
     return None
 
 
+def _broadcasts(
+    s: Schedule, name: str, sat: weathersats.Satellite, start: datetime, end: datetime
+) -> list[satpass.Pass]:
+    """What a satellite that stands still sends by its timetable, as passes."""
+    assert s.location is not None and sat.lon is not None
+    up = round(weathersats.direction(sat.lon, s.location)[0], 1)
+    if up < max(s.min_elevation, s.horizon):
+        raise satpass.SatError(f"{name} stands only {up:g}° high here: below min_elevation")
+    return [
+        satpass.Pass(name, t0, t1, up, t0, False)
+        for t0, t1, _ in weathersats.broadcasts(sat, start, end, s.services)
+    ]
+
+
 def _same_run(a: Run, b: Run) -> bool:
     """Two runs of one schedule (and satellite) that overlap: one occurrence."""
     return (
@@ -594,7 +652,9 @@ class Scheduler:
         return at is not None and self.now() - at >= self.elements_refresh
 
     def _fetch_orbits(self) -> dict[str, satpass.Orbit]:
-        names = sorted({n for s in self.schedules for n in s.satellites})
+        # One that stands still needs no orbit: its place is in the list.
+        still = {n for w in weathersats.satellites() if w.lon is not None for n in w.names}
+        names = sorted({n for s in self.schedules for n in s.satellites} - still)
         if not names:
             return {}
         src = self.elements or element_source(self.config)
@@ -668,10 +728,13 @@ class Scheduler:
             c0, c1 = start - timedelta(hours=2), end + timedelta(hours=12)
             found: list[satpass.Pass] = []
             for sat in s.satellites:
-                orbit = orbits.get(sat)
-                if orbit is None:
-                    continue
+                known, orbit = weathersats.find(sat), orbits.get(sat)
                 try:
+                    if known and known.lon is not None:
+                        found += _broadcasts(s, sat, known, c0, c1)
+                        continue
+                    if orbit is None:
+                        continue
                     for p in satpass.passes(orbit, s.location, c0, c1, s.min_elevation, s.horizon):
                         found.append(replace(p, satellite=sat))
                 except satpass.SatError as exc:
@@ -693,7 +756,26 @@ class Scheduler:
             )
             for p in found
         ]
-        if s.tune:
+        if not s.tune:
+            # A satellite may have a dish schedule of chosen passes beside this one, which
+            # records all: a pass that somebody chose is meant for the dish.
+            others = {
+                weathersats.find(n)
+                for o in self.schedules
+                if o.enabled and o.chosen_only and not s.chosen_only
+                for n in o.satellites
+            }
+            keep = []
+            for run, p in zip(runs, found, strict=True):
+                wanted = self.chosen(s, p)
+                if wanted and weathersats.find(p.satellite) in others - {None}:
+                    wanted = None
+                if wanted:
+                    run.picked, run.priority = True, PICKED
+                if wanted or (wanted is None and not s.chosen_only):
+                    keep.append(run)
+            runs = keep
+        else:
             for run, p in zip(runs, found, strict=True):
                 run.worth = self.rate(s, p)
                 wanted = self.chosen(s, p)
