@@ -112,3 +112,11 @@ def test_clock_external_only_for_radios_with_a_reference_input():
         )
     with pytest.raises(cfg.ConfigError, match="internal or external"):
         cfg.parse({"devices": {"a": {"match": {"driver": "airspy"}, "clock": "gps"}}})
+
+
+def test_a_yes_or_no_option_is_spelt_as_soapysdr_reads_it():
+    """SoapyAirspy compares with "true" and takes Python's "True" for no."""
+    conf = cfg.parse(
+        {"devices": {"air": {"match": {"driver": "airspy"}, "options": {"bitpack": True}}}}
+    )
+    assert conf.devices["air"].options == {"bitpack": "true"}

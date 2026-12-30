@@ -103,31 +103,55 @@ rtlsdr_stream() {
 }
 
 # ---------------------------------------------------------------- Airspy R2
+# airspy_info lists every board that is free. AIRSPYS holds "name, serial, rate, firmware"
+# of each: two boards are told apart by the end of their serial number. The rate is the
+# highest the board lists (10 MS/s on an R2, 6 on a Mini) unless SDRBOX_AIRSPY_RATE is set.
+AIRSPYS=()
 airspy_identify() {
   usb_present "$USB_AIRSPY" || { record airspy identify FAIL "no Airspy on USB"; return; }
-  local out; out=$(limited "$TOOL_SECS" airspy_info 2>&1)
-  echo "$out" | grep -E 'Board ID|Firmware|Serial' | sed 's/^/  /'
-  if grep -q 'Firmware Version' <<<"$out"; then
-    local fw; fw=$(sed -n 's/.*Firmware Version[^:]*: *//p' <<<"$out" | head -n1)
-    if grep -q 'rc10' <<<"$fw"; then record airspy identify PASS "firmware $fw"
-    else record airspy identify WARN "firmware $fw; current is v1.0.0-rc10-6 (see: sdrbox firmware flash airspy)"; fi
-  else
+  local out board name fw; out=$(limited "$TOOL_SECS" airspy_info 2>&1)
+  grep -E 'Board ID|Firmware|Serial' <<<"$out" | sed 's/^/  /'
+  mapfile -t AIRSPYS < <(awk -v fixed="${SDRBOX_AIRSPY_RATE:-0}" -v usual="$AIRSPY_RATE" '
+    /Firmware Version/ { n++; sub(/^[^:]*: */, ""); fw[n] = $0 }
+    /Serial Number: 0x/ { sn[n] = $NF }
+    /MSPS/ && $1 * 1e6 > rate[n] { rate[n] = $1 * 1e6 }
+    END { for (i = 1; i <= n; i++)
+      printf "%s\t%s\t%d\t%s\n", (n > 1 ? "airspy#" substr(sn[i], length(sn[i]) - 3) : "airspy"),
+        (sn[i] == "" ? "-" : sn[i]), (fixed || !rate[i] ? usual : rate[i]), fw[i] }' <<<"$out")
+  if [[ ${#AIRSPYS[@]} == 0 ]]; then
     local why; why=$(holder_hint "$USB_AIRSPY")
-    record airspy identify FAIL "airspy_info could not open the device${why:+: $why}"
+    record airspy identify FAIL "airspy_info could not open the device${why:+: $why}"; return
   fi
+  for board in "${AIRSPYS[@]}"; do
+    IFS=$'\t' read -r name _ _ fw <<<"$board"
+    if grep -q 'rc10' <<<"$fw"; then record "$name" identify PASS "firmware $fw"
+    else record "$name" identify WARN "firmware $fw; current is v1.0.0-rc10-6 (see: sdrbox firmware flash airspy)"; fi
+  done
 }
 
-airspy_stream() {
-  local n=$((AIRSPY_RATE * SECS)) out="$TMP/airspy.txt" t0 t1
+airspy_stream_one() { # name serial rate
+  local name=$1 rate=$3 out="$TMP/$1.txt" t0 t1 pick=()
+  local n=$((rate * SECS))
+  [[ $2 == - ]] || pick=(-s "$2")
   t0=$(date +%s.%N)
-  limited "$(stream_limit)" airspy_rx -r /dev/null -f "$((TEST_FREQ_HZ / 1000000))" -a "$AIRSPY_RATE" -t 2 -n "$n" >"$out" 2>&1
+  limited "$(stream_limit)" airspy_rx "${pick[@]}" -r /dev/null -f "$((TEST_FREQ_HZ / 1000000))" -a "$rate" -t 2 -n "$n" >"$out" 2>&1
   local rc=$?; t1=$(date +%s.%N)
   local took; took=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')
-  if [[ $rc -eq 124 || $rc -eq 137 ]]; then record airspy stream FAIL "airspy_rx hung: stopped after $(stream_limit)s"
-  elif [[ $rc -ne 0 ]]; then record airspy stream FAIL "airspy_rx exit $rc: $(tail -n1 "$out")"
+  if [[ $rc -eq 124 || $rc -eq 137 ]]; then record "$name" stream FAIL "airspy_rx hung: stopped after $(stream_limit)s"
+  elif [[ $rc -ne 0 ]]; then record "$name" stream FAIL "airspy_rx exit $rc: $(tail -n1 "$out")"
   elif awk -v t="$took" -v s="$SECS" 'BEGIN{exit !(t > s*1.15 + 2)}'; then
-    record airspy stream WARN "took ${took}s for ${SECS}s of samples: USB or CPU is falling behind"
-  else record airspy stream PASS "$AIRSPY_RATE S/s for ${SECS}s in ${took}s"; fi
+    record "$name" stream WARN "took ${took}s for ${SECS}s of samples: USB or CPU is falling behind"
+  else record "$name" stream PASS "$rate S/s for ${SECS}s in ${took}s"; fi
+}
+
+airspy_stream() { # one after the other, or all at once with --together
+  local board name serial rate
+  for board in "${AIRSPYS[@]}"; do
+    IFS=$'\t' read -r name serial rate _ <<<"$board"
+    if [[ $TOGETHER == 1 ]]; then airspy_stream_one "$name" "$serial" "$rate" &
+    else airspy_stream_one "$name" "$serial" "$rate"; fi
+  done
+  wait
 }
 
 # ---------------------------------------------------------------- HackRF One + PortaPack

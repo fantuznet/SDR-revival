@@ -217,6 +217,9 @@ devcheck rtlsdr
 check "one free RTL stick of two is still tested" grep -q '^rtl_test -t' "$W/calls-$RUN.log"
 start=$SECONDS; HANG=airspy_info devcheck airspy
 check "a hung airspy_info is stopped and FAILs" bash -c "[[ $RC == 1 && $((SECONDS - start)) -lt 15 ]] && grep -q 'airspy identify: airspy_info could not open' '$OUT'"
+DEV_SCENARIO=two-airspys devcheck airspy --together
+check "two Airspys are both identified and streamed" bash -c "[[ $RC == 0 ]] && grep -q 'airspy#1693 stream: 8192 S/s' '$OUT' && grep -q 'airspy#E8F6 stream: 8192 S/s' '$OUT'"
+check "each Airspy is opened by its serial" bash -c "grep -q '^airspy_rx -s 0xA74068C82F531693 ' '$W/calls-$RUN.log' && grep -q '^airspy_rx -s 0xB7F3B2C9A1D0E8F6 ' '$W/calls-$RUN.log'"
 start=$SECONDS; HANG=hackrf_transfer devcheck hackrf
 check "a hung hackrf_transfer is stopped and FAILs" bash -c "[[ $RC == 1 && $((SECONDS - start)) -lt 20 ]] && grep -q 'hackrf_transfer hung' '$OUT'"
 

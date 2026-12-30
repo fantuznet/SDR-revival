@@ -304,10 +304,49 @@ def test_two_direwolfs_need_their_own_ports():
         aprs("wrong", "b", kiss_port="x"),
         cfg.Station("ships", "b", "decoder", decoder="ais-catcher", extra={"kiss_port": 8001}),
     ]
-    commands.check_direwolf_ports(here, fine)
+    commands.check_ports(here, fine)
     with pytest.raises(commands.CommandError, match="port 8001 belongs to station 'there'"):
-        commands.check_direwolf_ports(here, [*fine, aprs("there", "b", agw_port=8001)])
-    commands.check_direwolf_ports(aprs("closed", "b"), [here])
+        commands.check_ports(here, [*fine, aprs("there", "b", agw_port=8001)])
+    commands.check_ports(aprs("closed", "b"), [here])
+
+
+def ships(name, device, **extra):
+    return cfg.Station(name, device, "decoder", decoder="ais-catcher", extra=extra)
+
+
+def test_two_ship_maps_need_their_own_ports():
+    here = ships("here", "a", map_port=8101)
+    fine = [
+        here,
+        ships("same-radio", "a", map_port=8101),
+        ships("no-map", "b", map_port=0),
+        ships("usual", "b"),
+        ships("wrong", "b", map_port="x"),
+    ]
+    commands.check_ports(here, fine)
+    with pytest.raises(commands.CommandError, match=r"port 8101 .*'there'.*map_port"):
+        commands.check_ports(here, [*fine, ships("there", "b", map_port=8101)])
+
+
+def test_a_second_ship_station_leaves_the_map_to_the_first():
+    """AIS-catcher stops at the start when another one has its port."""
+    first, second = ships("one", "a"), ships("two", "b")
+    assert commands.share_ship_map(second, []) is second
+    assert commands.share_ship_map(second, [second]) is second
+    assert commands.share_ship_map(second, [first]).extra == {"map_port": 0}
+    own = ships("own", "b", map_port=8101)
+    assert commands.share_ship_map(own, [first]) is own
+    aprs = cfg.Station("aprs", "b", "decoder", decoder="direwolf")
+    assert commands.share_ship_map(aprs, [first]) is aprs
+
+
+def test_airspy_adsb_packs_when_the_radio_does():
+    dev = Device("airspy", "a74068c82f531693")
+    for packed in (False, True):
+        st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+        spec.options.update({"bitpack": "true"} if packed else {})
+        argv = " ".join(commands.build(st, dev, spec, S))
+        assert (" -p -c " in argv) is packed
 
 
 def test_direwolf_opens_no_network_ports():

@@ -11,7 +11,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Two Airspys on one computer: `sdrbox board` and the periodic health check of
+  a PC name radios that share one USB 2 link and stream more than it carries,
+  with the ways out. `02-check-devices.sh airspy` tests every Airspy by its
+  serial, a Mini at its own highest rate, and all at once with `--together`.
+  Not yet tried on two real ones.
+
 ### Fixed
+
+- `options: {bitpack: true}` on an Airspy had no effect: the driver got `True`,
+  and it takes `true`. It now reaches OpenWebRX+, `sdrdsp` and `airspy_adsb`.
+- A second AIS-catcher, on another radio, stopped at once because the first
+  had port 8100. It now runs without a ship map of its own, unless
+  `map_port:` names one.
 
 - Update references for RF mapping, aircraft messages, satellite tracking
   and radio networks. Clarify local dashboard access and CodeQL coverage.

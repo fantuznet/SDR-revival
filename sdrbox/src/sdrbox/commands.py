@@ -296,6 +296,15 @@ def _readsb_hackrf(
     ]
 
 
+def runs_airspy_adsb(st: Station) -> bool:
+    return st.decoder in ("readsb", "dump1090") and not own_decoder(st)
+
+
+def airspy_adsb_mhz(st: Station) -> int:
+    """Its sample rate in millions of real samples a second."""
+    return int(st.extra.get("mlat_freq", 12))
+
+
 def _readsb_airspy(
     st: Station, dev: Device, spec: DeviceSpec, s: Settings, where: list[str]
 ) -> list[str]:
@@ -330,7 +339,8 @@ def _readsb_airspy(
         "-g",
         gain,
         "-m",
-        str(int(st.extra.get("mlat_freq", 12))),
+        str(airspy_adsb_mhz(st)),
+        *(["-p"] if spec.options.get("bitpack") == "true" else []),
         *(["-b"] if biastee.wanted(st, spec) else []),
         "-c",
         f"127.0.0.1:{airspy_in(spec, s)}:beast",
@@ -768,22 +778,23 @@ def direwolf_ports(st: Station) -> dict[str, int]:
     return ports
 
 
-def check_direwolf_ports(st: Station, others: Iterable[Station]) -> None:
+def check_ports(st: Station, others: Iterable[Station]) -> None:
     """Refuse a port that another station has: the second Dire Wolf would run
-    without it and say so only in its log."""
-    mine = set(direwolf_ports(st).values())
+    without it and say so only in its log, the second AIS-catcher stops."""
+    mine = {*direwolf_ports(st).values(), *ais_ports(st, 0)}
     for other in others if mine else ():
         # Two stations on one radio never run together.
         if other.name == st.name or other.device == st.device:
             continue
         try:
-            theirs = mine & set(direwolf_ports(other).values())
+            theirs = mine & {*direwolf_ports(other).values(), *ais_ports(other, 0)}
         except CommandError:
             continue  # its own start says what is wrong
         if theirs:
+            ship_map = min(theirs) in ais_ports(st, 0)
             raise CommandError(
                 f"station {st.name!r}: port {min(theirs)} belongs to station {other.name!r} "
-                "already; give each its own kiss_port and agw_port"
+                f"already; give each its own {'map_port' if ship_map else 'kiss_port and agw_port'}"
             )
 
 
@@ -835,6 +846,28 @@ AIS_SLICE = 288_000
 AIS_MAP_PORT = 8100
 
 
+def ais_ports(st: Station, default: int = AIS_MAP_PORT) -> tuple[int, ...]:
+    """The port of this station's ship map, none for another kind of station.
+    `default` is for one that names none; 0 leaves it out."""
+    if st.run != "decoder" or st.decoder != "ais-catcher":
+        return ()
+    port = st.extra.get("map_port", default)
+    try:
+        return (int(port),) if port else ()
+    except (TypeError, ValueError):
+        raise CommandError(f"station {st.name!r}: map_port is a port, not {port!r}") from None
+
+
+def share_ship_map(st: Station, running: Iterable[Station]) -> Station:
+    """A second AIS-catcher on the usual port would stop at once: it runs without a
+    ship map of its own, unless the station names a port for one."""
+    if "map_port" in st.extra or not ais_ports(st):
+        return st
+    if any(o.name != st.name and AIS_MAP_PORT in ais_ports(o) for o in running):
+        return replace(st, extra={**st.extra, "map_port": 0})
+    return st
+
+
 def _ais_freq(st: Station) -> None:
     if st.freq and abs(st.freq - AIS_CENTER) > 100_000:
         raise CommandError(
@@ -858,9 +891,8 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
     `sdrdsp iq`: AIS-catcher reads a 288 kS/s slice around 162 MHz on stdin."""
     _ais_freq(st)
     out = ["-o", "5"]  # one JSON line per message
-    port = st.extra.get("map_port", AIS_MAP_PORT)
-    if port:
-        out += ["-N", str(int(port))]
+    for port in ais_ports(st):
+        out += ["-N", str(port)]
         if oscompat.WINDOWS:
             # The dashboard is for this computer only there, too. Open to others,
             # Windows Firewall asks the person about it.

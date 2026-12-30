@@ -156,9 +156,9 @@ def test_health_check_added_on_edge(monkeypatch):
     assert results[("board", "power")].status == "WARN"
 
 
-def test_no_health_check_on_pc(monkeypatch):
+def test_nothing_to_report_on_a_pc_without_radios(monkeypatch):
     monkeypatch.setenv("SDRBOX_BOARD", "pc")
     conf = conf_with({})
     m = Manager(conf, SimulatedBackend([]))
     board.make_extension(None, conf, m)
-    assert m.health_checks == []
+    assert [r for r in health.check(m) if r.device == "board"] == []
