@@ -56,7 +56,12 @@ STATIC = ROOT / "sdrbox" / "src" / "sdrbox" / "static"
 PAGES = ("home", "guide", "decode", "track", "spectrum", "ham", "lab", "fleet", "system")
 OWN_PAGES = ("map", "point", "tx", "kiosk")  # pages of their own, not panels of index.html
 
-SITE_IMAGES = ["architecture.svg"]
+SITE_IMAGES = [
+    "architecture.svg",
+    "coverage-turning.webp",
+    "coverage-turning.png",
+    "meteor-mediterranean.jpg",
+]
 
 SITE_URL = "https://fantuznet.github.io/SDR-revival/"
 # The picture a shared link shows, from img/cards (site_screenshots.py CARDS).

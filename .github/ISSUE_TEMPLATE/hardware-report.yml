@@ -1,6 +1,6 @@
 name: Hardware report
 description: A run on one of the radios (first bring-up or later), what worked and what did not
-title: "Hardware: <radio> on <Debian 13 | Ubuntu 26.04>"
+title: "Hardware: <radio> on <system>"
 labels: [hardware]
 body:
   - type: dropdown
@@ -13,6 +13,11 @@ body:
         - Airspy R2 (with or without SpyVerter)
         - bladeRF x115 (with or without XB-200)
         - HackRF One + PortaPack (Mayhem)
+        - RTL-SDR Blog V4
+        - Another RTL-SDR
+        - Airspy HF+
+        - SDRplay RSP
+        - Another radio (name it below)
         - All of them together
     validations:
       required: true
@@ -20,14 +25,14 @@ body:
     id: os
     attributes:
       label: System
-      options: [Debian 13, Ubuntu 26.04, Other]
+      options: [Debian 13, Ubuntu 26.04, Windows, Raspberry Pi, Live USB image, Other]
     validations:
       required: true
   - type: checkboxes
     id: steps
     attributes:
       label: What passed
-      description: Tick each step that worked.
+      description: Tick each step that worked. Leave out what does not apply, such as the scripts on Windows.
       options:
         - label: Detected (`lsusb`, `sdrbox devices`)
         - label: "`./scripts/02-check-devices.sh <radio>` passes"
@@ -47,7 +52,7 @@ body:
     id: what
     attributes:
       label: What happened
-      description: What you did and what you saw, including anything that did not work.
+      description: What you did and what you saw, including anything that did not work. Please leave out your address and your position.
     validations:
       required: true
   - type: textarea

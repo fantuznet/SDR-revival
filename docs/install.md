@@ -11,11 +11,11 @@ universe first with `sudo add-apt-repository universe`.
 ### Install a stable release
 
 Check the [Releases page](https://github.com/fantuznet/SDR-revival/releases)
-and replace `v0.26.0` below when a newer stable version is available. Read its
+and replace `v0.28.0` below when a newer stable version is available. Read its
 upgrade notes before switching an existing box.
 
 ```bash
-git clone --branch v0.26.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.28.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, udev, the three packages, default components
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box
@@ -28,7 +28,7 @@ docker exec -it openwebrx openwebrx admin adduser operator  # choose your own us
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.26.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.28.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs   # rebuilds and installs the packages, re-applies openwebrx/docker-compose.yml
@@ -65,6 +65,60 @@ the box to the selected checkout's state. Confirm that checkout with
 The rest of this page is the long way: the scripts one at a time, each
 ending with a check, plus the workstation layer, recording, ports and the
 daily health check. To undo it all, see [Uninstall](#uninstall).
+
+## What gets installed
+
+| Package | What it installs |
+| --- | --- |
+| `sdr-box` | Metapackage: drivers and SoapySDR modules from `config/packages/base.list`, GNU Radio, the kernel blacklist, `sdr-healthcheck.timer`; recommends the decoders and bladeRF firmware |
+| `sdrbox` | Controller and dashboard (`/usr/bin/sdrbox`, distro `python3-fastapi`/`uvicorn`, no venv), `sdrbox.service` as user `sdr` (group plugdev), first-boot setup, `/etc/sdrbox/stations.yaml`, udev access, `sdr-record`, `sdr-check` |
+| `sdrdsp` | GNU Radio command-line tools (`sdrdsp rx`, `record`, `multi`, `tx-test`) and the flowgraphs in `/usr/share/sdrdsp/flowgraphs` |
+
+The installer keeps earlier builds in `dist/` and passes only the current
+build to APT. For a manual install, select the three matching package
+filenames explicitly. Check the installed versions with
+`dpkg-query -W sdr-box sdrbox sdrdsp`.
+
+### The first start
+
+On the first boot, `sdrbox-firstboot.service` runs `sdrbox setup --firstboot`:
+it writes a stations file for the radios it finds, then enables the dashboard
+on port 8080. With no radio plugged in the dashboard starts all the same, with
+a **Find radios** button for later. To choose yourself (SpyVerter on the
+Airspy? XB-200 on the bladeRF? which RTL stick does ADS-B?), run
+`sudo sdrbox setup`; it shows the proposal and a diff and keeps a backup. Run
+it again after you plug in another radio: it adds what is new and keeps what you
+wrote. With `--callsign HB9XYZ` or `--country US` it also writes your licence
+country and the regions to receive in. With a saved position it suggests the
+regions, and the neighbours near a border.
+Remove everything with `sudo apt purge sdr-box sdrbox sdrdsp`.
+
+The packages are architecture-independent, except
+the optional GPU accelerator `sdrdsp-vulkan` (amd64 and arm64, add `--gpu`;
+[gpu.md](gpu.md)). The build is plain
+`dpkg-deb` (no debhelper), reproducible from a commit, and CI installs them in
+clean Debian and Ubuntu containers on every pull request.
+
+### Debian and Ubuntu side by side
+
+Two first-class Linux package targets are kept in step and tested in clean CI
+containers. That proves package installation and simulated execution, not
+every physical radio, kernel and USB-controller combination; see
+[qualification levels](support-levels.md).
+
+| | Ubuntu 26.04 LTS | Debian 13 (trixie) |
+| --- | --- | --- |
+| Extra archive enabled | universe | contrib (bladeRF FPGA and FX3 images), trixie-backports (SDR++) |
+| SDR++ | not in the archive: upstream nightly .deb, or `sdr-build` | trixie-backports |
+| HackRF tools | 2026.01.3 | 2024.02.1 (fine: the HackRF runs Mayhem) |
+| bladeRF | 2024.05 | 2024.05 |
+| Compose v2 package (main archive) | docker-compose-v2 | docker-compose |
+| Admin rights | sudo is installed | install sudo, or run as root with `SDRBOX_USER=<you>` |
+
+Package names live in `config/packages/*.list`, shared by both. CI resolves
+every list on `ubuntu:26.04` and `debian:trixie` on each push and fails if a
+base package is missing on either. Distribution differences are handled in
+`scripts/lib.sh` (`detect_distro`, `setup_repos`).
 
 ## Development checkout and step-by-step setup
 

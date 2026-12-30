@@ -70,8 +70,34 @@ def test_demo_schedules_cannot_take_a_radio_during_checkup(tmp_path, monkeypatch
 
 def test_overview_pictures_are_the_ones_the_build_takes():
     page = set(re.findall(r'data-card="(\w+)"', (SITE / "index.html").read_text(encoding="utf-8")))
+    make = (ROOT / "tools" / "make_site.py").read_text(encoding="utf-8")
+    page |= set(re.findall(r'^    "[\w/]+\.html": "(\w+)",$', make, re.M))  # for shared links only
     tool = (ROOT / "tools" / "site_screenshots.py").read_text(encoding="utf-8")
     assert page == set(re.findall(r'^    Card\(\s*"(\w+)"', tool, re.M))
+
+
+def test_readme_charts_show_the_measured_figures(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    import make_result_charts
+
+    drawn = make_result_charts.charts()
+    assert len(drawn) == 6
+    for name, svg in drawn.items():
+        kept = (ROOT / "docs" / "img" / name).read_text(encoding="utf-8")
+        assert kept == svg, f"run tools/make_result_charts.py: docs/img/{name} is old"
+
+
+def test_pictures_of_the_front_page_are_there():
+    make = (ROOT / "tools" / "make_site.py").read_text(encoding="utf-8")
+    shared = set(
+        re.findall(r'"([\w-]+\.(?:svg|png|jpg|webp))"', make.split("SITE_IMAGES")[1].split("]")[0])
+    )
+    for page in PAGES:
+        text = page.read_text(encoding="utf-8")
+        used = set(re.findall(r'(?:src|srcset)="img/([\w.-]+)"', text))
+        assert used <= shared, page.name
+    for name in shared:
+        assert (ROOT / "docs" / "img" / name).exists(), name
 
 
 def test_every_own_page_is_in_the_menu():

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 290" width="480" height="290" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>More aircraft messages from the same signal</title>
+<rect x="0.5" y="0.5" width="479" height="289" rx="10" fill="#1b2029" stroke="#2b313c"/>
+<text x="18.0" y="30.0" font-size="16" fill="#e6e9ef" text-anchor="start" font-weight="600">More aircraft messages from the same signal</text>
+<text x="18.0" y="49.0" font-size="13" fill="#98a2b3" text-anchor="start">Three recordings of a minute each, RTL-SDR</text>
+<rect x="18.0" y="62" width="11" height="11" rx="2" fill="#338ced"/>
+<text x="35.0" y="72.0" font-size="13" fill="#e6e9ef" text-anchor="start">SDR box&#x27;s own decoder</text>
+<rect x="200.0" y="62" width="11" height="11" rx="2" fill="#e76624"/>
+<text x="217.0" y="72.0" font-size="13" fill="#e6e9ef" text-anchor="start">dump1090x</text>
+<path d="M104.0 88V248" stroke="#2b313c"/>
+<text x="104.0" y="264.0" font-size="12" fill="#98a2b3" text-anchor="middle">0</text>
+<path d="M247.1 88V248" stroke="#2b313c"/>
+<text x="247.1" y="264.0" font-size="12" fill="#98a2b3" text-anchor="middle">6,000</text>
+<path d="M390.2 88V248" stroke="#2b313c"/>
+<text x="390.2" y="264.0" font-size="12" fill="#98a2b3" text-anchor="middle">12,000</text>
+<text x="259.0" y="280.0" font-size="12" fill="#98a2b3" text-anchor="middle">messages read</text>
+<text x="94.0" y="118.7" font-size="13" fill="#e6e9ef" text-anchor="end">Minute 1</text>
+<path fill="#338ced" d="M104 97.7h294.9q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-294.9z"/>
+<text x="408.9" y="110.7" font-size="13" fill="#e6e9ef" text-anchor="start">12,534</text>
+<path fill="#e76624" d="M104 115.7h146.0q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-146.0z"/>
+<text x="260.0" y="128.7" font-size="13" fill="#e6e9ef" text-anchor="start">6,291</text>
+<text x="94.0" y="172.0" font-size="13" fill="#e6e9ef" text-anchor="end">Minute 2</text>
+<path fill="#338ced" d="M104 151.0h180.8q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-180.8z"/>
+<text x="294.8" y="164.0" font-size="13" fill="#e6e9ef" text-anchor="start">7,749</text>
+<path fill="#e76624" d="M104 169.0h116.9q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-116.9z"/>
+<text x="230.9" y="182.0" font-size="13" fill="#e6e9ef" text-anchor="start">5,069</text>
+<text x="94.0" y="225.3" font-size="13" fill="#e6e9ef" text-anchor="end">Minute 3</text>
+<path fill="#338ced" d="M104 204.3h142.5q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-142.5z"/>
+<text x="256.5" y="217.3" font-size="13" fill="#e6e9ef" text-anchor="start">6,143</text>
+<path fill="#e76624" d="M104 222.3h85.2q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-85.2z"/>
+<text x="199.2" y="235.3" font-size="13" fill="#e6e9ef" text-anchor="start">3,742</text>
+</svg>

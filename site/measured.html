@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SDR box: real measurements</title>
-<meta name="description" content="What the SDR box measured with real radios: clock error on a GPS reference, gain and offset, TETRA and DMR reception, antenna coverage.">
+<meta name="description" content="What the SDR box measured with real radios: clock error on a GPS reference, an aircraft decoder comparison, gain, TETRA and DMR reception, antenna coverage.">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="assets/site.css">
 <script src="vendor/leaflet/leaflet.js"></script>
@@ -41,6 +41,19 @@
     </div>
   </section>
 
+  <section id="satellite">
+    <h2>A picture from a weather satellite</h2>
+  <figure class="strip">
+    <img src="img/meteor-mediterranean.jpg" width="1600" height="248" alt="Satellite picture from Spain over Sardinia and Italy to the Balkans, with clouds over the sea and the mountains">
+    <figcaption class="small muted">Meteor-M2-4 on 137.9 MHz, received with an Airspy R2 in December 2026.</figcaption>
+  </figure>
+    <p>The box records a pass by itself, cuts the recording down to the satellite's channel and hands it to
+      <a href="https://github.com/SatDump/SatDump">SatDump</a>, which decodes it and adds the colours and
+      borders. This is one part of a picture: elsewhere the signal was too weak and lines are missing. The day and
+      the time of the pass are left out.
+      <a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/satellite-pictures.md">How it works</a></p>
+  </section>
+
   <section id="clocks">
     <h2>Two radios on one GPS clock</h2>
     <div class="split">
@@ -65,6 +78,22 @@
           the transmitter.</p>
         <p>The bars count messages in 9 seconds, at three settings of the two receive gain stages.</p>
         <div id="table-offset"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="decoder">
+    <h2>More messages out of the same signal</h2>
+    <div class="split">
+      <div class="card"><div class="chart" id="chart-decoder"></div><p class="small muted source"></p></div>
+      <div>
+        <p>Three recordings of a minute each, from an RTL-SDR with an antenna for 1090 MHz. The box's own aircraft
+          decoder read 1.5 to 2 times as many messages as dump1090x. It follows the phase of weak signals and first
+          takes out steady carriers. The one in these recordings came from a reference clock near by.</p>
+        <p>With that carrier taken out for dump1090x too, the box still read 1.4 to 1.6 times as many.</p>
+        <p class="small muted">About a third of the box's messages had a repaired bit, and it needs far more
+          computing. On Linux readsb stays the usual decoder.</p>
+        <div id="table-decoder"></div>
       </div>
     </div>
   </section>
