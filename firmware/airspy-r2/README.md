@@ -51,10 +51,10 @@ cannot measure exact sample loss. Neither structure is exposed over USB.
   [Linked startup tests](NO_FLASH.md#linked-preview-startup) also check
   clock programming, bounded PLL waits and the flash serial-number fallback.
 - The M4 retains four existing Si5351 status observations in
-  `si5351c_read`. The second read records only the CLKIN loss bit.
-  As in stock firmware, that bit selects either the crystal with any valid
-  stored correction or the external reference without that correction.
-  Startup stops on an initialisation flag, loss of the selected external
+  `si5351c_read`. The CLKIN loss bit in the second read selects either
+  the crystal with any valid stored correction or the external reference
+  without that correction, as in stock firmware.
+  Startup stops on an initialisation flag, loss of the selected clock
   input or a final unlock indication from a required PLL. It never switches
   sources to hide a fault. These readings cannot prove that the input
   is 10 MHz, that the PLL stays locked or that the GPSDO
@@ -148,6 +148,8 @@ PYTHONPATH="$work/emulator" python3 -B tests/check_reset.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_stream.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_shadow.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_handoff.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_reload.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/count_pll.py --stock-only "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
 ```
@@ -203,7 +205,7 @@ not authenticate the archive.
 | Sample integrity | Split USB reads across 1,024 more ADC completions in each format, pending interrupt at startup, mid-copy changes, reset while busy and exhaustive 12-bit packing lanes |
 | Mixed traffic | 1,000,000 deterministic events with a separate host queue, raw and packed sample comparison, delayed completions and stream restarts |
 | ARM cross-link | Two clean builds from one download with matching loadable segments, vector addresses, reset handlers, image size budgets, required and forbidden symbols, labelled M0 embedded in M4. The separate M0s links but stays halted by upstream design |
-| Linked preview startup | 34 runs to USB controller start and 64 guarded stops on synthetic peripherals, including clock bus faults and delayed replies |
+| Linked preview startup | 36 runs to USB controller start and 67 guarded stops on synthetic peripherals, including clock bus faults and delayed replies |
 | M4 clock replay | 4,096 combinations of status, reference changes and calibration validity using the staged selection code with simulated reads |
 | M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs, plus 128 USB interrupt snapshots using the staged handlers |
 
@@ -241,6 +243,10 @@ maps the first page of each simulated SRAM bank at zero for reset vector
 reads. The [handoff test](tests/check_handoff.py) interrupts the simulated
 preload while identical bytes from an older run remain in both banks.
 Both CPUs must stay parked until the current transfer is complete.
+The [reload test](tests/check_reload.py) interrupts removal of each
+mapping, rejects stale callbacks and checks a fresh start in the other
+sample format with retained data from a full queue. A changed stock
+sector or calibration requires a new independent recovery check.
 All tests exclude physical USB enumeration and device loading.
 The [trial criteria](NO_FLASH.md)
 describe how to interpret a successful run.

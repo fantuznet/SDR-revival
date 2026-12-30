@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build
+import overlay
 
 
 def archive(*entries):
@@ -46,6 +47,26 @@ class BuildChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected Airspy archive"):
             build.unpack(self.source, archive(file("common/test.c")))
         self.assertFalse(self.source.exists())
+
+    def test_packing_guard_requires_stock_selector_in_its_handler(self):
+        marker = "    if(endpoint->setup.index > 1)"
+        source = f"""usb_request_status_t usb_vendor_request_set_packing_command(void)
+{{
+{marker}
+      return USB_REQUEST_STATUS_STALL;
+}}
+usb_request_status_t usb_vendor_request_set_samplerate(void)
+{{
+    conf_no = endpoint->setup.index;
+}}
+"""
+        guarded = overlay.guard_stream_changes(source)
+        self.assertEqual(guarded.count("!r2_idle()"), 2)
+        self.assertLess(guarded.index("!r2_idle()"), guarded.index(marker))
+        for changed in (marker.replace("> 1", "> 2"), marker + "\n" + marker):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "set_packing"):
+                # An identical selector elsewhere cannot stand in for the packing check.
+                overlay.guard_stream_changes(source.replace(marker, changed) + marker)
 
     def test_sources_only(self):
         keep = {"common/test.c", "libopencm3/scripts/irq2nvic_h", "airspy_rom_to_ram/Makefile"}

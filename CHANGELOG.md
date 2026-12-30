@@ -129,6 +129,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and PLLs. The 32 KiB simulation exercises pauses during capture,
   ordered draining and restart with fresh host and receiver confirmations.
   It also checks that isolated copy faults leave the next block intact.
+  The [reload tests](firmware/airspy-r2/NO_FLASH.md#unloading-a-stopped-or-inconsistent-guest)
+  cover interrupted loads, retained samples and conflicting recovery
+  evidence. An [upstream comparison](docs/airspy-r2-upstream.md) checks
+  the newer clock plans and tuner arithmetic against the published R2 release.
   The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with

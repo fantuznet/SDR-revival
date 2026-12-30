@@ -116,6 +116,7 @@ class Trial:
         self.bench, self.run = bench, run
         self.ticket = (run % MASK) + 1
         self.stopping = False
+        self.detached = False
         self.preload = False
         bench.begin(run, simulated_return(run)[0], unloaded=self.unloaded)
         self.baseline = bench.checkpoint
@@ -134,7 +135,23 @@ class Trial:
             raise ValueError("guest stopped or observer superseded")
 
     def unloaded(self):
-        return self.stopping and all(not list(core.u.mem_regions()) for core in (self.m4, self.m0))
+        return self.detached and all(not list(core.u.mem_regions()) for core in (self.m4, self.m0))
+
+    @staticmethod
+    def fence(core):
+        try:
+            for start, end, flags in list(core.u.mem_regions()):
+                if flags & UC_PROT_EXEC:
+                    core.u.mem_protect(start, end - start + 1, UC_PROT_READ)
+        except BaseException:
+            # A failed permission change may leave several executable
+            # fragments. Remove those pages and keep recovery unconfirmed.
+            for start, end, flags in list(core.u.mem_regions()):
+                if flags & UC_PROT_EXEC:
+                    core.u.mem_unmap(start, end - start + 1)
+            raise
+        finally:
+            core.u.ctl_remove_cache(core.base, core.base + 0x3000)
 
     def unload(self):
         """Detach the two emulators between events without executing guest cleanup.
@@ -142,17 +159,20 @@ class Trial:
         Re-entry after a failed detach may only finish removing mappings.
         Keep the backing bytes intact, including any unretired USB block.
         """
+        if self.unloaded():
+            return
         self.stopping = True
-        for core in (self.m4, self.m0):
-            for start, end, flags in list(core.u.mem_regions()):
-                if flags & UC_PROT_EXEC:
-                    core.u.mem_protect(start, end - start + 1, UC_PROT_READ)
-            core.u.ctl_remove_cache(core.base, core.base + 0x3000)
+        self.detached = False
+        try:
+            self.fence(self.m4)
+        finally:
+            self.fence(self.m0)
         for core in (self.m4, self.m0):
             for start, end, _ in list(core.u.mem_regions()):
                 core.u.mem_unmap(start, end - start + 1)
-        if not self.unloaded():
+        if any(list(core.u.mem_regions()) for core in (self.m4, self.m0)):
             raise ValueError("incomplete emulator detach")
+        self.detached = True
 
     def expect(self, m4, m0, *, published=0):
         assert self.u.mem_read(RECORD + 20, 8) == words(m4, m0)

@@ -114,13 +114,16 @@ __attribute__((noinline, noclone)) void r2_boot_stop(uint32_t reason)
 static inline uint8_t r2_clock_read(unsigned index)
 {
     extern volatile uint8_t si5351c_read[4];
-    enum { SYS_INIT = 0x80, LOL_B = 0x40, LOL_A = 0x20 };
+    enum { SYS_INIT = 0x80, LOL_B = 0x40, LOL_A = 0x20, LOS_XTAL = 0x08 };
     const uint8_t status = si5351c_read_single(0);
     if (status & SYS_INIT)
         r2_boot_stop(R2_CLOCK_INITIALIZING);
-    if (index >= 2) {
-        const bool external = !si5351c_read[1];
-        if (external && (status & SI5351C_REG0_CLKIN_LOS))
+    if (index >= 1) {
+        /* Skyworks AN619 rev. 0.8, register 0, and Si5351A/B/C-B
+         * section 6.6. The R2's 25 MHz TCXO uses the XTAL path. */
+        const uint8_t selection = index == 1 ? status : si5351c_read[1];
+        const bool external = !(selection & SI5351C_REG0_CLKIN_LOS);
+        if (status & (external ? SI5351C_REG0_CLKIN_LOS : LOS_XTAL))
             r2_boot_stop(R2_CLOCK_INPUT_LOST);
         /* The pinned crystal table uses only PLL B. CLKIN uses A and B. */
         if (index == 3 && (status & (external ? LOL_A | LOL_B : LOL_B)))

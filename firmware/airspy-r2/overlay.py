@@ -60,6 +60,25 @@ def section(source, start, stop, replacement=""):
     return source[:first] + replacement + source[source.index(stop, first + len(start)) :]
 
 
+def guard_stream_changes(source):
+    # Stock accepts packing 0/1. Upstream 4ddd73b also accepts 2 without
+    # a distinct M4 format. Never silently drop the idle guard on a rebase.
+    for command, marker in (
+        ("set_packing_command", "    if(endpoint->setup.index > 1)"),
+        ("set_samplerate", "    conf_no = endpoint->setup.index;"),
+    ):
+        start = source.index(f"usb_request_status_t usb_vendor_request_{command}(")
+        end = source.index("\n}", start)
+        if source.count(marker, start, end) != 1:
+            raise ValueError(f"unexpected {command} selector")
+        at = source.index(marker, start, end)
+        guard = """    if (get_receiver_mode() != RECEIVER_MODE_OFF || !r2_idle())
+      return USB_REQUEST_STATUS_STALL;
+"""
+        source = source[:at] + guard + source[at:]
+    return source
+
+
 def requests(source):
     # Each transfer stage goes through the same dispatch table. Empty entries stall.
     entries = re.findall(
@@ -95,14 +114,7 @@ def requests(source):
     # The stock rate and packing handlers can restart the ADC without
     # draining bulk IN. Refuse live changes before any state is modified.
     source = source.replace('#include "airspy_rx.h"', '#include "airspy_rx.h"\nbool r2_idle(void);')
-    for marker in ("    if(endpoint->setup.index > 1)", "    conf_no = endpoint->setup.index;"):
-        source = source.replace(
-            marker,
-            """    if (get_receiver_mode() != RECEIVER_MODE_OFF || !r2_idle())
-      return USB_REQUEST_STATUS_STALL;
-"""
-            + marker,
-        )
+    source = guard_stream_changes(source)
     return source.replace(
         "    switch( endpoint->setup.value )",
         """    if (endpoint->setup.value == RECEIVER_MODE_RX &&

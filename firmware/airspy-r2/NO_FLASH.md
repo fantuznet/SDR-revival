@@ -74,7 +74,12 @@ of each mapped image with the linked bytes.
 The coordinator splits the two cores' code and initial data into pieces
 of up to 256 bytes, at most 92 pieces altogether. It cuts the sequence
 before each piece and tries short, stale, reordered, duplicate, missing
-and extra reports. A rejected transfer cannot resume. Both simulated
+and extra reports. It also checks the run, profile and empty handshake
+before staging. In the emulator alone, each piece is first replaced with
+its bitwise complement and read back. Every byte must then change during
+the final copy. The [reload test](tests/check_reload.py) silently truncates
+both writes in separate runs on each core, for both code and initial data.
+A rejected transfer cannot resume. Both simulated
 CPUs stay parked, with no executable mapping and no change to the mailbox
 or sample buffers. A new trial requires a simulated return to stock.
 
@@ -94,6 +99,31 @@ retry may start capture. A replacement can only complete recovery.
 The chunk size, completion reports and execute permissions belong to the
 test harness. They do not describe the LPC4370 ROM protocol or establish
 which memory regions it reserves. No program is sent to a device.
+
+### Unloading a stopped or inconsistent guest
+
+The coordinator stops dispatching events to both cores before removing
+execution permissions, cached translations and all mappings, including
+the vector aliases. It runs no cleanup code from the failed guest. If a
+permission change fails it tries to unmap the executable pages directly.
+Even if all mappings have disappeared, losing the last acknowledgement
+leaves the attempt unresolved. Only completing the detach can move recovery
+forward. A late IRQ, saved CPU reference or replacement observer cannot
+restart the old run.
+
+The [reload test](tests/check_reload.py) fills the four slots, leaves
+both IRQs pending and interrupts each unmap in raw and packed mode. It
+also interrupts temporary and final execution grants and fails permission
+revocation on either core. The backing sample bytes must remain unchanged
+through detach. Two further trials retain volatile bytes from the previous
+run, including stack interiors, DMA buffers, descriptor and queue state.
+After a simulated cold return, new CPU contexts start in the opposite
+format with those bytes present. The first completion must belong to the
+new run. The test never carries boot evidence or CPU contexts forward.
+
+These checks apply between events in a controlled emulator. They cannot
+force a stalled CPU to stop, drain a physical USB controller or establish
+that the ROM can reclaim a device whose clock has failed.
 
 ### Repeated transfers and fault handling
 
@@ -186,6 +216,14 @@ interrupted collector can resume from the latest checkpoint held by a
 separate in-memory observer. The observer retains at most five events,
 including the baseline. Resuming retires the previous collector. A missing
 checkpoint or a checkpoint from another trial cannot advance recovery.
+
+For a trial with emulated CPUs, the observer requires confirmed detachment
+before accepting any return phase. If a current receipt contradicts the
+baseline, submitting clean data under the same ID cannot clear the hold.
+An independent check must repeat all four phases under a fresh ID. A
+failed or abandoned check consumes that ID. Changing the observer preserves
+the hold and cancels any incomplete check. This procedure verifies simulated
+evidence only. It never attempts to repair a sector or rewrite calibration.
 
 The [Linux process test](tests/test_return_process.py) interrupts a child
 collector at four points in each of the five phases. It stops before the
@@ -289,14 +327,18 @@ flag to the last of 10,000 polls, withholds it, or supplies the wrong
 LPC master state. The last two cases request a controller disable and
 stop before using stale data. The tuner uses a separate bus.
 
-The four existing Si5351 status reads reject SYS_INIT. If the second
-read selects CLKIN, either later loss indication stops startup. After
-settling, the crystal path checks PLL B and the external path checks
-both A and B. Nine failure cases and two transient or unused PLL controls
-exercise these decisions. There is no extra bus traffic or continuous
-monitoring. The simulation cannot verify the external signal frequency.
+The four existing Si5351 status reads reject SYS_INIT. At the second
+read, CLKIN loss selects the internal 25 MHz TCXO. A missing XTAL input
+then stops startup. The two later reads check for loss of the selected
+source. After settling, the crystal path checks PLL B and the external
+path checks both A and B. Twelve failure cases and four controls exercise
+these decisions. See register 0 in [AN619](https://www.skyworksinc.com/-/media/SkyWorks/SL/documents/public/application-notes/AN619.pdf)
+and section 6.6 of the [Si5351 data sheet](https://www.skyworksinc.com/-/media/Skyworks/SL/documents/public/data-sheets/Si5351-B.pdf).
+The register 9 probe and initial writes precede the first status read.
+There is no extra bus traffic or continuous monitoring. The simulation
+cannot verify the external signal frequency or the state before that read.
 
-Across all 98 cases, 34 reach controller start and 64 park the affected
+Across all 103 cases, 36 reach controller start and 67 park the affected
 core with interrupts masked and a reason in its own `r2_boot_fault`.
 The tests check that a failed DMA enable is cleared, a failed M0APP release
 is withdrawn and flash chip select is released even if the last byte

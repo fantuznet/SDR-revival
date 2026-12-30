@@ -30,9 +30,18 @@ class Handoff:
         trial.preload = True
         self.trial = trial
         self.cores = (trial.m4, trial.m0)
+        try:
+            self._prepare()
+        except BaseException:
+            trial.unload()
+            raise
+
+    def _prepare(self):
+        trial = self.trial
+        trial.require_live()
+        self.shadows = tuple(Shadow(core, trial.run) for core in self.cores)
         parts = []
         for core in self.cores:
-            Shadow(core, trial.run)
             core.u.mem_protect(core.base, 0x3000, UC_PROT_READ)
             for start, span in ((core.base, core.code), (core.names["data_seed"], core.seed)):
                 for i in range(0, len(span), CHUNK):
@@ -50,6 +59,7 @@ class Handoff:
 
     def stage(self, reports):
         self.begin("empty")
+        self.check_record(0, 0)
         # Only the expected, bounded addresses and bytes reach the emulator.
         # strict also rejects a missing suffix or an extra report.
         for expected, report in zip(self.parts, reports, strict=True):
@@ -64,10 +74,18 @@ class Handoff:
                 raise ValueError("missing, stale or changed part")
             _, bank, address, data = report
             core = self.trial.m4 if bank == M4 else self.trial.m0
-            core.u.mem_write(address, data)
+            # Every byte must change even if a prior run left the exact
+            # expected image behind. Only the two private lab images are
+            # touched, never the mailbox, payload, stack or retained state.
+            for block in (bytes(value ^ 255 for value in data), data):
+                self.trial.require_live()
+                core.u.mem_write(address, block)
+                if core.u.mem_read(address, len(block)) != block:
+                    raise ValueError("incomplete SRAM copy")
+        self.trial.require_live()
         self.phase = "staged"
 
-    def verify(self, m4=0, m0=0):
+    def check_record(self, m4, m0):
         self.trial.require_live()
         # A retained profile and boot record can agree with each other but
         # refer to a different run than the coordinator authorised.
@@ -78,7 +96,10 @@ class Handoff:
             != words(run, run ^ MASK, 31, 25000000, 3, m4, m0, run if m0 else 0) + bytes(36)
             or u.mem_read(check_profile.ADDRESS, len(profile)) != profile
         ):
-            raise ValueError("wrong run or profile")
+            raise ValueError("wrong run, dirty handoff or stale profile")
+
+    def verify(self, m4=0, m0=0):
+        self.check_record(m4, m0)
         for core in self.cores:
             # Check both live aliases, images, initializers and stack guards
             # before either absolute SRAM mapping becomes executable.
@@ -89,24 +110,27 @@ class Handoff:
             ):
                 raise ValueError("stack guard changed")
 
+    def _step(self, core, action):
+        try:
+            core.u.mem_protect(core.base, 0x3000, RX)
+            action(0)
+        finally:
+            try:
+                core.u.mem_protect(core.base, 0x3000, UC_PROT_READ)
+            except BaseException:
+                self.trial.unload()
+                raise
+
     def offer(self):
         self.begin("staged")
         self.verify()
-        self.trial.m4.u.mem_protect(M4, 0x3000, RX)
-        try:
-            self.trial.offer(0)
-        finally:
-            self.trial.m4.u.mem_protect(M4, 0x3000, UC_PROT_READ)
+        self._step(self.trial.m4, self.trial.offer)
         self.phase = "offered"
 
     def accept(self):
         self.begin("offered")
         self.verify(OFFERED)
-        self.trial.m0.u.mem_protect(M0, 0x3000, RX)
-        try:
-            self.trial.accept(0)
-        finally:
-            self.trial.m0.u.mem_protect(M0, 0x3000, UC_PROT_READ)
+        self._step(self.trial.m0, self.trial.accept)
         self.verify(OFFERED, ACCEPTED)
         try:
             for core in self.cores:

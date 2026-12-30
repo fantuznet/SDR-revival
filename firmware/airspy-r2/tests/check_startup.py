@@ -427,8 +427,14 @@ def start(m4, m0, board):
                 assert board.regs[I2C0 + 0x18] == 0x68  # request controller disable
             else:
                 # Stop at the offending read, without trying the other table.
-                mask = {"initializing": 0x80, "lost": 0x10, "unlocked": 0x60}[board.fault]
-                sample = next(i for i, value in enumerate(board.trace) if value & mask)
+                if board.fault == "lost":
+                    mask = 0x08 if board.trace[1] & 0x10 else 0x10
+                    sample = next(i for i in range(1, 4) if board.trace[i] & mask)
+                elif board.fault == "initializing":
+                    sample = next(i for i, value in enumerate(board.trace) if value & 0x80)
+                else:
+                    assert board.fault == "unlocked"
+                    sample = 3
                 assert len(board.clock) == 3 - sample
                 stop = STATUS_END[sample]
             assert board.clock_tx == program[:stop]
@@ -521,6 +527,12 @@ if __name__ == "__main__":
         start(four, zero, Board(trace=trace, fault="initializing"))
     for trace in ((0, 0, 16, 0), (0, 0, 0, 16)):
         start(four, zero, Board(trace=trace, fault="lost"))
+    # LOS_XTAL matters only when the second read selects the R2 TCXO.
+    # Even a newly present external signal cannot replace a failed TCXO.
+    for trace in ((0x11, 0x19, 0x11, 0x11), (0x11, 0x11, 0x19, 0x11), (0x11, 0x11, 0x11, 0x09)):
+        start(four, zero, Board(trace=trace, fault="lost"))
+    start(four, zero, Board(trace=(0x19, 0x11, 0x11, 0x11)))
+    start(four, zero, Board(trace=(0x09, 0x09, 0x09, 0x09)))
     for trace in ((0, 0, 0, 32), (0, 0, 0, 64), (16, 16, 16, 80)):
         start(four, zero, Board(trace=trace, fault="unlocked"))
     # PLLs may settle during programming. A newly arrived input cannot
@@ -533,5 +545,5 @@ if __name__ == "__main__":
         start(four, zero, Board(fault=name))
         start(four, zero, Board(late=name, flash_id=0x15 if name == "flash-id" else 0x13))
     print(
-        "Linked preview: 34 simulated starts, 64 firmware stops and no external stops. No physical boot."
+        "Linked preview: 36 simulated starts, 67 firmware stops and no external stops. No physical boot."
     )

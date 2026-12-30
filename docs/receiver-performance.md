@@ -186,6 +186,9 @@ uses 800/640 MHz for PLL A/B instead of 900/880 MHz. Both plans target
 25 MHz for the tuner and 20 MHz for the processor. Neither the release
 nor the linked preview includes that later change. Compare tuning time,
 frequency residuals, spurs and phase noise separately from USB delivery.
+The [offline comparison](airspy-r2-upstream.md) covers all eight commits,
+including a loss of precision at some corrected reference frequencies
+and the limits of the proposed packing selector.
 
 An independent source review covered [firmware PR 27](https://github.com/airspy/airspyone_firmware/pull/27)
 at `c0da065f4cc63814407384505cbba8a9106d09fe` and

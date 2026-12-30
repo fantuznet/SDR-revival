@@ -111,7 +111,7 @@ def verify_return(run_id, observations):
         _validate(run_id, event, phase)
 
 
-def _validate(run_id, event, phase):
+def _check_envelope(run_id, event, phase):
     receipt = (run_id << 3) + PHASES.index(phase)
     if (
         type(event) is not Observation
@@ -123,6 +123,14 @@ def _validate(run_id, event, phase):
         or event.receipt != receipt
     ):
         raise ValueError("stale or out-of-order return evidence")
+
+
+def _validate(run_id, event, phase):
+    _check_envelope(run_id, event, phase)
+    _check_contents(run_id, event, phase)
+
+
+def _check_contents(run_id, event, phase):
     online = phase in ("before", "cold", "receive")
     if event.powered is not (phase != "off") or event.usb is not online:
         raise ValueError("missing independent readback or power cycle")
@@ -135,7 +143,7 @@ def _validate(run_id, event, phase):
         if event.snapshot is not None:
             raise ValueError("unexpected readback while unpowered")
     else:
-        _check_stock(event.snapshot, "usb" if online else "external", receipt)
+        _check_stock(event.snapshot, "usb" if online else "external", event.receipt)
     data = _capture(run_id, int(phase == "receive")) if phase in ("before", "receive") else b""
     if type(event.samples) is not bytes or event.samples != data:
         raise ValueError("missing, stale or damaged sample blocks")
@@ -157,6 +165,8 @@ class Rehearsal:
         self._latest = None
         self._retired = False
         self._unloaded = None
+        self._hold = None
+        self._floor = 0
 
     def __reduce_ex__(self, protocol):
         raise TypeError("the in-memory recovery observer cannot be copied or saved")
@@ -170,18 +180,48 @@ class Rehearsal:
     def begin(self, run_id, before, *, unloaded=None):
         _check_id(run_id)
         last = self.checkpoint
-        if last and (len(last.events) != len(PHASES) or run_id <= last.run_id):
+        if run_id <= self._floor or (last and len(last.events) != len(PHASES)):
             raise ValueError("unresolved or reused simulated trial")
         _validate(run_id, before, "before")
         # A replay without guests needs only the observations. A live
         # emulation must also prove both CPUs have been detached, even
         # when the operator is replaced during shutdown.
         self._unloaded = unloaded
+        self._floor = run_id
         self._latest = Checkpoint(run_id, (before,))
 
     def _require_unloaded(self):
         if self._unloaded is not None and self._unloaded() is not True:
             raise ValueError("emulated receiver still attached")
+
+    def _check_event(self, last, event, phase):
+        if self._hold is not None:
+            raise ValueError("conflicting evidence requires a new independent check")
+        # A late event belongs to a different attempt. A current receipt
+        # contradicting the pre-load baseline cannot be replaced in place.
+        _check_envelope(last.run_id, event, phase)
+        try:
+            _check_contents(last.run_id, event, phase)
+        except ValueError:
+            if self._unloaded is not None:
+                self._hold = RecoveryHold(
+                    last.run_id, trusted_before=last.events[0], trusted_high_water=self._floor
+                )
+            raise
+
+    def reserve_recheck(self):
+        if self._hold is None:
+            raise ValueError("no conflicting guest recovery")
+        self._require_unloaded()
+        return self._hold.reserve()
+
+    def finish_recheck(self, epoch, after):
+        if self._hold is None:
+            raise ValueError("no conflicting guest recovery")
+        self._require_unloaded()
+        self._hold.finish(epoch, after)
+        self._floor = epoch
+        self._hold = self._latest = self._unloaded = None
 
     def observe(self, event):
         """Record one return phase. An interrupted collector cannot skip a phase."""
@@ -189,7 +229,7 @@ class Rehearsal:
         if not last or len(last.events) >= len(PHASES):
             raise ValueError("no pending trial")
         self._require_unloaded()
-        _validate(last.run_id, event, PHASES[len(last.events)])
+        self._check_event(last, event, PHASES[len(last.events)])
         self._latest = Checkpoint(last.run_id, (*last.events, event))
 
     def complete(self, after):
@@ -199,7 +239,9 @@ class Rehearsal:
             raise ValueError("expected the four return observations for one pending trial")
         self._require_unloaded()
         events = last.events + after
-        verify_return(last.run_id, events)
+        _validate(last.run_id, events[0], "before")
+        for phase, event in zip(PHASES[1:], after, strict=True):
+            self._check_event(last, event, phase)
         self._latest = Checkpoint(last.run_id, events)
 
     def reopen(self, record):
@@ -221,6 +263,10 @@ class Rehearsal:
         if record.events != last.events:
             raise ValueError("checkpoint disagrees with the independent witness")
         other = Rehearsal()
+        other._floor = self._floor
+        other._hold, self._hold = self._hold, None
+        if other._hold is not None:
+            other._hold.interrupt()
         other._unloaded, self._unloaded = self._unloaded, None
         other._latest = Checkpoint(last.run_id, last.events)
         self._retired = True
@@ -262,6 +308,10 @@ class RecoveryHold:
         self._highest += 1
         self._collecting = True
         return self._highest
+
+    def interrupt(self):
+        """Retire an in-flight collection while preserving its consumed ID."""
+        self._collecting = False
 
     def finish(self, epoch, after):
         """Require a whole fresh return. Pass None on observer loss or timeout."""
