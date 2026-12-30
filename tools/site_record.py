@@ -90,6 +90,7 @@ ONCE = [
     "/api/adsb/compare",
     "/api/gps",
     "/api/gpswatch?hours=6",
+    "/api/moving",
     "/api/tracks?window=6h&limit=300",
     "/api/fox",
     "/api/gadgets",
@@ -139,6 +140,8 @@ ONCE = [
     "/api/gain",
     "/api/calibration",
     "/api/clock",
+    # What goes online by itself (System)
+    "/api/online",
     # Ham radio
     "/api/hamwx",
     "/api/radiolog",
