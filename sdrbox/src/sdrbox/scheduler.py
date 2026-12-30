@@ -72,6 +72,8 @@ DAY_SETS = {
     "weekends": {5, 6},
 }
 WINDOW = timedelta(hours=24)
+LONGEST = timedelta(days=366)  # of any duration; a slip of the finger is longer
+AHEAD_HOURS = 24 * 31  # of `sdrbox schedule list`; the orbits are guesses long before that
 DEFAULT_MANUAL = timedelta(minutes=15)
 # Elements older than this are fetched again in the background; the old ones
 # stay in use until the new ones arrive (and if the fetch fails).
@@ -112,8 +114,10 @@ def parse_duration(value: Any) -> timedelta:
             secs = sum(float(n) * {"h": 3600, "m": 60, "s": 1}[u] for n, u in _DUR.findall(text))
         else:
             raise ScheduleError(f"bad duration {value!r}: use e.g. 90s, 10m, 1h30m")
-    if secs <= 0:
+    if not secs > 0:
         raise ScheduleError(f"duration must be positive, got {value!r}")
+    if secs > LONGEST.total_seconds():
+        raise ScheduleError(f"duration {value!r} is too long: at most {LONGEST.days} days")
     return timedelta(seconds=secs)
 
 
@@ -1337,6 +1341,9 @@ def cmd_list(args, out) -> int:
     if not schedules:
         out.write("No schedules in the stations file.\n")
         return 0
+    if not 0 < args.hours <= AHEAD_HOURS:
+        out.write(f"error: --hours takes a number above 0, up to {AHEAD_HOURS}\n")
+        return 2
     view = sch.upcoming(args.hours)
     fmt = "%Y-%m-%d %H:%M:%S"
 

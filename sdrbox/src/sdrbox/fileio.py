@@ -41,6 +41,17 @@ class FileBoundaryError(ValueError):
     """A decoder-owned file crossed its type, size, encoding or race boundary."""
 
 
+def read_only_uri(path: str | Path) -> str:
+    """How SQLite opens this database without writing (`sqlite3.connect(..., uri=True)`).
+
+    While nobody has it open, the two files beside it are gone. A reader who may not make
+    them in that folder can then only read it as a file that nobody changes."""
+    path = Path(path).resolve()
+    uri = path.as_uri() + "?mode=ro"
+    alone = not any(Path(f"{path}{end}").exists() for end in ("-wal", "-shm"))
+    return uri + "&immutable=1" if alone and not os.access(path.parent, os.W_OK) else uri
+
+
 def is_link_or_junction(path: Path) -> bool:
     """Recognize both POSIX links and Windows directory junctions."""
 

@@ -63,6 +63,7 @@ from typing import Any
 
 from . import coverage, reachkml, reachmiss, reachparts, reachplan
 from .airheight import AirHeights, undulation
+from .fileio import read_only_uri
 from .positions import Senders
 from .reach3d import (
     ALT,
@@ -173,7 +174,7 @@ class History:
         self._lock = threading.RLock()
         self.version = 0  # changes with every write: what a cached answer was made from
         if read_only:
-            uri = Path(self.path).resolve().as_uri() + "?mode=ro"
+            uri = read_only_uri(self.path)
             self._db = sqlite3.connect(uri, uri=True, check_same_thread=False)
             kept = self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             self._kept = {name for (name,) in kept}

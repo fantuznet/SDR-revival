@@ -741,12 +741,11 @@ TOO_LONG = "they were too long to hand over. Up to 0.24.0 a box hands over 8 kB,
 def _stored(args) -> tuple[Any, dict, networks.Looks]:
     """The configuration and the combined view of the stored results."""
     from . import config as cfg
-    from .store import Store, default_path
+    from .store import default_path, open_to_read
 
     conf = cfg.load(args.config)
     raw, asked = {}, getattr(args, "box", None)
-    path = default_path(conf, args.db)
-    store = Store(path) if path.exists() else None
+    store = open_to_read(default_path(conf, args.db))
     try:
         boxes = whose(store, asked)
         with _of_others(boxes):

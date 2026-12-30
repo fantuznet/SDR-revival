@@ -4,10 +4,13 @@ import io
 import json
 import os
 import random
+import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -846,6 +849,80 @@ def test_cli_messages_near_a_place(tmp_path, capsys):
     assert code == 2 and "not a place" in text
     code, text = run(*search, "--km", "5")
     assert code == 2 and "near" in text
+
+
+@pytest.fixture
+def others_log():
+    """A message log of another user that this one may only read, as on an installed box."""
+    if not hasattr(os, "setresuid"):
+        pytest.skip("needs the users of Linux")
+    folder = Path(tempfile.mkdtemp())  # tmp_path is closed to everybody else
+    db = folder / "m.db"
+    s = Store(db)
+    s.add("adsb", ADSB, 1_800_000_000.0, "readsb")
+    root = os.geteuid() == 0
+
+    def look(closed=False):
+        for f in folder.iterdir():
+            f.chmod(0 if closed else 0o444)
+        folder.chmod(0o555)
+        if root:
+            os.setresuid(65534, 65534, 0)
+
+    yield db, s, look
+    if root:
+        os.setresuid(0, 0, 0)
+    s.close()
+    folder.chmod(0o700)
+    shutil.rmtree(folder)
+
+
+@pytest.mark.parametrize("service", ["runs", "stopped"])
+def test_a_user_reads_the_log_of_the_box_without_sudo(others_log, service):
+    db, box, look = others_log
+    conf = db.with_name("s.yaml")
+    conf.write_text("devices: {}\nstations: {}\n")
+    if service == "stopped":
+        box.close()  # SQLite removes the two files beside it
+    look()
+    code, text = run("messages", "search", "swr123", "--db", str(db))
+    assert code == 0 and "1 of 1 shown" in text
+    code, text = run("messages", "stats", "--db", str(db))
+    assert code == 0 and "1 messages" in text
+    assert run("--config", str(conf), "runs", "list", "--db", str(db))[0] == 0
+
+
+def test_a_log_that_cannot_be_read_gives_a_sentence(others_log, capsys):
+    db, _box, look = others_log
+    look(closed=True)
+    assert run("messages", "stats", "--db", str(db))[0] == 1
+    assert "cannot read the message log" in capsys.readouterr().err
+
+
+def test_a_file_that_is_no_log_gives_a_sentence(tmp_path, capsys):
+    odd = tmp_path / "notes.db"
+    odd.write_text("nothing of the kind " * 100)
+    assert run("messages", "stats", "--db", str(odd))[0] == 1
+    assert "not a database" in capsys.readouterr().err
+    conf = tmp_path / "s.yaml"
+    conf.write_text("devices: {}\nstations: {}\n")
+    assert run("--config", str(conf), "runs", "list", "--db", str(tmp_path / "none.db"))[0] == 0
+    assert not (tmp_path / "none.db").exists()  # a look makes no file
+
+
+def test_a_log_opened_to_read_follows_the_box_and_takes_nothing(tmp_path):
+    db = tmp_path / "m.db"
+    box, reader = Store(db), None
+    try:
+        reader = Store(db, read_only=True)
+        box.add("ism", ISM)
+        assert reader.search("acurite")["total"] == 1
+        with pytest.raises(sqlite3.OperationalError):
+            reader._db.execute("DELETE FROM messages")
+    finally:
+        box.close()
+        if reader:
+            reader.close()
 
 
 def test_cli_messages_uses_config_path(tmp_path):

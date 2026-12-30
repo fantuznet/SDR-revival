@@ -13,6 +13,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Read the message log of an installed box without `sudo`. `sdrbox messages`,
+  `runs`, `calls`, `netwatch` and `survey analyse` ended in a traceback for a
+  member of `plugdev`, because the log belongs to the user `sdr`. A file that
+  cannot be read, or is no message log, now gives one sentence (#558).
+- `sdrbox plan --at 08:00` stays at 8 o'clock when the clocks change before it.
+  A duration or a time window that is far too long gives a sentence instead of
+  a traceback, and so does a recording's name that the disk refuses.
+
 - Update references for RF mapping, aircraft messages, satellite tracking
   and radio networks. Clarify local dashboard access and CodeQL coverage.
 - Keep scheduled satellite recovery pending when another process briefly

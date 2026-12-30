@@ -269,6 +269,7 @@ the noise. Since 0.25.0 it chose 18 three times in a row. Update, then press **T
 | Header says "polling" instead of "live" | a proxy in between buffers the event stream. The page still updates every 2 s; to get live updates through nginx, set `proxy_buffering off` for `/api/events` |
 | Asks for a token | a token is set (`/etc/sdrbox/token`): `sudo cat /etc/sdrbox/token`. `sdrbox.service` creates the token when it is missing and listens on the network, so the login stays on; see [dashboard.md](dashboard.md#login-token) |
 | Names, notes or measurements are gone, and a file `….broken` is beside theirs | the file was damaged, for example by a power cut. Repair the JSON in the `.broken` file, stop sdrbox, and give it its old name again |
+| A command says "cannot read the message log" | the log belongs to the user `sdr`, and members of the group `plugdev` may read it: `sudo usermod -aG plugdev "$USER"` and log in again, or put `sudo` in front |
 | No Edit buttons | editing is off by default: see [dashboard.md](dashboard.md#editing-stations) |
 | A station keeps restarting | press **Log** on its row: the job's own output says why (wrong device, missing program). After 5 restarts sdrbox gives up and shows "failed" |
 

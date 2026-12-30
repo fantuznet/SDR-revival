@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from . import monitors, networks
+from .fileio import read_only_uri
 from .netplan import SYSTEMS
 
 log = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ class History:
         self._lock = threading.RLock()
         self.version = 0  # changes with every write
         if read_only:
-            uri = Path(self.path).resolve().as_uri() + "?mode=ro"
+            uri = read_only_uri(self.path)
             self._db = sqlite3.connect(uri, uri=True, check_same_thread=False)
             return
         if self.path != ":memory:":

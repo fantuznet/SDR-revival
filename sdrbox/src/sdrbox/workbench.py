@@ -1917,11 +1917,12 @@ def make_extension(args, config, manager) -> WorkbenchExtension | None:
 # -- CLI ------------------------------------------------------------------------------------
 
 
-def _context(args):
-    """(config, settings, store) for the CLI, from the stations file."""
+def _context(args, reading: bool = False):
+    """(config, settings, store) for the CLI, from the stations file. reading: the command
+    only looks at the store, which on an installed box belongs to another user."""
     from . import config as cfg
     from .commands import Settings
-    from .store import default_path
+    from .store import default_path, open_to_read
 
     try:
         conf = cfg.load(args.config)
@@ -1930,7 +1931,9 @@ def _context(args):
             if getattr(args, "data_dir", None)
             else Settings()
         )
-        store = Store(default_path(conf, getattr(args, "db", None)))
+        path = default_path(conf, getattr(args, "db", None))
+        # Looking makes no database: one made with sudo would be closed to the box.
+        store = (open_to_read(path) or Store(":memory:")) if reading else Store(path)
     except (OSError, ValueError, sqlite3.Error, yaml.YAMLError) as exc:
         raise WorkbenchError(str(exc)) from None
     return conf, settings, store
@@ -2024,7 +2027,7 @@ def cmd_captures_show(args, out) -> int:
 def cmd_captures_annotate(args, out) -> int:
     try:
         c = _cli_capture(args)
-        _, _, store = _context(args)
+        _, _, store = _context(args, reading=True)
     except (WorkbenchError, ValueError) as exc:
         out.write(f"error: {exc}\n")
         return 2
@@ -2081,7 +2084,7 @@ def _with_run_store(command):
     @wraps(command)
     def run(args, out) -> int:
         try:
-            _, _, store = _context(args)
+            _, _, store = _context(args, reading=True)
             with contextlib.closing(store):
                 return command(args, out, store)
         except (WorkbenchError, sqlite3.Error) as exc:

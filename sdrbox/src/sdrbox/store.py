@@ -38,7 +38,7 @@ from typing import Any
 
 from . import aprsparse, logroom, places, safejson
 from .extensions import Extension
-from .fileio import FileBoundaryError, read_json_object
+from .fileio import FileBoundaryError, read_json_object, read_only_uri
 from .paths import native
 from .positions import adsc_frame, adsc_sender
 
@@ -494,6 +494,37 @@ def is_busy(exc: BaseException) -> bool:
     return code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
+def _not_ours_to_write(exc: sqlite3.OperationalError) -> bool:
+    """Whether the file belongs to another user, who may let us read it all the same."""
+    code = getattr(exc, "sqlite_errorcode", None) or 0
+    return code & 0xFF in (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN)
+
+
+class Unreadable(PermissionError):
+    """The message log cannot be opened, with a sentence for the user."""
+
+
+def open_to_read(path: str | Path) -> Store | None:
+    """The database for a command that only looks things up; None when there is none yet.
+
+    An installed box keeps it for its own user (`sdr`), and the group plugdev may read it.
+    So a user of the box looks at it without sudo, also while the box writes to it."""
+    path = Path(path)
+    try:
+        path.stat()  # exists() says "no" from Python 3.14 on when the folder is closed to us
+        try:
+            return Store(path)
+        except sqlite3.OperationalError as exc:
+            if not _not_ours_to_write(exc):
+                raise
+            return Store(path, read_only=True)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except (sqlite3.DatabaseError, OSError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) else exc
+        raise Unreadable(f"cannot read the message log {path}: {why}") from exc
+
+
 class Store:
     """Thread-safe SQLite message store (WAL).
 
@@ -502,9 +533,13 @@ class Store:
     decoders and the live status must not wait for it.
     """
 
-    def __init__(self, path: str | Path = DEFAULT_DB, fts: bool | None = None):
+    def __init__(
+        self, path: str | Path = DEFAULT_DB, fts: bool | None = None, *, read_only: bool = False
+    ):
+        """read_only: only look at a database that is there, and change nothing in it."""
         self.path = str(path)
-        if self.path != ":memory:":
+        self._uri = read_only_uri(self.path) if read_only else None
+        if self.path != ":memory:" and not read_only:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._want_fts = fts
@@ -515,11 +550,15 @@ class Store:
         self._idle_lock = threading.Lock()
         self._readers = threading.BoundedSemaphore(READERS)
         self._closed = False
-        self._db = sqlite3.connect(
-            self.path, timeout=BUSY_WAIT, check_same_thread=False, isolation_level=None
-        )
-        self._db.row_factory = sqlite3.Row
-        places.functions(self._db)
+        self._db = self._connect(BUSY_WAIT)
+        if read_only:
+            try:
+                self._wal = True  # every read on a connection of its own
+                self.fts = self._want_fts is not False and self._has_fts()
+            except BaseException:
+                self._db.close()
+                raise
+            return
         with self._lock:
             # Two processes opening a new database at once (the service and a
             # `sdrbox messages` export) race to switch it to WAL, and SQLite
@@ -532,6 +571,29 @@ class Store:
                     if "locked" not in str(exc) or attempt == 49:
                         raise
                     time.sleep(0.05 + 0.01 * attempt)
+
+    def _connect(self, timeout: float = 5.0) -> sqlite3.Connection:
+        db = sqlite3.connect(
+            self._uri or self.path,
+            timeout=timeout,
+            check_same_thread=False,
+            isolation_level=None,
+            uri=self._uri is not None,
+        )
+        db.row_factory = sqlite3.Row
+        places.functions(db)
+        return db
+
+    def _has_fts(self) -> bool:
+        """Whether both search tables are in the file and this SQLite can read them."""
+        try:
+            for table in ("messages_fts", "box_messages_fts"):
+                self._db.execute(f"SELECT rowid FROM {table} LIMIT 1").fetchone()
+        except sqlite3.OperationalError as exc:
+            if _not_ours_to_write(exc):
+                raise
+            return False
+        return True
 
     def _use_wal(self) -> bool:
         """Whether readers and the writer can work side by side on this file."""
@@ -648,9 +710,7 @@ class Store:
                     raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
                 db = self._idle.pop() if self._idle else None
             if db is None:
-                db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
-                db.row_factory = sqlite3.Row
-                places.functions(db)
+                db = self._connect()
                 db.execute("PRAGMA query_only=ON")
             keep = False
             try:
@@ -2119,10 +2179,7 @@ def _config_for_cli(args) -> Any:
 
 
 def _open_for_cli(args) -> Store | None:
-    path = default_path(_config_for_cli(args), args.db)
-    if not path.exists():
-        return None
-    return Store(path)
+    return open_to_read(default_path(_config_for_cli(args), args.db))
 
 
 def _fmt_ts(ts: float | None) -> str:

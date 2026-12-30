@@ -633,6 +633,9 @@ rows) and a click on a sender searches for its messages. When the messages of
 [paired boxes](fleet.md#one-message-log) are kept here too, it also has a choice of
 box: all, this one or another. The CSV holds what the filters show.
 
+The commands that only read the log (`sdrbox messages`, `runs`, `calls`, `netwatch show`) need no
+`sudo` on an installed box when you are in the group `plugdev`, also while the service writes to it.
+
 ### Search by place
 
 **From around** in the Message log takes a place and a distance, and shows only messages that

@@ -198,6 +198,8 @@ def test_run_refuses_a_path_outside_the_folder(tmp_path):
         == 422
     )
     assert client.post("/api/decodertest/run", json={"path": "nope.sigmf-meta"}).status_code == 422
+    long = client.post("/api/decodertest/save", json={"path": "x" * 5000 + ".sigmf-meta"})
+    assert long.status_code == 422 and "cannot read" in long.json()["detail"]
 
 
 def test_demo_runs_every_reader(tmp_path):
