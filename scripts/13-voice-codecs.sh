@@ -28,7 +28,7 @@ ETSI_URL="https://www.etsi.org/deliver/etsi_en/300300_300399/30039502/01.03.01_6
 ETSI_SHA256="1fe18c4773c8ccb52ef23ca5b4a0b0841b38d54ddd5d9c7d86eb8b060f132f39"
 # Not on the library path: nothing but sdrdsp/calls/sound.py finds them by itself.
 HOME_DIR="${SDRDSP_VOICE_CODECS:-/usr/local/lib/sdr-box-codecs}"
-HARDEN="-O2 -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2"
+HARDEN="-O2 -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -ffp-contract=off"
 
 usage() { sed -n '2,/^set -euo/p' "$(basename "$0")" | sed '$d; s/^# \{0,1\}//'; }
 
@@ -129,9 +129,35 @@ build_dmr() {
   git -C "$tmp/src" checkout -q FETCH_HEAD
   got=$(git -C "$tmp/src" rev-parse HEAD)
   [[ $got == "$MBELIB_COMMIT" ]] || die "mbelib is $got, expected $MBELIB_COMMIT; not building"
+  # In front of each file: rand(), cosf() and powf() that give the same on every system, so
+  # that a call has the same samples here and on Windows (the same text: sdrdsp/calls/codecs.py).
+  cat >"$tmp/same.h" <<'SAME'
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+/* rand() of the GNU C library, for the seed 1 that nobody changes. */
+static inline int same_rand(void) {
+  static uint32_t r[31];
+  static int at = -1;
+  if (at < 0) {
+    int64_t v = 1;
+    for (int i = 0; i < 31; i++, v = 16807 * v % 2147483647) r[i] = (uint32_t) v;
+    at = 3;
+    for (int i = 0; i < 310; i++, at = (at + 1) % 31) r[at] += r[(at + 28) % 31];
+  }
+  uint32_t v = r[at] += r[(at + 28) % 31];
+  at = (at + 1) % 31;
+  return (int) (v >> 1);
+}
+#undef RAND_MAX
+#define RAND_MAX 2147483647
+#define rand same_rand
+#define cosf(x) ((float) cos((double) (x)))
+#define powf(x, y) ((float) pow((double) (x), (double) (y)))
+SAME
   # Its CMake file is from before CMake 3.5, which newer versions refuse without the last line.
   {
-    cmake -S "$tmp/src" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$HARDEN" \
+    cmake -S "$tmp/src" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$HARDEN -include $tmp/same.h" \
       -DDISABLE_TEST=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 &&
       cmake --build "$tmp/build" -j"$(nproc)" --target mbe-shared
   } >"$tmp/build.log" 2>&1 || failed

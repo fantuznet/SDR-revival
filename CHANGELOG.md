@@ -22,6 +22,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   a steady signal says how fast its satellite turns, Meteor-M passes check the radio's clock,
   and unknown signals are compared with the last 30 days' launches
   (#455, [amateur-satellites.md](docs/amateur-satellites.md#the-doppler-shift)).
+- Recorded clear calls can be heard on Windows: `sdrdsp calls codecs dmr` and `tetra` build
+  the voice decoders there, from the same sources and after the same notes as on Linux. The
+  same call has the same samples on both (#466, [clear-traffic.md](docs/clear-traffic.md#sound)).
 
 ### Fixed
 

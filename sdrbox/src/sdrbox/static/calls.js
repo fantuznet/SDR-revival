@@ -43,8 +43,6 @@
           <div class="small" id="calls-preview" role="status"></div>
           <div class="muted small">Check leaves the radio alone. A timed run never extends test permission. Make audio later keeps the speech code for playback on demand.</div>
           <div class="muted small" style="margin-top:6px"><b>Record</b> takes the radio over from the job it runs now.</div>
-          <div class="muted small" id="calls-silent" hidden>There is no voice decoder for Windows yet. Calls are recorded here and their quality is
-            measured, but they cannot be heard. Text messages can be read.</div>
           <div class="small" id="calls-live"></div>
         </div>
         <div class="job" style="margin:0">
@@ -252,12 +250,11 @@
     $("by-hand").hidden = res.private;
     $("by-hand").replaceChildren(`This dashboard has no login. To start test mode without one, ${res.terminal.open} and type this (without its options it asks for them): `,
       el("code", res.terminal.test));
-    $("silent").hidden = !res.voice_none || !missing.length;
     $("count").textContent = res.total ? `${res.total} calls and texts${res.total > res.calls.length ? `, the newest ${res.calls.length} shown` : ""} · ${(res.bytes / 1e6).toFixed(1)} MB` : "";
     const speech = res.calls.some((c) => c.kind !== "text");
-    $("sound").textContent = res.trouble ? res.trouble : !missing.length || res.voice_none ? "" :
+    $("sound").textContent = res.trouble ? res.trouble : !missing.length ? "" :
       `No voice decoder for ${missing.map(name).join(" and ")} is installed, so these calls are recorded and measured but not heard.` +
-      (res.voice_script ? ` On the box: ${missing.map((s) => `sudo ${res.voice_script} ${s}`).join(" and ")}` : "");
+      (res.voice_command ? ` If you may use one, ${res.terminal.open} and type: ${missing.map((s) => `${res.voice_command} ${s}`).join(" and ")}` : "");
     $("empty").textContent = speech ? "" : "No calls yet. Name the output of a repeater near you, or a TETRA carrier, and press Record.";
     list(res.calls, decoders);
   }
