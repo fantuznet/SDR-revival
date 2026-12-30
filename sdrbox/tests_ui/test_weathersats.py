@@ -104,6 +104,24 @@ def test_the_point_page_aims_a_dish_at_a_satellite_that_stands_still(point):
     no_sideways_scroll(page)
 
 
+def test_a_link_to_a_satellite_does_not_wait_for_the_reception_map(point):
+    """The box reads its whole reception for the other directions, on a slow one for long."""
+    held = []
+    point().route("**/api/point/aims", held.append)
+    page = point("?sat=ELEKTRO-L3&freq=1691000000&width=441000")
+    expect(page.locator("#p-now")).to_contain_text("Listen to")
+    page.get_by_role("button", name="Hunt", exact=True).click()
+    aims = page.locator("#a-what")
+    aims.select_option("typed")
+    known = aims.locator("optgroup option")
+    expect(known).to_have_count(0)
+    assert len(held) == 1
+    near = {"name": "Made-up beacon", "freq": 144.4e6, "mode": "CW", "km": 12, "bearing": 80}
+    held[0].fulfill(json={"stations": [near], "weak": None, "skyline": None})
+    expect(known).to_have_count(1)  # they come later, and what was chosen stays
+    expect(aims).to_have_value("typed")
+
+
 def test_the_meter_reads_along_while_a_station_records(point):
     page = point()
     page.evaluate("window.source = 'growing'")

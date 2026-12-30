@@ -68,6 +68,8 @@ All of it has run with simulated radios and made-up signals only.
 
 ### Fixed
 
+- A link to a satellite opens on the Point page at once. It used to wait until the box had read its
+  whole reception, which can take long on a slow computer.
 - `THIRD-PARTY.txt` in the Windows zip and setup program also lists what the decoders bring
   along, with its licence text: OpenSSL, libusb, soxr and others beside AIS-catcher and rtl_433,
   Mongoose and the tar1090 page in dump1090. A build with a DLL that nobody has named fails (#581).
