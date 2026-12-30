@@ -272,6 +272,13 @@ the noise. Since 0.25.0 it chose 18 three times in a row. Update, then press **T
 | No Edit buttons | editing is off by default: see [dashboard.md](dashboard.md#editing-stations) |
 | A station keeps restarting | press **Log** on its row: the job's own output says why (wrong device, missing program). After 5 restarts sdrbox gives up and shows "failed" |
 
+## The box runs with an old stations file
+
+The health panel says `stations file` FAIL: [the present one is damaged or has a
+mistake](maintenance.md#a-damaged-stations-file), and the box started with the last
+one that worked. `sdrbox check` shows the mistake. Correct it, then
+`sudo systemctl restart sdrbox`.
+
 ## A damaged message log
 
 A power cut or a worn SD card can damage the message database

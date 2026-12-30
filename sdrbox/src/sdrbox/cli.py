@@ -270,7 +270,7 @@ def cmd_serve(args, out) -> int:
         on_copy = goodcopy.GoodCopy(path, backups, why)
         if spare := on_copy.load():
             conf = spare
-            out.write(f"error: {path} cannot be used: {why}\n")
+            out.write(f"error: {path} cannot be used: {on_copy.why}\n")
             out.write(f"The station runs with the last file that worked: {on_copy.copy}\n")
             # The jobs read the position and the licence from it, too.
             os.environ["SDRBOX_STATIONS"] = str(on_copy.copy.absolute())
@@ -467,6 +467,8 @@ def read_token(path: str | None, out) -> str | None:
         if len(raw) > 4096:
             raise OSError("larger than 4096 bytes")
         text = raw.decode().strip()
+        if not text.isprintable():
+            raise OSError("it is damaged, make a new one with `sudo sdrbox token`")
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as exc:
@@ -598,6 +600,8 @@ def cmd_token(args, out) -> int:
             raw = os.read(handle, 4097)
             try:
                 text = raw.decode().strip() if len(raw) <= 4096 else ""
+                if not text.isprintable():
+                    text = ""  # a power cut leaves zeros: nobody can log in with those
             except UnicodeDecodeError:
                 text = ""
             return handle, text

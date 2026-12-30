@@ -81,7 +81,8 @@ class GoodCopy:
     """The service runs with a copy, because of `why`."""
 
     def __init__(self, path: Path, folder: Path, why: str):
-        self.path, self.copy, self.why = Path(path), place(path, folder), why
+        self.path, self.copy = Path(path), place(path, folder)
+        self.why = " ".join(why.removeprefix(f"{path} ").split())
 
     def load(self) -> cfg.Config | None:
         """Its configuration, or None when there is no copy with a radio or station in it."""

@@ -67,7 +67,9 @@ changes no settings and supplies no power.
 | Names | the stations file | WARN `name` for a [name that something cannot use](../sdrbox/README.md#names) | |
 | Message log size | the message database, once a minute | WARN `message log size` from 60 % of [its limit](../sdrbox/README.md#how-large-it-may-get), when it will be reached | |
 | Message log | writing to the message database | WARN `message log` while decodes wait in memory because another program holds the database or the disk is full, and for an hour after some could not be stored | |
-| Message log file | the message database, all the time | FAIL `message log` while [messages are only in memory](troubleshooting.md#a-damaged-message-log), WARN for a week after a damaged file was set aside, and while the clock is far ahead | sets a damaged file aside and starts a new one |
+| Message log file | the message database, all the time; a damaged one is set aside | FAIL `message log` while [messages are only in memory](troubleshooting.md#a-damaged-message-log), WARN for a week after a damaged file was set aside, and while the clock is far ahead | |
+| Parts of sdrbox | whether each one started, and its work in the background | FAIL with the name of a part that is off, WARN for [work that fails](maintenance.md#when-something-breaks) | |
+| Stations file | whether the box runs with it | FAIL `stations file` while it runs with [the last one that worked](maintenance.md#a-damaged-stations-file) | |
 | Job CPU and memory | `/proc`, the job's whole process group | | `sdrbox_job_cpu_seconds_total`, `sdrbox_job_memory_bytes` |
 | Temperature | hottest sensor in `/sys/class/thermal` and `hwmon` | | `sdrbox_temperature_celsius` |
 | NVIDIA GPU | `nvidia-smi` every 15 s, when NVIDIA's driver is installed ([nvidia.md](nvidia.md)) | WARN from 83 °C, FAIL from 92 °C; WARN when 95% of its memory is used | `sdrbox_gpu_info{model,driver}`, `sdrbox_gpu_temperature_celsius`, `sdrbox_gpu_utilization_ratio`, `sdrbox_gpu_memory_used_bytes`, `sdrbox_gpu_memory_total_bytes`, `sdrbox_gpu_clock_hertz`, `sdrbox_gpu_pstate`, power and fan where the card reports them |

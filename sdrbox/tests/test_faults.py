@@ -374,3 +374,13 @@ def test_a_switch_that_cannot_be_saved_is_told(tmp_path):
     p.state_file = tmp_path / "autopilot.json"
     p.set(recover=True)
     assert "autopilot switches" not in said(m)
+
+
+def test_a_damaged_salt_is_made_anew(tmp_path):
+    from sdrbox.gadgets import salt
+
+    path = tmp_path / "bestiary.salt"
+    for left in (b"\xff\xfe\x00", b"\0" * 33, b""):
+        path.write_bytes(left)
+        made = salt(path)
+        assert len(made) == 32 and salt(path) == made
