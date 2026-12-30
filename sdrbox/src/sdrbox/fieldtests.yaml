@@ -939,9 +939,9 @@ tests:
       - {id: address, line: "give the Pi another address", text: "With another address the Pi is still found by its name."}
       - {id: wireguard, line: "over WireGuard", text: "Pairing over WireGuard."}
       - {id: cost, line: "what the questions cost", text: "What it costs a Pi 3 to be watched."}
-      - {id: nearby, line: "fleet announce on", text: "After “fleet announce on” another computer finds the box, also over WiFi and from Windows."}
-      - {id: moved, line: "without a name", text: "A box that was paired by its address is found again after the address changed."}
-      - {id: calls, line: "fleet call", text: "A box on another internet connection calls the main box through its router."}
+      - {id: nearby, line: "sudo sdrbox fleet announce on", text: "After “fleet announce on” another computer finds the box, also over WiFi and from Windows."}
+      - {id: moved, line: "pair a box by its address", text: "A box that was paired by its address is found again after the address changed."}
+      - {id: calls, line: "sudo sdrbox fleet invite", text: "A box on another internet connection calls the main box through its router."}
   - id: pi-images
     issue: 324
     area: boxes
