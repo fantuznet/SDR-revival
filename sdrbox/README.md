@@ -190,6 +190,9 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox checkup [device] [--freq F] [--last]` | Noise and carriers that never stop at one radio, a leaking 10 MHz clock among them, with advice ([docs/checkup.md](../docs/checkup.md)) |
 | `sdrbox usb-reset <device>` | Reset the USB of a radio that is plugged in and does not answer (Linux, [when the 10 MHz goes away](../docs/clock-reference.md#when-the-10-mhz-goes-away)) |
 | `sdrbox regions [CODE...]` | Regions known and active; notes, profiles and presets ([docs/regions.md](../docs/regions.md)) |
+| `sdrbox siggen status\|on\|off\|check\|calibrate` | A Si5351A clock generator as test signal, by cable and attenuator ([docs/signal-generator.md](../docs/signal-generator.md)) |
+| `sdrbox report [--days 7] [--send] [--json]` | A day or a week of this box: heard, new, broken, passes, sensors ([docs/station-report.md](../docs/station-report.md)) |
+| `sdrbox mqtt test [--listen SECONDS]`, `sdrbox mqtt show` | Home Assistant and other programs by MQTT: test the broker, see what OpenWebRX+ reports, print every topic ([docs/home-assistant.md](../docs/home-assistant.md)) |
 | `sdrbox backup [-o FILE \| --dir D --keep N]`, `sdrbox restore FILE [--dry-run]` | Save and restore stations, settings and the message database |
 | `sdrbox --version` | Installed version |
 

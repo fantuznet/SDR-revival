@@ -21,7 +21,7 @@ the demo website is this page fed a recording of
 
 | Tab | Address | Panels |
 | --- | --- | --- |
-| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, [Receiver diagnostics](monitoring.md#receiver-diagnostics), Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, [Who gets which radio](radio-plan.md), Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
+| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, [Receiver diagnostics](monitoring.md#receiver-diagnostics), Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, [Who gets which radio](radio-plan.md), Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), [Station report](station-report.md), OpenWebRX+ bridge |
 | **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps; [Field tests](field-tests.md): what was tried on real radios and what was not |
 | **Decoders** | `/decode` | Digital decoders overview (networks, channels heard and watched stations at a glance), Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Station watch](station-watch.md), [Decoder test](decoder-test.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
@@ -29,7 +29,7 @@ the demo website is this page fed a recording of
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
-| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md) |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md), MQTT and Home Assistant ([when it is set up](home-assistant.md)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Point** | `/point` | [Point a directional antenna by hand](pointing.md): meter with a tone, compass rose, bearings, antenna pattern, satellite passes; made for a phone |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
@@ -170,6 +170,9 @@ values stay in km and m. These are not converted:
   on the command line.
 - **What goes online**: every public service that the box asks by itself, one switch that stops
   it all, and the optional question for a new version ([privacy.md](privacy.md)).
+- **MQTT and Home Assistant**, with an `mqtt:` section in the stations file only: whether the
+  box is connected to the broker, what it told, and how much of each mode came from
+  OpenWebRX+ ([home-assistant.md](home-assistant.md)).
 - **Station check-up**: noise and carriers that never stop at one radio, and what to do about
   them ([checkup.md](checkup.md)).
 
@@ -602,11 +605,18 @@ The data is at `GET /api/sensors?window=24h&min_count=3&tpms=0&hidden=0`;
 `POST /api/sensors/name` with `{"key": "Nexus-TH/12/ch1", "name": "Garden", "hidden": false}`
 names or hides one.
 
+### An own sensor
+
+Two small boards make [a weather sensor of your own](../firmware/weather-868/README.md): it sends
+temperature, humidity and air pressure at 868 MHz in a way that rtl_433 knows, so it appears here
+like one from a shop.
+
 ## Callsign log
 
 The **Callsign log** lists every callsign the box heard: APRS packets from
-the message log (Dire Wolf stations) and WSPR spots from the radio log's
-`ALL_WSPR.TXT` (`--wspr-log`). One row per callsign with its country (from
+the message log (Dire Wolf stations), WSPR spots from the radio log's
+`ALL_WSPR.TXT` (`--wspr-log`) and the FT8, WSPR and similar spots that
+[OpenWebRX+ reports](home-assistant.md#decodes-from-openwebrx-into-the-message-log). One row per callsign with its country (from
 the prefix, for every country the ITU gives call signs to: `HB9` Switzerland,
 `JA` Japan; a visitor such as `F/HB9XYZ` shows as France with a licence from
 `CH`), when it was last and first heard, how often, by which station, how far away its
@@ -1576,6 +1586,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
 | `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |
+| `GET /api/report?days=1` | the [station report](station-report.md) of 1, 7 or 30 days; `{"pending": true}` while the log is still being read, then ask again |
 | `GET /api/autopilot` | recovery (stations waiting, tries, next try), rules (fired, last, result), rule runs, recent automation events ([maintenance](maintenance.md#rules-react-to-what-the-box-hears)) |
 | `POST /api/autopilot` | `{"recover": true/false, "rules": true/false, "usb_reset": true/false}`: the Automation panel's switches |
 | `POST /api/devices/{name}/usb-reset` | reset the USB of a radio that does not answer, once ([clock reference](clock-reference.md#when-the-10-mhz-goes-away)) |

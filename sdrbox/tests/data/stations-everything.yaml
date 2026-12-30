@@ -81,6 +81,11 @@ autotune: {prelaunch: quick, refine: observe}
 autopilot: {recover: true, retry: [1m, 5m], tries: 10, usb_reset: false}
 alerts:
   ntfy: https://ntfy.example/attic
+report: {at: mon 07:30, days: 7}
+mqtt:
+  host: 192.168.1.10  # the broker in the cellar
+  user: sdrbox
+  password_file: /etc/sdrbox/mqtt-password
 rules:
   emergency-squawk:
     kind: adsb

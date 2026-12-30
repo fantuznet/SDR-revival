@@ -1,7 +1,7 @@
 """Decoded-message store: every decode in SQLite, searchable from the API.
 
 Each message a decoder prints is classified (adsb, ais, aprs, pager, ism,
-acars, other), its key fields go into indexed columns and the whole message is
+acars, ham, other), its key fields go into indexed columns and the whole message is
 kept as JSON. Text search uses SQLite FTS5 when the library has it and
 falls back to LIKE. readsb and dump1090 write aircraft.json files rather
 than printing lines, so a poller reads those; Direwolf and multimon-ng
@@ -40,10 +40,10 @@ from . import aprsparse, clocks, logroom, places, safejson, silence, storecare
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object, read_only_uri
 from .paths import native
-from .positions import adsc_frame, adsc_sender
+from .positions import adsc_frame, adsc_sender, heard_direct
 
 DEFAULT_DB = native("/var/lib/sdrbox/messages.db")
-KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "other")
+KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "ham", "other")
 DECODER_KIND = {
     "readsb": "adsb",
     "dump1090": "adsb",
@@ -113,6 +113,9 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
     """
     if data.get("type") == "radiosonde":  # sdrdsp invent live radiosonde
         return "other", _s(data.get("serial")), _s(data.get("model"))
+    if data.get("type") == "ham_spot":  # FT8, WSPR and the like, from OpenWebRX+ (mqtt.py)
+        said = (data.get("mode"), data.get("locator"), data.get("text"))
+        return "ham", _s(data.get("callsign")), " ".join(str(x) for x in said if x)
     if data.get("event") == "call" and data.get("system"):  # sdrdsp calls live
         hz = data.get("frequency_hz")
         where = f"{hz / 1e6:.5f} MHz" if isinstance(hz, int | float) else ""
@@ -134,12 +137,16 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
     if kind is None:
         if "mmsi" in data:
             kind = "ais"
+        elif (
+            "label" in data
+            and "model" not in data
+            and ("tail" in data or "flight" in data or "text" in data)
+        ):  # before adsb: such a message can name the ICAO address too
+            kind = "acars"
         elif "hex" in data or "icao" in data:
             kind = "adsb"
         elif "model" in data:
             kind = "ism"
-        elif "label" in data and ("tail" in data or "flight" in data or "text" in data):
-            kind = "acars"
         elif "address" in data and ("message" in data or "protocol" in data):
             kind = "pager"
         elif ("src" in data or "from" in data) and ("info" in data or "path" in data):
@@ -1577,6 +1584,68 @@ class Store:
                 (since,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # In the questions of the station report: what was heard, not what a recording gave again.
+    _HEARD = "(run_id IS NULL OR run_id NOT IN (SELECT id FROM runs WHERE kind = 'replay'))"
+
+    def counts(self, since: float, until: float) -> list[dict]:
+        """Per station and kind in a period: messages, senders, hours with any, first, last."""
+        with self._reading() as db:
+            rows = db.execute(
+                "SELECT station, kind, count(*) n, count(DISTINCT ident) senders,"
+                " count(DISTINCT CAST(ts / 3600 AS INTEGER)) hours, min(ts) first, max(ts) last"
+                f" FROM messages WHERE ts >= ? AND ts < ? AND {self._HEARD}"
+                " GROUP BY station, kind ORDER BY station, kind",
+                (since, until),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def beginning(self) -> float | None:
+        """The time of the oldest message."""
+        with self._reading() as db:
+            return db.execute("SELECT min(ts) FROM messages").fetchone()[0]
+
+    def senders(self, kind: str, since: float, until: float, limit: int = 5) -> dict:
+        """How many senders of a kind a period had, how many of them were not in the log
+        before, and the names of the first `limit` of those."""
+        heard = new = 0
+        names = []
+        with self._reading() as db:
+            for r in db.execute(
+                "SELECT ident, max(label) label, min(ts) first FROM messages"
+                f" WHERE kind = ? AND ts >= ? AND ts < ? AND ident IS NOT NULL AND {self._HEARD}"
+                " GROUP BY ident ORDER BY first",
+                (kind, since, until),
+            ):
+                heard += 1
+                before = db.execute(
+                    # By sender: SQLite would else walk through all messages of the kind.
+                    "SELECT 1 FROM messages WHERE ident = ? AND +kind = ? AND +ts < ? LIMIT 1",
+                    (r["ident"], kind, since),
+                )
+                if before.fetchone() is None:
+                    new += 1
+                    if len(names) < limit:
+                        names.append({"ident": r["ident"], "label": r["label"]})
+        return {"heard": heard, "new": new, "names": names}
+
+    def farthest(
+        self, kind: str, since: float, until: float, here: tuple[float, float], most_km: float
+    ) -> dict | None:
+        """The farthest place that an antenna here heard something of a kind from by itself.
+        Places beyond `most_km` are taken for errors in the message."""
+        with self._reading() as db:
+            for number, km in places.from_far(db, kind, since, until, here, most_km):
+                r = db.execute(
+                    "SELECT ts, station, ident, label, data FROM messages"
+                    f" WHERE id = ? AND {self._HEARD}",
+                    (number,),
+                ).fetchone()
+                data = safejson.loads(r["data"]) if r else None
+                if isinstance(data, dict) and heard_direct(kind, data):
+                    keys = ("station", "ident", "label")
+                    return {"time": r["ts"], "km": round(km), **{k: r[k] for k in keys}}
+        return None
 
     def rows(
         self,

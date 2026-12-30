@@ -1,0 +1,448 @@
+[
+ {
+  "model": "Fineoffset-WH25",
+  "id": 18,
+  "battery_ok": 1,
+  "temperature_C": 21.4,
+  "humidity": 44,
+  "pressure_hPa": 953.1,
+  "mic": "CHECKSUM",
+  "mode": "ISM",
+  "timestamp": 1798655000000,
+  "freq": 868300000
+ },
+ {
+  "mode": "ACARS",
+  "timestamp": 1798655001500,
+  "rssi": -18.2,
+  "data": {
+   "timestamp": 1798655001.5,
+   "station_id": "x",
+   "channel": 0,
+   "freq": 131.725,
+   "level": -18.2,
+   "error": 0,
+   "mode": "2",
+   "label": "H1",
+   "block_id": "5",
+   "ack": false,
+   "tail": ".HB-JMA",
+   "flight": "LX0039",
+   "msgno": "D42A",
+   "text": "#DFB TEST"
+  },
+  "type": "General Message",
+  "aircraft": "HB-JMA",
+  "flight": "LX39",
+  "message": "#DFB TEST",
+  "freq": 131725000
+ },
+ {
+  "mode": "HFDL",
+  "timestamp": 1798655002000,
+  "data": {
+   "app": {
+    "name": "dumphfdl",
+    "ver": "1.6.1"
+   },
+   "t": {
+    "sec": 1798655002,
+    "usec": 0
+   },
+   "freq": 8977000,
+   "bit_rate": 300,
+   "sig_level": -20.1,
+   "noise_level": -40.2,
+   "freq_skew": 1.0,
+   "slot": "S",
+   "lpdu": {
+    "err": false,
+    "src": {
+     "type": "Aircraft",
+     "id": 45
+    },
+    "dst": {
+     "type": "Ground station",
+     "id": 17
+    },
+    "type": {
+     "id": 13,
+     "name": "Unnumbered data"
+    },
+    "ac_info": {
+     "icao": "4B187A"
+    },
+    "hfnpdu": {
+     "err": false,
+     "type": {
+      "id": 209,
+      "name": "Performance data"
+     },
+     "version": 2,
+     "flight_id": "LX0088",
+     "pos": {
+      "lat": 48.12,
+      "lon": -12.5
+     },
+     "time": {
+      "hour": 18,
+      "min": 23,
+      "sec": 22
+     }
+    }
+   }
+  },
+  "type": "Unnumbered data",
+  "icao": "4B187A",
+  "country": "Switzerland",
+  "ccode": "CH",
+  "flight": "LX88",
+  "msgtime": "18:23:22",
+  "lat": 48.12,
+  "lon": -12.5,
+  "freq": 8977000
+ },
+ {
+  "mode": "VDL2",
+  "timestamp": 1798655003000,
+  "data": {
+   "app": {
+    "name": "dumpvdl2",
+    "ver": "2.4.0"
+   },
+   "t": {
+    "sec": 1798655003,
+    "usec": 5
+   },
+   "freq": 136975000,
+   "sig_level": -30.0,
+   "avlc": {
+    "src": {
+     "addr": "4B187A",
+     "type": "Aircraft",
+     "status": "Airborne"
+    },
+    "dst": {
+     "addr": "10926B",
+     "type": "Ground station"
+    },
+    "cr": "Command",
+    "frame_type": "I",
+    "acars": {
+     "err": false,
+     "crc_ok": true,
+     "more": false,
+     "reg": ".HB-JMA",
+     "mode": "2",
+     "label": "B6",
+     "blk_id": "4",
+     "ack": "!",
+     "flight": "LX0039",
+     "msg_num": "F17",
+     "msg_num_seq": "A",
+     "msg_text": "/ZRHADYA.ADS.HB-JMA07",
+     "arinc622": {
+      "msg_type": "adsc_msg",
+      "crc_ok": true,
+      "gs_addr": "ZRHADYA",
+      "air_addr": ".HB-JMA",
+      "adsc": {
+       "tags": [
+        {
+         "basic_report": {
+          "lat": 47.1,
+          "lon": 8.2,
+          "alt": 36000,
+          "ts_sec": 12.0,
+          "pos_accuracy_nm": 0.25,
+          "nav_unit_redundancy_ok": true,
+          "tcas_ok": true
+         }
+        },
+        {
+         "flight_id": {
+          "flight_id": "SWR39"
+         }
+        }
+       ],
+       "err": false
+      }
+     }
+    }
+   }
+  },
+  "direction": "D",
+  "icao": "4B187A",
+  "country": "Switzerland",
+  "ccode": "CH",
+  "type": "Provide ADS Report",
+  "aircraft": "HB-JMA",
+  "flight": "LX39",
+  "message": "/ZRHADYA.ADS.HB-JMA07",
+  "freq": 136975000
+ },
+ {
+  "mode": "VDL2",
+  "timestamp": 1798655004000,
+  "data": {
+   "app": {
+    "name": "dumpvdl2",
+    "ver": "2.4.0"
+   },
+   "t": {
+    "sec": 1798655004,
+    "usec": 5
+   },
+   "freq": 136975000,
+   "avlc": {
+    "src": {
+     "addr": "4B187A",
+     "type": "Aircraft",
+     "status": "Airborne"
+    },
+    "dst": {
+     "addr": "10926B",
+     "type": "Ground station"
+    },
+    "cr": "Command",
+    "frame_type": "U",
+    "cmd": "XID",
+    "xid": {
+     "err": false,
+     "type": "GSIF",
+     "type_descr": "Ground Station Information Frame",
+     "vdl_params": [
+      {
+       "name": "ac_location",
+       "value": {
+        "loc": {
+         "lat": 47.2,
+         "lon": 8.3
+        },
+        "alt": 34000
+       }
+      },
+      {
+       "name": "dst_airport",
+       "value": "LSZH"
+      }
+     ]
+    }
+   }
+  },
+  "direction": "D",
+  "icao": "4B187A",
+  "country": "Switzerland",
+  "ccode": "CH",
+  "type": "XID Ground Station Information Frame",
+  "lat": 47.2,
+  "lon": 8.3,
+  "altitude": 34000,
+  "destination": "LSZH",
+  "freq": 136975000
+ },
+ {
+  "mode": "ADSB",
+  "icao": "4B187A",
+  "timestamp": 1798655004600,
+  "msgs": 99,
+  "rssi": -12.3,
+  "country": "Switzerland",
+  "ccode": "CH",
+  "lat": 47.3,
+  "lon": 8.4,
+  "flight": "SWR39",
+  "category": "A5",
+  "squawk": "1000",
+  "altitude": 35450,
+  "vspeed": 0,
+  "speed": 451,
+  "course": 271,
+  "ttl": 1798655904600,
+  "mapid": "4B187A",
+  "aircraft": "HB-JMA",
+  "color": "#FFFFFF"
+ },
+ {
+  "mode": "UAT",
+  "timestamp": 1798655006100,
+  "rssi": -22.0,
+  "icao": "A1B2C3",
+  "state": "airborne",
+  "lat": 40.1,
+  "lon": -100.2,
+  "data": {
+   "address": "a1b2c3",
+   "airground_state": "airborne",
+   "callsign": "N12345",
+   "position": {
+    "lat": 40.1,
+    "lon": -100.2
+   },
+   "geometric_altitude": 5525,
+   "ground_speed": 101,
+   "true_track": 45.0,
+   "metadata": {
+    "received_at": 1798655006.1,
+    "rssi": -22.0
+   }
+  },
+  "aircraft": "N2085A",
+  "altitude": 5525,
+  "speed": 101,
+  "course": 45,
+  "country": "United States",
+  "ccode": "US",
+  "freq": 978000000
+ },
+ {
+  "mode": "SONDE",
+  "timestamp": 1798655007000,
+  "symbol": {
+   "symbol": "O",
+   "table": "/",
+   "index": 46,
+   "tableindex": 14
+  },
+  "data": {
+   "type": "RS41",
+   "frame": 5401,
+   "id": "V1234567",
+   "datetime": "2026-12-30T11:33:27.000Z",
+   "lat": 46.95,
+   "lon": 7.1,
+   "alt": 18234.5,
+   "vel_h": 21.3,
+   "heading": 95.2,
+   "vel_v": 5.1,
+   "sats": 9,
+   "bt": 65535,
+   "batt": 2.8,
+   "temp": -61.2,
+   "humidity": 4.0,
+   "pressure": 70.1,
+   "subtype": "RS41-SGP",
+   "freq": 404500,
+   "ref_datetime": "GPS"
+  },
+  "sats": 9,
+  "lat": 46.95,
+  "lon": 7.1,
+  "source": "V1234567",
+  "altitude": 18234.5,
+  "course": 95.2,
+  "battery": 2.8,
+  "vspeed": 5.1,
+  "speed": 76.68,
+  "device": "RS41-SGP",
+  "weather": {
+   "temperature": -61.2,
+   "barometricpressure": 70.1,
+   "humidity": 4.0
+  },
+  "freq": 404500
+ },
+ {
+  "source": "HB9ABC-9",
+  "destination": "APRS",
+  "path": [
+   "WIDE1-1*",
+   "WIDE2-1"
+  ],
+  "data": "!4702.50N/00718.00E>090/036/A=001640Test",
+  "raw": "8282",
+  "lat": 47.041666666666664,
+  "lon": 7.3,
+  "symbol": {
+   "symbol": ">",
+   "table": "/",
+   "index": 29,
+   "tableindex": 14
+  },
+  "type": "regular",
+  "course": 90,
+  "speed": 66.672,
+  "altitude": 499.872,
+  "comment": "Test",
+  "mode": "APRS",
+  "freq": 144800000
+ },
+ {
+  "source": "HB9ABC-7",
+  "destination": "TW0Y8V",
+  "path": [],
+  "data": "`(_f \u001c\u001c[/`\"4T}Test",
+  "raw": "8282",
+  "fix": true,
+  "lat": 47.16433333333333,
+  "lon": -12.129,
+  "comment": "Te",
+  "altitude": 61,
+  "speed": 74.08,
+  "course": 0,
+  "device": null,
+  "type": "Mic-E",
+  "symbol": {
+   "symbol": "[",
+   "table": "/",
+   "index": 58,
+   "tableindex": 14
+  },
+  "mode": "APRS",
+  "freq": 144800000
+ },
+ {
+  "source": "AIS",
+  "destination": "APDW16",
+  "path": [],
+  "data": ";269057341*111111z4731.50N/00736.00Es270/007test",
+  "raw": "",
+  "type": "object",
+  "object": "269057341",
+  "live": true,
+  "timestamp": 1796987460000,
+  "lat": 47.525,
+  "lon": 7.6,
+  "symbol": {
+   "symbol": "s",
+   "table": "/",
+   "index": 82,
+   "tableindex": 14
+  },
+  "course": 270,
+  "speed": 12.964,
+  "comment": "test",
+  "ccode": "CH",
+  "country": "Switzerland",
+  "mode": "AIS",
+  "freq": 144800000
+ },
+ {
+  "timestamp": 1798655008000,
+  "db": -15.0,
+  "dt": -0.0,
+  "freq": 14074508,
+  "msg": "CQ EA7MJ IM66",
+  "callsign": "EA7MJ",
+  "locator": "IM66",
+  "mode": "FT8",
+  "interval": 15,
+  "ccode": "ES",
+  "country": "Spain"
+ },
+ {
+  "timestamp": null,
+  "db": -24.0,
+  "dt": 0.4,
+  "freq": 14097092,
+  "drift": -1,
+  "msg": "G8AXA JO01 33",
+  "callsign": "G8AXA",
+  "locator": "JO01",
+  "dbm": "33",
+  "mode": "WSPR",
+  "interval": 120,
+  "ccode": "GB",
+  "country": "United Kingdom"
+ }
+]

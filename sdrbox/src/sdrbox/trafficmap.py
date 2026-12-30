@@ -42,6 +42,7 @@ the last 30 days from /api/reception/layer, the bearings of a fox hunt from
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import re
 import threading
@@ -279,6 +280,39 @@ def wspr_spots(lines: list[str], since: float, until: float, wspr: Any) -> list[
             }
         )
     return out
+
+
+def ham_spots(rows: Iterable[tuple], wspr: bool) -> list[dict]:
+    """The spots of OpenWebRX+ in the message log (mqtt.py): those of WSPR, or all others,
+    in the form that wspr_spots and ft8_spots give. The newest of each station in a
+    quarter of an hour, as for FT8."""
+    out: dict[tuple, dict] = {}
+    for ts, _station, call, _label, raw in rows:
+        try:
+            d = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        mode = d.get("mode")
+        sq = maidenhead(str(d.get("locator") or ""))
+        if not sq or (mode in ("WSPR", "FST4W")) != wspr or (wspr and d.get("dbm") is None):
+            continue
+        mhz = d.get("freq")
+        band = None if mhz is None else WsprLite.band(mhz)
+        spot = {
+            "time": ts,
+            "call": call,
+            "locator": sq["locator"],
+            "lat": sq["lat"],
+            "lon": sq["lon"],
+            "width_deg": sq["width_deg"],
+            "height_deg": sq["height_deg"],
+            "snr": d.get("snr"),
+            "mhz": mhz,
+            "band": band,
+            **({"dbm": d["dbm"]} if wspr else {"mode": mode}),
+        }
+        out[call, sq["locator"], mode, band, ts // FT8_REPEAT_S] = spot
+    return list(out.values())
 
 
 class WsprLite:
@@ -959,12 +993,16 @@ def make_extension(args, config, manager):
         def _ft8(self, since: float, until: float, notes: list[str]) -> list[dict]:
             if demo():
                 return ft8_spots(_demo_ft8(until), since, until)
-            return ft8_log_spots(ft8_log, since, until, notes)
+            return ft8_log_spots(ft8_log, since, until, notes) + self._ham(since, until, False)
+
+        def _ham(self, since: float, until: float, wspr: bool) -> list[dict]:
+            store = getattr(manager, "message_store", None)
+            return ham_spots(store.rows("ham", since, until=until), wspr) if store else []
 
         def _wspr(self, since: float, until: float) -> list[dict]:
             if demo():
                 return wspr_spots(_demo_wspr(until), since, until, _wspr_reader())
-            return wspr_log_spots(wspr_log, since, until)
+            return wspr_log_spots(wspr_log, since, until) + self._ham(since, until, True)
 
         def satellites(self) -> dict:
             now = time.time()

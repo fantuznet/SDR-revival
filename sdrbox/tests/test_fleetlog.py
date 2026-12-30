@@ -852,6 +852,8 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
         "stats stations": lambda: sum(k["count"] for k in mixed.stats()["stations"].values()),
         "follow": lambda: len(mixed.follow("", 0, None, 0.0, 500)["rows"]),
         "csv": lambda: len(mixed.export_csv().splitlines()) - 1,
+        "counts": lambda: sum(c["n"] for c in mixed.counts(0, NOW + 1e9)),
+        "senders": lambda: sum(mixed.senders(k, 0, NOW + 1e9)["heard"] for k in store_mod.KINDS),
         "SQL of an older sdrbox or a script": lambda: mixed._db.execute(
             "SELECT count(*) FROM messages"
         ).fetchone()[0],
@@ -859,6 +861,12 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
     assert {name: read() for name, read in own.items()} == dict.fromkeys(own, 3)
     ids = [m[0] for m in mixed.scan(0, 10_000, store_mod.KINDS)[0]]
     assert mixed.ids_between(0, NOW + 1e9) == (min(ids), max(ids))
+    assert mixed.beginning() == NOW
+    while any([mixed.index_places(t) for t in ("messages", "box_messages")]):
+        pass
+    here = (46.0, 8.0)  # the other boxes' aircraft are one degree north of it
+    assert mixed.farthest("adsb", 0, NOW + 1e9, here, 700) is None
+    assert mixed.farthest("aprs", 0, NOW + 1e9, here, 700)["ident"] == "N0CALL-9"
     readers = {n for n in dir(Store) if not n.startswith("_")}
     assert readers == {
         "search", "count", "scan", "ids_between", "rows", "idents", "hourly", "stats", "follow", "export_csv",
@@ -866,6 +874,7 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
         "run", "runs", "run_messages", "start_run", "end_run", "close_dangling_runs",  # own runs
         "drop_old_runs",  # own runs too (test_logroom.py)
         "add", "add_many", "add_from_box", "trim_boxes", "purge", "close", "writing",
+        "counts", "beginning", "senders", "farthest",  # own messages, for the station report
         "heard",  # own messages: is this station of ours silent (silence.py)
         "index_places", "places_known_from",  # of each table apart (test_places.py)
         "open_file", "shut",  # the database as a whole (test_storecare.py)

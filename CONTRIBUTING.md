@@ -58,6 +58,9 @@ Not sure where something belongs? Ask in
 - Shell scripts must pass shellcheck, Python ruff (`ruff.toml`), Markdown
   markdownlint. Never add anything that transmits outside `sdrdsp tx-test`
   and its guards ([gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only)).
+  The programs under `firmware/` for boards of their own, which the box never starts, are
+  licence-exempt devices and hold their band, power and time on the air in the code
+  ([weather sensor](firmware/weather-868/README.md)).
 
 ## Checks (CI)
 

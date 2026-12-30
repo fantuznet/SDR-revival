@@ -12,7 +12,7 @@ traffic:
 | Sensors with GPS | rtl_433 decodes that carry `lat`/`lon` (most sensors have none and stay off the map) | square |
 | Sondes and other | [weather balloons](inventions.md#radiosonde) (`sdrdsp invent live radiosonde`, or a radio's menu), [ADS-C reports in ACARS messages](ais-acars.md#aircraft-positions-in-ads-c-reports), any other decode with `lat`/`lon` | star |
 | WSPR spots | the WSPR log (`--wspr-log`, the same file as the WSPR and APRS panel) | the sender's locator square, green (strong) to red (weak); the path from the box when zoomed out |
-| FT8 and FT4 spots | the log of WSJT-X or JTDX ([`--ft8-log`](#ft8-and-ft4-spots)) | the same: one square per locator, coloured by its strongest station |
+| FT8 and FT4 spots | the log of WSJT-X or JTDX ([`--ft8-log`](#ft8-and-ft4-spots)), and all digital modes but WSPR that [OpenWebRX+ reports](home-assistant.md#decodes-from-openwebrx-into-the-message-log) | the same: one square per locator, coloured by its strongest station |
 | Satellites | the satellites in `schedules:` plus `map: satellites:` (default ISS) | where it is, its footprint (where it is above the horizon) and its ground track 30 min back, 90 min ahead |
 | Receivers | the box, edge nodes and TDOA nodes (`/api/location`, set on the RF map) | triangle |
 | Measured antenna coverage | the antenna survey, when the box has it (`/api/survey/layer`) | coloured wedges per direction, one outline per receiver |

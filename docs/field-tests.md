@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 386 points proven.
+Compared with the issues on 2026-12-30: 49 of 402 points proven.
 
 ### The computer and its radios
 
@@ -361,6 +361,19 @@ It takes a GeForce GTX 745 or 750, or a Raspberry Pi 4.
 - [ ] When the card stops, reception goes on with the processor.
 - [ ] The same sweep on a Raspberry Pi 4.
 
+#### The Si5351A signal generator
+
+[Issue 591](https://github.com/fantuznet/sdr-revival/issues/591) · 0 of 6 proven · RTL-SDR or HackRF One · [how it works](signal-generator.md)
+
+It takes the generator board, its USB adapter, an SMA cable and attenuators of 60 dB.
+
+- [ ] “sdrbox siggen status” finds the board on Debian or Ubuntu, without sudo.
+- [ ] The same on Raspberry Pi OS, whose kernel has no driver for the adapter.
+- [ ] With 60 dB in the cable, “sdrbox siggen check nesdr 28M 100M 144.3M 432.9M --attenuator 60” hears all four, the last as a multiple.
+- [ ] Ctrl-C, a closed terminal and “kill” each end the signal.
+- [ ] “sdrbox siggen calibrate hackrf --attenuator 60”, on the GPS clock, gives less than 50 ppm, and twice the same within 1 ppm.
+- [ ] Its strength at 2 and 8 mA, measured, is not above 14 dBm.
+
 ### DMR, TETRA and TETRAPOL networks
 
 #### TETRA networks on the air
@@ -589,6 +602,18 @@ It takes an FM handheld that CHIRP can write, or a radio for short wave.
 It takes an evening in Italy, Germany, Austria, Spain, Great Britain or the USA.
 
 - [ ] The bands of that country's region receive what they name.
+
+#### The own weather sensor at 868 MHz
+
+[Issue 590](https://github.com/fantuznet/sdr-revival/issues/590) · 0 of 5 proven · RTL-SDR or HackRF One · [how it works](dashboard.md#an-own-sensor)
+
+It takes a Feather RP2040 RFM69 and a BME280 board with their cable, and an antenna for 868 MHz.
+
+- [ ] The board starts with the five files, and its red light blinks once a minute.
+- [ ] A station at 868.3 MHz shows it in the Sensors panel as Fineoffset-WH25, with believable values.
+- [ ] The spectrum view shows its signal in the middle of 868.35 MHz, less than 200 kHz wide.
+- [ ] From the balcony or the garden it reaches the box for a day with few gaps.
+- [ ] Its small cable pulled out and put back: three blinks, then it goes on by itself.
 
 ### Antennas, maps and direction finding
 
@@ -901,5 +926,17 @@ It takes a PC with Windows 11.
 - [ ] A radio that is unplugged while it receives says so, and its station comes back.
 - [ ] Live spectrum at the highest rate has no gaps.
 - [ ] After sleeping and waking the stations come back.
+
+#### Home Assistant and the decodes of OpenWebRX+
+
+[Issue 589](https://github.com/fantuznet/sdr-revival/issues/589) · 0 of 5 proven · [how it works](home-assistant.md)
+
+It takes a home with an MQTT broker, a weather sensor in reach, and OpenWebRX+ on another radio.
+
+- [ ] A real weather sensor appears in Home Assistant with the right name, unit and value, and goes on for a day.
+- [ ] A radio that is unplugged says so in Home Assistant within ten minutes, and again when it is back.
+- [ ] After a restart of the broker, of Home Assistant and of the box, everything comes back by itself.
+- [ ] FT8 that OpenWebRX+ decodes on a real band is in the message log and in the callsign log.
+- [ ] APRS stations or ships that OpenWebRX+ decodes are on the Map at the right place.
 
 <!-- field tests: end -->

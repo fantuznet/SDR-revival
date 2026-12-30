@@ -43,7 +43,8 @@ box either.
 | New version | GitHub | nothing about the box | once a day | `sdrbox online releases off` |
 
 [Alerts](maintenance.md) and the [sign of life](maintenance.md#when-the-whole-box-falls-silent)
-go to the address that you write into the stations file. Uploads to
+go to the address that you write into the stations file. [MQTT](home-assistant.md) sends
+readings and states to the broker that you name there, normally one in your own home. Uploads to
 WSPRnet and APRS-IS need a setting and `--send` ([data hub](data-sharing.md#share-opt-in)).
 OpenWebRX+ and WSJT-X have their own settings for uploads, such as PSK Reporter.
 

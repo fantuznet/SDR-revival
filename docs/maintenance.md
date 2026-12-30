@@ -9,6 +9,7 @@ send to, and the rules, which you write.
 | --- | --- | --- |
 | `sdrbox clean` | Frees disk space before it runs out; gives files that `sudo` runs left behind back to sdrbox | `sdrbox-clean.timer`, hourly |
 | Alerts | A message (phone push, chat, e-mail) when a station fails, a radio goes away or the disk fills, and when it is fixed | `alerts:` in the stations file |
+| Station report | What was heard, what is new, what broke and came back, every day or once a week ([station-report.md](station-report.md)) | Overview; `report:` in the stations file |
 | Watchdogs | sdrbox is restarted when it hangs, not only when it crashes; a Raspberry Pi reboots when its kernel hangs | `sdrbox.service`, Pi images |
 | Recovery | A station that failed is started again (1 min, 5 min, 15 min, then hourly, 10 times); a radio missing at boot gets its start-at-boot station once it shows up | on by default; `autopilot:` in the stations file, Automation panel |
 | Rules | React to decodes: an alert when a callsign comes back or an aircraft squawks 7700, a station started for a while when a pager says so | `rules:` in the stations file, Automation panel |

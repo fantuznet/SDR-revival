@@ -13,10 +13,31 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Home Assistant and other programs that speak MQTT: with an `mqtt:` section in the stations file,
+  wireless sensors, stations, radios and problems appear in Home Assistant by themselves. The box
+  only tells, nothing there can start or change it ([home-assistant.md](docs/home-assistant.md)).
+- What OpenWebRX+ decodes comes into the message log, the Map and the callsign log: FT8, WSPR and
+  other digital modes (new kind `ham`), APRS, ships, aircraft, ACARS, balloons and sensors
+  ([home-assistant.md](docs/home-assistant.md#decodes-from-openwebrx-into-the-message-log)).
+- The station report: a day, a week or 30 days on one card of the Overview, as `sdrbox report`, and
+  with a `report:` section as a message every day or week. It has what each station heard compared
+  with the time before, new senders, the farthest one, what broke and came back, when the box did
+  not run, satellite passes and the range of each sensor ([station-report.md](docs/station-report.md)).
+- An own weather sensor at 868 MHz: a program for a Feather RP2040 RFM69 with a BME280, whose
+  readings appear in the Sensors panel. Not tried on a real board yet
+  ([weather-868](firmware/weather-868/README.md)).
+- `sdrbox siggen`: a Si5351A clock generator on a USB adapter as test signal for the receivers, by
+  cable and attenuator. It says whether a radio hears it and how far its clock is off, and measures
+  its own crystal against a radio on the GPS clock. Not tried on a real board yet
+  ([signal-generator.md](docs/signal-generator.md)).
 - [Community firmware for the Airspy R2](docs/airspy-community-firmware.md): what two others
   built, what their measurements say about lost samples, and why SDR box does not install it.
   The Airspy guide names [three rates](docs/airspy-families.md#rates-that-the-r2-does-not-list)
   that the R2 has and does not list. Read in the source, not tried on a radio (#583 to #586).
+
+### Changed
+
+- The udev rules let the group plugdev use a MCP2221A USB to I2C adapter, for `sdrbox siggen`.
 
 ### Fixed
 

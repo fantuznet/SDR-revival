@@ -1174,3 +1174,46 @@ tests:
       - {id: unplug, line: "Unplug a radio", text: "A radio that is unplugged while it receives says so, and its station comes back."}
       - {id: spectrum, line: "Live spectrum on each radio", text: "Live spectrum at the highest rate has no gaps."}
       - {id: sleep, line: "A sleeping and waking", text: "After sleeping and waking the stations come back."}
+  - id: mqtt
+    issue: 589
+    area: boxes
+    title: Home Assistant and the decodes of OpenWebRX+
+    needs: a home with an MQTT broker, a weather sensor in reach, and OpenWebRX+ on another radio
+    with: []
+    doc: home-assistant.md
+    page: system
+    checks:
+      - {id: sensor, line: "A real weather sensor appears", text: "A real weather sensor appears in Home Assistant with the right name, unit and value, and goes on for a day."}
+      - {id: unplug, line: "Unplug a radio", text: "A radio that is unplugged says so in Home Assistant within ten minutes, and again when it is back."}
+      - {id: restarts, line: "Restart the broker", text: "After a restart of the broker, of Home Assistant and of the box, everything comes back by itself."}
+      - {id: ft8, line: "OpenWebRX+ decodes FT8", text: "FT8 that OpenWebRX+ decodes on a real band is in the message log and in the callsign log."}
+      - {id: places, line: "OpenWebRX+ decodes APRS", text: "APRS stations or ships that OpenWebRX+ decodes are on the Map at the right place."}
+  - id: weather-board
+    issue: 590
+    area: decoders
+    title: The own weather sensor at 868 MHz
+    needs: a Feather RP2040 RFM69 and a BME280 board with their cable, and an antenna for 868 MHz
+    with: [rtlsdr, hackrf]
+    doc: dashboard.md#an-own-sensor
+    page: decode
+    panel: p-sensors
+    checks:
+      - {id: starts, line: "The board starts", text: "The board starts with the five files, and its red light blinks once a minute."}
+      - {id: shown, line: "A station at 868.3 MHz", text: "A station at 868.3 MHz shows it in the Sensors panel as Fineoffset-WH25, with believable values."}
+      - {id: width, line: "The signal is in the middle", text: "The spectrum view shows its signal in the middle of 868.35 MHz, less than 200 kHz wide."}
+      - {id: reach, line: "It reaches from the balcony", text: "From the balcony or the garden it reaches the box for a day with few gaps."}
+      - {id: cable, line: "The small cable pulled out", text: "Its small cable pulled out and put back: three blinks, then it goes on by itself."}
+  - id: siggen
+    issue: 591
+    area: radios
+    title: The Si5351A signal generator
+    needs: the generator board, its USB adapter, an SMA cable and attenuators of 60 dB
+    with: [rtlsdr, hackrf]
+    doc: signal-generator.md
+    checks:
+      - {id: found, line: "sdrbox siggen status finds", text: "“sdrbox siggen status” finds the board on Debian or Ubuntu, without sudo."}
+      - {id: pi, line: "The same on Raspberry Pi OS", text: "The same on Raspberry Pi OS, whose kernel has no driver for the adapter."}
+      - {id: heard, line: "With 60 dB in the cable", text: "With 60 dB in the cable, “sdrbox siggen check nesdr 28M 100M 144.3M 432.9M --attenuator 60” hears all four, the last as a multiple."}
+      - {id: ends, line: "Ctrl-C, a closed terminal", text: "Ctrl-C, a closed terminal and “kill” each end the signal."}
+      - {id: crystal, line: "sdrbox siggen calibrate with", with: [hackrf], text: "“sdrbox siggen calibrate hackrf --attenuator 60”, on the GPS clock, gives less than 50 ppm, and twice the same within 1 ppm."}
+      - {id: strength, line: "The strength at 2 and 8 mA", text: "Its strength at 2 and 8 mA, measured, is not above 14 dBm."}
