@@ -8,10 +8,10 @@ from pathlib import Path
 
 import check_profile
 from check_ram import M0, M4, MASK, RX, clock_source, link
-from check_reset import OFFERED, RECORD, Trial, execute, words
+from check_reset import ACCEPTED, OFFERED, RECORD, Trial, execute, words
 from check_shadow import Shadow
 from return_check import Rehearsal, simulated_return
-from unicorn import UC_PROT_EXEC, UC_PROT_READ
+from unicorn import UC_HOOK_MEM_WRITE, UC_PROT_EXEC, UC_PROT_READ
 from unicorn.arm_const import UC_ARM_REG_PC
 
 # Arbitrary test granularity. Each validated ELF has at most 0x2c00 bytes
@@ -25,6 +25,9 @@ class Handoff:
 
     def __init__(self, trial):
         self.trial = trial
+        self.baseline = trial.bench.checkpoint
+        if not self.baseline or self.baseline.run_id != trial.run or len(self.baseline.events) != 1:
+            raise ValueError("expected a pending trial at its stock baseline")
         self.cores = (trial.m4, trial.m0)
         parts = []
         for core in self.cores:
@@ -43,11 +46,18 @@ class Handoff:
         if previous != expected:
             raise ValueError("out-of-order or repeated handoff step")
 
+    def check_observer(self):
+        # Reopening the observer preserves the run and baseline bytes, but
+        # retires the old checkpoint. Only recovery may continue after that.
+        if self.trial.bench.checkpoint is not self.baseline:
+            raise ValueError("observer changed during preload")
+
     def stage(self, reports):
         self.begin("empty")
         # Only the expected, bounded addresses and bytes reach the emulator.
         # strict also rejects a missing suffix or an extra report.
         for expected, report in zip(self.parts, reports, strict=True):
+            self.check_observer()
             if (
                 type(report) is not tuple
                 or len(report) != 4
@@ -62,6 +72,7 @@ class Handoff:
         self.phase = "staged"
 
     def verify(self):
+        self.check_observer()
         # A retained profile and boot record can agree with each other but
         # refer to a different run than the coordinator authorised.
         u, run = self.trial.u, self.trial.run
@@ -123,6 +134,60 @@ def parked(pair, offered=False):
         assert all(not flags & UC_PROT_EXEC for _, _, flags in core.u.mem_regions())
 
 
+def replace_observer(pair, during_accept):
+    trial = pair.trial
+    saved = trial.bench.checkpoint
+
+    def replace():
+        trial.bench = trial.bench.reopen(saved)
+        assert trial.bench.checkpoint.events == saved.events
+
+    if during_accept:
+        pair.stage(pair.parts)
+        pair.offer()
+
+        def interrupt(_u, _op, _address, _size, value, _data):
+            if value == ACCEPTED:
+                replace()
+
+        # The last acknowledgement is valid but the coordinator that
+        # authorised this load no longer owns the pre-trial observation.
+        u, address = trial.m0.u, RECORD + 24
+        hook = u.hook_add(UC_HOOK_MEM_WRITE, interrupt, begin=address, end=address)
+        try:
+            reject(pair.accept)
+        finally:
+            u.hook_del(hook)
+        trial.expect(OFFERED, ACCEPTED)
+        trial.inactive()
+        for core, stop in zip(pair.cores, ("lab_wait", "lab_answer"), strict=True):
+            assert core.u.reg_read(UC_ARM_REG_PC) == core.names[stop]
+            assert all(not flags & UC_PROT_EXEC for _, _, flags in core.u.mem_regions())
+    else:
+        # Leave one byte visibly stale so a late copy cannot go unnoticed.
+        _, _, address, data = pair.parts[-1]
+        stale = bytes([data[0] ^ 1])
+        trial.m0.u.mem_write(address, stale)
+
+        def interrupted():
+            yield from pair.parts[:-1]
+            replace()
+            yield pair.parts[-1]
+
+        reject(pair.stage, interrupted())
+        assert trial.m0.u.mem_read(address, 1) == stale
+        parked(pair)
+
+    reject(pair.stage, pair.parts)
+    reject(pair.offer)
+    reject(pair.accept)
+    reject(trial.bench.reopen, saved)
+    reject(trial.bench.begin, trial.ticket, simulated_return(trial.ticket)[0])
+    trial.cold_return()
+    reject(Handoff, trial)
+    return trial.bench
+
+
 def exercise(images):
     bench = Rehearsal()
     run = 1
@@ -133,6 +198,9 @@ def exercise(images):
         run += 1
         parked(pair)
         return pair
+
+    for during_accept in (False, True):
+        bench = replace_observer(fresh(), during_accept)
 
     # Model the hardest case for readback: every omitted byte is already
     # correct. Cut before each part, including both initializers.

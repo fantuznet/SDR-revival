@@ -288,13 +288,43 @@ static void replay(unsigned phase, int packed)
 // As in test_service.c, one tick is 1/130 us, with thirteen opportunities
 // for 512 bytes per 125 us frame. Copies and priming take no simulated time.
 enum { FRAME = 13, TICKS = 1250, FAST = 2048 * 13, SLOW = 8192 * 13,
-       FRAMES = 32768, PACKET = 512, READS = 16 };
+       FRAMES = 32768, PACKET = 512, READS = 16, HOST_BYTES = 4 * 1024 * 1024,
+       MAX_PACKED = HOST_BYTES / (READS * R2_PACKED) };
 
-static unsigned endurance(unsigned period, bool pause_callbacks)
+struct pool { unsigned blocks, pending; };
+struct result { unsigned lost, exhausted, peak, mean_us; };
+
+static bool cancelled(struct pool *h, unsigned index)
+{
+    if (index >= READS || !(h->pending & (1u << index)))
+        return false;
+    h->pending &= ~(1u << index);
+    return true;
+}
+
+// The host owns the read size. Even after the device drains, an outstanding
+// cancellation callback still owns its old buffer.
+static bool resize_packed(struct pool *h, unsigned blocks)
+{
+    if (p->running || h->pending || p->published != p->retired || !r2_idle() ||
+        (blocks != 24 && blocks != 32 && blocks != MAX_PACKED))
+        return false;
+    h->blocks = blocks;
+    return true;
+}
+
+static struct result traffic(unsigned period, unsigned pause_ms, struct pool *h)
 {
     assert(period == FAST || period == SLOW);
+    assert(pause_ms <= 192 && !h->pending && p->running);
     const unsigned blocks = FRAMES * FRAME * TICKS / period;
-    const unsigned per_read = use_packing ? 24 : 32; // host sizes in test_host.c
+    const unsigned per_read = h->blocks, size = use_packing ? R2_PACKED : R2_BYTES;
+    assert(per_read && per_read <= HOST_BYTES / (READS * size));
+    assert(!resize_packed(h, 24)); // Running, even before the first submission.
+    const uint64_t first = model.generated;
+    uint64_t total_age = 0;
+    unsigned captured[READS] = {0}, peak = 0;
+    h->pending = (1u << READS) - 1u;
     unsigned completed = model.completed, lost = model.full;
     uint32_t seed = 0x52325553u, burst = 0;
     unsigned next = 0, ack = 0, offset = 0, sent = 0;
@@ -313,9 +343,15 @@ static unsigned endurance(unsigned period, bool pause_callbacks)
             else if (phase < 32)
                 quota = 5 + noise % 5; // competing traffic
         }
-        // Resubmit at the next frame except during four optional 128 ms
-        // callback pauses. Posted reads accept packets until all 16 fill.
-        if (!pause_callbacks || f % 8192 < 2048 || f % 8192 >= 3072) {
+        // A full read is resubmitted at the next eligible frame. Measure
+        // from its oldest sample, including acquisition and callback delay.
+        if (f % 8192 < 2048 || f % 8192 >= 2048 + pause_ms * 8) {
+            for (unsigned n = 0; n < waiting; n++) {
+                unsigned when = captured[(callbacks + n) % READS];
+                unsigned now = f * FRAME * TICKS + period;
+                assert(now >= when + period * per_read);
+                total_age += now - when;
+            }
             callbacks += waiting;
             waiting = 0;
         }
@@ -340,6 +376,12 @@ static unsigned endurance(unsigned period, bool pause_callbacks)
             if (!model.active || ack || j >= quota || waiting == READS)
                 continue;
             const struct block *b = &model.fifo[model.retired % R2_STAGES];
+            if (!offset && sent % per_read == 0) {
+                unsigned index = (sent / per_read) % READS;
+                uint64_t arrival = b->mark.first_sample / SAMPLES - first;
+                assert((h->pending & (1u << index)) && arrival < blocks);
+                captured[index] = (unsigned)arrival * period;
+            }
             assert(offset + PACKET <= b->bytes);
             uint32_t page = slot.td.buffer_pointer_page[offset / 4096] -
                             (uint32_t)(uintptr_t)r2_usb_base;
@@ -354,6 +396,8 @@ static unsigned endurance(unsigned period, bool pause_callbacks)
                 sent++;
                 if (sent % per_read == 0 && ++waiting == READS)
                     exhausted++;
+                if (waiting > peak)
+                    peak = waiting;
             }
         }
         verify();
@@ -363,17 +407,77 @@ static unsigned endurance(unsigned period, bool pause_callbacks)
     assert(sent == model.completed - completed && sent + lost == blocks);
     assert(callbacks == sent / per_read && model.skipped_irqs == model.full);
     assert(model.missing_samples == (uint64_t)model.full * SAMPLES);
-    assert(exhausted == (period == FAST && pause_callbacks ? 4u : 0u));
     assert(period == FAST ? lost > 0 : lost == 0);
-    // Cancel the last partial read at the drained restart. These blocks
-    // reached the host but are not a successful full read callback.
-    printf("%u KiB %s MS/s IQ %s %s: %u/%u blocks transferred, %u full drops, "
-           "%u host reads, %u blocks in partial tail, %u credit stalls.\n",
+    // Cancel all resubmitted reads after drain. Exclude the partial read
+    // from successful callbacks and their mean age.
+    assert(callbacks && model.produced == model.retired);
+    r2_stop();
+    // Deliver cancellation of the current (possibly partial) read last.
+    // A duplicate must not release anyone else's storage.
+    unsigned tail = callbacks % READS;
+    assert(!cancelled(h, READS));
+    for (unsigned n = 1; n < READS; n++) {
+        unsigned index = (tail + n) % READS;
+        assert(!resize_packed(h, 24) && h->blocks == per_read);
+        assert(cancelled(h, index) && !cancelled(h, index));
+    }
+    assert(h->pending == (1u << tail) && !resize_packed(h, 24));
+    assert(cancelled(h, tail) && !h->pending);
+    unsigned mean = (unsigned)(total_age / (callbacks * 130u));
+    printf("%u KiB %s MS/s IQ %s %u ms pause: %u/%u blocks transferred, %u full drops, "
+           "%u host reads of %u blocks (%u KiB pool), %u blocks in partial tail, "
+           "%u credit stalls, %u us mean oldest sample at callback.\n",
            R2_STAGES * 8u, period == FAST ? "10" : "2.5",
-           use_packing ? "packed" : "raw", pause_callbacks ? "paused" : "control",
-           sent, blocks, lost, callbacks,
-           sent % per_read, exhausted);
-    return lost;
+           use_packing ? "packed" : "raw", pause_ms, sent, blocks, lost, callbacks,
+           per_read, READS * per_read * size / 1024, sent % per_read, exhausted, mean);
+    return (struct result){lost, exhausted, peak, mean};
+}
+
+static unsigned endurance(unsigned period, bool pause_callbacks)
+{
+    struct pool fixed = {.blocks = use_packing ? 24 : 32}; // test_host.c
+    struct result r = traffic(period, pause_callbacks ? 128 : 0, &fixed);
+    assert(r.exhausted == (period == FAST && pause_callbacks ? 4u : 0u));
+    return r.lost;
+}
+
+static void adaptive(unsigned ordinary, unsigned paused)
+{
+    // Grow only on host credit exhaustion. Require two consecutive windows
+    // below half occupancy before shrinking. Bus losses alone cannot grow it.
+    const unsigned sizes[] = {24, 32, MAX_PACKED};
+    const struct { unsigned pause_ms, blocks, dropped; } cases[] = {
+        {128, 24, paused}, {128, 32, R2_STAGES == 4 ? 827 : 713}, {128, 42, ordinary},
+        {0, 42, ordinary}, // One quiet window before overload must not count after it.
+        {192, 42, R2_STAGES == 4 ? 1395 : 1337}, // Even the cap can fill.
+        {0, 42, ordinary}, {0, 42, ordinary}, {0, 32, ordinary}, {0, 32, ordinary},
+        {0, 24, ordinary},
+    };
+    struct pool h = {0};
+    unsigned level = 0, quiet = 0, previous = 0;
+    assert(!resize_packed(&h, 0) && !resize_packed(&h, MAX_PACKED + 1));
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
+        bool resized = resize_packed(&h, sizes[level]);
+        assert(resized && h.blocks == cases[i].blocks);
+        restart(1);
+        struct result r = traffic(FAST, cases[i].pause_ms, &h);
+        assert(r.lost == cases[i].dropped);
+        assert(r.exhausted == (r.lost == ordinary ? 0u : 4u));
+        if (i && cases[i].pause_ms == cases[i - 1].pause_ms) {
+            if (h.blocks > cases[i - 1].blocks)
+                assert(r.mean_us > previous);
+            if (h.blocks < cases[i - 1].blocks)
+                assert(r.mean_us < previous);
+        }
+        previous = r.mean_us;
+        quiet = r.peak < READS / 2 ? quiet + 1 : 0;
+        if (r.exhausted && level < 2)
+            level++;
+        else if (quiet == 2 && level) {
+            level--;
+            quiet = 0;
+        }
+    }
 }
 
 #if R2_SRAM_LAB == 6
@@ -440,6 +544,7 @@ int main(void)
         restart(packed);
         endurance(SLOW, true);
     }
+    adaptive(drops[R2_STAGES == 6][1][0], drops[R2_STAGES == 6][1][1]);
 #if R2_SRAM_LAB == 6
     corrupt_cursors();
 #endif
