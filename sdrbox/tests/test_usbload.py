@@ -154,6 +154,7 @@ def test_a_running_station_counts_instead_of_the_one_that_starts_by_itself(tmp_p
         ("airspy", {"run": "free"}, 0),
     ],
 )
+@pytest.mark.usefixtures("as_linux")
 def test_rate_of_a_station(driver, station, rate):
     conf = cfg.parse(
         {

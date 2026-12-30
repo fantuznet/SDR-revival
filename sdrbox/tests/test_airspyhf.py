@@ -73,9 +73,11 @@ def test_decoders_read_it_through_sdrdsp_at_a_rate_every_firmware_has(decoder, f
     assert "--center" not in line and "--rate" not in line
 
 
-def test_aircraft_need_another_radio():
+@pytest.mark.parametrize("own", [{}, {"own_decoder": True}])
+def test_aircraft_need_another_radio(own):
+    """Also with the decoder of sdrdsp, which is the one on Windows."""
     with pytest.raises(CommandError, match="airspyhf"):
-        command(run="decoder", decoder="readsb", freq="1090M")
+        command(run="decoder", decoder="readsb", freq="1090M", **own)
 
 
 def test_a_recording_goes_through_sdrdsp():

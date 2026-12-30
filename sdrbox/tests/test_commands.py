@@ -340,6 +340,7 @@ def test_a_second_ship_station_leaves_the_map_to_the_first():
     assert commands.share_ship_map(aprs, [first]) is aprs
 
 
+@pytest.mark.usefixtures("as_linux")
 def test_airspy_adsb_packs_when_the_radio_does():
     dev = Device("airspy", "a74068c82f531693")
     for packed in (False, True):

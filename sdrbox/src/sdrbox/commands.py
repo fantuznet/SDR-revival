@@ -196,6 +196,11 @@ def _sdrdsp_adsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
     """Aircraft with sdrdsp's own decoder, which reads weaker messages: on Windows, where
     readsb and dump1090-fa do not run, and with `own_decoder: true` everywhere. It keeps
     the same aircraft.json, but serves no Beast port."""
+    if dev.driver == "airspyhf":
+        raise CommandError(
+            f"station {st.name!r}: airspyhf tunes up to 260 MHz; aircraft at 1090 MHz need "
+            "another radio"
+        )
     try:
         radio = sdrdsp_jobs.device_spec(st, dev, spec, s)
     except ValueError as exc:

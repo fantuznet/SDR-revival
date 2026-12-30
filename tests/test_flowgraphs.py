@@ -39,7 +39,12 @@ def sdrdsp(*args, check=True):
 @pytest.mark.parametrize("mode", list(MODES))
 def test_every_device_rate_has_a_plan(dev, mode):
     out_rate = MODES[mode][0]
+    assert DEVICES[dev].default_rate >= out_rate
     for rate in DEVICES[dev].rates:
+        if rate < out_rate:  # 192 kS/s of an Airspy HF+ cannot hold broadcast FM
+            with pytest.raises(ValueError, match="below channel rate"):
+                plan_decimation(rate, out_rate)
+            continue
         stages, resample = plan_decimation(rate, out_rate)
         got = rate / np.prod(stages or [1]) * float(resample)
         assert got == pytest.approx(out_rate, abs=0.5)
