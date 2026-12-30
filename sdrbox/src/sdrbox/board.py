@@ -66,7 +66,13 @@ PI3 = Board(
     "Raspberry Pi 3",
     edge=True,
     usb_budget=30e6,
-    max_rate={"rtlsdr": 2_400_000, "airspy": 2_500_000, "hackrf": 4_000_000, "bladerf": 4_000_000},
+    max_rate={
+        "rtlsdr": 2_400_000,
+        "airspy": 2_500_000,
+        "airspyhf": 768_000,
+        "hackrf": 4_000_000,
+        "bladerf": 4_000_000,
+    },
     advice=(
         "USB 2 shared with Ethernet: one or two RTL sticks with decoders (ADS-B, rtl_433, "
         "APRS); Airspy at 2.5 MS/s at most; HackRF and bladeRF only at a few MS/s"
@@ -80,6 +86,7 @@ PI4 = Board(
     max_rate={
         "rtlsdr": 2_400_000,
         "airspy": 10_000_000,
+        "airspyhf": 768_000,
         "hackrf": 10_000_000,
         "bladerf": 10_000_000,
     },

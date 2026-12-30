@@ -1,4 +1,4 @@
-# sdr-box: the five radios in this box (and a Leo Bodnar GPS clock) are readable and writable by group plugdev.
+# sdr-box: the radios this box supports (and a Leo Bodnar GPS clock) are readable and writable by group plugdev.
 # The driver packages add seat (uaccess) access for desktop users; this rule is
 # for service users without a seat, such as `sdr` running sdrbox.service.
 # power/control "on" keeps each radio out of USB autosuspend even when the
@@ -20,6 +20,8 @@ ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="0bda", ATTR{idProduct}=="2832", MODE="0660", GROUP="plugdev"
 # Airspy R2
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1", MODE="0660", GROUP="plugdev"
+# Airspy HF+ (Dual Port and Discovery)
+ATTR{idVendor}=="03eb", ATTR{idProduct}=="800c", MODE="0660", GROUP="plugdev"
 # HackRF One, and in DFU recovery mode
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="6089", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="1fc9", ATTR{idProduct}=="000c", MODE="0660", GROUP="plugdev"
@@ -30,6 +32,7 @@ ATTR{idVendor}=="1d50", ATTR{idProduct}=="6066", MODE="0660", GROUP="plugdev"
 # Keep the radios awake (no autosuspend); its own rule, so a device without
 # power/control still gets the permissions above.
 ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838|2832", TEST=="power/control", ATTR{power/control}="on"
+ATTR{idVendor}=="03eb", ATTR{idProduct}=="800c", TEST=="power/control", ATTR{power/control}="on"
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1|6089|6066", TEST=="power/control", ATTR{power/control}="on"
 ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246|5250", TEST=="power/control", ATTR{power/control}="on"
 # USB hubs: let group plugdev switch port power, so `sdrbox power-cycle` and

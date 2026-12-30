@@ -6,6 +6,7 @@
 # Pi OS and Ubuntu 26.04 for arm64; CI checks both.
 rtl-sdr
 airspy
+airspyhf
 hackrf
 # HackRF recovery from its DFU bootloader (sdrbox firmware recover hackrf)
 dfu-util

@@ -17,7 +17,7 @@
 #   proven  only when the issue says so: {date, with, said}
 # `python3 scripts/ci/field_tests.py compare` compares this file with the issues.
 # An id is stored with the results on a box, so it never changes and is never reused.
-checked: 2026-12-27
+checked: 2026-12-30
 
 areas:
   radios: The computer and its radios
@@ -75,6 +75,37 @@ tests:
         line: "Meteor recorder"
         text: "The schedule for the Meteor satellites records a real pass."
         proven: {date: 2026-12-26, with: Airspy R2, said: "Meteor-M2-3 at 45°, the full 15 minutes, and the radio given back"}
+  - id: airspyhf
+    issue: 563
+    area: radios
+    title: First run of an Airspy HF+
+    needs: an antenna for short wave and one for VHF
+    with: [airspyhf]
+    doc: airspy-hf.md
+    checks:
+      - {id: driver, line: "sudo sdrbox extras install airspy-hf", text: "“sudo sdrbox extras install airspy-hf” installs the driver, and “sdrbox devices” lists the radio."}
+      - {id: device, line: "02-check-devices.sh airspyhf", text: "“02-check-devices.sh airspyhf” passes for a minute."}
+      - {id: spectrum, line: "The live spectrum shows", text: "The live spectrum shows a known station at the right frequency, without gaps."}
+      - {id: shortwave, line: "Short wave works", text: "Short wave works in OpenWebRX+: a broadcast is at its frequency."}
+      - {id: aprs, line: "The APRS station", text: "The APRS station receives packets from the air."}
+      - {id: ships, line: "The ship or ACARS", text: "The ship or ACARS station receives messages from the air."}
+      - {id: wspr, line: "WSPR or FT8", text: "WSPR or FT8 stations are decoded on short wave."}
+      - {id: record, line: "A recording at 768", text: "A recording of 15 minutes at 768 kS/s has no lost samples."}
+      - {id: gain, line: "gain: 6 and", text: "“gain: 6” and “gain: -12” make a steady signal stronger and weaker by about that much."}
+      - {id: windows, line: "The Windows bundle", text: "The Windows bundle finds the radio, and its live spectrum runs."}
+  - id: two-airspy
+    issue: 564
+    area: radios
+    title: Two Airspy R2 on one computer
+    needs: two Airspy R2 on one computer
+    with: [airspy]
+    doc: hardware.md#two-airspys-on-one-computer
+    checks:
+      - {id: serials, line: "Both radios are found", text: "Both are found by serial, and each station keeps its radio when the cables are swapped."}
+      - {id: together, line: "02-check-devices.sh airspy --together", text: "“02-check-devices.sh airspy --together” passes with each radio in its own port."}
+      - {id: hub, line: "The same behind one", text: "Behind one USB 2 hub samples are lost, and “sdrbox board” has said so beforehand."}
+      - {id: hour, line: "Two stations at 10", text: "Two stations at 10 MS/s run for an hour without lost samples."}
+      - {id: bitpack, line: "options: {bitpack: true}", text: "With “bitpack: true” the same signals come in with a quarter less USB traffic."}
   - id: bladerf
     issue: 11
     area: radios

@@ -13,16 +13,18 @@ dependencies:
   - setuptools=84.2.1
   - wheel=0.48.0
   # GNU Radio and the radio drivers (with their command-line tools:
-  # rtl_test, rtl_fm, hackrf_info, airspy_info, bladeRF-cli, SoapySDRUtil)
+  # rtl_test, rtl_fm, hackrf_info, airspy_info, airspyhf_info, bladeRF-cli, SoapySDRUtil)
   - gnuradio >=3.10,<3.11
   - soapysdr
   - soapysdr-module-rtlsdr
   - soapysdr-module-airspy
+  - soapysdr-module-airspyhf
   - soapysdr-module-hackrf
   - soapysdr-module-bladerf
   - rtl-sdr
   - hackrf
   - airspy
+  - airspyhf
   - bladerf
   - sox
   # POSIX shell and tools for decoder pipelines (rtl_fm | dd | multimon-ng),

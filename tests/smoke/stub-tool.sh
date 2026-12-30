@@ -23,6 +23,7 @@ case "$tool" in
       *:1fc9:000c) exit 1 ;;                                  # never in DFU
       pass:0bda:2838) echo "Bus 001 Device 004: ID 0bda:2838 Realtek RTL2838UHIDIR" ;;
       pass:1d50:60a1|two-airspys:1d50:60a1) echo "Bus 003 Device 002: ID 1d50:60a1 OpenMoko Airspy" ;;
+      hf-plus:03eb:800c) echo "Bus 003 Device 003: ID 03eb:800c Atmel Corp. Airspy HF+" ;;
       pass:1d50:6089) echo "Bus 001 Device 005: ID 1d50:6089 Great Scott Gadgets HackRF One" ;;
       micro:2cf0:5250|mixed:2cf0:5250) echo "Bus 004 Device 003: ID 2cf0:5250 Nuand bladeRF 2.0 micro" ;;
       legacy:1d50:6066) echo "Bus 003 Device 002: ID 1d50:6066 Nuand bladeRF" ;;
@@ -55,6 +56,12 @@ case "$tool" in
       echo "Firmware Version: AirSpy NOS v1.0.0-rc10-6-g4008185 2020-05-08"
       echo "Serial Number: 0xB7F3B2C9A1D0E8F6"
     fi ;;
+  airspyhf_info)
+    echo "AirSpy HF library version: 1.6.8"
+    echo "S/N: 0xA74068C82F531693"
+    echo "Part ID: 0x00000002"
+    echo "Firmware Version: R6.0.1-CD" ;;
+  airspyhf_rx) ;;
   airspy_rx)
     n=$(argval -n "$@"); fill "$(argval -r "$@")" $((n * 4)) ;;
   hackrf_info)

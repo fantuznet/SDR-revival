@@ -386,7 +386,13 @@ class SoapyCapture:
     def __init__(self, spec_text: str, freq: float, rate: float, settings: dict, soapy=None):
         if soapy is None:
             import SoapySDR as soapy  # type: ignore[import-not-found]
-        from .devices import airspy_native_rate, bypass_unused_xb200, driver_settings, parse_spec
+        from .devices import (
+            OWN_RATES,
+            bypass_unused_xb200,
+            driver_settings,
+            native_rate,
+            parse_spec,
+        )
 
         self.soapy = soapy
         spec = parse_spec(spec_text)
@@ -394,8 +400,8 @@ class SoapyCapture:
         settings = driver_settings({**spec.device.settings, **settings})
         self.rx = soapy.SOAPY_SDR_RX
         self.dev = soapy.Device(spec.soapy_args())
-        if spec.kind == "airspy":
-            airspy_native_rate(self.dev, self.rx, rate)
+        if spec.kind in OWN_RATES:
+            native_rate(spec.kind, self.dev, self.rx, rate)
         for k, v in settings.items():
             self.dev.writeSetting(k, str(v))
         bypass_unused_xb200(self.dev, spec.kind, freq, settings)
@@ -550,10 +556,11 @@ def default_ladder(kind: str) -> list[dict]:
 
         lo, hi = DEVICES[kind].gain_range
         hi = min(hi, 62.0)
+    step = 6.0 if kind == "airspyhf" else 3.0  # its attenuator has steps of 6 dB
     out, g = [], float(lo)
     while g <= hi + 1e-9:
         out.append({"gain": g, "gain_db": g, "total": g, "label": f"{g:g} dB"})
-        g += 3.0
+        g += step
     return out
 
 
@@ -770,7 +777,8 @@ def cmd_autotune(args) -> int:
     from .units import parse_hz
 
     freq = parse_hz(args.freq)
-    rate = parse_hz(args.rate) if args.rate is not None else 2.4e6
+    own = {"airspyhf": 768e3}.get(args.device.partition(":")[0].lower(), 2.4e6)
+    rate = parse_hz(args.rate) if args.rate is not None else own
     if args.band:
         (lo, hi) = parse_bands(args.band)[0]
     else:
@@ -847,11 +855,15 @@ def _run_cli(args) -> None:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("autotune", help="best receive gain for a radio and band (receive only)")
-    p.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, or simulate")
+    p.add_argument(
+        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, or simulate"
+    )
     p.add_argument("freq", help="frequency to tune at, e.g. 144.8M")
     p.add_argument("--band", help="start:stop; full mode measures across it")
     p.add_argument("--mode", choices=["quick", "full"], default="quick")
-    p.add_argument("--rate", help="sample rate (Airspy auto-detected, otherwise 2.4M)")
+    p.add_argument(
+        "--rate", help="sample rate (Airspy auto-detected, Airspy HF+ 768k, otherwise 2.4M)"
+    )
     p.add_argument("--dwell", type=float, help="seconds per capture (quick 0.15, full 0.4)")
     p.add_argument(
         "--candidates",

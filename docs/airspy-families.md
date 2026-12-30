@@ -5,6 +5,8 @@ online release checks and still probes local radios. Record the full serial,
 firmware string and advertised sample rates. Confirm the model on the
 enclosure before changing firmware or attaching a clock.
 
+What SDR box does with an HF+: [Airspy HF+](airspy-hf.md).
+
 | Model | Identification and firmware | GPS-disciplined oscillator (GPSDO) |
 | --- | --- | --- |
 | Airspy One R0 | `airspy_info` can report `AirSpy NOS` for either R0 or R2. Check the board revision. | Verify the connector and wiring for that revision before considering an external clock. |

@@ -47,6 +47,7 @@ def test_the_table_names_every_program_built_from_source():
         "AIS-catcher",
         "acarsdec",
         "libacars",
+        "SoapyAirspyHF",
     }
     ids = {c.id for c in comp.load()}
     for p in dp.load():
@@ -100,6 +101,17 @@ def test_readsb_without_a_stamp_is_asked(local, says, outdated):
 def test_a_program_from_before_the_stamps_is_built_again(local):
     local("bladeRF_adsb")
     assert [u.installed for u in dp.outdated(prefix=local.root)] == ["unknown version"]
+
+
+def test_a_driver_module_is_known_by_its_stamp_alone(tmp_path):
+    """It is a library for SoapySDR: there is no program in bin."""
+    hf = dp.pin("SoapyAirspyHF")
+    stamp = tmp_path / "share/sdr-box" / hf.stamp
+    stamp.parent.mkdir(parents=True)
+    stamp.write_text(hf.commit + "\n", encoding="utf-8")
+    assert dp.outdated(prefix=tmp_path) == []
+    stamp.write_text("b" * 40 + "\n", encoding="utf-8")
+    assert [u.program for u in dp.outdated("airspy-hf", prefix=tmp_path)] == ["SoapyAirspyHF"]
 
 
 @linux_only

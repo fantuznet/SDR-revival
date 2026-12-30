@@ -2,9 +2,11 @@
 # Identify and stream-test the SDRs in this box.
 #
 # Usage:
-#   ./02-check-devices.sh <rtlsdr|airspy|hackrf|bladerf|all> [--together] [--quick]
+#   ./02-check-devices.sh <rtlsdr|airspy|airspyhf|hackrf|bladerf|all> [--together] [--quick]
 #     --together  run the stream tests of all devices at the same time (USB load test)
 #     --quick     short streams; used by the daily health-check timer
+#
+# `all` leaves out an Airspy HF+ that is not plugged in: few boxes have one.
 #
 # Exit code: 0 if every requested check passed, 1 otherwise.
 # Results are appended to $SDRBOX_LOG_DIR/health.log as one line per check.
@@ -154,6 +156,33 @@ airspy_stream() { # one after the other, or all at once with --together
   wait
 }
 
+# ---------------------------------------------------------------- Airspy HF+
+AIRSPYHF_RATE="${SDRBOX_AIRSPYHF_RATE:-768000}"  # every firmware has it
+airspyhf_identify() {
+  usb_present "$USB_AIRSPYHF" || { record airspyhf identify FAIL "no Airspy HF+ on USB"; return; }
+  local out n; out=$(limited "$TOOL_SECS" airspyhf_info 2>&1)
+  grep -E 'S/N|Part ID|Firmware' <<<"$out" | sed 's/^/  /'
+  n=$(grep -cE '^[[:space:]]*(S/N|Serial Number): *0x' <<<"$out")
+  if [[ $n -eq 0 ]]; then
+    local why; why=$(holder_hint "$USB_AIRSPYHF")
+    record airspyhf identify FAIL "airspyhf_info could not open the device${why:+: $why}"
+  else record airspyhf identify PASS "$n receiver(s)"; fi
+}
+
+airspyhf_stream() {
+  local out="$TMP/airspyhf.txt" t0 t1 took rc
+  t0=$(date +%s.%N)
+  limited "$(stream_limit)" airspyhf_rx -r /dev/null -f "$(awk -v f="$TEST_FREQ_HZ" 'BEGIN{print f / 1e6}')" \
+    -a "$AIRSPYHF_RATE" -n $((AIRSPYHF_RATE * SECS)) >"$out" 2>&1
+  rc=$?; t1=$(date +%s.%N)
+  took=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')
+  if [[ $rc -eq 124 || $rc -eq 137 ]]; then record airspyhf stream FAIL "airspyhf_rx hung: stopped after $(stream_limit)s"
+  elif [[ $rc -ne 0 ]]; then record airspyhf stream FAIL "airspyhf_rx exit $rc: $(tail -n1 "$out")"
+  elif awk -v t="$took" -v s="$SECS" 'BEGIN{exit !(t > s*1.15 + 2)}'; then
+    record airspyhf stream WARN "took ${took}s for ${SECS}s of samples: USB or CPU is falling behind"
+  else record airspyhf stream PASS "$AIRSPYHF_RATE S/s for ${SECS}s in ${took}s"; fi
+}
+
 # ---------------------------------------------------------------- HackRF One + PortaPack
 hackrf_identify() {
   if usb_present "$USB_HACKRF_DFU"; then
@@ -258,9 +287,10 @@ rx config file=/dev/null format=bin n=$n; rx start; rx wait" >"$out" 2>&1
 
 # ---------------------------------------------------------------- run
 case "$TARGET" in
-  rtlsdr|airspy|hackrf|bladerf) DEVICES=("$TARGET") ;;
-  all) DEVICES=(rtlsdr airspy hackrf bladerf) ;;
-  *) die "Device must be rtlsdr, airspy, hackrf, bladerf or all" ;;
+  rtlsdr|airspy|airspyhf|hackrf|bladerf) DEVICES=("$TARGET") ;;
+  all) DEVICES=(rtlsdr airspy hackrf bladerf)
+       if usb_present "$USB_AIRSPYHF"; then DEVICES+=(airspyhf); fi ;;
+  *) die "Device must be rtlsdr, airspy, airspyhf, hackrf, bladerf or all" ;;
 esac
 
 # A radio another program streams from (an sdrbox station, OpenWebRX+, SDR++)
@@ -268,7 +298,7 @@ esac
 # it, instead of a FAIL every day while a station runs.
 # Every ID a device type can have; it is skipped when a program holds every
 # such device (one free RTL stick of two is still tested).
-declare -A USB_ID=([rtlsdr]="$USB_RTLSDR $USB_RTLSDR_ALT" [airspy]="$USB_AIRSPY" [hackrf]="$USB_HACKRF"
+declare -A USB_ID=([rtlsdr]="$USB_RTLSDR $USB_RTLSDR_ALT" [airspy]="$USB_AIRSPY" [airspyhf]="$USB_AIRSPYHF" [hackrf]="$USB_HACKRF"
                    [bladerf]="$USB_BLADERF1 $USB_BLADERF1_OLD $USB_BLADERF2")
 busy_skip() { # busy_skip <device>: true (and a WARN) when another program has it open
   local ids=${USB_ID[$1]:-} who

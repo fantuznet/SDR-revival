@@ -39,6 +39,7 @@ RADIOS = {
     ("0BDA", "2838"): "RTL-SDR",
     ("0BDA", "2832"): "RTL-SDR",
     ("1D50", "60A1"): "Airspy",
+    ("03EB", "800C"): "Airspy HF+",
     ("1D50", "6089"): "HackRF One",
     ("2CF0", "5246"): "bladeRF",
     ("2CF0", "5250"): "bladeRF 2.0 micro",
@@ -48,6 +49,7 @@ RADIOS = {
 SOAPY = {
     "RTL-SDR": "rtlsdr",
     "Airspy": "airspy",
+    "Airspy HF+": "airspyhf",
     "HackRF One": "hackrf",
     "bladeRF": "bladerf",
     "bladeRF 2.0 micro": "bladerf",

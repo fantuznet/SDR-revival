@@ -358,7 +358,7 @@ class Manager:
             run_as = commands.share_ship_map(run_as, self.running_stations())
             argv = commands.build(run_as, r.device, r.spec, self.settings)
             commands.check_ports(run_as, self.running_stations())
-            commands.check_room(run_as, self.settings)
+            commands.check_room(run_as, self.settings, r.device.driver)
             watch = flowhealth.for_station(run_as, self.settings)
         except ValueError as exc:
             raise StationError(str(exc)) from None

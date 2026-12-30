@@ -114,7 +114,7 @@ DEEMPHASIS = (50, 75)  # microseconds, of broadcast FM
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")
 # sdrdsp drivers (sdrdsp/devices.py); anything else has no sdrdsp source.
-DRIVERS = ("rtlsdr", "airspy", "hackrf", "bladerf")
+DRIVERS = ("rtlsdr", "airspy", "airspyhf", "hackrf", "bladerf")
 REPO_DIR = Path(__file__).resolve().parents[3]
 
 

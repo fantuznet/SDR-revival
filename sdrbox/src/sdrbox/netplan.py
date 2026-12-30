@@ -37,7 +37,7 @@ DWELL_S = (2.5, 3600.0)
 DEFAULT_DWELL_S = 10.0
 # The rate `sdrdsp netwatch` picks for each radio, and how much of it counts:
 # the filters of these radios fall off towards the edges.
-RATES = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "hackrf": 4e6, "bladerf": 5e6}
+RATES = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "airspyhf": 768e3, "hackrf": 4e6, "bladerf": 5e6}
 USABLE = 0.8
 STEP_HZ = 12_500
 CENTRE_CLEAR_HZ = 15_000  # keep a channel off the middle, where radios have a spike

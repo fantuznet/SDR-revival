@@ -40,6 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..devices import CLEAN_MIDDLE
 from ._common import rounded
 
 DEFAULT_SDRBOX = "https://127.0.0.1:8080"
@@ -264,6 +265,7 @@ def plan(name: str, country: str | None = None) -> Live:
 
 # -- which radio can feed which invention -------------------------------------
 
+NEAR = 0.8  # of the rate an experiment asks for is enough: an RTL-SDR has 2.4 of 2.5 MS/s
 UPCONVERTER_LO = 120e6  # SpyVerter / Ham It Up, the usual HF upconverter
 
 
@@ -326,6 +328,11 @@ def radio_check(
         return None
     f = freq if freq is not None else lv.freq
     if f is None or _reaches(rs, f):
+        if lv.rate and max(dev.rates) < NEAR * lv.rate:
+            return (
+                f"it looks at {lv.rate / 1e6:g} MHz at once, the {dev.label} gives "
+                f"{max(dev.rates) / 1e3:g} kS/s"
+            )
         return None
     why = f"{_mhz(f)} is outside the {dev.label}'s range {reach}"
     if not upconverter and _reaches(radio_ranges(driver, UPCONVERTER_LO, settings), f):
@@ -455,7 +462,7 @@ def radio_blocks(
     # matters after despreading. The DMR scan covers the band around freq and
     # removes the spike itself.
     off = 0.0
-    if spec.kind != "airspy" and not lv.centred:
+    if spec.kind not in CLEAN_MIDDLE and not lv.centred:
         off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
     used = None if wide else 2 * abs(off) + rate
     src = open_source(spec, freq=freq + off, used=used, **hw)
@@ -918,7 +925,7 @@ def _text_lines(name: str, lv: Live, source: str | None, url: str):
         print(
             f"{source}: no such file or radio. {name} live follows a growing log, reads - "
             "(stdin), station:NAME, json:FILE"
-            + (", or a radio (airspy, hackrf, rtlsdr, bladerf)" if lv.feed else ""),
+            + (", or a radio (airspy, airspyhf, hackrf, rtlsdr, bladerf)" if lv.feed else ""),
             file=sys.stderr,
         )
         return 2

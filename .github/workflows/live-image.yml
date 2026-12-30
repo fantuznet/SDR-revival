@@ -28,6 +28,7 @@ on:
       - sdrbox/src/sdrbox/components.txt
       - scripts/06-adsb.sh
       - scripts/10-ais-acars.sh
+      - scripts/14-airspy-hf.sh
       - scripts/09-sd-card.sh
       - scripts/lib.sh
       - scripts/sdrpp-pins.txt

@@ -200,7 +200,7 @@ def radio(
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
     except ImportError as exc:
         raise SpectrumError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
-    from .devices import airspy_native_rate, bypass_unused_xb200, driver_settings, parse_spec
+    from .devices import OWN_RATES, bypass_unused_xb200, driver_settings, native_rate, parse_spec
 
     spec = parse_spec(spec_text)
     settings = driver_settings(dict(settings))
@@ -215,9 +215,9 @@ def radio(
             f"cannot open {spec_text}: {exc or 'not found'}. Is it plugged in, or held by "
             "another program (OpenWebRX+, SDR++, a decoder)?"
         ) from None
-    if spec.kind == "airspy":  # an R2 ignores a Mini rate without a word
+    if spec.kind in OWN_RATES:  # an R2 ignores a Mini rate without a word
         try:
-            airspy_native_rate(dev, SOAPY_SDR_RX, rate)
+            native_rate(spec.kind, dev, SOAPY_SDR_RX, rate)
         except ValueError as exc:
             raise SpectrumError(str(exc)) from None
     for key, value in settings.items():

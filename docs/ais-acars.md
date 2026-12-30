@@ -1,6 +1,6 @@
 # Ships and aircraft messages: AIS and ACARS
 
-Two more decoder stations, on any of the four radios:
+Two more decoder stations, on any of the radios (also an [Airspy HF+](airspy-hf.md)):
 
 | Station | Decoder | Band | What you get |
 | --- | --- | --- | --- |

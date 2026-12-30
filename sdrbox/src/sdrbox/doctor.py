@@ -23,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, oscompat
+from . import __version__, components, oscompat
 from .paths import native
 from .processio import run_control
 
@@ -150,6 +150,7 @@ SDR_USB = {
     ("0bda", "2838"): ("RTL-SDR", 480),
     ("0bda", "2832"): ("RTL-SDR", 480),
     ("1d50", "60a1"): ("Airspy R2", 480),
+    ("03eb", "800c"): ("Airspy HF+", 480),
     ("1d50", "6089"): ("HackRF One", 480),
     ("1fc9", "000c"): ("HackRF One in DFU recovery", 12),
     ("2cf0", "5246"): ("bladeRF 1 (x40/x115)", 5000),
@@ -235,6 +236,11 @@ def usb_links(sysfs: Path = Path("/sys/bus/usb/devices")) -> str:
             )
         elif holder == "usbfs":
             line += "  (open by a program: OpenWebRX+, an sdrbox job or a capture)"
+        if label == "Airspy HF+" and not components.installed("airspy-hf"):
+            line += (
+                "  WARN: its SoapySDR driver is missing, so sdrbox cannot see it. "
+                f"Run: {components.add_hint('airspy-hf')}"
+            )
         lines.append(line)
     return "\n".join(lines) or "(no radio found on the USB bus)"
 

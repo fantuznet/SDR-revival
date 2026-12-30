@@ -88,6 +88,10 @@ def set_overall(kind: str, gain: float, set_total, set_named, known=None) -> dic
     """
     if kind == "airspy" and gain <= AIRSPY_TOP:
         return apply(set_named, {**airspy_stages(gain), **from_env()}, known)
+    if kind == "airspyhf":  # its two stages, without SoapySDR's spreading of negative numbers
+        lna = 6 if gain > 0 else 0
+        rf = min(0, max(-48, 6 * round((gain - lna) / 6)))
+        return apply(set_named, {"LNA": lna, "RF": rf, **from_env()}, known)
     set_total(float(gain))
     return apply(set_named, known=known)
 

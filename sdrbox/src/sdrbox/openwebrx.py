@@ -320,7 +320,7 @@ DEVICE_TYPES: dict[str, DeviceType] = {
     "airspy": DeviceType("airspy", (2_500_000, 10_000_000), 24_000_000, 1_800_000_000),
     "airspyhf": DeviceType(
         "airspyhf",
-        (192_000, 384_000, 768_000, 912_000),
+        (192_000, 384_000, 768_000),
         AIRSPYHF_RANGES[0][0],
         AIRSPYHF_RANGES[1][1],
     ),
@@ -343,6 +343,8 @@ DEVICE_TYPES: dict[str, DeviceType] = {
     ),
 }
 AIRSPY_MINI_RATES = (3_000_000, 6_000_000)  # it ignores an R2's rates without a word
+# Rates that only some firmware of an HF+ has: a station gets one by its `rate:`.
+AIRSPYHF_OTHER_RATES = (256_000, 456_000, 512_000, 650_000, 912_000, 1_024_000, 1_475_000)
 # Both the HF+ Dual Port and Discovery have separate HF and VHF tuners.
 AIRSPYHF_HF_MAX, AIRSPYHF_VHF_MIN = AIRSPYHF_RANGES[0][1], AIRSPYHF_RANGES[1][0]
 RTL_DIRECT = (500_000, 28_800_000)  # RTL-SDR Blog V3 direct sampling (Q branch)
@@ -388,6 +390,8 @@ def _rates(st: Station, driver: str, dtype: DeviceType, warnings: list[str]) -> 
     known = dtype.rates
     if driver == "airspy" and st.rate in AIRSPY_MINI_RATES:
         known = AIRSPY_MINI_RATES
+    if driver == "airspyhf" and st.rate in AIRSPYHF_OTHER_RATES:
+        known = tuple(sorted((*known, st.rate)))
     rates = tuple(r for r in known if not st.rate or r <= st.rate)
     if not rates:
         rates = known[:1]
@@ -418,12 +422,22 @@ def _rf_gain(st: Station, driver: str, warnings: list[str]) -> float | str | Non
                     )
                 return None
         setting = START_GAIN.get(driver)
+    if driver == "airspyhf" and isinstance(setting, int | float):
+        return _hf_stages(setting)
     if setting is None or (isinstance(setting, int | float) and not _is_step(driver, setting)):
         return setting
     try:
         return _written(driver, setting)
     except gainmodel.GainError as exc:
         raise RenderError(f"station {st.name!r}: gain: {exc}") from None
+
+
+def _hf_stages(gain: float) -> str:
+    """The two stages of an HF+ for one number, as sdrdsp/gainenv.py sets them:
+    the preamplifier above 0 dB, the attenuator below. SoapySDR would give a
+    negative number to neither."""
+    lna = 6 if gain > 0 else 0
+    return f"LNA={lna},RF={min(0, max(-48, 6 * round((gain - lna) / 6)))}"
 
 
 def _written(driver: str, setting: Any) -> float | str:

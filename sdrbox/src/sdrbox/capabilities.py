@@ -60,6 +60,12 @@ CAPS: dict[str, Caps] = {
         ext_clock=True,
         converters=("SpyVerter: HF and below, 120 MHz offset (upconverter: spyverter)",),
     ),
+    "airspyhf": Caps(
+        "Airspy HF+",
+        (9e3, 260e6),  # with a gap: ranges() has both parts
+        (192e3, 384e3, 768e3),
+        16,
+    ),
     "hackrf": Caps(
         "HackRF One",
         (1e6, 6000e6),
@@ -127,6 +133,7 @@ class Feature:
     needs: str = ""  # component (components.txt) whose programs it runs; sdrdsp implied
     span: tuple[float, float] | None = None  # an RF range it needs part of (sweeps)
     never: str = ""  # why no radio can do it (listed, always disabled)
+    rate: float = 0  # S/s it needs at once
 
     def component(self) -> str:
         return self.needs or ("sdrdsp" if self.sdrdsp else "")
@@ -269,8 +276,9 @@ FEATURES: tuple[Feature, ...] = (
             {"command": "invent", "name": name},
             sdrdsp=True,
             hint="" if freq else "needs a frequency: add it as a station (command: invent)",
+            rate=rate,
         )
-        for name, (freq, _rate, _secs) in INVENT_LIVE.items()
+        for name, (freq, rate, _secs) in INVENT_LIVE.items()
     ),
     *(
         Feature(
@@ -310,6 +318,7 @@ FEATURES: tuple[Feature, ...] = (
             freq,
             needs="more-decoders",
             hint=hint,
+            rate=2.048e6 if fid == "try-dab" else 0,
         )
         for fid, label, freq, hint in (
             (
@@ -367,6 +376,10 @@ PROGRAMS: dict[tuple[str, str], tuple[str, ...]] = {
 }
 
 
+# As in sdrdsp/inventions/live.py: an RTL-SDR's 2.4 MS/s will do for 2.5.
+NEAR = 0.8
+
+
 def _why(
     f: Feature,
     driver: str,
@@ -385,7 +398,7 @@ def _why(
         return f"{caps.label if caps else driver} is receive-only hardware"
     if not present:
         return "radio not connected"
-    if driver in WEB_RECEIVERS and f.run == "decoder":
+    if driver in WEB_RECEIVERS and driver not in DRIVERS and f.run == "decoder":
         return f"No quick decoder for {WEB_RECEIVERS[driver]}. Use a configured OpenWebRX+ station."
     if f.drivers and driver not in f.drivers:
         return f"needs {' or '.join(f.drivers)}"
@@ -397,6 +410,9 @@ def _why(
         span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs)
         board = f" ({'; '.join(caps.converters)})" if caps and caps.converters else ""
         return f"{format_hz(int(f.freq))} is outside this radio's range {span}{board}"
+    if caps and max(caps.rates) < NEAR * f.rate:
+        most = max(caps.rates)
+        return f"looks at {f.rate / 1e6:g} MHz at once, a {caps.label} gives {most / 1e3:g} kS/s"
     if f.span and rs and not any(lo <= f.span[1] and f.span[0] <= hi for lo, hi in rs):
         span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs)
         want = f"{format_hz(int(f.span[0]))}-{format_hz(int(f.span[1]))}"
@@ -432,7 +448,7 @@ def installed_checker(manager: Any) -> Callable[[str], bool]:
 
 
 def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, v4: bool = False) -> list[str]:
-    if driver in WEB_RECEIVERS:
+    if driver in WEB_RECEIVERS and driver not in CAPS:
         span = ", ".join(
             f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs or ranges(driver, {})
         )
@@ -448,8 +464,9 @@ def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, v4: bool = Fa
         # extension applies to the OpenWebRX+ path only.
         caps = replace(caps, label="RTL-SDR Blog V4", converters=())
     span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs or [caps.rx])
-    rates = "/".join(f"{r / 1e6:g}" for r in caps.rates)
-    out = [f"{caps.label}: {span}, {caps.bits}-bit, {rates} MS/s"]
+    unit, name = (1e3, "kS/s") if max(caps.rates) < 1e6 else (1e6, "MS/s")
+    rates = "/".join(f"{r / unit:g}" for r in caps.rates)
+    out = [f"{caps.label}: {span}, {caps.bits}-bit, {rates} {name}"]
     out.append("Transmit: yes (half duplex)" if caps.tx else "Transmit: no, receive only")
     out.append(f"Bias tee: {caps.bias_tee or 'none'}")
     reference = "yes" if caps.ext_clock else "no"
@@ -684,6 +701,7 @@ def make_extension(args, config, manager) -> FeaturesExtension:
 _BOARDS = {  # the converter option that widens each radio, for the table
     "rtlsdr": ({"direct_samp": "2"}, 0, "direct sampling"),
     "airspy": ({}, 120_000_000, "SpyVerter"),
+    "airspyhf": ({}, 0, ""),
     "hackrf": ({}, 0, ""),
     "bladerf": ({"xb200": "auto"}, 0, "XB-200"),
 }

@@ -25,6 +25,16 @@ class SourceInfo:
     soapy: object = None  # the soapy block, for retuning; None for files
 
 
+class _Rates:
+    """The rates a GNU Radio soapy block offers, for devices.native_rate."""
+
+    def __init__(self, src):
+        self.src = src
+
+    def getSampleRateRange(self, _rx, channel):
+        return self.src.get_sample_rate_range(channel)
+
+
 MAX_TAGS = 1000  # of a source kept before they are counted and forgotten
 
 
@@ -182,11 +192,12 @@ def open_source(
 
     dev = spec.device
     rate = rate or dev.default_rate
+    agc = agc or (dev.own_agc and gain is None)
     gain = dev.default_gain if gain is None else gain
     if freq is None:
         raise ValueError("a frequency is needed for hardware sources")
     tuned = freq + upconverter
-    from .devices import bypass_unused_xb200, check_tuning, driver_settings
+    from .devices import bypass_unused_xb200, check_tuning, driver_settings, native_rate
 
     merged = driver_settings({**dev.settings, **(settings or {})})
 
@@ -198,6 +209,8 @@ def open_source(
 
     src = soapy.source(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     widen(src, rate * times)
+    if spec.kind == "airspyhf":  # an R2 and a Mini are told apart before this
+        native_rate(spec.kind, _Rates(src), 0, rate)
     for key, value in merged.items():
         src.write_setting(key, str(value))
     bypass_unused_xb200(src, spec.kind, tuned, merged)

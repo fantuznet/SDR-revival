@@ -138,6 +138,13 @@ def test_slices_of_a_search_leave_nothing_out_between_them():
     assert gaps(got, bands, "dmr") == []
 
 
+def test_an_hf_plus_searches_the_whole_vhf_band_with_its_narrow_view():
+    bands = [parse_band("dmr-vhf")]
+    got = plan([Radio("hf", ((9e3, 31e6), (64e6, 260e6)), RATES["airspyhf"])], [], bands)
+    assert len(got.looks["hf"]) <= MAX_SLICES
+    assert gaps(got, bands, "dmr") == []
+
+
 def test_a_strip_between_two_followed_slices_is_searched():
     bands = [parse_band("dmr:150M-153M")]
     got = plan([radio()], [control(151.0, "dmr"), control(152.925, "dmr")], bands)
@@ -169,7 +176,8 @@ def test_a_new_plan_has_to_be_worth_the_restart():
 
 
 radios_st = st.lists(
-    st.sampled_from(sorted(RATES)), min_size=1, max_size=5
+    # An HF+ ends at 260 MHz, below most of these targets and bands.
+    st.sampled_from(sorted(set(RATES) - {"airspyhf"})), min_size=1, max_size=5
 ).map(lambda kinds: [radio(f"r{k}", kind) for k, kind in enumerate(kinds)])  # fmt: skip
 targets_st = st.lists(
     st.builds(

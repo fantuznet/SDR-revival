@@ -770,7 +770,8 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
 
     def hw(sp):
         sp.add_argument(
-            "device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, file:<x.sigmf-meta>"
+            "device",
+            help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, file:<x.sigmf-meta>",
         )
         sp.add_argument("freq", help="frequency, e.g. 145.5M")
         sp.add_argument("--rate", help="sample rate (default per device)")

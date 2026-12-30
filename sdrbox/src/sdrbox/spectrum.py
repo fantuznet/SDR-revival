@@ -57,11 +57,18 @@ OWNER = "spectrum view"
 RANGE = {
     "rtlsdr": (24e6, 1766e6),
     "airspy": (24e6, 1800e6),
+    "airspyhf": (9e3, 260e6),
     "hackrf": (1e6, 6000e6),
     "bladerf": (300e6, 3800e6),
 }
-DEFAULT_RATE = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "hackrf": 8e6, "bladerf": 5e6}
-DEFAULT_FREQ = {"rtlsdr": 100e6, "airspy": 100e6, "hackrf": 100e6, "bladerf": 433.92e6}
+DEFAULT_RATE = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "airspyhf": 768e3, "hackrf": 8e6, "bladerf": 5e6}
+DEFAULT_FREQ = {
+    "rtlsdr": 100e6,
+    "airspy": 100e6,
+    "airspyhf": 7.1e6,
+    "hackrf": 100e6,
+    "bladerf": 433.92e6,
+}
 MAX_RATE = 20e6
 MAX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
 BINS = (256, 512, 1024, 2048, 4096, 8192, 16384)  # the last is a 22 kB line a row
@@ -574,11 +581,10 @@ class SpectrumExtension(Extension):
             raise SpectrumError(f"frequency: {exc}") from None
         rs = self._ranges(r)
         if not any(lo <= freq <= hi for lo, hi in rs):
-            lo, hi = self._span(r)
+            reach = " or ".join(f"{lo / 1e6:g}-{hi / 1e6:g}" for lo, hi in sorted(rs))
             boards = "" if len(rs) > 1 or rs[0] != RANGE.get(driver) else " without a converter"
             raise SpectrumError(
-                f"{freq / 1e6:g} MHz is outside the {driver} range "
-                f"({lo / 1e6:g}-{hi / 1e6:g} MHz{boards})"
+                f"{freq / 1e6:g} MHz is outside the {driver} range ({reach} MHz{boards})"
             )
         if not 100e3 <= rate <= MAX_RATE:
             raise SpectrumError(f"rate must be 0.1-{MAX_RATE / 1e6:g} MS/s")

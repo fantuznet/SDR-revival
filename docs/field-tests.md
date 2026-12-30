@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 49 of 316 points proven.
+Compared with the issues on 2026-12-30: 49 of 331 points proven.
 
 ### The computer and its radios
 
@@ -108,6 +108,35 @@ It takes a PC with Debian 13 or Ubuntu 26.04.
 - [ ] “02-check-devices.sh airspy” passes.
 - [ ] Short wave through a SpyVerter works in OpenWebRX+, with its power from the bias tee.
 - [x] The schedule for the Meteor satellites records a real pass. *2026-12-26, Airspy R2: Meteor-M2-3 at 45°, the full 15 minutes, and the radio given back*
+
+#### First run of an Airspy HF+
+
+[Issue 563](https://github.com/fantuznet/sdr-revival/issues/563) · 0 of 10 proven · Airspy HF+ · [how it works](airspy-hf.md)
+
+It takes an antenna for short wave and one for VHF.
+
+- [ ] “sudo sdrbox extras install airspy-hf” installs the driver, and “sdrbox devices” lists the radio.
+- [ ] “02-check-devices.sh airspyhf” passes for a minute.
+- [ ] The live spectrum shows a known station at the right frequency, without gaps.
+- [ ] Short wave works in OpenWebRX+: a broadcast is at its frequency.
+- [ ] The APRS station receives packets from the air.
+- [ ] The ship or ACARS station receives messages from the air.
+- [ ] WSPR or FT8 stations are decoded on short wave.
+- [ ] A recording of 15 minutes at 768 kS/s has no lost samples.
+- [ ] “gain: 6” and “gain: -12” make a steady signal stronger and weaker by about that much.
+- [ ] The Windows bundle finds the radio, and its live spectrum runs.
+
+#### Two Airspy R2 on one computer
+
+[Issue 564](https://github.com/fantuznet/sdr-revival/issues/564) · 0 of 5 proven · Airspy R2 / Mini · [how it works](hardware.md#two-airspys-on-one-computer)
+
+It takes two Airspy R2 on one computer.
+
+- [ ] Both are found by serial, and each station keeps its radio when the cables are swapped.
+- [ ] “02-check-devices.sh airspy --together” passes with each radio in its own port.
+- [ ] Behind one USB 2 hub samples are lost, and “sdrbox board” has said so beforehand.
+- [ ] Two stations at 10 MS/s run for an hour without lost samples.
+- [ ] With “bitpack: true” the same signals come in with a quarter less USB traffic.
 
 #### First run of the bladeRF x115 with its XB-200
 

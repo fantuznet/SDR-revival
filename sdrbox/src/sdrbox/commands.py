@@ -28,6 +28,7 @@ class CommandError(ValueError):
 # What a recorder station does without `seconds:` and `rate:`.
 RECORDER_SECONDS = 60
 RECORDER_RATE = 2_400_000
+RECORDER_RATES = {"airspyhf": 768_000}  # its highest in every firmware
 
 
 # Where the .deb puts record-iq.sh and friends.
@@ -512,7 +513,7 @@ RTL433_ALONE = {"airspy": 2_500_000, "hackrf": 2_000_000}
 
 
 def _rtl_433_sliced(st: Station, dev: Device) -> bool:
-    return dev.driver == "bladerf" or (dev.driver in RTL433_ALONE and st.rate is None)
+    return dev.driver in ("airspyhf", "bladerf") or (dev.driver in RTL433_ALONE and st.rate is None)
 
 
 def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -522,14 +523,16 @@ def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> l
     A bladeRF adds a constant about ten times its noise at the tuned frequency,
     a HackRF one of 3 to 50 times, depending on the gain (issue 268): so tune
     beside the sensors, as for AIS and ACARS."""
-    width = st.rate or RTL433_SLICE  # what rtl_433 reads (only a bladeRF sets it here)
+    own = dev.driver == "airspyhf"  # `rate:` is the radio's own, as in its other jobs
+    # What rtl_433 reads (only a bladeRF sets it here).
+    width = RTL433_SLICE if own else st.rate or RTL433_SLICE
     if width > RTL433_SLICE_MAX:
         raise CommandError(
             f"station {st.name!r}: on a bladeRF rtl_433 reads up to "
             f"{RTL433_SLICE_MAX / 1e6:g}M, not {width}"
         )
     beside = max(DC_OFFSET_HZ, width // 2 + 100_000)
-    rate = None  # an Airspy: the lowest rate it has, 2.5M or 3M
+    rate = st.rate if own else None  # an Airspy: the lowest rate it has, 2.5M or 3M
     if dev.driver in FM_PIPE_RATE:
         # The slice has to end within 80 % of the sampled band: the filter's edges.
         need = max(FM_PIPE_RATE[dev.driver], int((beside + width / 2) / 0.4))
@@ -630,8 +633,9 @@ DIREWOLF_VOLUME = ("--volume", "0.25")
 
 # Zero-IF radios (RTL-SDR, HackRF, bladeRF) have a spike at the tuned
 # frequency: sdrdsp tunes this far off and picks the channel out of the band.
-# The Airspy samples a real IF and has no such spike.
+# The Airspy samples a real IF and has no such spike, and libairspyhf takes it out.
 DC_OFFSET_HZ = 250_000
+CLEAN_MIDDLE = ("airspy", "airspyhf")
 
 # One 12.5 kHz channel needs little bandwidth: run the wideband radios at a
 # low rate they do well instead of sdrdsp's defaults (8 and 5 MS/s).
@@ -669,7 +673,7 @@ def _sdrdsp_pipe(
     alone: list[str] | None = None,
 ) -> list[str]:
     """`sdrdsp <command> <radio> <freq> ... --out fd:3 | consumer`: sdrdsp
-    opens the radio (any of the four, local or on an edge node) and hands the
+    opens the radio (any it knows, local or on an edge node) and hands the
     decoder FM audio (rx) or a slice of raw IQ (iq) on fd 3. `alone` is what
     runs instead where GNU Radio is missing, for a decoder that can do without."""
     decoder = st.decoder or ""
@@ -688,7 +692,7 @@ def _sdrdsp_pipe(
         st = replace(st, rate=FM_PIPE_RATE[dev.driver])
     center = st.extra.get("center")
     live = st.extra.get("source") is None  # `source: file:` replays a recording
-    if center is None and live and dev.driver != "airspy":
+    if center is None and live and dev.driver not in CLEAN_MIDDLE:
         center = freq + dc_offset
     argv = [
         "env",
@@ -1052,27 +1056,34 @@ DECODERS = {
 }
 
 
+def _records_with_sdrdsp(driver: str) -> bool:
+    """Where record-iq.sh cannot run, and for a radio whose own recorder it does not know."""
+    return oscompat.WINDOWS or driver in RECORDER_RATES
+
+
 def _sdrdsp_recorder(st: Station, dev: Device, s: Settings, spec: DeviceSpec) -> list[str]:
-    """A recorder on Windows: record-iq.sh needs awk, df and Unix pipes. The file is of
-    the same kind, in recordings/<station> instead of iq/<day>."""
+    """A recorder without record-iq.sh (it needs awk, df and Unix pipes, and the radio's own
+    recorder). The file is of the same kind, in recordings/<station> instead of iq/<day>."""
     seconds = int(st.extra.get("seconds", RECORDER_SECONDS))
     extra = {**st.extra, "command": "record", "seconds": seconds}
-    job = replace(st, run="sdrdsp", rate=st.rate or RECORDER_RATE, extra=extra)
+    rate = st.rate or RECORDER_RATES.get(dev.driver, RECORDER_RATE)
+    job = replace(st, run="sdrdsp", rate=rate, extra=extra)
     try:
         return sdrdsp_jobs.build(job, dev, spec, s)
     except ValueError as exc:
         raise CommandError(f"station {st.name!r}: {exc}") from None
 
 
-def check_room(st: Station, s: Settings) -> None:
+def check_room(st: Station, s: Settings, driver: str = "") -> None:
     """Refuse a recorder's start when the disk would get too full. record-iq.sh does
-    this itself, so it is only for the recorder that replaces it on Windows. The demo
-    records nothing."""
-    if not oscompat.WINDOWS or st.run != "recorder" or s.demo:
+    this itself, so it is only for the recorder that replaces it. The demo records
+    nothing."""
+    if not _records_with_sdrdsp(driver) or st.run != "recorder" or s.demo:
         return
     from . import clean
 
-    need = (st.rate or RECORDER_RATE) * 4 * int(st.extra.get("seconds", RECORDER_SECONDS))
+    rate = st.rate or RECORDER_RATES.get(driver, RECORDER_RATE)
+    need = rate * 4 * int(st.extra.get("seconds", RECORDER_SECONDS))
     disk = shutil.disk_usage(next(p for p in (s.data_dir, *s.data_dir.parents) if p.exists()))
     spare = clean.min_free_bytes(disk.total)
     if disk.free - need < spare:
@@ -1084,7 +1095,7 @@ def check_room(st: Station, s: Settings) -> None:
 
 
 def recorder(st: Station, dev: Device, s: Settings, spec: DeviceSpec | None = None) -> list[str]:
-    if oscompat.WINDOWS and spec is not None:
+    if spec is not None and _records_with_sdrdsp(dev.driver):
         return _sdrdsp_recorder(st, dev, s, spec)
     _local_only(st, dev, "record-iq.sh")
     seconds = int(st.extra.get("seconds", RECORDER_SECONDS))

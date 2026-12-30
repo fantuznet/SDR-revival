@@ -35,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import procio, streamloss, winpipe
+from ..devices import CLEAN_MIDDLE
 
 # Dire Wolf will not start without a config file: a receive-only one.
 WINDOWS = sys.platform == "win32"
@@ -101,7 +102,7 @@ def pipe_command(
     prefix = [python, "-m", "sdrdsp"]
     live = kind != "file"
     rate = NARROW_RATE.get(kind) if live else None
-    centre = ["--center", f"{freq + DC_OFFSET_HZ:.0f}"] if live and kind not in ("airspy",) else []
+    centre = ["--center", f"{freq + DC_OFFSET_HZ:.0f}"] if live and kind not in CLEAN_MIDDLE else []
     if feed == "direwolf":
         need("direwolf")
         conf = workdir / "direwolf-rx.conf"
@@ -309,7 +310,7 @@ def soapy_sweep_lines(
     want = max(_nfft(rate, bin_hz / OVERSAMPLE) * 4, int(rate * dwell))
     settle = int(rate * SETTLE_S)
     centres = tune_plan(lo, hi, rate)
-    zero_if = spec.kind != "airspy"
+    zero_if = spec.kind not in CLEAN_MIDDLE
     sdr.activateStream(stream)
     loss = streamloss.Loss()
     teller = streamloss.Teller(loss)

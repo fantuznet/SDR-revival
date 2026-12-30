@@ -108,8 +108,9 @@ def test_stick_hints_cannot_identify_a_blog_revision(metadata):
 @pytest.mark.parametrize("options", [{"windows": True}, {"edge": True}])
 def test_windows_and_edge_keep_rtl_decoders_and_leave_web_only_receivers_free(options):
     conf = setup([HF, RSP, V4], **options)
-    for name in ("airspyhf", "sdrplay"):
-        assert [s.run for s in conf.stations_for(name)] == ["free"]
+    assert [s.run for s in conf.stations_for("sdrplay")] == ["free"]
+    # The HF+ also has decoders of its own (test_airspyhf.py), none starts by itself.
+    assert not any(s.autostart for s in conf.stations_for("airspyhf") if s.run != "free")
     rtl = conf.stations_for("rtl-v4")
     assert all(st.run == "decoder" for st in rtl)
     assert {"readsb", "rtl_433"} <= {st.decoder for st in rtl}
@@ -226,7 +227,7 @@ def test_web_receiver_menu_respects_the_tuner_gap_and_missing_native_backends():
     )
     assert not capabilities.reaches(capabilities.ranges("airspyhf", {}), 50e6)
     assert any("Blog V4" in line for line in menu["rtl-v4"]["hardware"])
-    for driver in ("airspyhf", "sdrplay"):
+    for driver in ("sdrplay",):
         assert any("OpenWebRX+" in line for line in menu[driver]["hardware"])
         jobs = {f["id"]: f["ok"] for f in menu[driver]["features"]}
         assert jobs["explore"] and not any(jobs[k] for k in ("tx", "adsb", "aprs", "spectrum"))

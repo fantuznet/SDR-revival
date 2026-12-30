@@ -231,13 +231,24 @@ def sweep(grab, bands, gains, rate: float, dwell: float, *, bits: int | None = N
     return rows
 
 
+def default_gains(kind: str) -> list[float]:
+    """The gains a noise map tries on this radio when none are named."""
+    if kind == "airspy":  # steps of its linearity preset
+        return [0, 5, 10, 15, 20]
+    if kind == "airspyhf":  # its attenuator, open at 0
+        return [-24, -18, -12, -6, 0]
+    if kind == "hackrf":  # 48 is the highest round value with the amplifier off
+        return [0, 10, 20, 30, 40, 48]
+    return [0, 10, 20, 30, 40]
+
+
 def cmd_noisemap(args) -> int:
     from .units import parse_hz
 
     if len(args.device) > 1024 or len(args.antenna) > 256:
         raise ValueError("radio argument or antenna label too long")
     bands = parse_bands(args.bands)
-    gains = [0, 10, 20, 30, 40]
+    gains = default_gains(args.device.partition(":")[0].lower())
     if args.gains is not None:
         if len(args.gains) > 1024 or args.gains.count(",") >= MAX_GAINS:
             raise ValueError(f"choose up to {MAX_GAINS} gains")
@@ -263,10 +274,6 @@ def cmd_noisemap(args) -> int:
         bits = ADC_BITS.get(spec.kind)
         if gainenv.from_env():
             raise ValueError(f"unset {gainenv.ENV} so fixed stage gains do not override the sweep")
-        if args.gains is None and spec.kind == "airspy":
-            gains = [0, 5, 10, 15, 20]
-        if args.gains is None and spec.kind == "hackrf":
-            gains.append(48)  # the highest round value with the amplifier off
         gmin, gmax = dev.gain_range
         if any(not gmin <= g <= gmax for g in gains):
             raise ValueError(f"{spec.kind} gains must be between {gmin:g} and {gmax:g} dB")
@@ -319,11 +326,13 @@ def cmd_noisemap(args) -> int:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("noisemap", help="noise floor, signals and best gain per band")
-    p.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, or simulate")
+    p.add_argument(
+        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, or simulate"
+    )
     p.add_argument("--bands", required=True, help="start:stop list, e.g. 88M:108M,144M:146M")
     p.add_argument(
         "--gains",
-        help="gains to try in dB (Airspy: steps 0 to 21, by default 0,5,10,15,20; others 0,10,20,30,40, HackRF also 48)",
+        help="gains to try in dB (Airspy: steps 0 to 21, by default 0,5,10,15,20; Airspy HF+: -24 to 0, its attenuator; others 0,10,20,30,40, HackRF also 48)",
     )
     p.add_argument("--rate", help="native rate by default, e.g. 2.5M on Airspy R2, 3M on Mini")
     p.add_argument("--dwell", type=float, default=0.1, help="seconds per step")

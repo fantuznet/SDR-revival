@@ -119,8 +119,8 @@ check "USB Wi-Fi and Ethernet firmware is there (Realtek, MediaTek)" bash -c \
 
 info "Software, run from the image"
 check "sdrbox --version" chroot "$R" sdrbox --version
-check "SoapySDR has all four radio modules" bash -c \
-  "chroot '$R' SoapySDRUtil --info > /tmp/soapy.txt 2>&1; for m in rtlsdr airspy hackrf bladerf; do grep -q \$m /tmp/soapy.txt || exit 1; done"
+check "SoapySDR has all radio modules" bash -c \
+  "chroot '$R' SoapySDRUtil --info > /tmp/soapy.txt 2>&1; for m in rtlsdr airspy airspyhf hackrf bladerf; do grep -q \$m /tmp/soapy.txt || exit 1; done"
 check "edge wizard on a Pi 3 (simulated radios)" bash -c \
   "chroot '$R' env SDRBOX_BOARD=pi3 sdrbox --config /tmp/s.yaml setup --yes --dry-run --simulate demo | grep -q 'Edge-node profile'"
 check "readsb --version" bash -c "chroot '$R' /usr/local/bin/readsb --version 2>&1 | grep -qi readsb"

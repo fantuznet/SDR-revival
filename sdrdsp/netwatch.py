@@ -143,7 +143,7 @@ class SoapyRadio:
 
             hackrf.restore_for(spec)  # another program can have left it beside every frequency
         from . import gainenv
-        from .devices import DEVICES, airspy_native_rate, check_tuning, driver_settings
+        from .devices import DEVICES, OWN_RATES, check_tuning, driver_settings, native_rate
         from .inventions.live import pick_rate
         from .spectrum import confirm_rate
 
@@ -157,8 +157,8 @@ class SoapyRadio:
         self.rx = rx = soapy.SOAPY_SDR_RX
         rate = chosen = float(hw.get("rate") or 0)
         self.dev = dev = soapy.Device(spec.soapy_args())
-        if spec.kind == "airspy":  # an R2 and a Mini differ
-            rate = airspy_native_rate(dev, rx, rate or None)
+        if spec.kind in OWN_RATES:  # an R2 and a Mini differ
+            rate = native_rate(spec.kind, dev, rx, rate or None)
         self.rate = rate = rate or pick_rate(spec.kind, WANTED_RATE)
         if rate > MAX_RATE:
             raise WatchError(f"at most {MAX_RATE / 1e6:g} MS/s")
@@ -632,7 +632,9 @@ def add_parser(sub) -> None:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("radio", help="rtlsdr, airspy, hackrf, bladerf (:serial=...), sim, or demo")
+    p.add_argument(
+        "radio", help="rtlsdr, airspy, airspyhf, hackrf, bladerf (:serial=...), sim, or demo"
+    )
     p.add_argument("--slice", action="append", help="visit every round, e.g. tetra+dmr:460M")
     p.add_argument("--search", action="append", help="visit in turn, one per round")
     p.add_argument("--dwell", type=float, default=10.0, help="seconds per visit (default 10)")

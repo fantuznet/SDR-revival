@@ -75,7 +75,7 @@ NOISE_OF = {"all": JOBS}  # the bands a radio is checked on that took every sour
 GPS_EVERY_S = 90.0  # a GPS snapshot per sky-view radio this often while listening
 # HackRF: the highest round gain with the amplifier off (SoapyHackRF switches it on
 # from 52). At 30 dB its 8-bit steps hid every signal a real antenna brought.
-NOISE_GAIN = {"rtlsdr": 30.0, "airspy": 15.0, "hackrf": 48.0, "bladerf": 30.0}
+NOISE_GAIN = {"rtlsdr": 30.0, "airspy": 15.0, "airspyhf": 0.0, "hackrf": 48.0, "bladerf": 30.0}
 DURATIONS = (60, 300, 900, 1800, 3600, 7200)
 MIN_S, MAX_S = 10, 86_400
 LIVE_EVERY_S = 10.0

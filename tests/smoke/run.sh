@@ -9,7 +9,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 SMOKE="$HERE/../../scripts/05-smoke-test.sh"
-TOOLS=(lsusb rtl_test rtl_sdr airspy_info airspy_rx hackrf_info hackrf_transfer bladeRF-cli SoapySDRUtil sdrbox)
+TOOLS=(lsusb rtl_test rtl_sdr airspy_info airspy_rx airspyhf_info airspyhf_rx hackrf_info hackrf_transfer bladeRF-cli SoapySDRUtil sdrbox)
 
 W=$(mktemp -d); trap '[[ -n "${SMOKE_KEEP:-}" ]] || rm -rf "$W"' EXIT
 FAILS=0; TESTS=0
@@ -220,6 +220,10 @@ check "a hung airspy_info is stopped and FAILs" bash -c "[[ $RC == 1 && $((SECON
 DEV_SCENARIO=two-airspys devcheck airspy --together
 check "two Airspys are both identified and streamed" bash -c "[[ $RC == 0 ]] && grep -q 'airspy#1693 stream: 8192 S/s' '$OUT' && grep -q 'airspy#E8F6 stream: 8192 S/s' '$OUT'"
 check "each Airspy is opened by its serial" bash -c "grep -q '^airspy_rx -s 0xA74068C82F531693 ' '$W/calls-$RUN.log' && grep -q '^airspy_rx -s 0xB7F3B2C9A1D0E8F6 ' '$W/calls-$RUN.log'"
+DEV_SCENARIO=hf-plus devcheck airspyhf
+check "an Airspy HF+ is identified and streams at a rate every firmware has" bash -c "[[ $RC == 0 ]] && grep -q 'airspyhf identify: 1 receiver' '$OUT' && grep -q '^airspyhf_rx .*-a 768000 ' '$W/calls-$RUN.log'"
+DEV_SCENARIO=pass devcheck all
+check "a box without an HF+ is not blamed for it" bash -c "! grep -q airspyhf '$OUT'"
 start=$SECONDS; HANG=hackrf_transfer devcheck hackrf
 check "a hung hackrf_transfer is stopped and FAILs" bash -c "[[ $RC == 1 && $((SECONDS - start)) -lt 20 ]] && grep -q 'hackrf_transfer hung' '$OUT'"
 

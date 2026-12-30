@@ -42,7 +42,7 @@ def add_parser(sub) -> None:
     actions = p.add_subparsers(dest="calls_cmd", required=True)
     actions.add_parser("allowed", help="what may be opened here, and why, as JSON")
     lv = actions.add_parser("live", help="record with a radio until stopped")
-    lv.add_argument("radio", help="rtlsdr, airspy, hackrf, bladerf (:serial=...)")
+    lv.add_argument("radio", help="rtlsdr, airspy, airspyhf, hackrf, bladerf (:serial=...)")
     lv.add_argument("--rate", help="sample rate (default: the radio's slowest from 1 MS/s)")
     lv.add_argument("--gain", type=float, help="radio gain (dB)")
     lv.add_argument("--setting", action="append", help="Soapy setting key=value (biastee=true)")

@@ -35,6 +35,7 @@ import argparse
 import contextlib
 import copy
 import difflib
+import math
 import os
 import re
 import shutil
@@ -53,6 +54,7 @@ from . import board as boards
 from . import commands, fileio, regions
 from . import config as cfg
 from .inventory import (
+    AIRSPYHF_RANGES,
     LOCAL_DRIVERS,
     MAX_EXTRA_DRIVERS,
     RTL_V4_USB,
@@ -65,6 +67,7 @@ from .inventory import (
 )
 from .oscompat import WINDOWS
 from .paths import native
+from .sdrdsp_jobs import DRIVERS
 from .units import parse_hz
 from .yamledit import flow, newline_of, revise
 
@@ -565,11 +568,13 @@ WINDOWS_STATIONS = (
 BLADERF_NATIVE_HZ = 300_000_000
 
 
-def _windows(p: Proposal, name: str, *, first: bool, from_hz: float = 0) -> None:
+def _windows(
+    p: Proposal, name: str, *, first: bool, from_hz: float = 0, to_hz: float = math.inf
+) -> None:
     """The decoders for one radio on Windows. The first radio starts with the
     sensors, since anyone has some around; everything else waits for a click."""
     for station, decoder, freq in WINDOWS_STATIONS:
-        if parse_hz(freq) >= from_hz:
+        if from_hz <= parse_hz(freq) <= to_hz:
             auto = {} if first and station == "ism" else {"autostart": False}
             here = p.tuning(station, freq)
             _add_station(p, station, device=name, run="decoder", decoder=decoder, **here, **auto)
@@ -590,6 +595,9 @@ def _propose_windows(
             _windows(p, _add_device(p, _rtl_name(dev), dev, found), first=first)
         elif kind == "airspy":
             _windows(p, _add_device(p, "airspy", dev, found), first=first)
+        elif kind == "airspyhf":
+            name = _add_device(p, kind, dev, found)
+            _windows(p, name, first=first, to_hz=AIRSPYHF_RANGES[1][1])
         elif kind == "bladerf":
             name, low = _bladerf(p, dev, found, prompter, choice(dev), previous)
             _windows(p, name, first=first, from_hz=0 if low else BLADERF_NATIVE_HZ)
@@ -692,7 +700,9 @@ def propose(
     for dev in candidates:
         kind = model(dev)
         if kind in WEB_RECEIVERS and p.needs(dev):
-            if board.edge:
+            if board.edge and kind in DRIVERS:
+                _edge_shared(p, dev, found, board, xb200)
+            elif board.edge:
                 _left_free(p, dev, found)
             else:
                 _web_receiver(p, dev, found)

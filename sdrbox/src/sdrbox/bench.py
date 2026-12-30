@@ -44,7 +44,13 @@ from .units import format_hz, parse_freq, parse_hz
 
 DEFAULT_REPORT_DIR = native("/var/lib/sdrbox/bench")
 # A tuning frequency every radio reaches without a converter.
-DEFAULT_FREQ = {"rtlsdr": 100e6, "airspy": 100e6, "hackrf": 100e6, "bladerf": 433.92e6}
+DEFAULT_FREQ = {
+    "rtlsdr": 100e6,
+    "airspy": 100e6,
+    "airspyhf": 100e6,
+    "hackrf": 100e6,
+    "bladerf": 433.92e6,
+}
 # Tuning range without converters (Hz); the bladeRF reaches lower with the XB-200.
 RANGE = {
     "rtlsdr": (24e6, 1766e6),

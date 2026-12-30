@@ -518,15 +518,15 @@ applies to every band of that station.
 | Airspy R2 / Mini | `airspy` | `serial=<hex serial>` | R2: 2.5, 10 MS/s. Mini: 3, 6 MS/s with `rate: 6M` on the station | 24 MHz-1.8 GHz; HF only with `upconverter: spyverter` on the device |
 | bladeRF x115 | `bladerf` | `serial=...,xb200=auto` | 2, 4, 5, 10 MS/s | 300 MHz-3.8 GHz; down to 60 kHz with the XB-200 (`options: {xb200: auto}`) |
 | HackRF + PortaPack | `hackrf` | `serial=...` | 2, 4, 8, 10 MS/s | 1 MHz-6 GHz; usually kept `free` for SDR++ and TX, PortaPack in HackRF mode |
-| Airspy HF+ Dual Port / Discovery | `airspyhf` | `serial=...` | 192, 384, 768, 912 kS/s | 9 kHz–31 MHz and 64–260 MHz |
+| Airspy HF+ Dual Port / Discovery | `airspyhf` | `serial=...` | 192, 384, 768 kS/s; [others](airspy-hf.md#sample-rates) with `rate:` on the station | 9 kHz–31 MHz and 64–260 MHz |
 | SDRplay RSP | `sdrplay` | `serial=...` | per device | The bridge allows 1 kHz–2 GHz. Check the [model and input](rf-frontend.md#check-the-receiver-input) before adding bands. |
 
 ### Manual HF and VHF stations
 
 On a full Linux box, `sdrbox setup` offers newly detected receivers a manual
 station with `profiles: [40m, 20m, 2m]` and `autostart: false`. The station
-requires a unique, usable serial. Windows and edge nodes leave the Airspy
-HF+ and SDRplay free. The V4 keeps the usual RTL decoder assignments on
+requires a unique, usable serial. Windows and edge nodes leave the SDRplay
+free and give the Airspy HF+ [other work](airspy-hf.md#what-setup-proposes). The V4 keeps the usual RTL decoder assignments on
 every platform. Existing stations stay in place. Preview the setup
 and, after saving, check one station by its actual name.
 
@@ -564,8 +564,8 @@ stations:
 ```
 
 The host and the OpenWebRX+ installation both need the corresponding
-drivers. Debian 13 packages [airspyhf](https://packages.debian.org/trixie/airspyhf)
-for vendor utilities. Check separately for the SoapyAirspyHF module. The
+drivers. The host gets the Airspy HF+ driver with
+[`sdrbox extras install airspy-hf`](airspy-hf.md#install-the-driver). The
 Airspy One module serves R2 and Mini. For the Blog V4, an older driver
 can appear to tune successfully while showing [missing or misplaced signals](https://www.rtl-sdr.com/v4/).
 Check the driver loaded by the receiving process before changing gain.
@@ -573,8 +573,8 @@ Check the driver loaded by the receiving process before changing gain.
 A generic RTL label or an R828D tuner alone cannot identify a V4.
 The wizard includes both USB strings in the V4 match so that an offline
 preview uses the same limits. Leave `direct_sampling` and `direct_samp` out.
-The live sdrdsp jobs still use the generic RTL limits. Airspy HF+ and SDRplay
-have no native sdrdsp source. These setup and rendering paths have been
+The live sdrdsp jobs still use the generic RTL limits. SDRplay has no native
+sdrdsp source. These setup and rendering paths have been
 tested with simulated radios. Physical reception and sustained sample rates
 remain to be checked on the installed hardware.
 
