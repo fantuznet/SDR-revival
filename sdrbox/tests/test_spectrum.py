@@ -3,11 +3,14 @@
 import asyncio
 import base64
 import json
+import os
 import subprocess
 import threading
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -521,3 +524,51 @@ def test_retune_keeps_the_radio_when_the_old_feed_exits_late(setup):
     assert m.leases.holder("rtlsdr:1") == sp.OWNER and new.proc.poll() is None
     ext.close(new, b)
     assert wait_for(lambda: m.leases.holder("rtlsdr:1") is None, 5)
+
+
+def test_a_meter_reads_along_while_a_station_records(setup, tmp_path):
+    """The radio stays with the recording: whoever turns the dish sees its level."""
+    m, ext = setup
+    m.config.stations["pass"] = cfg.parse(
+        {**STATIONS, "stations": {"pass": {"device": "rtl", "run": "recorder", "freq": "1691M"}}}
+    ).stations["pass"]
+    started = time.time() - 5
+    job = SimpleNamespace(name="pass", state="running", started_at=started, argv=["x", "metop-b"])
+    m.supervisor.active_on = lambda key: [job] if key == "rtlsdr:1" else []
+    asked = {"near": "1691M:441k"}
+    row = next(d for d in ext.sources()["devices"] if d["name"] == "rtl")
+    assert not row["ok"] and row["recording"] is None  # it has not written anything yet
+    folder = tmp_path / "data" / "iq" / f"{datetime.now(UTC):%Y-%m-%d}"
+    folder.mkdir(parents=True)
+
+    def file(name, age=0.0):
+        meta = {"global": {"core:datatype": "ci16_le", "core:sample_rate": 2.4e6},
+                "captures": [{"core:frequency": 1691e6}]}  # fmt: skip
+        (folder / f"{name}.sigmf-meta").write_text(json.dumps(meta))
+        data = folder / f"{name}.sigmf-data"
+        data.write_bytes(bytes(400))
+        os.utime(data, (time.time() - age,) * 2)
+        return folder / f"{name}.sigmf-meta"
+
+    mine = file("20260101T000000Z_rtlsdr_1691.0000MHz_metop-b")
+    file("20260101T000001Z_airspy_1691.0000MHz_other")  # another radio's
+    file("20250101T000000Z_rtlsdr_1691.0000MHz_metop-b", age=3600)  # an earlier pass
+    row = next(d for d in ext.sources()["devices"] if d["name"] == "rtl")
+    assert row["recording"] == {"station": "pass", "freq": 1691e6, "rate": 2.4e6}
+    key, argv, params = ext.plan("device:rtl", asked)
+    assert key == "recording:rtl" and "device_key" not in params
+    assert argv[argv.index("--source") + 1] == f"growing:{mine}"
+    feed, viewer = ext.open("device:rtl", asked)  # no lease is taken from the station
+    drain(viewer)
+    ext.close(feed, viewer)
+    # The picture of the band is not read from a file that grows.
+    assert "growing" not in " ".join(ext.plan("device:rtl", {})[1])
+    job.state = "stopping"
+    assert ext.plan("device:rtl", asked)[0] == "device:rtl"
+
+
+def test_a_meter_for_a_wide_signal_takes_a_rate_that_holds_it(setup):
+    _, ext = setup
+    for near, rate in (("1691M:441k", "2400000"), ("1701.3M:3.5M", "5000000")):
+        _, argv, _ = ext.plan("device:blade", {"freq": "1701.5M", "near": near})
+        assert float(argv[argv.index("--rate") + 1]) >= float(rate)

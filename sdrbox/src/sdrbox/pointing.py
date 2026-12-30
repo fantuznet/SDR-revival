@@ -55,7 +55,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import boxconf, fileio, regions
+from . import boxconf, fileio, regions, weathersats
 from .coverage import angle_diff, compass
 
 GRID = 5  # degrees between the points of a pattern
@@ -81,7 +81,7 @@ FAST_DEG_S = 15.0  # turned faster than this, the level lags behind the antenna
 ID_RE = re.compile(r"^\d{8}-\d{6}(-\d{1,3})?$")
 PASS_HOURS = 24
 PASS_POINTS = 400
-MAX_SATELLITES = 40
+MAX_SATELLITES = 80
 PASSES_MEMO_S = 60.0
 ORBITS_MEMO_S = 600.0
 C_KM_S = 299792.458
@@ -909,12 +909,13 @@ def make_extension(args, config, manager):
 
         def orbits(self) -> dict[str, Any]:
             """Satellites the box knows: those on the traffic map, those of the Ham
-            info panel, and what another feature offers as manager.satellite_orbits."""
+            info panel, those of the schedules, and the weather satellites."""
             found = dict(getattr(getattr(self.manager, "traffic_map", None), "orbits", None) or {})
-            more = getattr(self.manager, "satellite_orbits", None)
-            if callable(more):
-                with contextlib.suppress(Exception):
-                    found = {**more(), **found}
+            for more in ("satellite_orbits", "weather_orbits"):
+                more = getattr(self.manager, more, None)
+                if callable(more):
+                    with contextlib.suppress(Exception):
+                        found = {**more(), **found}
             if not self.demo():
                 found = {**self._ham_orbits(set(found)), **found}
             return dict(sorted(found.items())[:MAX_SATELLITES])
@@ -982,7 +983,10 @@ def make_extension(args, config, manager):
 
             here = self.known_place(lat, lon)
             orbits = self.orbits()
+            weather = weathersats.find(sat)
             name = sat if sat in orbits else None
+            if name is None and weather and weather.name in orbits:
+                name = weather.name
             if name is None:
                 orbit = find(list(orbits.values()), sat)
                 name = next((n for n, o in orbits.items() if o is orbit), None)
@@ -994,7 +998,8 @@ def make_extension(args, config, manager):
                 )
             now = datetime.now(UTC)
             try:
-                return {"time": now.timestamp(), **pass_view(name, orbits[name], here, now)}
+                view = pass_view(name, orbits[name], here, now)
+                return {"time": now.timestamp(), **view, "signals": weathersats.signals(name)}
             except SatError as exc:
                 raise PointError(str(exc)) from None
 

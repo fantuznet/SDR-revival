@@ -3,6 +3,7 @@ streamed as JSON lines for the dashboard's live spectrum and waterfall.
 
     python3 -m sdrdsp spectrum --simulate --freq 433.92M --rate 2.4M
     python3 -m sdrdsp spectrum --source file:rec.sigmf-meta --loop
+    python3 -m sdrdsp spectrum --source growing:rec.sigmf-meta --near 1701.3M:3.5M
     python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 144.8M --rate 2.4M
     python3 -m sdrdsp spectrum --source rtlsdr --freq 145.75M --near 145.5M:100k
 
@@ -47,7 +48,9 @@ the picture ("min_db", "max_db", "data") it has
     "at"          when the middle of the samples came, on the clock of "t"
 
 A recording plays at its own speed (one row every 1/fps seconds of samples),
-so it looks like the live band it was taken from. Only numpy is needed for
+so it looks like the live band it was taken from. growing: is a recording that
+another program is still writing: each row is its newest samples, so one sees the
+level of a satellite while its pass is recorded. Only numpy is needed for
 --simulate and recordings; a radio needs SoapySDR's Python module
 (python3-soapysdr). Receive only: nothing here can transmit.
 """
@@ -57,6 +60,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import os
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -76,6 +80,7 @@ RANGE_ALPHA = 0.03
 NEAR_RATE = 3e6
 NEAR_SLICE_S = 0.008
 NEAR_MIN_BINS = 4
+GROWING_S = 5.0  # a recording that got no samples for so long is over
 FULL_SCALE = 0.97  # an 8-bit stick ends at 127/128
 
 
@@ -170,6 +175,36 @@ def recording(base: str, n: int, fps: float, loop: bool = False) -> Iterator:
             iq = _complex(np.asarray(mm[2 * s0 : 2 * (s0 + n)]), meta["datatype"])
         yield s0 / rate, iq
         row += 1
+
+
+def growing(
+    base: str,
+    n: int,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Iterator:
+    """Rows of a recording that is still being written: always its newest samples.
+    What lies between two rows is not read, and the end is when nothing comes any more."""
+    meta = sigmf_io.read_meta(base)
+    bps, comp = sigmf_io.DATATYPES[meta["datatype"]]
+    single = meta["datatype"] == "cf32_le"
+    rate, path = float(meta["sample_rate"]), meta["data"]
+    seen, grew = -1, clock()
+    with open(path, "rb", buffering=0) as f:
+        while True:
+            count = os.fstat(f.fileno()).st_size // bps
+            if count == seen or count < n:
+                if clock() - grew > GROWING_S:
+                    return
+                sleep(0.02)
+                continue
+            seen, grew = count, clock()
+            f.seek((count - n) * bps)
+            raw = f.read(n * bps)
+            if len(raw) < n * bps:  # it was cut short
+                return
+            iq = np.frombuffer(raw, np.complex64) if single else np.frombuffer(raw, comp)
+            yield (count - n) / rate, iq if single else _complex(iq, meta["datatype"])
 
 
 def recording_info(base: str) -> tuple[float, float]:
@@ -565,6 +600,12 @@ def open_stream(args) -> tuple[Iterator, dict, streamloss.Loss | None]:
         n = samples(rate)
         src = recording(base, n, args.fps, args.loop)
         kind = "recording"
+    elif args.source and args.source.startswith("growing:"):
+        base = args.source[len("growing:") :]
+        freq, rate = recording_info(base)
+        src = growing(base, samples(rate))
+        n = samples(rate)
+        kind = "growing"
     elif args.source:
         if not args.freq:
             raise SpectrumError("a radio needs --freq")
@@ -650,7 +691,11 @@ def add_parser(sub) -> None:
     )
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--simulate", action="store_true", help="a made-up busy band, no hardware")
-    g.add_argument("--source", help="a radio (rtlsdr:serial=..) or file:rec.sigmf-meta")
+    g.add_argument(
+        "--source",
+        help="a radio (rtlsdr:serial=..), file:rec.sigmf-meta, or growing:rec.sigmf-meta "
+        "for one that is still being written",
+    )
     p.add_argument("--freq", help="centre frequency, e.g. 144.8M (radio, --simulate)")
     p.add_argument("--rate", help="sample rate, e.g. 2.4M (default: the radio's)")
     p.add_argument("--gain", type=float, help="dB (default: the radio's automatic gain)")

@@ -29,6 +29,10 @@ With simulated radios (`--simulate demo`) the view shows a made-up busy band
 at the tuned frequency, also on radios whose (stand-in) station runs, so the
 dashboard and the touch kiosk can be tried without hardware. Recordings play
 at their own speed, in a loop.
+
+While a station records, a signal meter (`near`) reads the end of the file it
+writes: the radio stays with the recording, and whoever turns a dish by hand
+sees the level of the satellite.
 """
 
 from __future__ import annotations
@@ -37,11 +41,16 @@ import asyncio
 import collections
 import contextlib
 import json
+import os
 import queue
+import re
 import subprocess
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from itertools import islice
+from pathlib import Path
 from typing import Any
 
 from . import biastee, oscompat
@@ -49,7 +58,7 @@ from .extensions import Extension
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy, Lease
 from .processio import MAX_LINE_BYTES, OutputLineTooLong, bounded_output_lines
-from .sdrdsp_jobs import DRIVERS
+from .sdrdsp_jobs import DRIVERS, recording_folder
 from .sdrdsp_jobs import target as radio_target
 from .units import parse_freq, parse_hz
 
@@ -94,16 +103,44 @@ SHORTWAVE = {
 }
 AVERAGE = (1, 32)  # FFTs averaged per row. A radio needs average * bins / rate seconds.
 DEFAULT_AVERAGE = 4
-NEAR_SPAN = (10e3, 1e6)  # Hz a signal meter may look at around its frequency
+WIDE = 0.7  # of the sample rate a signal meter may look at: the rest shows the noise
+NEAR_SPAN = (10e3, 4e6)  # Hz a signal meter may look at around its frequency
 GAIN_DB = (-20.0, 130.0)  # covers every driver's overall gain; NaN and inf refused
 MAX_FEEDS = 4  # a Pi 3 copes with this many at 10 rows/s
 MAX_VIEWERS = 16  # bound per-page queues even when every page shares one feed
 LINGER_S = 5.0  # keep a source running this long after its last page left
+MAX_LOOKED_AT = 5000  # files of a day, for the one that grows
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}")  # of a recording's label
 QUEUE_ROWS = 40  # rows a slow page may fall behind before it loses old ones
 STDERR_LINES = 5
 STDERR_LINE_CHARS = 2048
 
 Popen = Callable[..., Any]
+
+
+def growing(data: Path, argv: list[str], since: float) -> Path | None:
+    """The .sigmf-meta of what a recording job writes right now. Its file ends with the
+    label that the job was given, so another radio's file is never taken for it."""
+    labels = {a.replace("/", "-") for a in argv if a and len(a) < 200}
+    today = datetime.now(UTC)
+    folders = [data / "iq" / f"{t:%Y-%m-%d}" for t in (today, today - timedelta(days=1))]
+    folders += [data / "recordings" / recording_folder(a) for a in labels if NAME.fullmatch(a)]
+    best: tuple[float, Path] | None = None
+    for folder in folders:
+        try:
+            with os.scandir(folder) as entries:
+                for e in islice(entries, MAX_LOOKED_AT):
+                    if not e.name.endswith(".sigmf-data") or not e.is_file(follow_symlinks=False):
+                        continue
+                    stem = e.name.removesuffix(".sigmf-data")
+                    if not any(stem.endswith(f"_{a}") for a in labels):
+                        continue
+                    changed = e.stat().st_mtime
+                    if changed >= since - 1 and (best is None or changed > best[0]):
+                        best = changed, Path(folder) / f"{stem}.sigmf-meta"
+        except OSError:
+            continue
+    return best[1] if best and best[1].is_file() else None
 
 
 async def _run_with_finalizer(response, scope, receive, send, finalize) -> None:
@@ -493,6 +530,9 @@ class SpectrumExtension(Extension):
             elif holder and holder != OWNER and not sim:
                 item["why"] = f"held by {holder}"
             item["ok"] = "why" not in item
+            # A signal meter can read along while a station records (`near`).
+            rec = self._recorded(jobs[0]) if jobs and not sim else None
+            item["recording"] = {k: rec[k] for k in ("station", "freq", "rate")} if rec else None
             freq, rate = self._device_defaults(name, driver)
             lo, hi = self._span(r)
             item.update(freq=freq, rate=rate, min_freq=lo, max_freq=hi, rates=view_rates(driver))
@@ -523,6 +563,24 @@ class SpectrumExtension(Extension):
             "bins": list(BINS),
             "bands": bands(self.manager.config),
         }
+
+    def _recorded(self, job: Any) -> dict | None:
+        """Frequency and rate of what a station records right now, None if it does not."""
+        from .scheduler import _records
+
+        st = self.manager.config.stations.get(job.name)
+        if not _records(st) or job.state != "running":
+            return None
+        path = growing(self.manager.settings.data_dir, job.argv or [], job.started_at)
+        if path is None:
+            return None
+        try:
+            from .satpictures import describe
+
+            centre, rate, _ = describe(path)
+        except (OSError, ValueError):
+            return None
+        return {"path": str(path), "station": job.name, "freq": centre, "rate": rate}
 
     # -- feeds -------------------------------------------------------------
     def _base(self) -> list[str]:
@@ -579,11 +637,20 @@ class SpectrumExtension(Extension):
         if dev is None:
             raise SpectrumError(f"device {ref!r}: {r.problem or 'not connected'}", 409)
         driver = dev.driver
+        jobs = self.manager.supervisor.active_on(dev.key) if q.get("near") else []
+        if jobs and not self.simulated and (rec := self._recorded(jobs[0])):
+            # The radio stays with its station: the meter reads the file it writes.
+            argv = [*self._base(), "--source", f"growing:{rec['path']}", *common]
+            label = f"{ref}: recording of {rec['station']}"
+            return f"recording:{ref}", argv, {"label": label, "bins": bins, "fps": fps,
+                                              "average": average}  # fmt: skip
         dfreq, drate = self._device_defaults(ref, driver)
         if q.get("near") and driver != "airspy":
             # A station may run wide or very narrow; a meter needs neither. An Airspy
             # knows only its own rates, which the station has right.
             drate = DEFAULT_RATE.get(driver, drate)
+        if q.get("near") and wide > WIDE * drate:  # the whole signal of a satellite
+            drate = next((r for r in sorted(view_rates(driver)) if wide <= WIDE * r), drate)
         try:
             freq = float(parse_freq(q["freq"])) if q.get("freq") else dfreq
             rate = float(parse_hz(q["rate"])) if q.get("rate") else drate

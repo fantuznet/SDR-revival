@@ -723,6 +723,12 @@ def cmd_reduce(args):
     narrow.main(args)
 
 
+def cmd_weathersignal(args):
+    from . import weathersignal
+
+    weathersignal.main(args)
+
+
 def cmd_downlink(args):
     from . import downlink
 
@@ -898,6 +904,14 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
     )
     small.add_argument("--json", action="store_true")
     small.set_defaults(fn=cmd_reduce)
+
+    from . import weathersignal
+
+    made = sub.add_parser(
+        "weathersignal", help="made-up signal of a weather satellite, to try the decoding"
+    )
+    weathersignal.add_arguments(made)
+    made.set_defaults(fn=cmd_weathersignal)
 
     sat = sub.add_parser(
         "downlink",
