@@ -20,6 +20,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrbox plan --at 08:00` stays at 8 o'clock when the clocks change before it.
   A duration or a time window that is far too long gives a sentence instead of
   a traceback, and so does a recording's name that the disk refuses.
+- The 3D map answers clicks while it plays a day on a slow computer. Between two pictures it
+  now rests as long as the last one took to draw (#548).
 
 - Update references for RF mapping, aircraft messages, satellite tracking
   and radio networks. Clarify local dashboard access and CodeQL coverage.
@@ -51,6 +53,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   mode of an idle RSPduo when its driver lists multiple modes.
 
 ### Added
+
+- A schedule whose radio is taken can go to [another free radio or record a shorter
+  time](docs/radio-plan.md#another-radio-or-a-shorter-run) (`station:` as a list,
+  `at_least:`). A station that lent its radio no longer comes back for a moment between
+  two runs. The Fleet page shows
+  [what all boxes have planned](docs/fleet.md#planned-on-all-boxes) (#452).
 
 - [Optional ADS-B interference suppression](docs/adsb.md) for the
   standalone decoder, with a synthetic comparison and CPU costs.

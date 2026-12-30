@@ -425,6 +425,9 @@ schedules:
   higher `priority` wins, then the one that starts first; the other is skipped
   and shown with the reason. A booking by a person wins over both. All rules,
   bookings and `sdrbox plan`: [radio-plan.md](../docs/radio-plan.md).
+- `station:` can be a list with one station per radio, and `at_least: 40m` allows a
+  shorter run. So a run that something is in the way of goes to a free radio, or
+  gives up its beginning or end, before it is left out.
 - If someone stops the scheduled station by hand, or starts another on its
   device, sdrbox leaves the device alone and calls the run "cut short".
 - A run that cannot start (its radio is off the bus) is tried again every

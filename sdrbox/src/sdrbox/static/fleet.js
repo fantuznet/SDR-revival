@@ -242,6 +242,47 @@
   });
   for (const id of ["fl-pick", "fl-all"]) $(id).addEventListener("change", drawStations);
 
+  // -- Planned on all boxes --------------------------------------------------------
+  // The runs of the next day on every radio of the fleet, on one scale. Who wins on a radio
+  // is that box's own business (its Overview, "Who gets which radio").
+  const AHEAD = 24 * 3600;
+  panel(false, "p-fleet-plan", "Planned on all boxes", "the next 24 hours",
+    `<div class="card"><div id="fl-plan"></div>
+       <details class="small" id="fl-plan-more"><summary>As a list</summary><div style="max-height:320px;overflow:auto"><table id="fl-plan-table"></table></div></details>
+       <div class="small muted" id="fl-plan-note"></div></div>`,
+    drawPlan);
+
+  function drawPlan() {
+    if (!data) return;
+    const rows = [], silent = [];
+    for (const [n, b] of data.boxes.entries()) {
+      if (!b.report) continue;
+      if (!b.report.plan) { silent.push(b.name); continue; }
+      // Its clock may be off: times count from what it calls now.
+      const off = b.here ? 0 : b.offset_s || 0;
+      for (const r of b.report.plan) if (r.end - off > data.now) rows.push({...r, start: r.start - off, end: r.end - off, box: b.name, n, up: b.state === "up"});
+    }
+    rows.sort((a, b) => a.start - b.start);
+    const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    const left = (r) => r.status === "skipped", at = (t) => Math.min(100, Math.max(0, (t - data.now) / AHEAD * 100));
+    const say = (r) => `${r.title}${r.station ? ` (${r.station})` : ""}, ${clock(r.start)} to ${clock(r.end)}${left(r) ? ", left out" : r.status === "running" ? ", runs now" : r.status === "retrying" ? ", tries again" : ""}`;
+    const lanes = new Map();
+    for (const r of rows) { const k = JSON.stringify([r.n, r.radio]); lanes.set(k, [...(lanes.get(k) || []), r]); }
+    const first = new Date(data.now * 1000); first.setMinutes(0, 0, 0); first.setHours(Math.ceil((first.getHours() + 1) / 6) * 6);
+    const ticks = [];
+    for (let t = first.getTime() / 1000; t < data.now + AHEAD; t += 6 * 3600) ticks.push(t);
+    const lines = ticks.map((t) => `<i style="left:${at(t).toFixed(2)}%"></i>`).join("");
+    const scale = `<div class="fl-ticks small muted" aria-hidden="true"><span style="left:0;translate:0">now</span>${ticks.filter((t) => at(t) > 14 && at(t) < 92).map((t) => `<span style="left:${at(t).toFixed(2)}%">${clock(t)}</span>`).join("")}</div>`;
+    sdrbox.patch($("fl-plan"), lanes.size ? [...lanes].sort((a, b) => a[1][0].n - b[1][0].n || (a[0] < b[0] ? -1 : 1)).map(([, runs]) => {
+      const {box, radio} = runs[0], next = runs.find((r) => !left(r)), clashes = next ? runs.filter(left).length : 0;
+      const segs = runs.map((r) => `<div class="fl-seg fl-${esc(r.status)}${r.booked ? " fl-booked" : ""}" title="${esc(say(r))}" style="left:${at(r.start).toFixed(2)}%;width:${Math.max(0.6, at(r.end) - at(r.start)).toFixed(2)}%"></div>`).join("");
+      return `<div class="fl-lane-head small"><b>${esc(box)}</b> ${esc(radio)} <span class="muted">next: ${esc(say(next || runs[0]))}${clashes ? `, ${clashes} left out` : ""}</span></div><div class="fl-lane" role="img" aria-label="${esc(`${box}, ${radio}: ${runs.map(say).join("; ")}`)}">${lines}${segs}</div>`;
+    }).join("") + scale : '<div class="muted">Nothing is planned on any box.</div>');
+    $("fl-plan-more").hidden = !rows.length;
+    sdrbox.patch($("fl-plan-table"), `<tr><th>Box</th><th>Radio</th><th>What</th></tr>${rows.map((r) => `<tr class="${r.up && !left(r) ? "" : "muted"}"><td>${esc(r.box)}</td><td>${esc(r.radio)}</td><td>${esc(say(r))}</td></tr>`).join("")}`);
+    $("fl-plan-note").textContent = silent.length ? `Not known of ${silent.join(", ")}: ${silent.length > 1 ? "their" : "its"} sdrbox is too old to say it.` : "";
+  }
+
   // -- Add a box -------------------------------------------------------------------
   panel(false, "p-fleet-add", "Add a box", "two commands, one on each side",
     `<div class="card"><ol class="fl-steps">

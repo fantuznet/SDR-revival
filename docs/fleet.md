@@ -150,6 +150,17 @@ not in a look back in time, on the
 [touch screen's map](kiosk.md) or in the [3D reception map](reception-3d.md), which
 shows what the antennas of one box hear.
 
+## Planned on all boxes
+
+The panel **Planned on all boxes** has a line for every radio of the fleet with the
+[runs](radio-plan.md) of the next 24 hours: schedules, satellite passes, bookings and what is left
+out because something else has the radio. So a pass that the attic already records need not be
+recorded twice. Below the lines stands the same as a list.
+
+Each box plans for its own radios only, and says at most its next 40 runs. A booking is shown as
+"a booking": the words that somebody wrote with it stay on that box. A box with an older sdrbox does
+not say what it plans, and the panel names it.
+
 ## One message log
 
 The main box can keep a copy of what its paired boxes decode, beside its own

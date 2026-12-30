@@ -69,6 +69,7 @@ from .fleetnode import (
     MAX_DECODES,
     MAX_PROBLEMS,
     MAX_RADIOS,
+    MAX_RUNS,
     MAX_STATIONS,
     REPORT_PATH,
     clip,
@@ -94,6 +95,8 @@ CLOCK_SLACK = 5.0  # a place this far in the future is a clock a little off, not
 STATION_STATES = {
     "running", "held", "starting", "restarting", "stopping", "stopped", "finished", "failed",
 }  # fmt: skip
+
+RUN_STATES = {"planned", "retrying", "running", "skipped"}
 
 
 # -- a report from another box -------------------------------------------------------
@@ -189,6 +192,23 @@ def tidy(raw: Any) -> dict:
             ],
         },
         "hour": _number(raw.get("hour"), 0, 1e9) or 0,
+        # None: its sdrbox does not say it yet.
+        "plan": [
+            {
+                "radio": clip(r.get("radio"), 80),
+                "title": clip(r.get("title"), 80),
+                "station": clip(r.get("station"), 80),
+                "start": _number(r.get("start")),
+                "end": _number(r.get("end")),
+                "status": r["status"],
+                "booked": r.get("booked") is True,
+            }
+            for r in _rows(raw["plan"], MAX_RUNS)
+            if r.get("status") in RUN_STATES
+            and None not in (_number(r.get("start")), _number(r.get("end")))
+        ]
+        if isinstance(raw.get("plan"), list)
+        else None,
         "decodes": [
             {
                 "station": clip(d.get("station"), 80),
