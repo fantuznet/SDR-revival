@@ -134,6 +134,38 @@ after eight scheduled observations without progress. This budget has no
 wall-clock interpretation and cannot prove that physical DMA would stop
 when a processor stalls.
 
+### Coordinated pause under load
+
+The [stream test](tests/check_stream.py) uses the reset guests, their
+mapped DMA and USB interrupt handlers and four staging slots. It separates
+three outcomes.
+
+- **One unstable copy.** The coordinator changes the DMA cursor at four
+  points in the copy while USB owns the preceding block. In 16 trials
+  the affected draft stays unpublished. The next valid block has the
+  expected sequence gap and exact sample bytes. No restart is needed.
+- **Controlled pause.** M0APP requests a pause with a transfer in flight,
+  sometimes during the next copy. M4 finishes pending work and freezes
+  capture. M0APP drains all published blocks in order. Restart requires
+  matching USB receipts, all 16 host returns and two idle observations.
+  M4 advances the stream number while DMA stays disabled. M0APP checks
+  the queue again and confirms readiness. M4 then enables capture and
+  discards two warm-up halves. Across 16 restarts the test checks 42
+  delivered blocks, alternating format and varying the backlog from
+  one to four slots. A pause introduces a sampling gap.
+- **Uncertain ownership or lost readiness.** In 62 cases both guests
+  stop without reclaiming an ambiguous transfer. Cases include a stale
+  queued sequence, a short transfer, a reactivated descriptor, a missing
+  host callback, clock loss and peer failure during DMA enable. Seven
+  polls without progress still allow a valid handoff. The eighth fails
+  the observing core. Late events cannot revive the trial.
+
+The coordinator schedules the polls and supplies clock state and one
+final return per host slot per stream. Actual host resubmission is a
+separate [serialized model](tests/test_host.c). The guest code cannot
+observe physical clock loss, prove controller quiescence or run a USB
+flush. The linked preview has no automatic restart.
+
 ### Returning to stock in simulation
 
 The [return check](return_check.py) retains a simulated stock baseline
@@ -248,12 +280,23 @@ use iteration limits. Board-specific deadlines still require measurement.
 | [Flash identification](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100) | 3 attempts | 1 |
 | Serial flash transmit, busy and receive flags | 4,096 polls per flag per byte | 3 |
 
-Four bad probe replies, a stalled I²C probe returning stale data and
-thirteen separate changes to the pinned NOS configuration add 18 failure
-cases. The CRC covers the object before pointer fixups. It cannot establish
-board identity. Later I²C transfers assume a response.
+Four bad probe replies and thirteen changes to the pinned NOS configuration
+add 17 failure cases. The CRC covers the object before pointer fixups.
+It cannot establish board identity.
 
-Across all 64 cases, 24 reach controller start and 40 park the affected
+At eight I²C0 transaction boundaries the emulator delays the interrupt
+flag to the last of 10,000 polls, withholds it, or supplies the wrong
+LPC master state. The last two cases request a controller disable and
+stop before using stale data. The tuner uses a separate bus.
+
+The four existing Si5351 status reads reject SYS_INIT. If the second
+read selects CLKIN, either later loss indication stops startup. After
+settling, the crystal path checks PLL B and the external path checks
+both A and B. Nine failure cases and two transient or unused PLL controls
+exercise these decisions. There is no extra bus traffic or continuous
+monitoring. The simulation cannot verify the external signal frequency.
+
+Across all 98 cases, 34 reach controller start and 64 park the affected
 core with interrupts masked and a reason in its own `r2_boot_fault`.
 The tests check that a failed DMA enable is cleared, a failed M0APP release
 is withdrawn and flash chip select is released even if the last byte

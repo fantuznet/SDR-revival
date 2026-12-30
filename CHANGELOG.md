@@ -69,7 +69,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   USB and serial flash. It checks configuration integrity and bias latch
   ordering. The simulations reject delayed handoffs after observer loss,
   compare host buffering at 32 and 48 KiB staging and separate ADC copy
-  deadline misses from USB congestion.
+  deadline misses from USB congestion. The M4 batches raw and packed
+  ADC copies. Startup checks I²C replies and the selected clock input
+  and PLLs. The 32 KiB simulation exercises pauses during capture,
+  ordered draining and restart with fresh host and receiver confirmations.
+  It also checks that isolated copy faults leave the next block intact.
   The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with
