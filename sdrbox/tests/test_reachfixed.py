@@ -544,3 +544,107 @@ def test_the_demo_shows_a_weak_side_and_a_weak_band():
     assert json.dumps(out) == json.dumps(c.get("/api/reception/fixed?days=30").json())
     assert c.get("/api/reception/fixed?days=-1").status_code == 422
     eng.close()
+
+
+# ---------------------------------------------------------------- senders that are always on
+
+
+def look(kind, freq, found, rate=2.4e6, seconds=10.0, **more):
+    """One block of the experiment known-senders."""
+    return {"event": "invent", "name": "known-senders", "freq": freq, "rate": rate,
+            "seconds": seconds, "result": {"kind": kind, "senders": found, **more}}  # fmt: skip
+
+
+def test_vor_and_dab_transmitters_are_told_by_their_own_code():
+    known = [
+        listed("FRI Fribourg", 110.85e6, 200, 30, "nav", None, "FRI"),
+        listed("WIL Willisau", 110.25e6, 90, 40, "nav", None, "WIL"),
+        listed("GVA Geneva", 115.75e6, 230, 120, "nav", None, "GVA"),  # outside of the look
+        listed("Hill", 227.36e6, 0, 20, "dab", 60.0, "12-3"),
+        listed("Tower", 227.36e6, 90, 60, "dab", 60.0, "45-17"),
+        listed("Town", 223.936e6, 90, 10, "dab", 60.0),  # its code is on no list
+    ]
+    rows = [
+        (SEEN, JOB, look("nav", 110.5e6, [
+            {"system": "VOR", "name": None, "frequency_hz": 110_850_000, "level_db": 30.0},
+            {"system": "ILS", "name": "IBE", "frequency_hz": 110_100_000, "level_db": 20.0}])),
+        (SEEN + 1, JOB, look("dab", 227.36e6, [
+            {"main": 12, "sub": 3, "frequency_hz": 227_360_000, "level_db": -4.0},
+            {"main": 7, "sub": 7, "frequency_hz": 227_360_000, "level_db": -9.0}], 2.048e6)),
+        (SEEN + 2, JOB, look("dab", 223.936e6, [
+            {"main": 1, "sub": 1, "frequency_hz": 223_936_000, "level_db": -4.0}], 2.048e6)),
+    ]  # fmt: skip
+    eng = engine(rows, Panel(known))
+    out = told(eng)
+    assert states(out) == {
+        "FRI Fribourg": "heard", "WIL Willisau": "missing", "GVA Geneva": "never", "Hill": "heard",
+        # Another one was heard on its block: perhaps it is under that one.
+        "Tower": "unsure", "Town": "heard",
+    }  # fmt: skip
+    assert out["unplaced"] == 1  # 7-7, and not the ILS
+    assert band(out, "nav")["due"] == 2 and band(out, "nav")["looks"] == 1
+    eng.close()
+
+
+def test_two_transmitters_without_a_code_cannot_be_told_apart():
+    known = [listed(n, 223.936e6, az, 20, "dab") for n, az in (("Town", 90), ("Hill", 0))]
+    eng = engine([(SEEN, JOB, look("dab", 223.936e6, [
+        {"main": 1, "sub": 1, "frequency_hz": 223_936_000, "level_db": -4.0}], 2.048e6))],
+        Panel(known))  # fmt: skip
+    out = told(eng)
+    assert states(out) == {"Town": "unsure", "Hill": "unsure"} and out["unplaced"] == 1
+    eng.close()
+
+
+def test_the_vor_are_told_only_after_somebody_looked_for_them():
+    known = [listed("FRI Fribourg", 110.85e6, kind="nav", dbm=None, code="FRI"),
+             listed("One", 98.1e6, code="A123")]  # fmt: skip
+    eng = engine([(SEEN, JOB, scan("fm-stations", 98e6, [fm(98.1e6)]))], Panel(known))
+    assert states(told(eng)) == {"One": "heard"}
+    eng.close()
+
+
+def test_beacons_by_their_call_and_bands_for_themselves():
+    known = [
+        listed("HB9F/B", 144.448e6, 10, 60, "beacon", None),
+        listed("DB0XY", 432.44e6, 40, 70, "beacon", None),
+        listed("F5ZZ/B", 144.41e6, 250, 90, "beacon", None),
+    ]
+    lat, lon = at(120, 80)
+    heard = [
+        {"call": "HB9F", "locator": None, "frequency_hz": 144_451_000, "level_db": 18.0},
+        {"call": "I1ABC", "locator": "JN45AA", "lat": lat, "lon": lon,
+         "frequency_hz": 144_440_300, "level_db": 9.0},
+        {"call": "OK0XX", "locator": "JN79", "lat": 49.5, "lon": 15.0,
+         "frequency_hz": 144_460_000, "level_db": 6.0},
+    ]  # fmt: skip
+    rows = [(SEEN, JOB, look("beacon", 144.45e6, heard, 250e3, 60.0)),
+            (SEEN + 1, JOB, look("beacon", 432.45e6, [], 250e3, 60.0))]  # fmt: skip
+    eng = engine(rows, Panel(known))
+    out = told(eng)
+    assert states(out) == {
+        "HB9F/B": "heard", "DB0XY": "missing", "F5ZZ/B": "missing", "I1ABC": "heard",
+    }  # fmt: skip
+    assert out["unplaced"] == 1  # four characters of a locator are no place
+    high = [(b["part"], b["known"], b["due_heard"]) for b in out["bands"] if b["kind"] == "beacon"]
+    assert high == [(2, 3, 2), (3, 1, 0)]  # 2 m and 70 cm are two bands
+    eng.close()
+
+
+def test_an_fm_repeater_by_its_tone_and_nobody_else():
+    known = [listed("R1", 145.7e6, 10, 20, "repeater", None, "88.5"),
+             listed("R2", 145.6e6, 90, 20, "repeater", None),
+             listed("R3", 145.65e6, 90, 20, "repeater", None)]  # fmt: skip
+    heard = [{"frequency_hz": 145_700_000, "tone": 88.5, "level_db": 20.0},
+             {"frequency_hz": 145_600_000, "tone": None, "level_db": 20.0},
+             {"frequency_hz": 145_500_000, "tone": None, "level_db": 20.0}]  # fmt: skip
+    eng = engine([(SEEN, JOB, look("repeater", 145.7e6, heard, seconds=2.5))], Panel(known))
+    out = told(eng)
+    # Somebody talks on 145.5 MHz: nothing about that is kept.
+    assert states(out) == {"R1": "heard", "R2": "heard", "R3": "few"} and out["unplaced"] == 0
+    eng.close()
+    # Without its tone it is not the repeater.
+    heard = [{"frequency_hz": 145_700_000, "tone": None, "level_db": 20.0}]
+    eng = engine([(SEEN, JOB, look("repeater", 145.7e6, heard, seconds=2.5))], Panel(known))
+    assert not any(s["n"] for s in told(eng)["senders"])
+    eng.close()

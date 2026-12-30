@@ -13,7 +13,7 @@ computer. A few parts ask public services by themselves:
   at, so usually the area of the box. When: while a map is open, for
   pictures that are not stored yet.
 - Orbits of satellites (CelesTrak). They learn: the numbers of the
-  satellites. When: every 12 hours, with sdrbox[sat] installed.
+  satellites, or which list. When: every 12 hours, with sdrbox[sat] installed.
 - Reports about amateur satellites (AMSAT). They learn: nothing about the
   box. When: every 45 minutes, while their passes are planned or listed.
 

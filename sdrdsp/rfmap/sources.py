@@ -431,7 +431,7 @@ def _own_station(row: dict, hz: float) -> dict:
 
 def parse_transmitters(text: str) -> list[dict]:
     """CSV with a header: name,lat,lon,freq_mhz,erp_kw,kind, for FM also station,pi
-    (extra columns ignored)."""
+    and for DAB+ tii, main-sub (extra columns ignored)."""
     out = []
     for row in csv.DictReader(io.StringIO(text)):
         try:
@@ -446,7 +446,10 @@ def parse_transmitters(text: str) -> list[dict]:
             f = math.nan
         if math.isfinite(f):
             half = CHANNEL_HALF_HZ["fm"]
+            code = re.fullmatch(r"\s*(\d{1,2})-(\d{1,2})\s*", row.get("tii") or "")
             more = {"bands": [[f - half, f + half]], **_own_station(row, f)}
+            if kind == "dab" and code:
+                more["tii"] = f"{int(code[1])}-{int(code[2])}"
         else:
             more = _usual(kind, lat, lon)
         try:

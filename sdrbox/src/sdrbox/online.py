@@ -59,7 +59,7 @@ SERVICES = (
             "which part of the map is looked at, so usually the area of the box",
             "while a map is open, for pictures that are not stored yet", "`serve --map-tiles off`"),
     Service("Orbits of satellites", "CelesTrak",
-            "the numbers of the satellites", "every 12 hours, with `sdrbox[sat]` installed",
+            "the numbers of the satellites, or which list", "every 12 hours, with `sdrbox[sat]` installed",
             "`satellites: {tle_file: ...}` in the stations file"),
     Service("Reports about amateur satellites", "AMSAT",
             "nothing about the box", "every 45 minutes, while their passes are planned or listed",

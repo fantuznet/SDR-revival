@@ -95,7 +95,7 @@ the four text fields accepts up to 64 printable characters, gain accepts
 
 An antenna is used on many bands, and how far it hears aircraft at 1090 MHz says
 nothing about 70 cm. With **Every source in turn** one radio goes round everything it can
-receive that tells something about the antenna. **9 of 10 sources** under the choice opens
+receive that tells something about the antenna. **12 of 19 sources** under the choice opens
 the list to tick:
 
 | Source | Part of a round | What it says |
@@ -104,13 +104,21 @@ the list to tick:
 | GPS satellites | one snapshot | which part of the sky is open |
 | DMR repeaters, TETRA cells | 90 s together | 70 cm and around 425 MHz along the ground |
 | FM transmitters | 45 s, in 15 s slices | 88 to 108 MHz along the ground |
+| VOR of airports | 75 s, in 25 s slices | 108 to 118 MHz along the ground |
+| DAB+ transmitters | 45 s, 15 s for each block | 174 to 240 MHz along the ground |
+| Orbcomm satellites | 45 s | 137 MHz toward the sky |
 | APRS | 3 minutes | 2 m |
 | Ships | 90 s | 162 MHz, where there is water |
 | ACARS | 90 s | the air band |
 | Weather balloons | 45 s, in 15 s slices | 400 to 406 MHz up to 30 km high |
 | TETRAPOL cells (Polycom, INPT) | with the networks | how many cells, and how strong |
+| Amateur beacons, time senders | 80 s for each band | 6 m, 2 m, 70 cm and 23 cm; long wave |
+| FM repeaters | 45 s | 2 m and 70 cm, when somebody talks |
+| Iridium, Inmarsat | 45 and 60 s | 1.6 and 1.5 GHz toward the sky |
+| Short-wave beacons (NCDXF) | more than 6 minutes | how much weaker than 100 W is still heard |
 
-With all of them a round takes about a quarter of an hour. A longer survey has more
+The last five rows are off until you tick them: they need an antenna of their own or more
+time. With the usual ones a round takes about a quarter of an hour. A longer survey has more
 rounds and not longer turns, because aircraft and ships move on meanwhile. A short one gives
 each source at least the time it needs to say something and leaves out those at the end of the
 table; the result names them.
@@ -121,6 +129,8 @@ table; the result names them.
 - **The networks** use the bands of the `netwatch:` section in the stations file, or the
   amateur repeaters from 438.2 to 439.4 MHz for DMR and 420 to 431 MHz for TETRA
   ([network watch](network-watch.md)).
+- **DAB+ blocks and VOR** go by your registers and the list in the program: the frequencies with the most
+  known senders within 60 km come first.
 - **TETRAPOL is off until you tick it.** The survey keeps how many cells it heard and how
   strong. It shows no frequency and no place, and opens nothing.
 - **Somebody else may take the radio meanwhile.** Then it stays theirs, and the turns go on when

@@ -35,7 +35,7 @@ import urllib.error
 import urllib.request
 from collections import deque
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -81,6 +81,7 @@ class Live:
     radio_why: str = ""
     text: str = ""  # an "iq" one that also reads text lines (wspr: ALL_WSPR.TXT)
     centred: bool = False  # tune right on freq: a signal or a scan as wide as the block
+    by_freq: bool = False  # rate, seconds and align follow from freq (sdrdsp/known)
 
 
 LIVE: dict[str, Live] = {
@@ -125,6 +126,15 @@ LIVE: dict[str, Live] = {
         hint="a slice of the FM band, 87.5-108 MHz, in Japan and Brazil from 76 MHz "
         "(--rate 10M or 20M sees more of it)",
         centred=True,
+    ),
+    "known-senders": Live(
+        "iq",
+        113e6,
+        2.4e6,
+        10,
+        hint="VOR and ILS 108-118 MHz; also beacons, repeaters, DAB+, time senders, satellites",
+        centred=True,
+        by_freq=True,
     ),
     "doppler-pass": Live(
         "iq", 145.825e6, 48000, 600, hint="a satellite beacon, one pass per block"
@@ -260,6 +270,18 @@ def plan(name: str, country: str | None = None) -> Live:
     from .local import adapt
 
     return adapt(name, LIVE.get(name, Live(None, why="no live input defined")), country)
+
+
+def at(lv: Live, freq: float) -> Live:
+    """The plan for one frequency, where that decides how long and how wide to listen."""
+    if not lv.by_freq:
+        return lv
+    from ..known import look_at
+
+    look = look_at(freq)
+    return replace(
+        lv, freq=freq, rate=look.rate, seconds=look.seconds, align=look.align, centred=look.centred
+    )
 
 
 # -- which radio can feed which invention -------------------------------------
@@ -991,8 +1013,6 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     text = lv.kind == "lines" or (lv.text and spec is None)
     if text:
         if lv.kind != "lines":  # an IQ one fed its decoder's text (wspr: ALL_WSPR.TXT)
-            from dataclasses import replace
-
             lv = replace(lv, kind="lines", suffix=lv.text)
         pipe = None
         if spec is not None:
@@ -1042,8 +1062,19 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
             print(f"  e.g. {ex[0]}", file=sys.stderr)
         print("  radios attached here: sdrdsp devices", file=sys.stderr)
         return 2
-    seconds = args.seconds or lv.seconds
     lost: dict = {}
+    if lv.by_freq:  # what is there decides how to listen
+        from .. import sigmf_io
+
+        try:
+            hz = parse_hz(args.freq) if args.freq else lv.freq
+            if spec.kind == "file":
+                hz = float(sigmf_io.read_meta(spec.args)["frequency"])
+            lv = at(lv, hz)
+        except (ValueError, OSError) as exc:
+            print(f"{name}: {exc}", file=sys.stderr)
+            return 2
+    seconds = args.seconds or lv.seconds
     if spec.kind == "file":
         blocks = file_blocks(spec.args, seconds, realtime=args.realtime)
         tx_check = lambda f: None  # noqa: E731 - a recording cannot be hurt by TX

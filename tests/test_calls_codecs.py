@@ -41,6 +41,14 @@ def test_what_etsis_decoder_is_made_of():
     )
     assert codecs.objects(makefile, "sdecoder") == ["sdecoder.c", "sub_dsp.c", "tetra_op.c"]
     assert codecs.objects(makefile, "ccoder") == []
+    # ETSI's own way: no dependencies, the C files in the command.
+    makefile = (
+        "CFLAGS\t=\t-I.\r\n\r\nSRCS1\t\t=\tscoder.c\t\tsub_dsp.c\r\n\r\n"
+        "SRCS3\t\t=\tsdecoder.c\t\tsdec_tet.c\t\\\r\n\t\t\ttetra_op.c\r\n\r\n"
+        "all:\t\tscoder\tsdecoder\r\n\r\nscoder:\r\n\t$(CC) $(SRCS1) $(CFLAGS) -o scoder\r\n\r\n"
+        "sdecoder:\r\n\t$(CC) $(SRCS3) $(CFLAGS) -o sdecoder\r\n\r\nclean:\r\n\trm -f core *.o\r\n"
+    )
+    assert codecs.objects(makefile, "sdecoder") == ["sdecoder.c", "sdec_tet.c", "tetra_op.c"]
 
 
 def test_only_the_right_file_is_built(home, tmp_path, monkeypatch):

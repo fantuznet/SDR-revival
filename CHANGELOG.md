@@ -17,6 +17,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   tick **This station moves** on the GPS panel. The map, distances, satellite passes and the
   aircraft decoder follow, the reception map and surveys pause under way, and no track is
   kept (#427, [gps.md](docs/gps.md#a-station-that-moves)).
+- More free test signals for an antenna: the experiment `known-senders` finds the VOR of airports,
+  DAB+ transmitters by their own code, amateur beacons and FM repeaters, the short-wave beacons of the
+  NCDXF, time senders, and Orbcomm, Iridium and Inmarsat satellites. The 3D reception map says
+  which of them should have been heard, and the antenna survey takes turns with them. Not
+  tried on a radio yet (#521, #577, [inventions.md](docs/inventions.md#known-senders)).
 - Several passes of a satellite tell more: `sdrbox satpictures orbit NAME` corrects a poor
   orbit, the Decoders page shows the frequency over the weeks in the sun and in the shadow,
   a steady signal says how fast its satellite turns, Meteor-M passes check the radio's clock,

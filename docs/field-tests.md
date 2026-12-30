@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 49 of 335 points proven.
+Compared with the issues on 2026-12-27: 49 of 345 points proven.
 
 ### The computer and its radios
 
@@ -594,6 +594,23 @@ It takes some days of aircraft from the box's own antenna; a second radio, a bal
 - [ ] “Aircraft that are never heard” shows both counts after an hour of “Missed aircraft (online data)”.
 - [ ] The STL file is printed without support, and the .glb file opens in Blender.
 - [ ] On a Raspberry Pi: times, load and size of the database after a week.
+
+#### Known senders judge the antenna
+
+[Issue 577](https://github.com/fantuznet/sdr-revival/issues/577) · 0 of 10 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#known-senders)
+
+It takes one radio, and for each check an antenna for that band.
+
+- [ ] One look at a slice between 108 and 118 MHz names at least one VOR of an airport, and the angle fits the direction on a map.
+- [ ] A DAB+ block with several transmitters shows their codes, and a register or list that has them names the nearest.
+- [ ] Amateur beacons on 144 or 432 MHz are read with their call.
+- [ ] An FM repeater with a CTCSS tone is found on its frequency while somebody talks.
+- [ ] Short-wave beacons on 14.1 MHz are named, and ncdxf.org agrees about who sent at that time.
+- [ ] DCF77 on 77.5 kHz is recognised, with a radio and antenna for long wave.
+- [ ] After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land.
+- [ ] With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon.
+- [ ] The Inmarsat satellite in the south is heard.
+- [ ] An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right.
 
 #### Every band, and one radio for every source in turn
 

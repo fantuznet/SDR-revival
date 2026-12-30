@@ -43,7 +43,7 @@ class Licences(unittest.TestCase):
         return r.returncode, r.stdout + r.stderr
 
     def test_every_part_is_listed_and_every_text_is_there(self):
-        self.assertEqual(self.run_it(), (0, "    3 packages, 2 with their own text\n"))
+        self.assertEqual(self.run_it(), (0, "    3 packages, 2 with a text of their licence\n"))
         listed = (self.stage / "THIRD-PARTY.txt").read_text(encoding="utf-8")
         for d in PINS:
             self.assertIn(f"{d['name']} {d['version']}  ({d['licence']})", listed)
@@ -58,6 +58,16 @@ class Licences(unittest.TestCase):
         self.assertIn("sox (LGPL-2.1-or-later)", said)
         (self.stage / "bin/decoders/rtl_433/LICENSE.txt").unlink()
         self.assertIn("rtl_433: no licence text", self.run_it()[1])
+
+    def test_a_gnu_package_without_its_text_gets_it_from_here(self):
+        """conda-forge's libgcc and mpir bring none."""
+        self.package("libgcc", "GPL-3.0-only WITH GCC-exception-3.1", None)
+        self.package("mpir", "LGPL 3", None)
+        self.assertEqual(self.run_it(), (0, "    5 packages, 4 with a text of their licence\n"))
+        for name, first in (("libgcc/GPL-3.0.txt", "GENERAL PUBLIC"), ("libgcc/GCC-exception-3.1.txt", "GCC RUNTIME"),
+                            ("mpir/LGPL-3.0.txt", "LESSER GENERAL"), ("mpir/GPL-3.0.txt", "GENERAL PUBLIC")):  # fmt: skip
+            text = (self.stage / "licences" / name).read_text(encoding="utf-8")
+            self.assertIn(first, "\n".join(text.splitlines()[:3]))
 
     def test_the_text_is_the_one_of_the_pinned_version(self):
         for d in PINS:

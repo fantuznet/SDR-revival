@@ -18,6 +18,8 @@ window.sdrboxBands = {
     const OF = {
       aircraft: (s) => `minutes in which an aircraft was in direct sight and within ${away(s.within_km)}`, gps: () => "times a satellite stood above the land", sat: () => "steps of 10 s with the satellite above the land",
       fm: () => "transmitters that should be heard here", dmr: () => "repeaters that should be heard here", tetra: () => "repeaters that should be heard here", digi: () => "digipeaters that should be heard here", base: () => "base stations that should be heard here",
+      nav: () => "VOR that should be heard here", dab: () => "transmitters that should be heard here", repeater: () => "repeaters that should be heard here", beacon: () => "beacons that should be heard here",
+      time: (s) => `looks for a sender within ${away(1000)}`, orbcomm: () => "looks at a satellite above the land", iridium: () => "looks at a satellite above the land", inmarsat: () => "looks at a satellite above the land",
     };
     const PLACE = {"outdoor-high": "outdoors above the roof line", "outdoor-low": "outdoors below the roof line", attic: "in the attic", window: "at a window", indoor: "indoors"};
     const long = (s) => (s >= 172800 ? `${num(s / 86400, 1)} days` : s >= 7200 ? `${num(s / 3600, 1)} hours` : s >= 120 ? `${num(s / 60)} minutes` : `${num(s)} s`);
@@ -99,7 +101,7 @@ window.sdrboxBands = {
       if (!d.rows.length) return `<div class="empty">Nothing yet for this antenna and time.</div>${nothing(d.idle)}`;
       return `<p style="margin:4px 0"><b>${count(heard.size, "kind")} of senders</b> on ${count(new Set(d.rows.filter((r) => r.sources.length).map((r) => r.band)).size, "band")}. Every band stands for itself: what an antenna does at 1090 MHz says nothing about 70 cm.</p>
         ${d.findings.length ? `<ul data-findings style="margin:4px 0 6px 18px;padding:0">${d.findings.map((f) => `<li data-kind="${f.kind}">${esc(units.words(f.text))}</li>`).join("")}</ul>` : ""}
-        ${d.without ? `<p class="muted" data-without style="margin:4px 0">FM transmitters, repeaters and coast stations are not judged this time: ${esc(d.without)}</p>` : ""}
+        ${d.without ? `<p class="muted" data-without style="margin:4px 0">Transmitters, repeaters and coast stations are not judged this time: ${esc(d.without)}</p>` : ""}
         ${key(d, T)}<div style="columns:300px;column-gap:10px">${d.rows.map((r) => card(r, d, T)).join("")}</div>
         ${nothing(d.idle)}`;
     }
@@ -113,7 +115,7 @@ window.sdrboxBands = {
     const r = await api(`/api/reception/bands?${r3.query({kind: null, device: null})}`);
     if (!r.ok) { body.innerHTML = `<div class="empty">${esc(await detail(r))}</div>`; return; }
     body.innerHTML = `${window.sdrboxBands.html(await r.json())}
-      <div class="muted" style="margin-top:8px">Aircraft, ships, APRS and balloons say where they are. FM transmitters and repeaters stand on registers and lists, GPS and weather satellites on their orbits. Repeaters and networks without a published place count by their level alone, and what sends between 380 and 400 MHz is counted without a frequency or a name. Short wave is not judged: there the ionosphere decides what arrives. Levels are those of each decoder and not calibrated, so compare them within one band only.</div>`;
+      <div class="muted" style="margin-top:8px">Aircraft, ships, APRS and balloons say where they are. FM and DAB+ transmitters, beacons and repeaters stand on registers and lists, the VOR of the airports on a list of the program, satellites on their orbits. A short-wave beacon sends with 100 W, 10 W, 1 W and 0.1 W in turn: its level is the weakest of these that was heard. Repeaters and networks without a published place count by their level alone, and what sends between 380 and 400 MHz is counted without a frequency or a name. Short wave is not judged: there the ionosphere decides what arrives. Levels are those of each decoder and not calibrated, so compare them within one band only.</div>`;
   });
   let ink = null;  // other colours: the compasses again
   r3.on("show", () => {

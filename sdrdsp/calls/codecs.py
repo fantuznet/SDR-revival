@@ -126,7 +126,7 @@ FLAGS = ["-O2", "-fstack-protector-strong", "-ffp-contract=off", "-fwrapv"]
 # Linux (tests/test_calls_codecs.py): SHA-256 of its samples.
 KNOWN = {
     "dmr": "69910bb507b0f39f506fe15219b7a92704cde8567eb059a58765db724b2d09e3",
-    "tetra": "",
+    "tetra": "016e2d3ea68efb045857d78ee603bc9e0cf468cfad432ff56048ce2bb0382a08",
 }
 
 Say = Callable[[str], None]
@@ -201,11 +201,17 @@ def _dmr(home: Path, cc: list[str], archive: Path | None, say: Say) -> Path:
 def objects(makefile: str, program: str) -> list[str]:
     """The C files that a program is made of, by its makefile."""
     lines = makefile.replace("\r", "").replace("\\\n", " ").splitlines()
-    known = dict(re.findall(r"^(\w+)\s*=\s*(.*)$", "\n".join(lines), re.M))
-    needs = next((x.split(":", 1)[1] for x in lines if re.match(rf"{program}\s*:", x)), "")
+    known = dict(re.findall(r"^(\w+)[ \t]*=[ \t]*(.*)$", "\n".join(lines), re.M))
+    at = next((i for i, x in enumerate(lines) if re.match(rf"{program}\s*:", x)), len(lines))
+    # ETSI's names them in the command and not as what the program depends on.
+    needs = " ".join([x.split(":", 1)[1] for x in lines[at : at + 1]])
+    for x in lines[at + 1 :]:
+        if not x.startswith("\t"):
+            break
+        needs += " " + x
     for _ in range(5):
         needs = re.sub(r"\$[({](\w+)[)}]", lambda m: known.get(m[1], ""), needs)
-    names = [w[:-2] + ".c" for w in needs.lower().split() if w.endswith(".o")]
+    names = [w[:-2] + ".c" for w in needs.lower().split() if w.endswith((".o", ".c"))]
     return list(dict.fromkeys(names))
 
 

@@ -579,6 +579,10 @@ ground, with transmitters whose place is known:
 | Amateur repeaters with DMR or TETRA | the RF map's repeater lists | DMR networks, TETRA networks |
 | APRS digipeaters | their own beacon | an APRS station |
 | AIS base stations at the coast | they themselves | a station for ships |
+| VOR of airports | a list that comes with the program | [known senders](inventions.md#known-senders), 108 to 118 MHz |
+| DAB+ transmitters | the registers of the RF map and your own list, best with the [code of each](rf-map.md#your-own-list) | known senders, on a DAB+ block |
+| Amateur beacons | their own locator, or the RF map's repeater lists | known senders, on a beacon segment |
+| Amateur FM repeaters | the RF map's repeater lists, with their tone | known senders, on a band with repeaters |
 
 For each one the box works out what should arrive, and compares it with what it heard. The
 sentences and the chart answer three questions:
@@ -608,6 +612,10 @@ the shape says the kind. A filled pin was heard, one with a cross should have be
 empty one cannot be expected, and a dashed one was never looked for. A ring around a filled one: heard
 although hidden. A click shows the profile of its way.
 
+All transmitters of a DAB+ network share one frequency. Each has a code of its own, so with the
+codes on the list the box knows which of them it heard. Without them it names a transmitter only when
+no other one on that block can be meant. An FM signal that fits no repeater on the list is not kept.
+
 Nothing here starts a radio. For a first look, press **Find stations** in **FM stations** for a few
 slices between 88 and 108 MHz, and get the register of your country in **RF map** under
 **Open data**.
@@ -632,7 +640,11 @@ the box listened and with which gain. Under it each source has a small compass:
 | Ships, APRS, sensors with a GPS | their own position | |
 | ACARS | the same aircraft's ADS-B position | |
 | APRS digipeaters, AIS base stations | their own beacon | the [fixed senders](#senders-that-never-move) that should be heard |
-| FM transmitters, DMR and TETRA repeaters | registers and repeater lists | the fixed senders that should be heard |
+| FM and DAB+ transmitters, DMR, TETRA and FM repeaters, amateur beacons, VOR | registers and lists | the fixed senders that should be heard |
+| Short-wave beacons (NCDXF) | the list of the 18 | not judged: the level is how far below 100 W they are still heard |
+| Time senders (DCF77, MSF, ALS162) | their published place | looks at one within 1,000 km |
+| Orbcomm and Iridium satellites | their orbit, by the Doppler shift | satellites that stood above the land during a look |
+| Inmarsat | a fixed place above the equator | looks while it stands above the land |
 | TETRA cells and repeaters that no list names | none: level only | |
 | TETRAPOL cells (Polycom, INPT) | none: level only | |
 | GPS satellites | their orbit | satellites that stood above the land |
@@ -669,8 +681,9 @@ What FM transmitters, repeaters and coast stations should sound like is worked o
 
 **What stays out.** Between 380 and 400 MHz the box counts how many cells it heard and how strong,
 and nothing else: no place, frequency or name. No single radio of a network is counted, nothing
-encrypted is opened, and this list asks no online service. The sources that could still be added are in
-[#521](https://github.com/fantuznet/SDR-revival/issues/521).
+encrypted is opened, and the list itself asks no online service. Only a look at Orbcomm or Iridium
+makes the box ask CelesTrak for their orbits, as the pass planner does. When what was heard fits no
+satellite, or several equally well, the look counts and nothing is judged.
 
 ## What it needs
 
@@ -928,15 +941,15 @@ the compass, the helper and the table still work.
 - Fixed senders: trees, houses and the weather are not in the loss, and a mast can be higher than
   assumed. Where no list gives the power, a strong or weak sender looks like a good or bad direction.
   Lists have errors: look at a single missing sender with suspicion, and at several
-  in one direction with interest. DAB is left out, because all transmitters of a network share one
-  frequency, and FM repeaters, because no decoder writes down who was heard. Only what a sender
+  in one direction with interest. A VOR may have been switched off since the list was made. Only what a sender
   or an open list says of itself is used, nothing is decrypted, and
   between 380 and 400 MHz nothing is listed.
 - Weather balloons: the height above the horizon and the distance change together, so a low
   share near the horizon can also be the distance. `GET /api/reception/balloons` has the share by
   distance too.
 - Weather balloons and fixed senders were checked with made-up flights and transmitters only, not yet
-  on a real antenna.
+  on a real antenna. The same goes for the [known senders](inventions.md#known-senders)
+  ([#577](https://github.com/fantuznet/SDR-revival/issues/577)).
 - Short wave is not in the picture: positions over 800 km away are dropped. **Every band** lists the
   WSPR and FT8 stations by direction, and does not judge them, because there the ionosphere
   decides what arrives.
