@@ -620,6 +620,7 @@ def make_extension(args, config, manager):
             m.subscribe("reloaded", self.planner.reload)
             m.subscribe("moved", self.planner.reload)
             m.satellite_orbits = self.planner.orbits
+            m.satellite_choices = self.planner.choices  # weathersats.py keeps its own there too
 
         def start(self):
             def loop():

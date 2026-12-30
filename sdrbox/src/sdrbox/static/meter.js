@@ -1,10 +1,12 @@
 // The level of one channel, from the live spectrum of a radio that no station
-// uses (/api/spectrum/stream), and a tone that follows a level. The Fox hunt
-// panel (fox.js) and the Point page (point.js) measure with it.
+// uses (/api/spectrum/stream) or from the recording that a station makes, and a
+// tone that follows a level. The Fox hunt panel (fox.js) and the Point page
+// (point.js) measure with it.
 window.sdrboxMeter = (() => {
   const OFFSET = 250e3;  // tune beside the signal: no DC spike on it
   const MAX_AGE_MS = 1500;  // a level older than this says nothing: ten rows a second are asked for
   const BINS = 2048;
+  const WIDE = 200e3;  // Hz: a signal wider than this is a satellite's, not a voice channel
   const FULL = 0.001;  // share of samples at the converter's limit: the level is too low by then
 
   const mean = (cents, a, b) => { let p = 0; for (let i = a; i <= b; i++) p += 10 ** (cents[i] / 1000); return 10 * Math.log10(p / (b - a + 1)); };
@@ -16,8 +18,10 @@ window.sdrboxMeter = (() => {
   function measure(head, row, freq, width) {
     if (row.near) {
       const {hz, step, mean: all, peak} = row.near;
-      const a = Math.round((freq - width / 2 - hz) / step), b = Math.max(a, Math.round((freq + width / 2 - hz) / step));
-      if (a < 0 || b >= all.length) return null;
+      let a = Math.round((freq - width / 2 - hz) / step), b = Math.max(a, Math.round((freq + width / 2 - hz) / step));
+      // A satellite's signal may be wider than what the radio takes: then its middle counts.
+      if (width > WIDE) { a = Math.max(0, a); b = Math.min(all.length - 1, b); }
+      if (a < 0 || b >= all.length || b < a) return null;
       return {level: mean(all, a, b), noise: row.noise, peak: mean(peak, a, b), noisePeak: row.noise_peak,
         hot: row.full_scale > FULL};
     }
@@ -78,7 +82,8 @@ window.sdrboxMeter = (() => {
   //   why(text, bad)        ... and the reason, which may take a moment to find out
   function listen({radio, freq, gain, width = 12500}, on, api) {
     // Room for a signal that is off by some kHz, and for the shift of a satellite.
-    const span = Math.min(480e3, Math.max(100e3, 2 * width + 2 * 2.7e-5 * freq));
+    // The whole signal of a weather satellite is wide enough by itself.
+    const span = width > WIDE ? width + 2 * 2.7e-5 * freq : Math.min(480e3, Math.max(100e3, 2 * width + 2 * 2.7e-5 * freq));
     const q = new URLSearchParams({source: "device:" + radio, freq: String(Math.round(freq + OFFSET)), bins: String(BINS), fps: "10",
       near: `${Math.round(freq)}:${Math.round(span)}`});
     if (gain !== undefined) q.set("gain", String(gain));
@@ -137,5 +142,5 @@ window.sdrboxMeter = (() => {
     };
   }
 
-  return {OFFSET, MAX_AGE_MS, measure, strongest, clock, listen, tone};
+  return {OFFSET, MAX_AGE_MS, WIDE, measure, strongest, clock, listen, tone};
 })();

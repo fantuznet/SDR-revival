@@ -359,7 +359,7 @@ published Martin 1 picture comes out whole
 | --- | --- | --- |
 | [SatNOGS](https://satnogs.org) | A network: volunteers' stations record passes that others order, and publish everything, with the station's position | The box decides by itself, with their statistics, and publishes nothing |
 | [gr-satellites](https://github.com/daniestevez/gr-satellites) | Decodes the telemetry of a few hundred satellites; no pictures in SSTV, no schedule | Used as the second reader |
-| [SatDump](https://www.satdump.org) | Weather and science satellites, with its own scheduler | Used for [Meteor pictures](satellite-pictures.md) |
+| [SatDump](https://www.satdump.org) | Weather and science satellites, with its own scheduler | Used for [weather satellites](weather-satellites.md) |
 | [strf](https://github.com/cbassa/strf) | Radio observers use it to identify satellites from their Doppler curves and to determine their orbits, by hand in a waterfall viewer | The same idea by itself, for the passes that the box records. `sdrbox satpictures orbit NAME` corrects a poor orbit from several passes |
 | [QSSTV](https://www.qsl.net/on4qz/) and other SSTV programs | Decode what a sound card hears | The box takes the Doppler shift off the recording first |
 
@@ -367,7 +367,8 @@ published Martin 1 picture comes out whole
 
 These two need another antenna, so nothing of them is scheduled. A patch or helix antenna
 for 1525 to 1660 MHz with an amplifier, fed by the radio's
-[bias tee](bias-tee.md), is enough for both.
+[bias tee](bias-tee.md), is enough for both. For the
+weather satellites at 1.7 GHz there is a [guide to build one](weather-satellites.md#build-one-for-17-ghz).
 
 - **Inmarsat** (about 1.54 GHz) stands still in the south, so there is nothing to plan.
   The box reads the public safety bulletins for ships from the output of a separate

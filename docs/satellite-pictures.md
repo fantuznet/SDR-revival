@@ -5,7 +5,11 @@ Meteor-M2-3 and Meteor-M2-4 send pictures of the ground below them on 137.9 MHz
 ([schedules](../sdrbox/README.md#schedules-and-satellite-passes)). When the pass
 is over it decodes the recording with [SatDump](https://www.satdump.org/) and
 shows the pictures under **Satellite pictures** on the dashboard's Decoders page.
-NOAA 15, 18 and 19, which sent APT, were switched off in 2025. Pictures and packets of
+MetOp, Meteor-M on 1.7 GHz, the Arctic Weather Satellite and Elektro-L3 take a dish:
+[weather-satellites.md](weather-satellites.md) says what each satellite sends today and how to build
+an antenna. The rest of this page holds for all of them.
+NOAA 15, 18 and 19, which sent APT, were switched off in 2025; the box still decodes
+[old recordings](weather-satellites.md#old-noaa-recordings) of them. Pictures and packets of
 amateur satellites and the ISS have [a page of their own](amateur-satellites.md).
 
 ## What you need
@@ -16,15 +20,17 @@ amateur satellites and the ISS have [a page of their own](amateur-satellites.md)
    `meteor`, with your `location:`.
 3. SatDump: `sudo sdrbox extras install more-decoders`. The Windows bundle has none.
 
-Nothing else is to set: passes of these two satellites are decoded unless you say
-otherwise.
+Nothing else is to set: passes of the satellites in
+[the list](weather-satellites.md#what-they-send-today) are decoded unless you say otherwise.
 
 ## What happens after a pass
 
 1. `sdrdsp reduce` cuts the recording down to the satellite's channel, 120 kHz
    wide at 250 kS/s, and keeps the satellite's signal in the middle of it. SatDump
    needs both: [why it is cut down](#why-the-recording-is-reduced-first),
-   [why the signal is moved](#why-the-signal-is-moved-to-the-middle).
+   [why the signal is moved](#why-the-signal-is-moved-to-the-middle). The wide signals at
+   1.7 GHz skip this step when they are in the middle of the recording: they fill most
+   of it, and in tests cutting them out gained next to nothing.
 2. SatDump decodes that and writes its pictures.
 3. The pass appears in the panel with its highest elevation, the number of frames
    and the pictures. The most finished picture opens first, with the
@@ -134,15 +140,16 @@ schedules:
 
 | Value | Meaning |
 | --- | --- |
-| nothing, or `true` | decode the satellites the box knows |
+| nothing, or `true` | decode the satellites the box knows. The frequency of the station says which signal it is |
 | `false` | only record |
 | `keep: full` | the full recording stays (the default) |
 | `keep: reduced` | after a pass that gave a picture, keep the reduced recording and delete the full one: 0.8 GB instead of 7.9 GB for 13 minutes at 2.5 MS/s |
+| `keep: frames` | after a pass that gave a picture, delete the recording and keep the frames (`.cadu`) that SatDump got out of it. For the wide recordings at 1.7 GHz, of up to 34 GB |
 | `freq: 137.1M` | the satellite's channel, when it is not the centre of the recording |
-| `width: 120k` | how much around the channel is kept |
+| `width: 120k` | how much around the channel is kept (default: what the signal takes) |
 | `pipeline: NAME` | the SatDump pipeline, needed for any other weather satellite (`satdump` lists them) |
 
-`keep: reduced` deletes by the rules of
+`keep: reduced` and `keep: frames` delete by the rules of
 [Clean up recordings](dashboard.md#clean-up-recordings): not within 15 minutes, and
 never a recording that is annotated or marked **Keep**. A pass without a picture
 keeps its full recording, so that you can try other settings.
@@ -155,8 +162,8 @@ sdrbox satpictures list                # the passes, newest first
 ```
 
 It does the same as the dashboard and puts the result beside the others. `--satellite`,
-`--pipeline`, `--freq` and `--width` say what the file name does not. The two steps
-one by one:
+`--pipeline`, `--freq`, `--width` and, for the sound of a NOAA pass, `--time` say what the file
+name does not. The two steps one by one:
 
 ```bash
 python3 -m sdrdsp reduce pass.sigmf-meta small --width 120k --rate 250k --follow 72k

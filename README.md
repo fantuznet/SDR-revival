@@ -100,11 +100,11 @@ radios and open the dashboard. You can keep changes on the stick or on a
 ### Install it on a Linux PC
 
 On Debian 13 or Ubuntu 26.04, from a release tag. Take the newest one from the
-[releases](https://github.com/fantuznet/SDR-revival/releases) in place of `v0.29.0`. On Ubuntu,
+[releases](https://github.com/fantuznet/SDR-revival/releases) in place of `v0.30.0`. On Ubuntu,
 first run `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.29.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.30.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box
@@ -166,7 +166,7 @@ More in [Architecture](docs/architecture.md).
 | Several radios with different jobs, day and night, and to know how well your antennas hear | **SDR box** |
 | To tune by hand and listen in the browser, alone or with others | [OpenWebRX+](https://github.com/luarvique/openwebrx). SDR box sets it up and shares the radios with it |
 | One radio and a fast waterfall on the desktop | [SDR++](https://github.com/AlexandreRouma/SDRPlusPlus), [Gqrx](https://github.com/gqrx-sdr/gqrx) or [SDRangel](https://github.com/f4exb/sdrangel) |
-| Pictures and data from many kinds of satellites | [SatDump](https://github.com/SatDump/SatDump). SDR box runs it after a pass of a Meteor satellite |
+| Pictures and data from many kinds of satellites | [SatDump](https://github.com/SatDump/SatDump). SDR box runs it after a pass of a Meteor, MetOp or other weather satellite that it recorded |
 | WiFi and Bluetooth beside the radio signals | [Intercept](https://github.com/smittix/intercept) |
 
 ## Take part

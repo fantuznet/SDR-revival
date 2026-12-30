@@ -79,6 +79,11 @@ stations:
   meteor-iq:
     {device: airspy, run: sdrdsp, command: record, freq: 137.9M, rate: 2.5M, channel: 200k,
      seconds: 900, autostart: false}
+  # Weather satellites at 1.7 GHz, with a dish (docs/weather-satellites.md). bias_tee: true
+  # feeds an amplifier at the antenna; add it only if there is one that wants 4.5 V.
+  metop:       {device: airspy, run: recorder, freq: 1701.3M, rate: 10M, autostart: false}
+  meteor-hrpt: {device: airspy, run: recorder, freq: 1700M, rate: 2.5M, autostart: false}
+  elektro:     {device: airspy, run: recorder, freq: 1691M, rate: 2.5M, autostart: false}
   # Amateur satellites and the ISS: the amateur-satellites schedule below tunes this
   # station for each pass, to what that satellite sends.
   amsat:
@@ -207,6 +212,32 @@ schedules:
     satellites: [METEOR-M2-3, METEOR-M2-4]
     min_elevation: 20
     priority: 10
+  # Weather satellites at 1.7 GHz (docs/weather-satellites.md). passes: chosen records only
+  # what somebody picked under "Weather satellites" on the Decoders page, because the dish
+  # has to follow by hand. keep: frames deletes the recording (33 GB of MetOp) afterwards.
+  metop-passes:
+    station: metop
+    satellites: [METOP-B, METOP-C]
+    passes: chosen
+    min_elevation: 15
+    decode: {keep: frames}
+    enabled: false          # true offers its passes on the dashboard
+  meteor-hrpt-passes:
+    station: meteor-hrpt
+    satellites: [METEOR-M2-4, METEOR-M2-3]
+    passes: chosen
+    min_elevation: 15
+    decode: {keep: frames}
+    enabled: false
+  # Elektro-L3 stands still over the Atlantic and sends a picture of the whole Earth every
+  # three hours. services: lrit, hrit (a larger dish) or none of the two for both.
+  elektro-pictures:
+    station: elektro
+    satellites: [ELEKTRO-L3]
+    services: lrit
+    min_elevation: 10
+    decode: {keep: frames}
+    enabled: false
   # Amateur satellites and the ISS: pictures, packets and Morse beacons, decoded after
   # each pass (docs/amateur-satellites.md). About 30 satellites pass a hundred times a
   # day; the 12 most promising passes of any 24 hours are recorded, some 2 hours in

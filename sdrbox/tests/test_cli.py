@@ -25,7 +25,7 @@ def test_devices_demo():
 
 def test_check(example_config_path):
     code, text = run("--config", str(example_config_path), "check")
-    assert code == 0 and "6 devices, 16 stations" in text
+    assert code == 0 and "6 devices, 19 stations" in text
 
 
 def test_check_bad(tmp_path):

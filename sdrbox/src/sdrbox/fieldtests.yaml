@@ -623,6 +623,25 @@ tests:
         with: [airspy]
         text: "APRS and ACARS still decode at the high rate."
         proven: {date: 2026-12-26, with: Airspy R2, said: "6 APRS messages in 4 minutes, 4 of ACARS in 110 seconds"}
+  - id: weather-dish
+    issue: 595
+    area: satellites
+    title: Weather satellites at 1.7 GHz
+    needs: a dish with a helix feed or a long helix, and a filtered amplifier for 1.7 GHz
+    with: [airspy, hackrf, bladerf, rtlsdr]
+    page: decode
+    panel: p-weather-satellites
+    doc: weather-satellites.md#the-first-evening-at-17-ghz
+    checks:
+      - {id: carrier, line: "The carrier of Elektro-L3", text: "The carrier of Elektro-L3 at 1693 MHz shows on the Point page, strongest where the panel says it is."}
+      - {id: lift, line: "The number for", text: "“Beam above the phone” has the number at which the page says “On the aim” where the signal is strongest."}
+      - {id: metop, line: "A pass of MetOp-B or C", with: [airspy, hackrf, bladerf], text: "A chosen pass of MetOp is recorded and gives a picture."}
+      - {id: along, line: "The meter of the Point page reads along", text: "The meter reads along while the station records, and no samples are lost by it."}
+      - {id: hrpt, line: "A pass of Meteor-M N2-4", text: "A pass of Meteor-M N2-4 on 1700 MHz gives a picture. Is N2-3 there too?"}
+      - {id: lrit, line: "Elektro-L3: an LRIT", text: "A broadcast of Elektro-L3 gives a picture of the whole Earth, at the time in the list."}
+      - {id: aws, line: "The Arctic Weather Satellite", with: [airspy, hackrf, bladerf], text: "The Arctic Weather Satellite on 1707 MHz gives a picture."}
+      - {id: frames, line: '"keep: frames" deletes', text: "“keep: frames” deletes the recording and keeps the frames, from which SatDump makes the pictures again."}
+      - {id: cost, line: "Time and memory", text: "How long one MetOp pass takes to decode, and how much memory."}
   - id: amateur-satellites
     issue: 422
     area: satellites

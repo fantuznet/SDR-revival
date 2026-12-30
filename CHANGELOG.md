@@ -11,6 +11,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.30.0] - 2026-12-31
+
+[SDR box v0.30.0](docs/releases/v0.30.0.md) tells Home Assistant what the box hears, takes the
+decodes of OpenWebRX+ into its message log, reports on each day or week, records the weather
+satellites at 1.7 GHz, and has programs for a weather sensor and a signal generator of your own.
+All of it has run with simulated radios and made-up signals only.
+
 ### Added
 
 - Home Assistant and other programs that speak MQTT: with an `mqtt:` section in the stations file,
@@ -34,13 +43,33 @@ cut one: [docs/releasing.md](docs/releasing.md).
   built, what their measurements say about lost samples, and why SDR box does not install it.
   The Airspy guide names [three rates](docs/airspy-families.md#rates-that-the-r2-does-not-list)
   that the R2 has and does not list. Read in the source, not tried on a radio (#583 to #586).
+- More weather satellites: the box records MetOp-B and C, Meteor-M on 1700 MHz, Elektro-L3 and the
+  Arctic Weather Satellite and decodes them with SatDump. **Weather satellites** on the Decoders page and
+  `sdrbox weathersats` say what each one sends today, which antenna and radio it takes and when it comes.
+  NOAA-15, 18 and 19 and Meteosat are explained there too: they no longer send to home stations. Tried
+  with made-up signals only (`sdrbox weathersats test`), not on a real satellite
+  (#594, #595, [weather-satellites.md](docs/weather-satellites.md)).
+- How to [build the antennas](docs/weather-satellites.md#build-one-for-17-ghz) for them: a V-dipole for
+  137 MHz, a long helix that is held in the hand, and a helix feed for a TV dish, with
+  `sdrbox weathersats dish CM` for its numbers.
+- Schedules can wait for a choice (`passes: chosen`, for an antenna turned by hand), record a satellite
+  that stands still by its timetable (`services:`), and delete a large recording once its frames are
+  kept (`decode: {keep: frames}`).
+- The Point page aims a [dish](docs/pointing.md#a-dish): the ring of its beam, how much higher it looks
+  than its face, and a meter that reads along while a station records.
+- `sdrbox satpictures decode` makes pictures from the sound of old NOAA passes (`.wav`).
 
 ### Changed
 
+- A recording at 1.7 GHz goes to SatDump as it is, without cutting a channel out first. The width that
+  is cut out elsewhere follows the satellite's signal instead of always being 120 kHz.
+- A schedule that names a satellite that was switched off says so in the log.
 - The udev rules let the group plugdev use a MCP2221A USB to I2C adapter, for `sdrbox siggen`.
 
 ### Fixed
 
+- A link to a satellite opens on the Point page at once. It used to wait until the box had read its
+  whole reception, which can take long on a slow computer.
 - `THIRD-PARTY.txt` in the Windows zip and setup program also lists what the decoders bring
   along, with its licence text: OpenSSL, libusb, soxr and others beside AIS-catcher and rtl_433,
   Mongoose and the tar1090 page in dump1090. A build with a DLL that nobody has named fails (#581).

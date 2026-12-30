@@ -79,7 +79,7 @@
       return `${seconds ? `signal for ${seconds} s` : "bursts along its Doppler curve"}, nothing decoded${p.needs_gr ? ": only gr-satellites reads it" : ""}${also}`;
     }
     const n = p.frames == null ? "" : `, ${p.frames} frame${p.frames === 1 ? "" : "s"}`;
-    if (p.state === "empty") return `no picture${n}`;
+    if (p.state === "empty") return `no picture${n}${p.warning ? `. ${p.warning}` : ""}`;
     return `${p.pictures.length} picture${p.pictures.length === 1 ? "" : "s"}${n}`;
   }
   function button(text, label, act) {
