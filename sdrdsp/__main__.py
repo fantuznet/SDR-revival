@@ -1111,6 +1111,11 @@ def main(argv=None):
                 f"error: {getattr(args, 'device', 'radio')} not found (plugged in? used by OpenWebRX+? "
                 "try: SoapySDRUtil --find)"
             ) from exc
+        if "SoapyRemote" in str(exc) and "connect FAIL" in str(exc):
+            raise SystemExit(
+                f"error: the computer of {getattr(args, 'device', 'the radio')} does not answer "
+                "(is it on, and is soapyremote-server running there?)"
+            ) from exc
         raise
 
 

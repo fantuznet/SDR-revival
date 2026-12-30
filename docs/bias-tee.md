@@ -27,6 +27,7 @@ radios in this box (older revisions included):
 | RTL-SDR Blog V3 and V4 | **yes**, software switched | 4.5 V | 180 mA | Also "always on" from the EEPROM (`sdrbox rtl-eeprom bias`), Blog driver only |
 | NooElec NESDR / NESDR SMArt | **no** | | | Only NooElec's SMArTee models have one, 4.5 V always on, not switchable |
 | Generic RTL2832U sticks | **no** | | | |
+| [SDRplay RSP](sdrplay.md#bias-tee), models after the RSP1 | **yes**, software switched | 4.7 V | 100 mA | On one socket only where there are several, antenna B of an RSPdx-R2 |
 | bladeRF x40 / x115 (bladeRF 1) | **no** | | | libbladeRF refuses `bladerf_set_bias_tee` on anything but a bladeRF 2.0. Use an external bias tee or a powered splitter |
 | bladeRF 2.0 micro (xA4, xA9) | **yes** (RX and TX ports) | | | Nuand's BT-100 / BT-200 amplifiers run from it |
 
@@ -35,6 +36,8 @@ Bias-Tee"), [FlightAware forum on the Airspy's current](https://discussions.flig
 [HackRF One](https://hackrf.readthedocs.io/en/latest/hackrf_one.html) ("antenna
 port power, max 50 mA at 3.0 to 3.3 V"), [RTL-SDR Blog V3 guide](https://www.rtl-sdr.com/v3)
 (4.5 V, 180 mA), [RTL-SDR Blog V4 datasheet](https://www.rtl-sdr.com/wp-content/uploads/2024/12/RTLSDR_V4_Datasheet_V_1_0.pdf),
+[SDRplay RSP1B](https://www.sdrplay.com/docs/RSP1BdatasheetV1.0.pdf) and
+[RSPdx-R2 datasheets](https://sdr-kits.net/documents/RSpdx-R2_Datasheet.pdf) (4.7 V, 100 mA),
 [NooElec NESDR SMArt series](https://support.nooelec.com/hc/en-us/articles/360005807694-NESDR-SMArt-Series),
 [NooElec NESDR SMArTee](https://www.nooelec.com/store/sdr/nesdr-smartee.html) (4.5 V, 250 mA, always on),
 libbladeRF `bladerf_set_bias_tee` (bladeRF2.h, `CHECK_BOARD_IS_BLADERF2` in

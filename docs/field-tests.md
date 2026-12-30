@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 331 points proven.
+Compared with the issues on 2026-12-30: 49 of 353 points proven.
 
 ### The computer and its radios
 
@@ -137,6 +137,49 @@ It takes two Airspy R2 on one computer.
 - [ ] Behind one USB 2 hub samples are lost, and “sdrbox board” has said so beforehand.
 - [ ] Two stations at 10 MS/s run for an hour without lost samples.
 - [ ] With “bitpack: true” the same signals come in with a quarter less USB traffic.
+
+#### First run of an SDRplay RSP
+
+[Issue 572](https://github.com/fantuznet/sdr-revival/issues/572) · 0 of 11 proven · SDRplay RSP · [how it works](sdrplay.md)
+
+It takes SDRplay's API service, installed by hand, and an antenna for the bands you test.
+
+- [ ] “sudo sdrbox extras install sdrplay” explains the API service when it is missing, and builds the driver once it is there.
+- [ ] “sdrbox devices” lists the radio with its serial, and “sdrbox doctor” names it.
+- [ ] The live spectrum shows a known FM station at the right frequency, without gaps, at 2 and at 10 MS/s.
+- [ ] “antenna: Antenna B” listens at the other input of a model with several.
+- [ ] “gain: 10” and “gain: 30” make a steady signal weaker and stronger by about 20 dB.
+- [ ] Aircraft are decoded at 1090 MHz.
+- [ ] A sensor and the APRS station receive messages from the air.
+- [ ] A recording of 15 minutes at 2 MS/s has no lost samples.
+- [ ] “bias_tee: true” powers an amplifier, and “false” takes the power away. Measure it first.
+- [ ] OpenWebRX+ opens the radio while the computer's own API service is running.
+- [ ] An RSPduo with “mode: ST” keeps its tuner.
+
+#### Short wave on an RTL-SDR Blog V4
+
+[Issue 573](https://github.com/fantuznet/sdr-revival/issues/573) · 0 of 6 proven · RTL-SDR · [how it works](more-radios.md)
+
+It takes an RTL-SDR Blog V4 and an antenna for short wave.
+
+- [ ] “sdrbox devices” and “About this radio” name the V4 and its range from 500 kHz.
+- [ ] The live spectrum at 7.1 MHz shows short wave stations at their frequencies.
+- [ ] It refuses 7.1 MHz on a plain stick beside it, and says why.
+- [ ] WSPR or FT8 stations are decoded on 40 m.
+- [ ] Aircraft at 1090 MHz come in as well as on a V3.
+- [ ] “bias_tee: true” powers an amplifier.
+
+#### First run of a HackRF Pro
+
+[Issue 574](https://github.com/fantuznet/sdr-revival/issues/574) · 0 of 5 proven · HackRF One · [how it works](more-radios.md)
+
+It takes a HackRF Pro and an antenna for medium wave.
+
+- [ ] “sdrbox devices” names the HackRF Pro, and “About this radio” says 100 kHz to 6 GHz.
+- [ ] The live spectrum at 1 MHz shows a medium wave station at its frequency.
+- [ ] A decoder for the HackRF One receives messages from the air.
+- [ ] “sdrbox firmware status” names the board and offers only images for the Pro.
+- [ ] With an older libhackrf it still works as a HackRF One.
 
 #### First run of the bladeRF x115 with its XB-200
 

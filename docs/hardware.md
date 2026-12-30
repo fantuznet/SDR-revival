@@ -18,11 +18,14 @@ and [full-duplex RX/TX wiring](bladerf.md#full-duplex-rxtx-cabling).
 | NooElec NESDR | 25 MHz–1.75 GHz | 8-bit, 2.4 MS/s stable | no | SMA or MCX (by model), USB-A | [nooelec.com](https://www.nooelec.com/store/) (pick your model) |
 | Airspy R2 | 24 MHz–1.8 GHz | 12-bit, 10 or 2.5 MS/s | no | SMA, MCX 10 MHz clock input, micro-USB | [airspy.com: Airspy R2](https://airspy.com/airspy-r2/) |
 | [Airspy HF+ Dual Port, Discovery](airspy-hf.md) (not in the box yet) | 9 kHz–31 MHz and 64–260 MHz | up to 18-bit after decimation, 768 kS/s | no | SMA (Dual Port: one for HF, one for VHF), micro-USB | [airspy.com: Dual Port](https://airspy.com/airspy-hf-plus/), [Discovery](https://airspy.com/airspy-hf-discovery/) |
+| [RTL-SDR Blog V4](more-radios.md) (not in the box) | 500 kHz–1.766 GHz | 8-bit, 2.4 MS/s stable | no | SMA, USB-A | [RTL-SDR Blog V4](https://www.rtl-sdr.com/v4/) |
+| [SDRplay RSP](sdrplay.md) (not in the box) | 1 kHz–2 GHz | 14-bit up to 6 MS/s, 10 MS/s at most | no | SMA, by model also BNC or a terminal | [sdrplay.com](https://www.sdrplay.com/) |
 | SpyVerter R2 | HF up to 60 MHz, shifted up 120 MHz | passive upconverter | no | SMA in/out, bias-T powered, u.FL 10 MHz reference input inside | [airspy.com: SpyVerter R2](https://airspy.com/spyverter-r2/) |
 | bladeRF x115 (bladeRF 1) | 300 MHz–3.8 GHz | 12-bit, up to 40 MS/s, full duplex | yes | RX SMA, TX SMA, USB 3 | [nuand.com](https://www.nuand.com/) and the [bladeRF wiki](https://github.com/Nuand/bladeRF/wiki) |
 | XB-200 transverter | 60 kHz–300 MHz, filter banks for 50, 144, 222 MHz | board for the bladeRF | yes | expansion header, SMA | [nuand.com](https://www.nuand.com/) |
 | XB-300 amplifier | PA + LNA for the bladeRF | board for the bladeRF | yes | expansion header, SMA | [nuand.com](https://www.nuand.com/) |
 | HackRF One | 1 MHz–6 GHz | 8-bit, 2–20 MS/s, half duplex | yes, about −10…+15 dBm depending on band | ANT SMA, CLKIN/CLKOUT, micro-USB | [Great Scott Gadgets HackRF docs](https://hackrf.readthedocs.io/en/latest/hackrf_one.html) |
+| HackRF Pro (not in the box) | 100 kHz–6 GHz | as the HackRF One in SDR box | yes | | [Great Scott Gadgets: HackRF Pro](https://hackrf.readthedocs.io/en/latest/hackrf_pro.html) |
 | PortaPack + Mayhem | screen and controls on the HackRF | firmware | | | [Mayhem firmware](https://github.com/portapack-mayhem/mayhem-firmware) |
 
 The HackRF's amplifiers break easily: [what to avoid](transmit.md#do-not-break-the-hackrf).

@@ -74,3 +74,15 @@ def test_without_soapysdr_the_plain_range_counts(monkeypatch):
 def test_experiments_on_short_wave_run_on_a_v4(usb):
     assert radio_check("wspr", parse_spec("rtlsdr:serial=00000004")) is None
     assert "outside" in radio_check("wspr", parse_spec("rtlsdr:serial=00000003"))
+
+
+def test_a_box_that_does_not_answer_gives_a_sentence(monkeypatch):
+    """SoapyRemote's own error came out as a traceback."""
+    from sdrdsp import __main__ as cli
+
+    def refused(args):
+        raise RuntimeError("SoapyRemoteDevice(tcp://pi:55132) -- connect FAIL: Connection refused")
+
+    monkeypatch.setattr(cli, "cmd_record", refused)
+    with pytest.raises(SystemExit, match=r"error: .*tcp://pi:55132.*does not answer"):
+        cli.main(["record", "rtlsdr:remote=tcp://pi:55132", "100M"])

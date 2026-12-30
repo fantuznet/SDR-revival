@@ -86,7 +86,7 @@ The main box can be any of them.
 | Radio | Where it fits best |
 | --- | --- |
 | Airspy R2 at 10 MS/s | a PC, straight in a port of its own ([two on one PC](hardware.md#two-airspys-on-one-computer)) |
-| HackRF, bladeRF | a PC |
+| HackRF, bladeRF, [SDRplay RSP](sdrplay.md) | a PC |
 | [Airspy HF+](airspy-hf.md), RTL-SDR | any computer, also a Raspberry Pi. An HF+ belongs far from switching power supplies and monitors, so a small computer near its antenna is a good place |
 
 What works across computers, and what does not:

@@ -68,7 +68,7 @@ a stations file:
 | One RTL stick | ADS-B, with ISM as a second station |
 | RTL-SDR Blog V4 | The usual RTL decoders plus a [manual OpenWebRX+ station](../docs/openwebrx-devices.md#manual-hf-and-vhf-stations) for 40 m, 20 m and 2 m on a full Linux box. |
 | [Airspy HF+](../docs/airspy-hf.md) Dual Port or Discovery | The same manual station on a full Linux box. On Windows APRS and ships by hand, on an edge node shared with the main box. |
-| SDRplay RSP | The same manual station on a full Linux box. Left free on Windows and edge nodes. |
+| [SDRplay RSP](../docs/sdrplay.md) | The same manual station on a full Linux box. Left free on Windows and edge nodes. |
 | Airspy R2 | asks for a SpyVerter (default **no**, also with `--yes`; `--spyverter` to say yes): yes writes `upconverter: spyverter` on the device and gives HF profiles with a 120 MHz offset and bias tee on, no gives 2 m / 70 cm and a Meteor recorder |
 | bladeRF Classic x40 / x115 | Native 300 MHz and up by default. Confirm a fitted [XB-200](../docs/bladerf.md) with J62 disconnected for 6 m and 2 m. Use `--xb200-serial SERIAL` to select one Classic. |
 | HackRF | `run: free`: it is the TX device for GNU Radio, SDR++ and the PortaPack |

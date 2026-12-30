@@ -519,7 +519,7 @@ applies to every band of that station.
 | bladeRF x115 | `bladerf` | `serial=...,xb200=auto` | 2, 4, 5, 10 MS/s | 300 MHz-3.8 GHz; down to 60 kHz with the XB-200 (`options: {xb200: auto}`) |
 | HackRF + PortaPack | `hackrf` | `serial=...` | 2, 4, 8, 10 MS/s | 1 MHz-6 GHz; usually kept `free` for SDR++ and TX, PortaPack in HackRF mode |
 | Airspy HF+ Dual Port / Discovery | `airspyhf` | `serial=...` | 192, 384, 768 kS/s; [others](airspy-hf.md#sample-rates) with `rate:` on the station | 9 kHz–31 MHz and 64–260 MHz |
-| SDRplay RSP | `sdrplay` | `serial=...` | per device | The bridge allows 1 kHz–2 GHz. Check the [model and input](rf-frontend.md#check-the-receiver-input) before adding bands. |
+| SDRplay RSP | `sdrplay` | `serial=...` | 2, 4, 6, 8, 10 MS/s | The bridge allows 1 kHz–2 GHz. Check the [model and input](rf-frontend.md#check-the-receiver-input) before adding bands. |
 
 ### Manual HF and VHF stations
 
@@ -565,7 +565,8 @@ stations:
 
 The host and the OpenWebRX+ installation both need the corresponding
 drivers. The host gets the Airspy HF+ driver with
-[`sdrbox extras install airspy-hf`](airspy-hf.md#install-the-driver). The
+[`sdrbox extras install airspy-hf`](airspy-hf.md#install-the-driver), and the SDRplay driver
+after you have installed [SDRplay's API service](sdrplay.md#install-the-driver) by hand. The
 Airspy One module serves R2 and Mini. For the Blog V4, an older driver
 can appear to tune successfully while showing [missing or misplaced signals](https://www.rtl-sdr.com/v4/).
 Check the driver loaded by the receiving process before changing gain.
@@ -573,8 +574,8 @@ Check the driver loaded by the receiving process before changing gain.
 A generic RTL label or an R828D tuner alone cannot identify a V4.
 The wizard includes both USB strings in the V4 match so that an offline
 preview uses the same limits. Leave `direct_sampling` and `direct_samp` out.
-The live sdrdsp jobs still use the generic RTL limits. SDRplay has no native
-sdrdsp source. These setup and rendering paths have been
+The live `sdrdsp` jobs use the same limits: from 500 kHz on a V4, and the whole range
+of an [SDRplay RSP](sdrplay.md). These setup and rendering paths have been
 tested with simulated radios. Physical reception and sustained sample rates
 remain to be checked on the installed hardware.
 

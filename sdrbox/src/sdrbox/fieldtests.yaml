@@ -106,6 +106,52 @@ tests:
       - {id: hub, line: "The same behind one", text: "Behind one USB 2 hub samples are lost, and “sdrbox board” has said so beforehand."}
       - {id: hour, line: "Two stations at 10", text: "Two stations at 10 MS/s run for an hour without lost samples."}
       - {id: bitpack, line: "options: {bitpack: true}", text: "With “bitpack: true” the same signals come in with a quarter less USB traffic."}
+  - id: sdrplay
+    issue: 572
+    area: radios
+    title: First run of an SDRplay RSP
+    needs: SDRplay's API service, installed by hand, and an antenna for the bands you test
+    with: [sdrplay]
+    doc: sdrplay.md
+    checks:
+      - {id: driver, line: "sudo sdrbox extras install sdrplay", text: "“sudo sdrbox extras install sdrplay” explains the API service when it is missing, and builds the driver once it is there."}
+      - {id: device, line: "sdrbox devices", text: "“sdrbox devices” lists the radio with its serial, and “sdrbox doctor” names it."}
+      - {id: spectrum, line: "The live spectrum shows", text: "The live spectrum shows a known FM station at the right frequency, without gaps, at 2 and at 10 MS/s."}
+      - {id: antenna, line: "antenna: Antenna B", text: "“antenna: Antenna B” listens at the other input of a model with several."}
+      - {id: gain, line: "gain: 10 and", text: "“gain: 10” and “gain: 30” make a steady signal weaker and stronger by about 20 dB."}
+      - {id: aircraft, line: "Aircraft are decoded", text: "Aircraft are decoded at 1090 MHz."}
+      - {id: decoders, line: "A sensor (433.92", text: "A sensor and the APRS station receive messages from the air."}
+      - {id: record, line: "A recording at 2", text: "A recording of 15 minutes at 2 MS/s has no lost samples."}
+      - {id: bias, line: "bias_tee: true", text: "“bias_tee: true” powers an amplifier, and “false” takes the power away. Measure it first."}
+      - {id: container, line: "OpenWebRX+ in its container", text: "OpenWebRX+ opens the radio while the computer's own API service is running."}
+      - {id: duo, line: "An RSPduo with", text: "An RSPduo with “mode: ST” keeps its tuner."}
+  - id: rtl-v4
+    issue: 573
+    area: radios
+    title: Short wave on an RTL-SDR Blog V4
+    needs: an RTL-SDR Blog V4 and an antenna for short wave
+    with: [rtlsdr]
+    doc: more-radios.md
+    checks:
+      - {id: named, line: "sdrbox devices", text: "“sdrbox devices” and “About this radio” name the V4 and its range from 500 kHz."}
+      - {id: shortwave, line: "The live spectrum at 7.1", text: "The live spectrum at 7.1 MHz shows short wave stations at their frequencies."}
+      - {id: plain, line: "The live spectrum refuses", text: "It refuses 7.1 MHz on a plain stick beside it, and says why."}
+      - {id: wspr, line: "WSPR or FT8", text: "WSPR or FT8 stations are decoded on 40 m."}
+      - {id: aircraft, line: "Aircraft at 1090", text: "Aircraft at 1090 MHz come in as well as on a V3."}
+      - {id: bias, line: "bias_tee: true", text: "“bias_tee: true” powers an amplifier."}
+  - id: hackrf-pro
+    issue: 574
+    area: radios
+    title: First run of a HackRF Pro
+    needs: a HackRF Pro and an antenna for medium wave
+    with: [hackrf]
+    doc: more-radios.md
+    checks:
+      - {id: named, line: "sdrbox devices", text: "“sdrbox devices” names the HackRF Pro, and “About this radio” says 100 kHz to 6 GHz."}
+      - {id: medium, line: "The live spectrum at 1", text: "The live spectrum at 1 MHz shows a medium wave station at its frequency."}
+      - {id: decoder, line: "A decoder that uses", text: "A decoder for the HackRF One receives messages from the air."}
+      - {id: firmware, line: "sdrbox firmware status", text: "“sdrbox firmware status” names the board and offers only images for the Pro."}
+      - {id: older, line: "With an older", text: "With an older libhackrf it still works as a HackRF One."}
   - id: bladerf
     issue: 11
     area: radios
