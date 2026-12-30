@@ -25,7 +25,8 @@ flowchart LR
 ```
 
 Everything here is a command you type (or a timer you set up yourself).
-Nothing connects to the internet on its own. The Map page has one more
+The dashboard does ask a few public services by itself, for weather, maps and orbits:
+[privacy.md](privacy.md) lists them and says how to stop that. The Map page has one more
 question of this kind: which aircraft the antenna misses
 ([adsb.md](adsb.md#what-the-antenna-misses)), also only when you press the button.
 

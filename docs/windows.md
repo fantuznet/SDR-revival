@@ -48,7 +48,8 @@ To try it without radios: `sdrbox-dashboard.cmd --simulate demo`.
 | SDR box command prompt | `sdrbox`, `sdrdsp`, `SoapySDRUtil`, `rtl_test`, `hackrf_info`, `bladeRF-cli` and the decoders |
 | Stations, logs and recordings | your files, in `%LOCALAPPDATA%\sdrbox` |
 
-The setup program can also put the dashboard on the desktop, and start it when
+The setup program says what SDR box asks online by itself, and can turn that off
+([privacy.md](privacy.md)). It can also put the dashboard on the desktop, and start it when
 you sign in to Windows (in a minimized window, without opening the browser).
 It does not run while nobody is signed in: Windows then has no session for it.
 
@@ -175,7 +176,7 @@ The ship and APRS stations ran only briefly. An Airspy, a HackRF and a bladeRF h
 | SoapySDR: RTL-SDR, Airspy, HackRF, bladeRF | yes | WinUSB with `sdrbox drivers` ([above](#radio-drivers)) |
 | Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`) | yes | |
 | Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled MSYS2 `sh` |
-| Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
+| Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json`. `THIRD-PARTY.txt` in the bundle lists every part with its version, licence and source |
 | Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it plays nothing of its own and keys nothing (with [`kiss_port`](../sdrbox/README.md#aprs-packets-for-other-programs) another program can make it play packets). CI has no sound card, so it is not decoded there |
 | Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio | on an Airspy, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
 | Aircraft (ADS-B) | yes, on every radio | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |

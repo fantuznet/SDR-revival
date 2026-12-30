@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import online
 from .fileio import FileBoundaryError, read_regular_bytes
 
 # Common names -> NORAD catalog number, so "METEOR-M2-3" and "ISS" just work.
@@ -546,6 +547,7 @@ class ElementSource:
 
 
 def _http_get(url: str) -> str:  # pragma: no cover - network
+    online.need()
     req = urllib.request.Request(url, headers={"User-Agent": "sdrbox"})
     limit = GROUP_MAX_BYTES if "GROUP=" in url else ELEMENT_MAX_BYTES
     with urllib.request.urlopen(req, timeout=30) as r:

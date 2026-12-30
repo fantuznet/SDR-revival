@@ -103,7 +103,9 @@ def parse_reports(text: str) -> dict[str, tuple[int, int]]:
 
 
 def _fetch_reports() -> str:  # pragma: no cover - network
-    from . import __version__
+    from . import __version__, online
+
+    online.need()
 
     req = urllib.request.Request(AMSAT_URL, headers={"User-Agent": f"sdrbox/{__version__}"})
     with urllib.request.urlopen(req, timeout=30) as r:

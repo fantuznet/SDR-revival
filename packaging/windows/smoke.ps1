@@ -61,6 +61,14 @@ Check 'POSIX pipeline (sh, env, dd)' {
   if ($o.Trim() -ne 'abcdef') { throw "got '$o'" }
 }
 $pins = Get-Content -Raw "$PSScriptRoot\decoders.json" | ConvertFrom-Json
+Check 'the licence of every part is in the bundle' {
+  $list = Get-Content -Raw "$Home_\THIRD-PARTY.txt"
+  foreach ($d in $pins.decoders) {
+    if (-not (Test-Path "$Home_\bin\decoders\$($d.name)\LICENSE.txt")) { throw "$($d.name) has no licence text" }
+    if ($list -notmatch [regex]::Escape("$($d.name) $($d.version)")) { throw "$($d.name) is not in THIRD-PARTY.txt" }
+  }
+  Write-Output "$(@(Get-ChildItem "$Home_\licences" -Directory).Count) packages with their licence texts"
+}
 foreach ($d in $pins.decoders) {
   Check "decoder $($d.name) is on PATH" { InEnv "where $($d.exe)" }
 }

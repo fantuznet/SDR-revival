@@ -61,7 +61,7 @@ from typing import Any
 
 import yaml
 
-from . import __version__, fleetlog, fleetnode, origin, remotes
+from . import __version__, fleetlog, fleetnode, online, origin, remotes
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
@@ -766,6 +766,13 @@ class Fleet:
         now, store = self.clock(), self.store()
         kept = store.boxes() if store is not None else {}
         here = {**self.reporter.report(), "control": True}
+        # Known once somebody lets this box ask for it (online.py).
+        latest = (online.release() or {}).get("version")
+
+        def out(version: str) -> str | None:
+            """The newest release, when a box with `version` has an older one."""
+            return latest if latest and other_version(version, latest) == "older" else None
+
         rows = [
             {
                 "name": here["host"],
@@ -775,6 +782,7 @@ class Fleet:
                 "since": here["started"],
                 "seen": now,
                 "version": None,
+                "newest": out(__version__),
                 "report": here,
             }
         ]
@@ -793,6 +801,7 @@ class Fleet:
                     "rtt_ms": b.rtt_ms,
                     "offset_s": b.offset_s,
                     "version": other_version(b.report["version"]) if b.report else None,
+                    "newest": out(b.report["version"]) if b.report else None,
                     "messages": self._log_of(b, kept),
                     "report": b.report,
                 }
@@ -1274,6 +1283,7 @@ def cmd_status(args, out) -> int:
     for t in threads:
         t.join(2 * TIMEOUT)
     bad = 0
+    latest = (online.release() or {}).get("version")
     for w in watchers:
         b = w.view()
         if b.state != "up" or b.report is None:
@@ -1286,6 +1296,8 @@ def cmd_status(args, out) -> int:
         bad += health["FAIL"] > 0
         other = other_version(r["version"])
         note = f" ({other} than this box's {__version__})" if other else ""
+        if latest and other_version(r["version"], latest) == "older":
+            note += f" ({latest} is out)"
         out.write(
             f"{b.remote.name:<14} {'up':<12} sdrbox {r['version']}{note}, {running} of "
             f"{len(r['stations'])} stations running, {r['hour']} decodes in the last hour, "

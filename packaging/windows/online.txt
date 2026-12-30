@@ -1,0 +1,27 @@
+WHAT SDR BOX ASKS ONLINE
+
+SDR box has no account and no telemetry. What the radios hear stays on this
+computer. A few parts ask public services by themselves:
+
+- Space weather (NOAA SWPC, KC2G, GFZ Potsdam). They learn: nothing about
+  the box. When: every 5 minutes to 3 hours, each source at its own pace.
+- Magnetic field (INTERMAGNET). They learn: the name of the observatory
+  nearest to the box. When: every 15 minutes.
+- Weather (Open-Meteo). They learn: the place of the box, rounded to about 1
+  km. When: every 30 minutes, once a place is set.
+- Street map (OpenStreetMap). They learn: which part of the map is looked
+  at, so usually the area of the box. When: while a map is open, for
+  pictures that are not stored yet.
+- Orbits of satellites (CelesTrak). They learn: the numbers of the
+  satellites. When: every 12 hours, with sdrbox[sat] installed.
+- Reports about amateur satellites (AMSAT). They learn: nothing about the
+  box. When: every 45 minutes, while their passes are planned or listed.
+
+Each of them sees the internet address of your connection, as every web page
+does.
+
+You can stop all of it: tick "Nothing goes online by itself" on the page of
+additional tasks, or later on the dashboard (System page, What goes online).
+
+The whole list, with what is asked only when you press a button:
+https://github.com/fantuznet/sdr-revival/blob/main/docs/privacy.md

@@ -109,6 +109,7 @@ FEATURES: list[str] = [
     "sdrbox.capabilities",
     "sdrbox.components",
     "sdrbox.system",
+    "sdrbox.online",
     # after survey and adsb: names the directions that they found empty
     "sdrbox.checkup",
     # reads what the others have kept, so that it can say what was done already
@@ -145,6 +146,7 @@ COMMANDS = {
     "messages": "sdrbox.store",
     "netwatch": "sdrbox.netwatch",
     "nodes": "sdrbox.remotes",
+    "online": "sdrbox.online",
     "openwebrx": "sdrbox.openwebrx",
     "perf": "sdrbox.perf",
     "plan": "sdrbox.radioplan",

@@ -107,7 +107,8 @@
     else if (!r && !["unpaired", "new", "records"].includes(b.state)) lines.push('<div class="small muted">Never answered since this box started.</div>');
     if (r) {
       lines.push(`<div class="small muted">${esc([r.board.model, "sdrbox " + r.version].filter(Boolean).join(" · "))}</div>`);
-      if (b.version) lines.push(`<div class="small ${b.version === "older" ? "warn-text" : "muted"}">${b.version === "older" ? `Older than this box (${esc(mine)}): update it there.` : `Newer than this box (${esc(mine)}).`}</div>`);
+      if (b.newest) lines.push(`<div class="small warn-text">sdrbox ${esc(b.newest)} is out: update it${b.here ? "" : " there"}.</div>`);
+      else if (b.version) lines.push(`<div class="small ${b.version === "older" ? "warn-text" : "muted"}">${b.version === "older" ? `Older than this box (${esc(mine)}): update it there.` : `Newer than this box (${esc(mine)}).`}</div>`);
       lines.push(`<div class="job">${busyOf(b)} of ${plural(r.stations.length, "station")} running<br><span class="small muted">${plural(r.hour, "decode")} in the last hour</span></div>`);
       if (r.radios.length) lines.push(`<div class="fv-chips">${r.radios.map(radioTag).join("")}</div>`);
       else lines.push('<div class="small muted">No radios set up.</div>');

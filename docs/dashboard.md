@@ -168,11 +168,13 @@ values stay in km and m. These are not converted:
 - **Host**: the `sdrbox tune` checks, the board and Raspberry Pi power, and
   NVIDIA GPUs ([system-tuning.md](system-tuning.md)); apply and revert stay
   on the command line.
+- **What goes online**: every public service that the box asks by itself, one switch that stops
+  it all, and the optional question for a new version ([privacy.md](privacy.md)).
 - **Station check-up**: noise and carriers that never stop at one radio, and what to do about
   them ([checkup.md](checkup.md)).
 
-Each panel shows its command-line equivalent. **Back up now**, **Verify**
-and **Send test alert** need `--allow-edit`. The dashboard allows one test
+Each panel shows its command-line equivalent. **Back up now**, **Verify**,
+**Send test alert** and the switches under **What goes online** need `--allow-edit`. The dashboard allows one test
 alert per minute across all sessions and both the Automation and System
 panels. Demo mode disables test sends.
 
@@ -1584,6 +1586,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/fleet/box/messages?source=&after=&at=&since=&limit=` | one page of this box's own message log, as another box asks for it; only with a key that may read it |
 | `GET /api/fleet/box`, `GET /api/fleet/box/places`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it, and where the senders are that it heard in the last hour. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the last two |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
+| `GET /api/online`, `POST /api/online` | what the box asks online by itself, and `{"offline": true}` or `{"releases": true}` to change it (needs `--allow-edit`) |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
 | `GET /api/checkup`, `POST /api/checkup/run`, `/checkup/cancel` | the [station check-up](checkup.md): radios, the check that runs, results with advice; start one (`{"device", "freq", "take_over"}`), stop it |
 | `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |

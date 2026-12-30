@@ -76,7 +76,7 @@ Expect ($SetupExit -ne 0 -and (Test-Path "$App\python\mine.txt") -and -not (Test
 Remove-Item -Recurse $App
 
 Write-Output '==> install'
-Install "/DIR=`"$App`"", '/TASKS=desktop,signin'
+Install "/DIR=`"$App`"", '/TASKS=desktop,signin,offline'
 Expect ($SetupExit -eq 0) 'the setup program ends well'
 Expect (Test-Path "$App\python\.unpacked") "the bundled Python's paths are fixed"
 $links = Get-ChildItem $Menu | ForEach-Object BaseName
@@ -85,6 +85,8 @@ Expect ('SDR box dashboard' -in $links -and 'Radio drivers' -in $links) 'the Sta
 Expect (Test-Path (Join-Path ([Environment]::GetFolderPath('Startup')) 'SDR box dashboard.lnk')) 'it starts at sign-in when asked to'
 $version = (& "$App\sdrbox.cmd" --version) -replace '^sdrbox '
 Expect ((Get-ItemProperty $Entry).DisplayVersion -eq $version) "Windows lists version $version, the one that runs"
+Expect ((& "$App\sdrbox.cmd" online | Out-String) -match 'Nothing goes online by itself') 'nothing goes online by itself when asked for'
+& "$App\sdrbox.cmd" online on
 Expect ((Test-Path "$Data\etc\sdrbox\stations.yaml") -and -not (Test-Path "$App\data")) 'personal files are outside the program folder'
 
 Write-Output '==> update while the dashboard runs'
@@ -104,6 +106,7 @@ Expect ($SetupExit -eq 0) 'the update ends well'
 Expect (-not (Ours)) 'the dashboard and its decoders were closed first'
 Expect (-not (Test-Path "$App\python\old.txt")) 'nothing of the old version is left'
 Expect (Test-Path "$App\python\.unpacked") 'it went into the same folder'
+Expect (-not (Test-Path "$Data\var\lib\sdrbox\online\offline")) 'the online switch stays as the person left it'
 Expect ((Get-Content -Raw "$Data\etc\sdrbox\stations.yaml") -match 'my own line' -and (Test-Path "$Data\srv\sdr\iq\mine.cs8")) 'stations and recordings are untouched'
 $null = Start-Dashboard
 Write-Output 'ok   the dashboard starts again'

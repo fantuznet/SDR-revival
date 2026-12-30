@@ -13,6 +13,7 @@
      pinned in decoders.json to bin\decoders\. The POSIX shell and tools
      for decoder pipelines (sh, env, dd) come with the environment (MSYS2
      builds from conda-forge, in python\Library\usr\bin).
+     Licence texts and THIRD-PARTY.txt, the list of all parts: licences.py.
   4. Zips it as dist\sdrbox-windows-x64-<version>.zip and compiles setup.iss
      into dist\sdrbox-windows-x64-<version>-setup.exe (Inno Setup 6), each
      with a .sha256 file.
@@ -136,7 +137,12 @@ foreach ($d in $Pins.decoders) {
     Get-ChildItem $found.DirectoryName | Move-Item -Destination $dest -Force
   }
   foreach ($part in $d.drop) { Remove-Item -Recurse -Force (Join-Path $dest $part) }
+  Get-Pinned $d.licence_url $d.licence_sha256 (Join-Path $dest 'LICENSE.txt')
 }
+
+Step "licence texts"
+& "$Env\python.exe" -I "$Here\licences.py" $Stage $Env "$Here\decoders.json"
+if ($LASTEXITCODE) { throw "a licence text is missing" }
 
 function Write-Hash($file) {
   $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()

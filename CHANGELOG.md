@@ -13,6 +13,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The Windows zip and setup program bring the licence texts of the decoders and
+  libraries in them, and `THIRD-PARTY.txt` lists each with its version, licence and
+  source. A build without one of the texts fails (#561).
 - Read the message log of an installed box without `sudo`. `sdrbox messages`,
   `runs`, `calls`, `netwatch` and `survey analyse` ended in a traceback for a
   member of `plugdev`, because the log belongs to the user `sdr`. A file that
@@ -54,6 +57,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- [What goes online](docs/privacy.md): one page and one panel (System) list every public
+  service that the box asks by itself, and one switch stops them all (`sdrbox online off`).
+  The Windows setup program shows the list and offers the switch. The weather service
+  now learns the place of the box to about 1 km instead of 100 m (#562).
+- The box can [ask once a day for a new version](docs/privacy.md#a-new-version), off by
+  default. The Fleet page then names the boxes with an older one (#351).
 - A schedule whose radio is taken can go to [another free radio or record a shorter
   time](docs/radio-plan.md#another-radio-or-a-shorter-run) (`station:` as a list,
   `at_least:`). A station that lent its radio no longer comes back for a moment between

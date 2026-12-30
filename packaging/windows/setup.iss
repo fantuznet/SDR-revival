@@ -37,6 +37,8 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=4
 SetupLogging=yes
+; What goes online by itself (docs/privacy.md); a task below turns it off.
+InfoBeforeFile=online.txt
 ; A dashboard that runs while it is updated is closed first, with its decoders.
 CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll,*.pyd
@@ -45,6 +47,7 @@ RestartApplications=no
 [Tasks]
 Name: desktop; Description: "Put the dashboard on the desktop"; Flags: unchecked
 Name: signin; Description: "Start the dashboard when I sign in to Windows"; Flags: unchecked
+Name: offline; Description: "Nothing goes online by itself (no weather, maps or orbits of satellites)"; GroupDescription: "Privacy:"; Flags: unchecked
 
 [InstallDelete]
 ; The parts of the version that is being replaced. Nothing personal is in them.
@@ -80,11 +83,17 @@ Type: filesandordirs; Name: "{app}\bin\decoders"
 
 [Code]
 var
-  Replaces, Looked: Boolean;
+  Replaces, Looked, Asked: Boolean;
 
 function Personal: String;
 begin
   Result := ExpandConstant('{localappdata}\sdrbox');
+end;
+
+{ The switch of `sdrbox online off` (online.py). }
+function OfflineMark: String;
+begin
+  Result := Personal + '\var\lib\sdrbox\online\offline';
 end;
 
 { Whether an earlier version is in the chosen folder; asked before and after its
@@ -132,6 +141,30 @@ begin
   end;
 end;
 
+{ The box is ticked as the dashboard has it now, not as it was at the last update. }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and not Asked then begin
+    Asked := True;
+    if FileExists(OfflineMark) then
+      WizardSelectTasks('offline')
+    else
+      WizardSelectTasks('!offline');
+  end;
+end;
+
+{ An update without its windows leaves the switch as it is. }
+procedure KeepOnlineChoice;
+begin
+  if WizardSilent and Updating then
+    Exit;
+  if WizardIsTaskSelected('offline') then begin
+    ForceDirectories(ExtractFileDir(OfflineMark));
+    SaveStringToFile(OfflineMark, 'on' + #13#10, False);
+  end else if not WizardSilent then
+    DeleteFile(OfflineMark);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
@@ -159,6 +192,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssInstall) and Updating then
     DropOldExample;
+  if CurStep = ssPostInstall then
+    KeepOnlineChoice;
 end;
 
 { The programs that run from this folder, as "python.exe, rtl_433.exe". }

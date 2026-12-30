@@ -45,7 +45,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import callprefixes, hamdownlinks, hamlocal, regions
+from . import callprefixes, hamdownlinks, hamlocal, online, regions
 from .invent import PanelError, sdrdsp_json
 from .paths import native
 
@@ -315,7 +315,7 @@ def make_extension(args, config, manager):
                 argv += ["--country", country, *licence_class(manager.config)]
                 if self.location():  # abroad: what both countries allow
                     argv.append("--stands-here")
-            if offline or offline_now:
+            if offline or offline_now or (online.off() and not force):
                 argv.append("--offline")
             if force:
                 argv.append("--force")

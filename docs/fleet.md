@@ -232,10 +232,11 @@ paired again.
 ## Which version a box runs
 
 Each box's version is on its card. One with an older sdrbox than the main box is
-marked **Older than this box**; `sdrbox fleet status` says so too. The boxes
-only compare with each other: nothing asks the internet for a new release, and
-it is no fault for the health check. So a fleet whose boxes are all equally old
-says nothing. Update each box on its own
+marked **Older than this box**; `sdrbox fleet status` says so too. It is no fault
+for the health check. The boxes only compare with each other, so a fleet whose
+boxes are all equally old says nothing, unless the main box may
+[ask once a day for a new version](privacy.md#a-new-version). Then every box with an older
+one says "0.30.0 is out". Update each box on its own
 ([packages](install.md#update-to-the-next-stable-release),
 [Raspberry Pi](raspberry-pi.md#updates)).
 
