@@ -263,6 +263,7 @@ def test_choosing_it(monkeypatch):
     monkeypatch.setattr(siggen, "find", lambda: [("usb", "/dev/hidraw1"), ("usb", "/dev/hidraw2")])
     with pytest.raises(SiggenError, match="choose with --bus"):
         connect()
+    pytest.importorskip("fcntl")
     with pytest.raises(SiggenError, match="cannot open /nowhere"):
         connect("/nowhere")
 

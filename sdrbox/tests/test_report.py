@@ -202,6 +202,17 @@ def test_the_record_stays_small(record):
     assert read(JsonFile(record.file.path))["list"] == []
 
 
+def test_a_full_disk_does_not_stop_anything(record, monkeypatch, caplog):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(record.file, "update", full)
+    record.wait(0, [bad()])
+    record.t.mark_sent(NOW)
+    assert len(record.t.list) == 1 and record.t.sent == NOW
+    assert "No space left" in caplog.text
+
+
 def test_the_file_is_not_written_at_every_check(record, monkeypatch):
     writes = []
     monkeypatch.setattr(record.file, "update", lambda *a: writes.append(a))
@@ -581,6 +592,6 @@ def test_the_command_sends(store, tmp_path, monkeypatch):
 
 
 def test_the_panel_says_the_same_words():
-    script = (Path(report.__file__).parent / "static" / "report.js").read_text()
+    script = (Path(report.__file__).parent / "static" / "report.js").read_text(encoding="utf-8")
     for words in ("nothing before", "as before", "times as many", "fewer"):
         assert words in script

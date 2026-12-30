@@ -20,8 +20,8 @@ ships, aircraft and pagers are on the page only: a public ntfy topic can be read
 
 from __future__ import annotations
 
-import contextlib
 import json
+import logging
 import math
 import platform
 import sqlite3
@@ -35,6 +35,8 @@ from pathlib import Path
 from typing import Any
 
 from . import faults
+
+log = logging.getLogger(__name__)
 
 DAY = 86400.0
 PERIODS = (1, 7, 30)  # the page offers these
@@ -187,7 +189,10 @@ class Troubles:
         self.list = kept
         self.off = [o for o in self.off if o["until"] >= now - KEEP_S][-MOST_TROUBLES:]
         self._saved = self.steady()  # also after a failure: not again at once
-        self.file.update("record", self.record())
+        try:
+            self.file.update("record", self.record())
+        except (OSError, ValueError) as exc:  # a full disk: the health panel says that itself
+            log.warning("the record for the station report was not written: %s", exc)
 
     def record(self) -> dict:
         return {
@@ -592,8 +597,7 @@ def make_extension(args, config, manager):
 
         def stop(self) -> None:
             stop.set()
-            with contextlib.suppress(OSError, ValueError):
-                record.close()
+            record.close()
 
         def routes(self, app: Any) -> None:
             from fastapi import HTTPException
