@@ -18,8 +18,10 @@ window.sdrboxMeter = (() => {
   function measure(head, row, freq, width) {
     if (row.near) {
       const {hz, step, mean: all, peak} = row.near;
-      const a = Math.round((freq - width / 2 - hz) / step), b = Math.max(a, Math.round((freq + width / 2 - hz) / step));
-      if (a < 0 || b >= all.length) return null;
+      let a = Math.round((freq - width / 2 - hz) / step), b = Math.max(a, Math.round((freq + width / 2 - hz) / step));
+      // A satellite's signal may be wider than what the radio takes: then its middle counts.
+      if (width > WIDE) { a = Math.max(0, a); b = Math.min(all.length - 1, b); }
+      if (a < 0 || b >= all.length || b < a) return null;
       return {level: mean(all, a, b), noise: row.noise, peak: mean(peak, a, b), noisePeak: row.noise_peak,
         hot: row.full_scale > FULL};
     }

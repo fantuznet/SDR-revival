@@ -121,6 +121,10 @@ def test_the_meter_reads_along_while_a_station_records(point):
     page.click("#m-go")
     page.wait_for_function("() => window.meter && meter.readyState === 1")
     expect(page.locator("#m-info")).to_contain_text("The radio records")
+    # A signal wider than what is received: its middle counts.
+    level = page.evaluate("""() => sdrboxMeter.measure({}, {near: {hz: -8e5, step: 1e3,
+      mean: Array(1601).fill(-5000), peak: Array(1601).fill(-5000)}, noise: -70}, 0, 2.6e6).level""")
+    assert abs(level + 50) < 0.01
     # Too strong: the gain belongs to the station, so the page does not touch it.
     for _ in range(8):
         page.evaluate("meter.near({level: -40, full: 0.01})")

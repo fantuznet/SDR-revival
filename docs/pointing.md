@@ -228,7 +228,8 @@ those that no schedule names, and one that stands still. Type two things once:
   satellite whose place is known gives the exact number.
 
 **Listen to** has the signals of the satellite with their width. The level is that of the whole
-signal, up to 3.5 MHz.
+signal, up to 3.5 MHz. Of a signal as wide as the recording (HRPT at 2.5 MS/s) the middle counts, and
+the edges stand for the noise, so the number is lower than the real one. The best direction is the same.
 
 ### While a station records
 

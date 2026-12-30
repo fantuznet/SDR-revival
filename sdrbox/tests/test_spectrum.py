@@ -561,6 +561,9 @@ def test_a_meter_reads_along_while_a_station_records(setup, tmp_path):
     feed, viewer = ext.open("device:rtl", asked)  # no lease is taken from the station
     drain(viewer)
     ext.close(feed, viewer)
+    # HRPT is wider than this recording: the meter takes the middle, and keeps some noise.
+    _, argv, _ = ext.plan("device:rtl", {"near": "1691M:2.7M"})
+    assert argv[argv.index("--near") + 1] == "1691000000:1680000"
     # The picture of the band is not read from a file that grows.
     assert "growing" not in " ".join(ext.plan("device:rtl", {})[1])
     job.state = "stopping"
@@ -572,3 +575,6 @@ def test_a_meter_for_a_wide_signal_takes_a_rate_that_holds_it(setup):
     for near, rate in (("1691M:441k", "2400000"), ("1701.3M:3.5M", "5000000")):
         _, argv, _ = ext.plan("device:blade", {"freq": "1701.5M", "near": near})
         assert float(argv[argv.index("--rate") + 1]) >= float(rate)
+    # A stick takes 2.4 MS/s and no more.
+    _, argv, _ = ext.plan("device:rtl", {"freq": "1700.25M", "near": "1700M:2.7M"})
+    assert argv[argv.index("--near") + 1] == "1700000000:1680000"

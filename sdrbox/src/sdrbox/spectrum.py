@@ -620,13 +620,14 @@ class SpectrumExtension(Extension):
                 raise SpectrumError(
                     f"near: the span must be {NEAR_SPAN[0] / 1e3:g} to {NEAR_SPAN[1] / 1e3:g} kHz"
                 )
-            common += ["--near", f"{around:.0f}:{wide:.0f}"]
         kind, _, ref = source.partition(":")
         if kind == "capture":
             c = self.catalog.get(ref)
             if c is None:
                 raise SpectrumError(f"no capture {ref}", 404)
             argv = [*self._base(), "--source", f"file:{c['path']}", "--loop", *common]
+            if q.get("near"):
+                argv += ["--near", f"{around:.0f}:{wide:.0f}"]
             return source, argv, {"label": c["name"], "bins": bins, "fps": fps, "average": average}
         if kind != "device":
             raise SpectrumError("source must be device:<name> or capture:<id>")
@@ -641,6 +642,7 @@ class SpectrumExtension(Extension):
         if jobs and not self.simulated and (rec := self._recorded(jobs[0])):
             # The radio stays with its station: the meter reads the file it writes.
             argv = [*self._base(), "--source", f"growing:{rec['path']}", *common]
+            argv += ["--near", f"{around:.0f}:{min(wide, WIDE * rec['rate']):.0f}"]
             label = f"{ref}: recording of {rec['station']}"
             return f"recording:{ref}", argv, {"label": label, "bins": bins, "fps": fps,
                                               "average": average}  # fmt: skip
@@ -656,6 +658,8 @@ class SpectrumExtension(Extension):
             rate = float(parse_hz(q["rate"])) if q.get("rate") else drate
         except (TypeError, ValueError) as exc:
             raise SpectrumError(f"frequency: {exc}") from None
+        if q.get("near"):  # of a signal that fills all the radio takes, the middle
+            common += ["--near", f"{around:.0f}:{min(wide, WIDE * rate):.0f}"]
         rs = self._ranges(r)
         if not any(lo <= freq <= hi for lo, hi in rs):
             reach = " or ".join(f"{lo / 1e6:g}-{hi / 1e6:g}" for lo, hi in sorted(rs))
