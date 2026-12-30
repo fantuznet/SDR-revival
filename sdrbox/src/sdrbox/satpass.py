@@ -58,6 +58,7 @@ class SatError(RuntimeError):
         self.page = page or text
 
 
+NEARBY_KM = 1.0  # as far as the antenna may stand from where a pass was heard
 NEEDS_SGP4 = "satellite schedules need the sgp4 package: pip install 'sdrbox[sat]'"
 
 

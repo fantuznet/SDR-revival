@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-27: 49 of 330 points proven.
+Compared with the issues on 2026-12-27: 49 of 335 points proven.
 
 ### The computer and its radios
 
@@ -405,7 +405,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 #### What the Doppler shift of a pass tells
 
-[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
+[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 12 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
@@ -416,6 +416,11 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 - [ ] “Details” says where to tune during a pass, and a second receiver tuned there hears the satellite.
 - [ ] A pass that is said to be visible is seen with the eyes.
 - [ ] The picture of a pass and the planner's details are readable on a phone outdoors.
+- [ ] `sdrbox satpictures orbit` tells the next pass of a new satellite better than its published orbit.
+- [ ] The time in which a steady signal fades is the same in two passes of one day.
+- [ ] The curve of a Meteor-M pass gives the same error of the radio as its calibration or the GPS clock.
+- [ ] “Frequency over the weeks” shows the passes of one satellite for two weeks, in the sun and in the shadow.
+- [ ] A signal of a new satellite gets its name from the launches of the last 30 days, or comes again when the box says.
 
 #### L-band: safety bulletins of Inmarsat, and Iridium
 

@@ -17,6 +17,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   tick **This station moves** on the GPS panel. The map, distances, satellite passes and the
   aircraft decoder follow, the reception map and surveys pause under way, and no track is
   kept (#427, [gps.md](docs/gps.md#a-station-that-moves)).
+- Several passes of a satellite tell more: `sdrbox satpictures orbit NAME` corrects a poor
+  orbit, the Decoders page shows the frequency over the weeks in the sun and in the shadow,
+  a steady signal says how fast its satellite turns, Meteor-M passes check the radio's clock,
+  and unknown signals are compared with the last 30 days' launches
+  (#455, [amateur-satellites.md](docs/amateur-satellites.md#the-doppler-shift)).
 
 ### Fixed
 

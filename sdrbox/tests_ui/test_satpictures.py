@@ -230,3 +230,32 @@ def test_on_a_phone(server, passes):  # noqa: F811
         pg.locator("#sp-observations summary").click()
         expect(pg.locator("#sp-history")).to_contain_text("SatDump log")
         no_sideways_scroll(pg)
+
+
+def test_the_frequency_over_the_weeks(server, page):  # noqa: F811
+    """One satellite's passes as points, in the sun and in the shadow; the curve of a
+    weather satellite in words."""
+    root = server["stations"].parent / "data" / "satellites"
+    shutil.rmtree(root, ignore_errors=True)
+    for day in range(1, 8):
+        rid = f"202612{day * 3:02d}T190500Z_meteor-m2-4"
+        (root / rid / "satdump").mkdir(parents=True)
+        (root / rid / "satdump" / "0.png").write_bytes(png(784, 300, day))
+        row = {"satellite": "METEOR-M2-4", "expected": True, "sure": True, "freq": 137_900_300 + day,
+               "offset_hz": 300 + 40 * day, "ppm": round((300 + 40 * day) / 137.9, 2), "rms_hz": 8,
+               "sunlit": float(day % 2), "moments": 40, "others": []}  # fmt: skip
+        picture = {"file": "0.png", "title": "MSU-MR-1", "width": 784, "height": 300, "bytes": 1}
+        note = {"id": rid, "satellite": "METEOR-M2-4", "time": f"2026-12-{day * 3:02d}T19:05:00+00:00",
+                "how": {"pipeline": "meteor_m2-x_lrpt"}, "state": "done", "frames": 9,
+                "recording": "iq/gone.sigmf-meta", "pictures": [picture], "doppler": [row]}  # fmt: skip
+        (root / rid / "pass.json").write_text(json.dumps(note))
+    log_in(page)
+    go(page, "decode")
+    show(page, "#sp-list")
+    expect(page.locator("#sp-heard")).to_contain_text("Doppler curve: 137.9003 MHz: METEOR-M2-4")
+    page.locator("#sp-weeks summary").click()
+    expect(page.locator("#sp-moves")).to_contain_text("7 passes, +460 Hz from its frequency")
+    expect(page.locator("#sp-moves")).to_contain_text("Hz a week")
+    expect(page.locator("#sp-line circle")).to_have_count(7)
+    expect(page.locator("#sp-who")).to_have_value("METEOR-M2-4")
+    shutil.rmtree(root)

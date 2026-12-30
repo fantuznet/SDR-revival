@@ -25,7 +25,7 @@ search for a place, still asks.
 | Magnetic field | INTERMAGNET | the name of the observatory nearest to the box | every 15 minutes | `serve --spacewx-offline` |
 | Weather | Open-Meteo | the place of the box, rounded to about 1 km | every 30 minutes, once a place is set | `serve --spacewx-offline` |
 | Street map | OpenStreetMap | which part of the map is looked at, so usually the area of the box | while a map is open, for pictures that are not stored yet | `serve --map-tiles off` |
-| Orbits of satellites | CelesTrak | the numbers of the satellites | every 12 hours, with `sdrbox[sat]` installed | `satellites: {tle_file: ...}` in the stations file |
+| Orbits of satellites | CelesTrak | the numbers of the satellites, or which list | every 12 hours, with `sdrbox[sat]` installed | `satellites: {tle_file: ...}` in the stations file |
 | Reports about amateur satellites | AMSAT | nothing about the box | every 45 minutes, while their passes are planned or listed | `satellites: {amsat_reports: false}` in the stations file |
 
 Like every web page, each of them sees the internet address of your connection. The questions

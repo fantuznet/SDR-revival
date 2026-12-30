@@ -574,6 +574,11 @@ tests:
       - {id: during, line: "During a pass", text: "“Details” says where to tune during a pass, and a second receiver tuned there hears the satellite."}
       - {id: visible, line: "Sun and shadow", text: "A pass that is said to be visible is seen with the eyes."}
       - {id: phone, line: "On a phone", text: "The picture of a pass and the planner's details are readable on a phone outdoors."}
+      - {id: orbit, line: "Better orbit", text: "`sdrbox satpictures orbit` tells the next pass of a new satellite better than its published orbit."}
+      - {id: turning, line: "Turning", text: "The time in which a steady signal fades is the same in two passes of one day."}
+      - {id: meteor, line: "Weather satellite", text: "The curve of a Meteor-M pass gives the same error of the radio as its calibration or the GPS clock."}
+      - {id: weeks, line: "Over the weeks", text: "“Frequency over the weeks” shows the passes of one satellite for two weeks, in the sun and in the shadow."}
+      - {id: stranger, line: "Unknown signal", text: "A signal of a new satellite gets its name from the launches of the last 30 days, or comes again when the box says."}
   - id: l-band
     issue: 423
     area: satellites
