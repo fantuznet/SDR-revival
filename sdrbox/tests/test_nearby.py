@@ -40,6 +40,11 @@ def test_a_box_is_found(box):
     assert found == ("attic box", "127.0.0.1", 8080, nearby.__version__, PIN)
 
 
+def test_an_answer_from_outside_the_network_does_not_count(box, monkeypatch):
+    monkeypatch.setattr(nearby, "_near", lambda address: address != "127.0.0.1")
+    assert nearby.look(0.6, to=box) == []
+
+
 def test_the_switch_is_off_until_somebody_turns_it_on():
     out = io.StringIO()
     assert not nearby.announced()

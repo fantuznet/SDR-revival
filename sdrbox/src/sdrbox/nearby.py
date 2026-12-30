@@ -229,7 +229,6 @@ def look(
     found: dict[tuple, Found] = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
-        s.bind(("", 0))
         end = time.monotonic() + seconds
         again = 0.0
         while (now := time.monotonic()) < end and len(found) < MAX_FOUND:
@@ -240,7 +239,7 @@ def look(
                 continue
             with contextlib.suppress(OSError):  # Windows: "nobody listens there"
                 data, (sender, _) = s.recvfrom(MAX_PACKET)
-                for box in read_answer(data, sender):
+                for box in read_answer(data, sender) if _near(sender) else ():
                     found[box.pin or (box.name, box.host, box.port)] = box
                     if enough and box.pin == enough:
                         return [box]

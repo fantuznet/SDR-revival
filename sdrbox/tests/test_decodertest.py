@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -199,7 +200,8 @@ def test_run_refuses_a_path_outside_the_folder(tmp_path):
     )
     assert client.post("/api/decodertest/run", json={"path": "nope.sigmf-meta"}).status_code == 422
     long = client.post("/api/decodertest/save", json={"path": "x" * 5000 + ".sigmf-meta"})
-    assert long.status_code == 422 and "cannot read" in long.json()["detail"]
+    # Windows calls so long a name one that does not exist.
+    assert long.status_code == 422 and re.search("cannot read|file in", long.json()["detail"])
 
 
 def test_demo_runs_every_reader(tmp_path):
