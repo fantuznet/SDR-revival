@@ -113,6 +113,7 @@ AIRBORNE, SURFACE, VELOCITY, IDENTITY = range(4)  # places in Aircraft.counts
 KNOWN_S = 60.0
 BLOCK_S = 0.1
 PACE_S, BUSY, REST_S = 5.0, 0.9, 60.0  # look so often if the decoder takes more of the time
+SLOW = 3  # so many looks in a row before it says that a lighter decoder is needed
 HELP = 0.5  # above that other processes help
 WAITING = 50e6  # bytes of samples kept while something else keeps the computer busy
 TELL_S = 10
@@ -1314,7 +1315,7 @@ def stream_blocks(stream, rate: int, seconds: float = BLOCK_S) -> Iterator[np.nd
 class Pace:
     """Gets help when reading takes much of the time. Leaves the weak frames out for a while
     when a radio still brings samples faster than this computer reads them: lost samples
-    would cost more."""
+    would cost more. If it is late even then, it says so: only a lighter decoder helps."""
 
     def __init__(
         self,
@@ -1325,6 +1326,7 @@ class Pace:
         self.receiver, self.tell, self.ask = receiver, tell, ask
         self.spent = self.brought = self.rest = 0.0
         self.pause = 0.0
+        self.slow = 0  # looks in a row that were late without the weak frames too
 
     def add(self, spent: float, brought: float) -> None:
         self.spent += spent
@@ -1334,6 +1336,16 @@ class Pace:
         late, self.rest = self.spent > BUSY * self.brought, self.rest - self.brought
         if self.spent > HELP * self.brought and self.ask():
             late = False  # see first what the help does
+        if late and not self.receiver.phase:
+            self.slow += 1
+            if self.slow == SLOW:
+                lost = 100 * (1 - self.brought / self.spent) if self.spent > self.brought else 0
+                self.tell(
+                    f"this computer is too slow for this decoder, about {lost:.0f} % of the"
+                    " samples are lost: use a lighter one (docs/adsb.md, own decoder)"
+                )
+        else:
+            self.slow = 0
         self.spent = self.brought = 0.0
         if late and self.receiver.phase:
             self.receiver.phase = False

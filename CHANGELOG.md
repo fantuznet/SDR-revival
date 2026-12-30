@@ -13,6 +13,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The box's own aircraft decoder says how much of the signal is lost when a computer is too
+  slow for it even without the weakest messages (#413).
 - The Windows zip and setup program bring the licence texts of the decoders and
   libraries in them, and `THIRD-PARTY.txt` lists each with its version, licence and
   source. A build without one of the texts fails (#561).
