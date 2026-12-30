@@ -95,8 +95,8 @@ satellites:
       - service: hrpt
         freq: 1700M
         other: [1705M]
-        note: Reports differ on whether this transmitter is on.
-    source: https://www.a-centauri.com/articoli/easy-hrpt-guide
+        note: Heard in September 2026, reported as off at other times.
+    source: https://blog.metislair.com/docs/Radio/Improving%20the%20direct%20reception%20helix.html
   - name: METOP-B
     norad: 38771
     also: [METOP B]

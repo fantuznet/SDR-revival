@@ -29,7 +29,8 @@ offline phase checks](bearing.md).
 
 ## What you need
 
-- A radio that no station uses, with the directional antenna on it. The radio
+- A radio that no station uses, with the directional antenna on it, or one whose station
+  [records the signal](#while-a-station-records) right now. The radio
   stays with the box, so either the cable reaches, or the box comes along: a
   laptop or a Raspberry Pi with a battery.
 - A phone or PC with the dashboard open. For the phone's compass and position
@@ -213,7 +214,28 @@ map:
 ```
 
 A link can open a pass: `/point?sat=ISS&freq=145800000`. The page also takes
-`radio=`, `hunt=`, `bearing=` and `mode=hunt|sweep|sat|check`.
+`radio=`, `width=`, `hunt=`, `bearing=` and `mode=hunt|sweep|sat|check`.
+
+### A dish
+
+[Weather satellites](weather-satellites.md) at 1.7 GHz need a dish. The page knows them all, also
+those that no schedule names, and one that stands still. Type two things once:
+
+- **Dish, cm**: the rose shows its beam as a ring around the satellite, and **On the aim** then
+  means that less than 1 dB is lost: within 4.5° for 80 cm, not 4° as for a Yagi.
+- **Beam above the phone**: a TV dish looks some 25° higher than its face, and as much lower when it
+  hangs upside down (−25). Hold the phone flat against the back of the dish. The strongest signal of a
+  satellite whose place is known gives the exact number.
+
+**Listen to** has the signals of the satellite with their width. The level is that of the whole
+signal, up to 3.5 MHz.
+
+### While a station records
+
+A radio that records cannot be tuned a second time. When the frequency lies inside what the station
+records, the meter reads along in the file that grows, a moment behind. It takes nothing from the
+recording. The gain stays that of the station. This works for stations that record
+(`run: recorder`, `sdrdsp` with `command: record`), not for decoders.
 
 The angles were compared with PyEphem over two passes: within 0.04°, 0.5 km and
 5 m/s.

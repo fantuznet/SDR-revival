@@ -179,6 +179,37 @@ def test_a_dish_turned_by_hand_records_only_chosen_passes():
     assert [r[0] for r in runs] == ["06:11", "06:41", "09:11"]
 
 
+def test_a_chosen_pass_goes_to_the_dish_and_not_to_the_schedule_beside_it():
+    """Meteor-M sends on 137 MHz and on 1.7 GHz, and one radio cannot take both."""
+    doc = {
+        "location": {"lat": 47.0, "lon": 8.0},
+        "devices": {"dish": {"match": {"driver": "airspy", "serial": "1"}}},
+        "stations": {
+            n: {"device": "dish", "run": "recorder", "freq": f, "rate": "2.5M", "autostart": False}
+            for n, f in (("lrpt", "137.9M"), ("hrpt", "1700M"))
+        },
+        "schedules": {
+            "all": {"station": "lrpt", "satellites": ["METEOR-M2-4"], "priority": 10},
+            "dish": {"station": "hrpt", "satellites": ["METEOR-M2-4"], "passes": "chosen"},
+        },
+    }
+    lines = (
+        "1 59051U 24039A   26344.25000000  .00000000  00000-0  00000-0 0  9990",
+        "2 59051  98.7000  40.0000 0001000  90.0000 270.0000 14.21500000    00",
+    )
+    orbit = satpass.Orbit.from_tle("METEOR-M2-4", *lines)
+    source = SimpleNamespace(orbits=lambda names: {"METEOR-M2-4": orbit}, errors=[])
+    sch = Scheduler(cfg.parse(doc), clock=lambda: T0, tz=UTC, elements=source)
+    runs = sch.plan(T0, timedelta(hours=12))
+    assert len(runs) >= 2 and {(r.schedule, r.status) for r in runs} == {("all", "planned")}
+    wanted = runs[1].start
+    sch.chosen = lambda s, p: True if abs(p.aos - wanted) < timedelta(minutes=2) else None
+    got = [(r.schedule, r.status) for r in sch.plan(T0, timedelta(hours=12))]
+    assert got.count(("dish", "planned")) == 1 and got.count(("all", "skipped")) == 1
+    watch = weathersats.Watch(None, SimpleNamespace(scheduler=sch))
+    assert watch.schedule_of(weathersats.find("METEOR-M2-4"))[0].name == "dish"
+
+
 @pytest.mark.parametrize(
     ("schedule", "why"),
     [

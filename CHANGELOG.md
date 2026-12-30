@@ -11,6 +11,30 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- More weather satellites: the box records MetOp-B and C, Meteor-M on 1700 MHz, Elektro-L3 and the
+  Arctic Weather Satellite and decodes them with SatDump. **Weather satellites** on the Decoders page and
+  `sdrbox weathersats` say what each one sends today, which antenna and radio it takes and when it comes.
+  NOAA-15, 18 and 19 and Meteosat are explained there too: they no longer send to home stations. Tried
+  with made-up signals only (`sdrbox weathersats test`), not on a real satellite
+  (#594, #595, [weather-satellites.md](docs/weather-satellites.md)).
+- How to [build the antennas](docs/weather-satellites.md#build-one-for-17-ghz) for them: a V-dipole for
+  137 MHz, a long helix that is held in the hand, and a helix feed for a TV dish, with
+  `sdrbox weathersats dish CM` for its numbers.
+- Schedules can wait for a choice (`passes: chosen`, for an antenna turned by hand), record a satellite
+  that stands still by its timetable (`services:`), and delete a large recording once its frames are
+  kept (`decode: {keep: frames}`).
+- The Point page aims a [dish](docs/pointing.md#a-dish): the ring of its beam, how much higher it looks
+  than its face, and a meter that reads along while a station records.
+- `sdrbox satpictures decode` makes pictures from the sound of old NOAA passes (`.wav`).
+
+### Changed
+
+- A recording at 1.7 GHz goes to SatDump as it is, without cutting a channel out first. The width that
+  is cut out elsewhere follows the satellite's signal instead of always being 120 kHz.
+- A schedule that names a satellite that was switched off says so in the log.
+
 ### Fixed
 
 - `THIRD-PARTY.txt` in the Windows zip and setup program also lists what the decoders bring

@@ -295,7 +295,7 @@ def add_arguments(p) -> None:
     p.add_argument("--rate", type=parse_hz, help="sample rate (default: what a radio would use)")
     p.add_argument("--seconds", type=float, help="length (default 4, apt 60)")
     p.add_argument("--snr", type=float, help="dB: energy a symbol over the noise (default 10)")
-    p.add_argument("--offset", type=float, default=0.0, help="Hz beside the middle")
+    p.add_argument("--offset", type=parse_hz, default=0.0, help="Hz beside the middle")
     p.add_argument("--slope", type=float, default=0.0, help="Hz a second, as the Doppler shift")
 
 

@@ -395,8 +395,9 @@ class Watch:
         return [s for s in (sch.schedules if sch else []) if s.enabled and not s.tune]
 
     def schedule_of(self, sat: Satellite) -> tuple[Any, str] | None:
-        """The schedule that records a satellite, and what it is called there."""
-        for s in self._schedules():
+        """The schedule that records a satellite, and what it is called there. Of two, the
+        one for a dish that somebody turns: there the choice is needed."""
+        for s in sorted(self._schedules(), key=lambda s: not s.chosen_only):
             for name in s.satellites:
                 if find(name) is sat:
                     return s, name
@@ -478,7 +479,10 @@ class Watch:
             (
                 r
                 for r in runs
-                if find(r.satellite) is sat and r.start < p["end"] > p["start"] < r.end
+                if found
+                and r.schedule == found[0].name
+                and find(r.satellite) is sat
+                and r.start < p["end"] > p["start"] < r.end
             ),
             None,
         )

@@ -757,9 +757,19 @@ class Scheduler:
             for p in found
         ]
         if not s.tune:
+            # A satellite may have a dish schedule of chosen passes beside this one, which
+            # records all: a pass that somebody chose is meant for the dish.
+            others = {
+                weathersats.find(n)
+                for o in self.schedules
+                if o.enabled and o.chosen_only and not s.chosen_only
+                for n in o.satellites
+            }
             keep = []
             for run, p in zip(runs, found, strict=True):
                 wanted = self.chosen(s, p)
+                if wanted and weathersats.find(p.satellite) in others - {None}:
+                    wanted = None
                 if wanted:
                     run.picked, run.priority = True, PICKED
                 if wanted or (wanted is None and not s.chosen_only):

@@ -85,6 +85,7 @@ ONCE = [
     "/api/decodertest",
     "/api/satpictures",
     "/api/satplan",
+    "/api/weathersats",
     "/api/fm?hours=24",
     # Tracking
     "/api/adsb/compare",
