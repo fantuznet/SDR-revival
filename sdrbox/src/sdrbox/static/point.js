@@ -1115,7 +1115,9 @@
   let timers = [], tried = 0;
   async function begin() {
     timers.forEach(clearInterval);
-    await Promise.all([refresh(), radios(), loadHunt(prefs.hunt), ask("/api/point/aims").then((a) => { aims = a; }).catch(() => {})]);
+    // The box reads its whole reception for these, which can take long: nothing waits for them.
+    ask("/api/point/aims").then((a) => { aims = a; seen(); }).catch(() => {});
+    await Promise.all([refresh(), radios(), loadHunt(prefs.hunt)]);
     seen();  // the hunt may have come before the place it is seen from
     if (link?.aim) { $("a-what").value = "typed"; aimed(); }
     if (link?.sat) await pick(link.sat);
