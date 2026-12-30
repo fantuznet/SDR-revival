@@ -4,6 +4,7 @@ Orbits and places are made up."""
 import io
 import json
 import math
+import sys
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -362,10 +363,12 @@ def test_the_self_test_counts_frames(monkeypatch):
         seen.append((note["how"]["pipeline"], satpictures.describe(meta)[1]))
         return {**note, "state": "empty", "frames": 7}
 
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)  # it has numpy
     monkeypatch.setattr(satpictures, "satdump", lambda: "satdump")
     monkeypatch.setattr(satpictures.Decoder, "decode", decode)
     monkeypatch.setitem(weathersats.TESTS, "lrit", ("ELEKTRO-L3", 0.05))
     monkeypatch.setitem(weathersats.TESTS, "hrit", ("ELEKTRO-L3", 0.05))
     code, text = run("weathersats", "test", "lrit", "hrit")
-    assert code == 0 and text.count("7 frames") == 2 and text.count("works") == 2
+    assert code == 0, text
+    assert text.count("7 frames") == 2 and text.count("works") == 2
     assert seen == [("elektro_lrit", 2.5e6), ("elektro_hrit", 2.5e6)]
