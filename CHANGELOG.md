@@ -23,6 +23,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
   with a `report:` section as a message every day or week. It has what each station heard compared
   with the time before, new senders, the farthest one, what broke and came back, when the box did
   not run, satellite passes and the range of each sensor ([station-report.md](docs/station-report.md)).
+- An own weather sensor at 868 MHz: a program for a Feather RP2040 RFM69 with a BME280, whose
+  readings appear in the Sensors panel. Not tried on a real board yet
+  ([weather-868](firmware/weather-868/README.md)).
+- `sdrbox siggen`: a Si5351A clock generator on a USB adapter as test signal for the receivers, by
+  cable and attenuator. It says whether a radio hears it and how far its clock is off, and measures
+  its own crystal against a radio on the GPS clock. Not tried on a real board yet
+  ([signal-generator.md](docs/signal-generator.md)).
+
+### Changed
+
+- The udev rules let the group plugdev use a MCP2221A USB to I2C adapter, for `sdrbox siggen`.
 
 ## [0.29.0] - 2026-12-30
 
