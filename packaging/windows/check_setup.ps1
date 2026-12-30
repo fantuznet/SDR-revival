@@ -85,6 +85,7 @@ Expect ('SDR box dashboard' -in $links -and 'Radio drivers' -in $links) 'the Sta
 Expect (Test-Path (Join-Path ([Environment]::GetFolderPath('Startup')) 'SDR box dashboard.lnk')) 'it starts at sign-in when asked to'
 $version = (& "$App\sdrbox.cmd" --version) -replace '^sdrbox '
 Expect ((Get-ItemProperty $Entry).DisplayVersion -eq $version) "Windows lists version $version, the one that runs"
+Write-Output "     switch: $(Test-Path "$Data\var\lib\sdrbox\online\offline")"
 Expect ((& "$App\sdrbox.cmd" online | Out-String) -match 'Nothing goes online by itself') 'nothing goes online by itself when asked for'
 & "$App\sdrbox.cmd" online on
 Expect ((Test-Path "$Data\etc\sdrbox\stations.yaml") -and -not (Test-Path "$App\data")) 'personal files are outside the program folder'

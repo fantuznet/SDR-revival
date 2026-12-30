@@ -141,10 +141,11 @@ begin
   end;
 end;
 
-{ The box is ticked as the dashboard has it now, not as it was at the last update. }
+{ The box is ticked as the dashboard has it now, not as it was at the last update.
+  Without windows the pages change too: what /TASKS= asks for stays then. }
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if (CurPageID = wpSelectTasks) and not Asked then begin
+  if (CurPageID = wpSelectTasks) and not Asked and not WizardSilent then begin
     Asked := True;
     if FileExists(OfflineMark) then
       WizardSelectTasks('offline')
