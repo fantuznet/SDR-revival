@@ -28,7 +28,7 @@ class CommandError(ValueError):
 # What a recorder station does without `seconds:` and `rate:`.
 RECORDER_SECONDS = 60
 RECORDER_RATE = 2_400_000
-RECORDER_RATES = {"airspyhf": 768_000}  # its highest in every firmware
+RECORDER_RATES = {"airspyhf": 768_000, "sdrplay": 2_000_000}  # what each of the models has
 
 
 # Where the .deb puts record-iq.sh and friends.
@@ -232,6 +232,8 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         return _readsb_hackrf(st, dev, spec, s, where)
     if dev.driver == "bladerf":
         return _readsb_bladerf(st, dev, spec, s, where)
+    if dev.driver == "sdrplay":  # readsb has no driver for it
+        return _sdrdsp_adsb(st, dev, spec, s)
     if dev.driver != "rtlsdr":
         _local_only(st, dev, "readsb")
         raise CommandError(
@@ -512,8 +514,11 @@ RTL433_RATES = {"airspy": (2_500_000, 3_000_000, 6_000_000, 10_000_000)}
 RTL433_ALONE = {"airspy": 2_500_000, "hackrf": 2_000_000}
 
 
+SLICED = ("airspyhf", "bladerf", "sdrplay")  # rtl_433 never opens these itself
+
+
 def _rtl_433_sliced(st: Station, dev: Device) -> bool:
-    return dev.driver in ("airspyhf", "bladerf") or (dev.driver in RTL433_ALONE and st.rate is None)
+    return dev.driver in SLICED or (dev.driver in RTL433_ALONE and st.rate is None)
 
 
 def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -523,7 +528,7 @@ def _rtl_433_slice(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> l
     A bladeRF adds a constant about ten times its noise at the tuned frequency,
     a HackRF one of 3 to 50 times, depending on the gain (issue 268): so tune
     beside the sensors, as for AIS and ACARS."""
-    own = dev.driver == "airspyhf"  # `rate:` is the radio's own, as in its other jobs
+    own = dev.driver in ("airspyhf", "sdrplay")  # `rate:` is the radio's own, as in its other jobs
     # What rtl_433 reads (only a bladeRF sets it here).
     width = RTL433_SLICE if own else st.rate or RTL433_SLICE
     if width > RTL433_SLICE_MAX:

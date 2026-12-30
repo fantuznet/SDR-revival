@@ -31,7 +31,14 @@ from .processio import run_control
 MODEL_FILES = (Path("/proc/device-tree/model"), Path("/sys/firmware/devicetree/base/model"))
 
 # Bytes per complex sample on the USB link, per driver.
-BYTES_PER_SAMPLE = {"rtlsdr": 2, "hackrf": 2, "airspy": 4, "airspyhf": 4, "bladerf": 4}
+BYTES_PER_SAMPLE = {
+    "rtlsdr": 2,
+    "hackrf": 2,
+    "airspy": 4,
+    "airspyhf": 4,
+    "bladerf": 4,
+    "sdrplay": 4,
+}
 
 # Sample rate a station uses when the stations file gives none (decoder defaults).
 DEFAULT_RATE = {
@@ -70,6 +77,7 @@ PI3 = Board(
         "rtlsdr": 2_400_000,
         "airspy": 2_500_000,
         "airspyhf": 768_000,
+        "sdrplay": 2_000_000,
         "hackrf": 4_000_000,
         "bladerf": 4_000_000,
     },
@@ -87,6 +95,7 @@ PI4 = Board(
         "rtlsdr": 2_400_000,
         "airspy": 10_000_000,
         "airspyhf": 768_000,
+        "sdrplay": 6_000_000,
         "hackrf": 10_000_000,
         "bladerf": 10_000_000,
     },

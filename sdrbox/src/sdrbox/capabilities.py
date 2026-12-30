@@ -25,7 +25,7 @@ from typing import Any
 from . import biastee, components, oscompat, regions
 from .config import Station, xb200_filter
 from .extensions import Extension
-from .inventory import AIRSPYHF_RANGES, SDRPLAY_RANGE, WEB_RECEIVERS, Device, wider_model
+from .inventory import AIRSPYHF_RANGES, Device, wider_model
 from .sdrdsp_jobs import DRIVERS, INVENT_FEED, INVENT_LIVE, INVENT_NO_RADIO
 from .units import format_hz
 
@@ -66,6 +66,13 @@ CAPS: dict[str, Caps] = {
         (192e3, 384e3, 768e3),
         16,
     ),
+    "sdrplay": Caps(
+        "SDRplay RSP",
+        (1e3, 2000e6),
+        (250e3, 500e3, 1e6, 2e6, 3e6, 4e6, 5e6, 6e6, 8e6, 10e6),
+        14,
+        bias_tee="models after the RSP1, on one input (4.7 V, 100 mA)",
+    ),
     "hackrf": Caps(
         "HackRF One",
         (1e6, 6000e6),
@@ -99,8 +106,6 @@ def ranges(
     `radio` tells models apart that share a driver."""
     if driver == "airspyhf":
         return list(AIRSPYHF_RANGES)
-    if driver == "sdrplay":
-        return [SDRPLAY_RANGE]
     caps = CAPS.get(driver)
     if caps is None:
         return []
@@ -406,8 +411,6 @@ def _why(
         return f"{caps.label if caps else driver} is receive-only hardware"
     if not present:
         return "radio not connected"
-    if driver in WEB_RECEIVERS and driver not in DRIVERS and f.run == "decoder":
-        return f"No quick decoder for {WEB_RECEIVERS[driver]}. Use a configured OpenWebRX+ station."
     if f.drivers and driver not in f.drivers:
         return f"needs {' or '.join(f.drivers)}"
     if f.sdrdsp and driver not in DRIVERS:
@@ -456,14 +459,6 @@ def installed_checker(manager: Any) -> Callable[[str], bool]:
 
 
 def hardware_lines(driver: str, rs: list, upconverter: int = 0, *, radio: Any = None) -> list[str]:
-    if driver in WEB_RECEIVERS and driver not in CAPS:
-        span = ", ".join(
-            f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs or ranges(driver, {})
-        )
-        return [
-            f"{WEB_RECEIVERS[driver]}: {span} (OpenWebRX+ profile limits)",
-            "Receive only. Verify driver, input and rate for this model before starting.",
-        ]
     caps = CAPS.get(driver)
     if caps is None:
         return [f"{driver}: not a radio sdrbox knows"]
@@ -706,6 +701,7 @@ _BOARDS = {  # the converter option that widens each radio, for the table
     "rtlsdr": ({"direct_samp": "2"}, 0, "direct sampling"),
     "airspy": ({}, 120_000_000, "SpyVerter"),
     "airspyhf": ({}, 0, ""),
+    "sdrplay": ({}, 0, ""),
     "hackrf": ({}, 0, ""),
     "bladerf": ({"xb200": "auto"}, 0, "XB-200"),
 }

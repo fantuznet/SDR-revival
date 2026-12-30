@@ -92,6 +92,9 @@ def set_overall(kind: str, gain: float, set_total, set_named, known=None) -> dic
         lna = 6 if gain > 0 else 0
         rf = min(0, max(-48, 6 * round((gain - lna) / 6)))
         return apply(set_named, {"LNA": lna, "RF": rf, **from_env()}, known)
+    if kind == "sdrplay":  # both stages are reductions: SoapySDR's spreading works backwards
+        reduction = min(59, max(20, 59 - round(gain)))
+        return apply(set_named, {"IFGR": reduction, **from_env()}, known)
     set_total(float(gain))
     return apply(set_named, known=known)
 

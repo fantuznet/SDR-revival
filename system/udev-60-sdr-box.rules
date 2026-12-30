@@ -29,11 +29,20 @@ ATTR{idVendor}=="1fc9", ATTR{idProduct}=="000c", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5250", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="6066", MODE="0660", GROUP="plugdev"
+# SDRplay RSP: RSP1, RSP1A, RSP2, RSPduo, RSPdx, RSP1B, RSPdx-R2
+ATTR{idVendor}=="1df7", ATTR{idProduct}=="2500", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="1df7", ATTR{idProduct}=="3000", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="1df7", ATTR{idProduct}=="3010", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="1df7", ATTR{idProduct}=="3020", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="1df7", ATTR{idProduct}=="3030", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="1df7", ATTR{idProduct}=="3050", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="1df7", ATTR{idProduct}=="3060", MODE="0660", GROUP="plugdev"
 # Keep the radios awake (no autosuspend); its own rule, so a device without
 # power/control still gets the permissions above.
 ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838|2832", TEST=="power/control", ATTR{power/control}="on"
 ATTR{idVendor}=="03eb", ATTR{idProduct}=="800c", TEST=="power/control", ATTR{power/control}="on"
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1|6089|6066", TEST=="power/control", ATTR{power/control}="on"
+ATTR{idVendor}=="1df7", TEST=="power/control", ATTR{power/control}="on"
 ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246|5250", TEST=="power/control", ATTR{power/control}="on"
 # USB hubs: let group plugdev switch port power, so `sdrbox power-cycle` and
 # `sdrbox serve --auto-power-cycle` work without root (rule from uhubctl's README).

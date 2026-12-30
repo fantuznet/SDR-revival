@@ -117,7 +117,7 @@ HELP = 0.5  # above that other processes help
 WAITING = 50e6  # bytes of samples kept while something else keeps the computer busy
 TELL_S = 10
 # The rate and gain a radio starts at here; its other defaults are in devices.py.
-RADIO_RATE = {"rtlsdr": 2_400_000, "hackrf": 4_000_000, "bladerf": 4_000_000}
+RADIO_RATE = {"rtlsdr": 2_400_000, "hackrf": 4_000_000, "bladerf": 4_000_000, "sdrplay": 3_000_000}
 RADIO_GAIN = {"rtlsdr": 49.6, "airspy": 18}
 BAND_USED = 2e6  # Hz around 1090 MHz: a HackRF's filter keeps the rest out (hackrf.py)
 FORGET_S = 300.0

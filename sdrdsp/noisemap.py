@@ -237,6 +237,8 @@ def default_gains(kind: str) -> list[float]:
         return [0, 5, 10, 15, 20]
     if kind == "airspyhf":  # its attenuator, open at 0
         return [-24, -18, -12, -6, 0]
+    if kind == "sdrplay":  # its IF gain
+        return [0, 10, 20, 30, 39]
     if kind == "hackrf":  # 48 is the highest round value with the amplifier off
         return [0, 10, 20, 30, 40, 48]
     return [0, 10, 20, 30, 40]
@@ -327,7 +329,7 @@ def cmd_noisemap(args) -> int:
 def add_parser(sub) -> None:
     p = sub.add_parser("noisemap", help="noise floor, signals and best gain per band")
     p.add_argument(
-        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, or simulate"
+        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, sdrplay, or simulate"
     )
     p.add_argument("--bands", required=True, help="start:stop list, e.g. 88M:108M,144M:146M")
     p.add_argument(

@@ -48,6 +48,7 @@ DEFAULT_FREQ = {
     "rtlsdr": 100e6,
     "airspy": 100e6,
     "airspyhf": 100e6,
+    "sdrplay": 100e6,
     "hackrf": 100e6,
     "bladerf": 433.92e6,
 }
@@ -158,7 +159,7 @@ def plan(
                 if not capabilities.reaches(ranges, f + offset):
                     skipped.append(f"{name}: {format_hz(f)} is outside its range")
                     continue
-        target = "simulate" if simulate else f"{dev.driver}:serial={dev.serial}"
+        target = "simulate" if simulate else sdrdsp_jobs.target(dev, r.spec.options)
         argv = [
             "env",
             f"PYTHONPATH={sdrdsp_dir}",

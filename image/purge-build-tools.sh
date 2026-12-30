@@ -3,7 +3,7 @@
 # after everything that compiles (readsb, bladeRF_adsb, sdrdsp-vulkan) is built.
 # Removes the C toolchain and the -dev headers those builds pulled in, so the
 # image does not carry a compiler it never uses (about 150-200 MB unpacked).
-# Re-running scripts/06-adsb.sh, 10-ais-acars.sh or 14-airspy-hf.sh on the box installs them
+# Re-running scripts/06-adsb.sh, 10-ais-acars.sh, 14-airspy-hf.sh or 15-sdrplay.sh on the box installs them
 # again when needed.
 #
 # Safe by construction:

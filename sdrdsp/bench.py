@@ -388,7 +388,7 @@ def cmd_bench(args) -> int:
 def add_parser(sub) -> None:
     b = sub.add_parser("bench", help="stream test: dropped samples, real rate, noise, clock ppm")
     b.add_argument(
-        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, or simulate"
+        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, sdrplay, or simulate"
     )
     b.add_argument("freq", help="tune here, e.g. 100M")
     b.add_argument("--rate", help="sample rate (Airspy auto-detected, otherwise per device)")

@@ -633,7 +633,8 @@ def add_parser(sub) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument(
-        "radio", help="rtlsdr, airspy, airspyhf, hackrf, bladerf (:serial=...), sim, or demo"
+        "radio",
+        help="rtlsdr, airspy, airspyhf, hackrf, bladerf, sdrplay (:serial=...), sim, or demo",
     )
     p.add_argument("--slice", action="append", help="visit every round, e.g. tetra+dmr:460M")
     p.add_argument("--search", action="append", help="visit in turn, one per round")

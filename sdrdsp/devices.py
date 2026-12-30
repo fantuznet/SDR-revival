@@ -8,6 +8,7 @@ A device spec is what you type on the command line or in receivers.toml:
     airspyhf                  Airspy HF+ Discovery or Dual Port
     hackrf                    HackRF One (PortaPack in HackRF mode)
     bladerf                   bladeRF x115
+    sdrplay                   SDRplay RSP (needs the maker's API service)
     file:/path/rec.sigmf-meta a SigMF recording instead of hardware
 
 Everything after the colon is passed to SoapySDR as extra device arguments.
@@ -113,12 +114,26 @@ DEVICES = {
         notes="Below 300 MHz needs the XB-200: --setting xb200=auto (6 m, 2 m, 1.25 m). "
         "No bias tee on the bladeRF 1: power an active antenna externally.",
     ),
+    "sdrplay": Device(
+        driver="sdrplay",
+        label="SDRplay RSP",
+        rx_range=(1e3, 2000e6),  # the RSP1 from 10 kHz
+        rates=(250e3, 500e3, 1e6, 2e6, 3e6, 4e6, 5e6, 6e6, 8e6, 10e6),
+        default_rate=2e6,
+        default_gain=20,
+        gain_range=(0, 39),
+        own_agc=True,
+        notes="The gain is automatic. A number from 0 to 39 dB switches that off and sets the "
+        "IF gain. The RF stage (RFGR, 0 = most gain) stays as it is. An input: "
+        "sdrplay:serial=..,antenna=Antenna B. Bias tee, not on the RSP1: "
+        "--setting biasT_ctrl=true.",
+    ),
 }
 
 
-# These two mix straight down to zero, and their own constant (DC offset) lies on the
+# These mix straight down to zero, and their own constant (DC offset) lies on the
 # frequency they are tuned to, 25 to 46 dB over the noise of a narrow channel.
-CONSTANT_IN_THE_MIDDLE = ("hackrf", "bladerf")
+CONSTANT_IN_THE_MIDDLE = ("hackrf", "bladerf", "sdrplay")
 # These have no such spike: the Airspy samples beside zero, libairspyhf takes it out.
 CLEAN_MIDDLE = ("airspy", "airspyhf")
 BESIDE_HZ = 200e3  # between a channel and the tuned frequency, where there is room
@@ -143,7 +158,13 @@ AIRSPY_RATES = (2.5e6, 3e6, 6e6, 10e6)  # R2: 2.5 and 10; Mini: 3 and 6
 # R6.0.0, which left out 384. The radio lists its own, SoapyAirspyHF keeps the old rate
 # without a word when asked for another.
 AIRSPYHF_RATES = (192e3, 228e3, 256e3, 384e3, 456e3, 512e3, 650e3, 768e3, 912e3, 1024e3, 1475e3)
-OWN_RATES = {"airspy": AIRSPY_RATES, "airspyhf": AIRSPYHF_RATES}
+# What SoapySDRPlay3 has (Settings.cpp). An RSPduo that shares its two tuners has fewer.
+SDRPLAY_RATES = (
+    *(62.5e3, 96e3, 125e3, 192e3, 250e3, 384e3, 500e3, 768e3, 1e6, 2e6, 2.048e6),
+    *(3e6, 4e6, 5e6, 6e6, 7e6, 8e6, 9e6, 10e6),
+)
+OWN_RATES = {"airspy": AIRSPY_RATES, "airspyhf": AIRSPYHF_RATES, "sdrplay": SDRPLAY_RATES}
+OWN_NAMES = {"airspy": "Airspy", "airspyhf": "Airspy HF+", "sdrplay": "SDRplay RSP"}
 RATE_LIMITS = {
     "rtlsdr": ((225_001, 300_000), (900_001, 3_200_000)),
     "hackrf": ((1e6, 20e6),),
@@ -164,7 +185,7 @@ def native_rate(kind: str, radio, rx: int, requested: float | None = None) -> fl
     """
     from itertools import islice
 
-    name = "Airspy HF+" if kind == "airspyhf" else "Airspy"
+    name = OWN_NAMES[kind]
 
     try:
         # Newer modules can implement only getSampleRateRange. Accept only
@@ -179,13 +200,13 @@ def native_rate(kind: str, radio, rx: int, requested: float | None = None) -> fl
     except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
         raise ValueError(f"Could not query {name} sample rates: {exc}") from None
     offered = [rate for rate in OWN_RATES[kind] if any(abs(r - rate) < 1 for r in rates)]
-    if not offered and kind == "airspyhf":
-        raise ValueError("The Airspy HF+ driver did not advertise a sample rate known here.")
+    if not offered and kind != "airspy":
+        raise ValueError(f"The {name} driver did not advertise a sample rate known here.")
     if not offered:
         raise ValueError("The Airspy driver did not advertise a supported R2 or Mini sample rate.")
     if requested is None:
         usual = DEVICES[kind].default_rate
-        return usual if kind == "airspyhf" and usual in offered else offered[0]
+        return usual if kind != "airspy" and usual in offered else offered[0]
     if requested not in offered:
         choices = " or ".join(f"{r / 1e6:g}" for r in offered)
         raise ValueError(f"this {name} samples at {choices} MS/s, not {requested / 1e6:g}")
@@ -219,6 +240,13 @@ def rate_problem(kind: str, rate: float) -> str:
         return (
             "an Airspy HF+ samples at 0.192, 0.384 or 0.768 MS/s (some firmware also at "
             f"others up to 1.475), not {rate / 1e6:g} MS/s"
+        )
+    if kind == "sdrplay":
+        if any(abs(rate - r) < 1 for r in SDRPLAY_RATES):
+            return ""
+        return (
+            "an SDRplay RSP samples at 2, 2.048 or whole numbers from 3 to 10 MS/s, and at some "
+            f"rates below 1 MS/s, not {rate / 1e6:g} MS/s"
         )
     spans = RATE_LIMITS.get(kind)
     if not spans or any(lo <= rate <= hi for lo, hi in spans):

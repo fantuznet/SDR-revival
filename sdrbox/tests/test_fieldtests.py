@@ -128,7 +128,7 @@ def test_texts_are_whole_sentences_and_proofs_are_dated():
         (lambda r: r["tests"].append(copy.deepcopy(r["tests"][0])), "twice in the list: host"),
         (lambda r: r["tests"][0]["checks"][0].update(prooven={}), "unknown key prooven"),
         (lambda r: r["tests"][0]["checks"][0].update(proven={"date": DAY}), "date, with and said"),
-        (lambda r: r["tests"][0].update({"with": ["sdrplay"]}), "with: any of"),
+        (lambda r: r["tests"][0].update({"with": ["plutosdr"]}), "with: any of"),
         (lambda r: r["tests"][0].update(area="space"), "unknown area"),
         (lambda r: r["left_out"].update({8: "also on the list"}), "twice in the list: 8"),
     ],

@@ -62,6 +62,7 @@ USB_IDS = {
     **{ids: "rtlsdr" for ids, (name, _) in doctor.SDR_USB.items() if name == "RTL-SDR"},
     **firmware.USB_IDS,
     ("03eb", "800c"): "airspyhf",
+    **{ids: "sdrplay" for ids in doctor.SDR_USB if ids[0] == "1df7"},
 }
 
 

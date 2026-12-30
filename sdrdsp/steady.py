@@ -53,7 +53,14 @@ REACH_PPM = 100.0  # how far a cheap crystal can be off
 FIT_PPM = 1.5  # lines of one source agree this well
 SAME_BINS = 3.0
 CHANCE = 1e-3  # below this, chance is no explanation any more
-GAINS = {"rtlsdr": 30.0, "airspy": 15.0, "airspyhf": 0.0, "hackrf": 48.0, "bladerf": 30.0}
+GAINS = {
+    "rtlsdr": 30.0,
+    "airspy": 15.0,
+    "airspyhf": 0.0,
+    "hackrf": 48.0,
+    "bladerf": 30.0,
+    "sdrplay": 20.0,
+}
 
 
 def spectra(iq: np.ndarray, looks: int) -> np.ndarray:
@@ -382,7 +389,7 @@ def cmd_steady(args) -> int:
 def add_parser(sub) -> None:
     p = sub.add_parser("steady", help="noise floor, and carriers that never stop")
     p.add_argument(
-        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, or simulate"
+        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, sdrplay, or simulate"
     )
     p.add_argument("--freq", required=True, help="the frequency that matters to you, e.g. 1090M")
     p.add_argument("--gain", type=float, help="the same every time, by default as `sdrbox checkup`")

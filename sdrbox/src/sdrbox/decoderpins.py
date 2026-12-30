@@ -21,7 +21,10 @@ from pathlib import Path
 
 TABLE = Path(__file__).with_name("decoder-pins.txt")
 UNKNOWN = "unknown version"
-MODULES = ("SoapyAirspyHF",)  # drivers for SoapySDR: no program, only their stamp says so
+MODULES = (
+    "SoapyAirspyHF",
+    "SoapySDRPlay3",
+)  # drivers for SoapySDR: no program, only their stamp says so
 
 
 @dataclass(frozen=True)

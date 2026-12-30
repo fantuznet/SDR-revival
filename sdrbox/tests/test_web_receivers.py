@@ -227,7 +227,6 @@ def test_web_receiver_menu_respects_the_tuner_gap_and_missing_native_backends():
     )
     assert not capabilities.reaches(capabilities.ranges("airspyhf", {}), 50e6)
     assert any("Blog V4" in line for line in menu["rtl-v4"]["hardware"])
-    for driver in ("sdrplay",):
-        assert any("OpenWebRX+" in line for line in menu[driver]["hardware"])
-        jobs = {f["id"]: f["ok"] for f in menu[driver]["features"]}
-        assert jobs["explore"] and not any(jobs[k] for k in ("tx", "adsb", "aprs", "spectrum"))
+    assert any("SDRplay RSP" in line for line in menu["sdrplay"]["hardware"])
+    jobs = {f["id"]: f["ok"] for f in menu["sdrplay"]["features"]}
+    assert all(jobs[k] for k in ("explore", "adsb", "aprs", "spectrum")) and not jobs["tx"]

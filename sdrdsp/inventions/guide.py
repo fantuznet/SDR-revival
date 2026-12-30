@@ -347,6 +347,7 @@ RADIO_ORDER = (
     "rtlsdr",
     "bladerf",
     "airspyhf",
+    "sdrplay",
 )  # the example picks the first that can
 
 

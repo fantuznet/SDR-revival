@@ -777,7 +777,7 @@ def cmd_autotune(args) -> int:
     from .units import parse_hz
 
     freq = parse_hz(args.freq)
-    own = {"airspyhf": 768e3}.get(args.device.partition(":")[0].lower(), 2.4e6)
+    own = {"airspyhf": 768e3, "sdrplay": 2e6}.get(args.device.partition(":")[0].lower(), 2.4e6)
     rate = parse_hz(args.rate) if args.rate is not None else own
     if args.band:
         (lo, hi) = parse_bands(args.band)[0]
@@ -856,13 +856,14 @@ def _run_cli(args) -> None:
 def add_parser(sub) -> None:
     p = sub.add_parser("autotune", help="best receive gain for a radio and band (receive only)")
     p.add_argument(
-        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, or simulate"
+        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, sdrplay, or simulate"
     )
     p.add_argument("freq", help="frequency to tune at, e.g. 144.8M")
     p.add_argument("--band", help="start:stop; full mode measures across it")
     p.add_argument("--mode", choices=["quick", "full"], default="quick")
     p.add_argument(
-        "--rate", help="sample rate (Airspy auto-detected, Airspy HF+ 768k, otherwise 2.4M)"
+        "--rate",
+        help="sample rate (Airspy auto-detected, Airspy HF+ 768k, SDRplay 2M, otherwise 2.4M)",
     )
     p.add_argument("--dwell", type=float, help="seconds per capture (quick 0.15, full 0.4)")
     p.add_argument(

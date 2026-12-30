@@ -48,6 +48,7 @@ def test_the_table_names_every_program_built_from_source():
         "acarsdec",
         "libacars",
         "SoapyAirspyHF",
+        "SoapySDRPlay3",
     }
     ids = {c.id for c in comp.load()}
     for p in dp.load():

@@ -40,7 +40,7 @@ from .extensions import Extension
 FILE = Path(__file__).with_name("fieldtests.yaml")
 KEPT = "fieldtests.json"
 ISSUES = "https://github.com/fantuznet/sdr-revival/issues/"
-RADIOS = ("rtlsdr", "airspy", "airspyhf", "hackrf", "bladerf")
+RADIOS = ("rtlsdr", "airspy", "airspyhf", "hackrf", "bladerf", "sdrplay")
 RESULTS = {"pass": "passed", "partly": "works partly", "fail": "failed"}
 STATES = {"pass": "done", "partly": "partly", "fail": "failed"}
 MAX_RESULTS = 500

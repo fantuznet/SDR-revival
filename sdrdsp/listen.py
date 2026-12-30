@@ -117,7 +117,7 @@ def cmd_listen(args) -> None:
 def add_parser(sub) -> None:
     p = sub.add_parser("listen", help="is a channel in use? yes or no, after a second")
     p.add_argument(
-        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, or simulate"
+        "device", help="rtlsdr[:serial=..], airspy, airspyhf, hackrf, bladerf, sdrplay, or simulate"
     )
     p.add_argument("freq", help="the channel, e.g. 144.8M")
     p.add_argument("--width", default="12.5k", help="how wide it is (default 12.5k)")

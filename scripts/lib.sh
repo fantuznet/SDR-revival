@@ -52,7 +52,7 @@ decoder_pin() {
 }
 
 # The three steps of a program built here from a release pinned in decoder-pins.txt
-# (10-ais-acars.sh, 14-airspy-hf.sh).
+# (10-ais-acars.sh, 14-airspy-hf.sh, 15-sdrplay.sh).
 SRC=/opt/sdr-box/src
 # fetch NAME URL TAG COMMIT: clone or update $SRC/NAME at TAG, refuse another commit.
 fetch() {
@@ -262,6 +262,13 @@ USB_HACKRF_DFU="1fc9:000c"  # HackRF in DFU recovery mode
 USB_BLADERF1="2cf0:5246"    # bladeRF 1 (x40 / x115)
 USB_BLADERF1_OLD="1d50:6066" # bladeRF 1 with very old FX3 firmware
 USB_BLADERF2="2cf0:5250"    # bladeRF 2.0 micro (xA4 / xA9)
+USB_RSP1="1df7:2500"        # SDRplay RSP1
+USB_RSP1A="1df7:3000"       # SDRplay RSP1A
+USB_RSP2="1df7:3010"        # SDRplay RSP2
+USB_RSPDUO="1df7:3020"      # SDRplay RSPduo
+USB_RSPDX="1df7:3030"       # SDRplay RSPdx
+USB_RSP1B="1df7:3050"       # SDRplay RSP1B
+USB_RSPDX_R2="1df7:3060"    # SDRplay RSPdx-R2
 
 usb_present() { lsusb -d "$1" >/dev/null 2>&1; }
 

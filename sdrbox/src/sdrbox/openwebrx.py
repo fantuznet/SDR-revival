@@ -424,6 +424,8 @@ def _rf_gain(st: Station, driver: str, warnings: list[str]) -> float | str | Non
         setting = START_GAIN.get(driver)
     if driver == "airspyhf" and isinstance(setting, int | float):
         return _hf_stages(setting)
+    if driver == "sdrplay" and isinstance(setting, int | float):  # as in sdrdsp/gainenv.py
+        return f"IFGR={min(59, max(20, 59 - round(setting)))}"
     if setting is None or (isinstance(setting, int | float) and not _is_step(driver, setting)):
         return setting
     try:

@@ -50,6 +50,7 @@ RADIOS = {
     "hackrf": 18e6,
     "bladerf": 30e6,
     "rtlsdr": 2.2e6,
+    "sdrplay": 8e6,
 }
 
 

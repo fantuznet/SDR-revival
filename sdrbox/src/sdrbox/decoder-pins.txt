@@ -7,7 +7,7 @@
 #
 # Columns, separated by |:
 #   program    file in /usr/local/bin (libacars is a library of acarsdec,
-#              SoapyAirspyHF a driver for SoapySDR: neither is a program)
+#              SoapyAirspyHF and SoapySDRPlay3 drivers for SoapySDR: no programs)
 #   component  id in components.txt that installs it
 #   version    release, as people know it
 #   commit     what that release must point at, checked before the build;
@@ -21,4 +21,5 @@ bladeRF_adsb | adsb      | 40b7599  | 40b759926e03b29471707a8cced16196ac823fdb |
 AIS-catcher  | ais-acars | v0.71    | a3cb3bf8f30b462dff58c9b874dd9d932b45406a | ais-catcher.version
 acarsdec     | ais-acars | v4.7     | 4f0e5541240f930bc3b5d206e8a4033391120a5d | acarsdec.version
 SoapyAirspyHF | airspy-hf | 0.2.1   | 0b3daf0b47c3c1d0857c873bb184f6a86a37333c | soapyairspyhf.version
+SoapySDRPlay3 | sdrplay   | 0.5.3   | 6cc31316b730503cee3e30906ff1975175a16400 | soapysdrplay3.version
 libacars     | ais-acars | v2.2.3   | 88402846bd0521627503e13c7c69e513f37979a0 | acarsdec.version

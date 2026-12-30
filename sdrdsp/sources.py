@@ -209,7 +209,7 @@ def open_source(
 
     src = soapy.source(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     widen(src, rate * times)
-    if spec.kind == "airspyhf":  # an R2 and a Mini are told apart before this
+    if spec.kind in ("airspyhf", "sdrplay"):  # an R2 and a Mini are told apart before this
         native_rate(spec.kind, _Rates(src), 0, rate)
     for key, value in merged.items():
         src.write_setting(key, str(value))

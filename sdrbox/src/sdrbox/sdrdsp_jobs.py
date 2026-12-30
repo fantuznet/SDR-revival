@@ -114,7 +114,7 @@ DEEMPHASIS = (50, 75)  # microseconds, of broadcast FM
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")
 # sdrdsp drivers (sdrdsp/devices.py); anything else has no sdrdsp source.
-DRIVERS = ("rtlsdr", "airspy", "airspyhf", "hackrf", "bladerf")
+DRIVERS = ("rtlsdr", "airspy", "airspyhf", "hackrf", "bladerf", "sdrplay")
 REPO_DIR = Path(__file__).resolve().parents[3]
 
 
@@ -241,6 +241,28 @@ def _file_path(text: str, s: Settings) -> str:
     return f"file:{path}"
 
 
+def radio_choice(dev: Device, options: dict[str, Any]) -> list[str]:
+    """What an SDRplay takes only when it is opened: the input, and the mode of an RSPduo."""
+    if dev.driver != "sdrplay":
+        return []
+    out = []
+    for key in biastee.CHOICES:
+        value = str(options.get(key) or dev.get(key) or "")
+        if value and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]{0,31}", value):
+            raise ValueError(f"options: {key}: {value[:40]!r} is not an {key} of an SDRplay")
+        out += [f"{key}={value}"] if value else []
+    return out
+
+
+def target(dev: Device, options: dict[str, Any] | None = None) -> str:
+    """The radio as `sdrdsp` names it, for a view or a measurement."""
+    args = [f"serial={dev.serial}"] if dev.serial else []
+    args += radio_choice(dev, options or {})
+    if dev.remote:
+        args.append(f"remote={dev.remote}")
+    return f"{dev.driver}:{','.join(args)}" if args else dev.driver
+
+
 def device_spec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> str:
     """What sdrdsp's parse_spec reads: 'rtlsdr:serial=00000001' or 'file:...'."""
     source = st.extra.get("source")
@@ -252,6 +274,7 @@ def device_spec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> str:
             f"(supported: {', '.join(DRIVERS)})"
         )
     args = [f"serial={dev.serial}"] if dev.serial else []
+    args += radio_choice(dev, spec.options)
     if dev.remote:  # sdrdsp opens it through SoapyRemote (driver=remote)
         args.append(f"remote={dev.remote}")
     return f"{dev.driver}:{','.join(args)}" if args else dev.driver

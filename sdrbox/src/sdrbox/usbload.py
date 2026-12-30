@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import board, commands, firmware, openwebrx
+from . import board, commands, doctor, firmware, openwebrx
 
 if TYPE_CHECKING:
     from .config import Config, Resolved, Station
@@ -31,13 +31,19 @@ SYSFS_USB = firmware.SYSFS_USB
 LINK = 40e6  # bytes/s one USB 2 link carries in practice
 PACKED = 3 / 4  # `bitpack: true`: an Airspy's 12 bits without the 4 empty ones
 LOW_RATE = 2_500_000  # the lower rate of an R2
-IDS = {**firmware.REPORT_USB_IDS, ("0bda", "2838"): "rtlsdr", ("0bda", "2832"): "rtlsdr"}
+IDS = {
+    **firmware.REPORT_USB_IDS,
+    ("0bda", "2838"): "rtlsdr",
+    ("0bda", "2832"): "rtlsdr",
+    **{ids: "sdrplay" for ids in doctor.SDR_USB if ids[0] == "1df7"},
+}
 
 # What a job streams at when neither the station nor the table of its decoder says.
 USUAL_RATE = {
     "rtlsdr": 2_400_000,
     "airspy": 2_500_000,
     "airspyhf": 768_000,
+    "sdrplay": 2_000_000,
     "hackrf": 8_000_000,
     "bladerf": 5_000_000,
 }

@@ -931,7 +931,11 @@ def _text_lines(name: str, lv: Live, source: str | None, url: str):
         print(
             f"{source}: no such file or radio. {name} live follows a growing log, reads - "
             "(stdin), station:NAME, json:FILE"
-            + (", or a radio (airspy, airspyhf, hackrf, rtlsdr, bladerf)" if lv.feed else ""),
+            + (
+                ", or a radio (airspy, airspyhf, hackrf, rtlsdr, bladerf, sdrplay)"
+                if lv.feed
+                else ""
+            ),
             file=sys.stderr,
         )
         return 2

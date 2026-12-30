@@ -50,6 +50,7 @@ from .inventory import SimulatedBackend
 from .leases import DeviceBusy, Lease
 from .processio import MAX_LINE_BYTES, OutputLineTooLong, bounded_output_lines
 from .sdrdsp_jobs import DRIVERS
+from .sdrdsp_jobs import target as radio_target
 from .units import parse_freq, parse_hz
 
 OWNER = "spectrum view"
@@ -59,13 +60,22 @@ RANGE = {
     "airspy": (24e6, 1800e6),
     "airspyhf": (9e3, 260e6),
     "hackrf": (1e6, 6000e6),
+    "sdrplay": (1e3, 2000e6),
     "bladerf": (300e6, 3800e6),
 }
-DEFAULT_RATE = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "airspyhf": 768e3, "hackrf": 8e6, "bladerf": 5e6}
+DEFAULT_RATE = {
+    "rtlsdr": 2.4e6,
+    "airspy": 2.5e6,
+    "airspyhf": 768e3,
+    "hackrf": 8e6,
+    "bladerf": 5e6,
+    "sdrplay": 2e6,
+}
 DEFAULT_FREQ = {
     "rtlsdr": 100e6,
     "airspy": 100e6,
     "airspyhf": 7.1e6,
+    "sdrplay": 100e6,
     "hackrf": 100e6,
     "bladerf": 433.92e6,
 }
@@ -613,10 +623,10 @@ class SpectrumExtension(Extension):
             return source, [*self._base(), "--simulate", *tune, *common], params
         if driver not in DRIVERS:
             raise SpectrumError(f"sdrdsp has no source for {driver}", 409)
-        args = [f"serial={dev.serial}"] if dev.serial else []
-        if dev.remote:
-            args.append(f"remote={dev.remote}")
-        spec = f"{driver}:{','.join(args)}" if args else driver
+        try:
+            spec = radio_target(dev, r.spec.options)
+        except ValueError as exc:
+            raise SpectrumError(str(exc)) from None
         argv = [*self._base(), "--source", spec, *tune, *common]
         if gain is not None:
             argv += ["--gain", f"{gain:g}"]
