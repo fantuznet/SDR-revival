@@ -10,6 +10,10 @@ A finished hour is added once, some minutes after it ended. A channel that was
 silent has no row. The slices the radios listened to are kept too, so that
 "silent" and "nobody listened" stay two different things.
 
+A clock that runs ahead writes hours that have not come yet, and makes every other hour
+look old. Deleting by age waits for a day then (`clocks.Ahead`), and once the clock is set
+right the hours it wrote in the future count for nothing.
+
 Load is the share of time slots with a call or data in them: of four slots on a
 TETRA carrier, of two on a DMR channel. A TETRAPOL channel has one: its load is the
 share of the time it was on the air, on a control channel the share of its signalling
@@ -33,7 +37,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import monitors, networks
+from . import clocks, monitors, networks
 from .fileio import read_only_uri
 from .netplan import SYSTEMS
 
@@ -45,6 +49,7 @@ MAX_DAYS = 400
 MAX_ROWS = 1_000_000  # of channels; the oldest days go first
 MAX_SLICES = 200  # per hour
 MAX_CHANNELS = 400  # in an answer; those heard in the most hours
+FAR_HOUR = 1 << 40  # later than any clock says
 BACK_HOURS = monitors.MAX_HOURS  # read from the message store when the history begins
 TICK_S = 300.0
 STEPS_H = ((2, 1), (8, 3), (100, 24), (MAX_DAYS, 24 * 7))  # up to so many days: hours per box
@@ -86,6 +91,7 @@ class History:
                     low INTEGER NOT NULL, high INTEGER NOT NULL, listened REAL NOT NULL,
                     PRIMARY KEY (hour, system, low, high)
                 ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value REAL NOT NULL);
                 """
             )
 
@@ -105,9 +111,13 @@ class History:
             self._db.execute("COMMIT")
             self.version += 1
 
-    def last_hour(self) -> int | None:
+    def last_hour(self, until: int | None = None) -> int | None:
+        """The newest hour, of those before `until`."""
+        before = FAR_HOUR if until is None else until
         with self._lock:
-            return self._db.execute("SELECT max(hour) FROM hours").fetchone()[0]
+            return self._db.execute(
+                "SELECT max(hour) FROM hours WHERE hour < ?", (before,)
+            ).fetchone()[0]
 
     def first_hour(self) -> int | None:
         with self._lock:
@@ -126,8 +136,19 @@ class History:
                 [(hour, *s) for s in slices],
             )
 
-    def prune(self, now: float, rows: int = MAX_ROWS) -> None:
-        oldest = int(now // HOUR_S) - MAX_DAYS * 24
+    def seen(self) -> float | None:
+        """The time at the last clean-up by age."""
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key = 'seen'").fetchone()
+        return row[0] if row else None
+
+    def saw(self, now: float) -> None:
+        with self._write() as db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('seen', ?)", (now,))
+
+    def prune(self, now: float | None, rows: int = MAX_ROWS) -> None:
+        """Delete the oldest hours. now=None: the clock is not to be trusted, only by size."""
+        oldest = 0 if now is None else int(now // HOUR_S) - MAX_DAYS * 24
         with self._lock:
             row = self._db.execute(
                 "SELECT hour FROM channels ORDER BY hour DESC LIMIT 1 OFFSET ?", (rows,)
@@ -141,13 +162,13 @@ class History:
             for table in ("channels", "slices", "hours"):
                 db.execute(f"DELETE FROM {table} WHERE hour < ?", (oldest,))
 
-    def channels(self, since: int) -> Iterator[tuple]:
+    def channels(self, since: int, until: int | None = None) -> Iterator[tuple]:
         """Row by row: all of them at once would take hundreds of megabytes."""
         with self._lock:
             yield from self._db.execute(
                 "SELECT hour, system, hz, network, site, role, level, listened, busy"
-                " FROM channels WHERE hour >= ? ORDER BY system, hz, hour",
-                (since,),
+                " FROM channels WHERE hour >= ? AND hour < ? ORDER BY system, hz, hour",
+                (since, FAR_HOUR if until is None else until),
             )
 
     def slices(self, since: int) -> list[tuple]:
@@ -156,12 +177,13 @@ class History:
                 "SELECT hour, system, low, high, listened FROM slices WHERE hour >= ?", (since,)
             ).fetchall()
 
-    def lives(self) -> list[tuple]:
-        """(system, hz, first hour, last hour) of every frequency ever heard."""
+    def lives(self, until: int) -> list[tuple]:
+        """(system, hz, first hour, last hour) of every frequency heard before `until`."""
         with self._lock:
             return self._db.execute(
-                "SELECT system, hz, min(hour), max(hour) FROM channels GROUP BY system, hz"
-                " ORDER BY system, hz"
+                "SELECT system, hz, min(hour), max(hour) FROM channels WHERE hour < ?"
+                " GROUP BY system, hz ORDER BY system, hz",
+                (until,),
             ).fetchall()
 
 
@@ -359,9 +381,9 @@ def answer(history: History, days: float, now: float) -> dict:
     def listened(ch: _Channel, hour: int) -> float:
         return sum(s for low, high, s in slices[ch.system, hour] if low <= ch.hz <= high)
 
-    lives = _lives(history.lives())
+    lives = _lives(history.lives(until))
     sites: dict[tuple, list[_Channel]] = defaultdict(list)
-    found = _joined(history.channels(since))
+    found = _joined(history.channels(since, until))
     if len(found) > MAX_CHANNELS:
         out["capped"] = True
         found = sorted(found, key=len, reverse=True)[:MAX_CHANNELS]
@@ -426,6 +448,7 @@ class Keeper:
         self._thread: threading.Thread | None = None
         self._answers: dict[tuple, dict] = {}
         self.note: str | None = None
+        self.ahead = clocks.Ahead()
 
     def history(self) -> History | None:
         with self._lock:
@@ -439,7 +462,11 @@ class Keeper:
         if history is None:
             return 0
         until = int((self.clock() - monitors.SETTLE_S) // HOUR_S)
-        last, done = history.last_hour(), 0
+        # Not the hours of a clock that ran ahead: until they came, nothing would be added.
+        last, done = history.last_hour(until), 0
+        seen = history.seen()
+        if seen is None and last is not None:  # a file from before this was noted
+            seen = (last + 1) * HOUR_S
         first = until - BACK_HOURS if last is None else max(last + 1, until - BACK_HOURS)
         for hour in range(first, until):
             if self._stop.is_set():
@@ -450,7 +477,12 @@ class Keeper:
             # A week to read at the first start: leave half of the time to the decoders.
             self._stop.wait(min(time.monotonic() - began, 5.0))
         if done:
-            history.prune(self.clock())
+            now = self.clock()
+            if self.ahead.trusted(now, seen):
+                history.prune(now)
+                history.saw(now)
+            else:
+                history.prune(None)
         return done
 
     def answer(self, days: float) -> dict | None:

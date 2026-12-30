@@ -69,7 +69,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import origin
+from . import clocks, faults, fileio, origin
 from .extensions import Extension
 from .paths import native
 from .txguard import automation_session
@@ -402,6 +402,7 @@ class Autopilot:
         self.alerts = alerts  # alerts.Settings or None
         self.state_file = state_file
         self.clock = clock
+        self._set = clocks.Shift(clock)
         self.sender = sender
         self.recover_on = self.settings.recover
         self.rules_on = True
@@ -454,11 +455,12 @@ class Autopilot:
         }
         if self.usb_reset_on is not None:
             state["usb_reset"] = self.usb_reset_on
-        with contextlib.suppress(OSError):
+        what = "the switches are not saved, a restart brings the old ones back"
+        with faults.guard(self.manager, "autopilot switches", what):
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(state))
-            tmp.replace(self.state_file)
+            fileio.replace(tmp, self.state_file)
 
     def _note(self, text: str, **extra) -> None:
         self.log.append({"time": self.clock(), "event": text, **extra})
@@ -786,10 +788,12 @@ class Autopilot:
         from . import alerts as alerts_mod
 
         send = self.sender or alerts_mod.send
+        outbox = alerts_mod.Outbox(self.alerts, send)
         while not self._stop.is_set():
             try:
                 name, text = self._alerts_q.get(timeout=1.0)
             except queue.Empty:
+                outbox.again()
                 continue
             now = self.clock()
             while self._sent and now - self._sent[0] > 3600:
@@ -800,7 +804,7 @@ class Autopilot:
                 continue
             self._sent.append(now)
             try:
-                res = send(self.alerts, f"sdrbox rule {name}", text, "high")
+                res = outbox.send(f"sdrbox rule {name}", text, "high")
             except Exception as exc:  # never let one bad target stop the sender
                 res = {"error": str(exc)}
             bad = {k: v for k, v in res.items() if v != "ok"}
@@ -894,17 +898,37 @@ class Autopilot:
             self._note(f"rule {r.rule}: {result}")
 
     # -- loop ------------------------------------------------------------------
+    def clock_was_set(self) -> None:
+        """Move what waits along when somebody or a time server set the clock, so that
+        "in five minutes" stays five minutes (clocks.py)."""
+        with self._lock:
+            by = self._set.moved()
+            if not by:
+                return
+            for rec in (*self.recovering.values(), *self._spent.values()):
+                rec.next_at += by
+                if rec.restarted_at is not None:
+                    rec.restarted_at += by
+            for run in self.runs.values():
+                run.until += by
+            for times in (self._cool, self._back):
+                for key in times:
+                    times[key] += by
+            self._sent = deque(t + by for t in self._sent)
+            self._note(f"the clock was set by {by:+.0f} s, waiting times move along")
+
     def tick(self) -> None:
+        self.clock_was_set()
         self._run_starts()
         self.finish_runs()
         self.recover()
 
     def _loop(self) -> None:
         while not self._stop.is_set():
-            try:
-                self.tick()
-            except Exception as exc:  # keep watching
-                self._note(f"autopilot error: {exc}")
+            # One step that fails does not stand in the way of the next one.
+            for step in (self.clock_was_set, self._run_starts, self.finish_runs, self.recover):
+                with faults.guard(self.manager, f"autopilot {step.__name__.strip('_')}"):
+                    step()
             self._wake.wait(TICK)
             self._wake.clear()
 
@@ -1052,6 +1076,8 @@ def make_extension(args, config, manager) -> AutopilotExtension:
         settings = parse_settings(sections.get("autopilot"))
         rules = parse_rules(sections.get("rules"), config.stations)
         alert_settings = alerts.parse(sections.get("alerts"))
+        if alert_settings is not None and not alert_settings.targets:
+            alert_settings = None  # a sign of life alone tells nobody anything
     except (RuleError, alerts.AlertError) as exc:
         raise SystemExit(f"error: {exc}") from None
     state = getattr(args, "autopilot_state", None)

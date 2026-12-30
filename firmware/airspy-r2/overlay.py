@@ -17,7 +17,9 @@ USB = "common/usb.c"
 M4 = "airspy_m4/airspy_m4.c"
 ADC = "airspy_m4/adchs.c"
 GEOMETRY = "airspy_m4/adchs.h"
+IPC = "libopencm3/lib/lpc43xx/ipc.c"
 ORIGINAL = {
+    IPC: "14819e2647fd8bef882279f7c0dad48a2578989e5acc3e2fbd2fde3f28743f01",
     NOS: "e11c902b4b92fbbbc7664d2c438682fcf7eccfcd3affad22559d5d6cde3f790e",
     M4: "e277ea76a5d1c4002c71d69b6adc433342f6168ddd76158c9d331aca90a28a7c",
     ADC: "f59afc35866a98fc9320c413b57d6cb120b6b1a1ebf367948bee80f99b921e4e",
@@ -236,7 +238,10 @@ def startup(source):
     )
     # Only the first PLL1 wait is on the low-speed startup path.
     for old, new in (
-        ("#define ROMFLASH_BASE_ADDR", '#include "rx_boot.h"\n#define ROMFLASH_BASE_ADDR'),
+        (
+            "#define ROMFLASH_BASE_ADDR",
+            '#define R2_BOOT_OWNER\n#include "rx_boot.h"\n#define ROMFLASH_BASE_ADDR',
+        ),
         (
             "  GPIO1_DIR |= PIN_EN_BIAST;\n  disable_biast_power();",
             "  disable_biast_power();\n  GPIO1_DIR |= PIN_EN_BIAST;",
@@ -258,6 +263,122 @@ def startup(source):
             raise ValueError(f"missing R2 startup statement {old}")
         source = source.replace(old, new, 1)
     return source
+
+
+def peripheral_waits(sources):
+    # Keep the vendor register conditions and reset writes. Other waits
+    # (including those in running streams) are outside this startup replay.
+    for path, waits in (
+        (
+            ADC,
+            (
+                ("!(LPC_GPDMA->CONFIG & 0x01)", "DMA_ENABLE"),
+                ("(RESET_ACTIVE_STATUS1 & RESET_CTRL1_ADCHS) != RESET_CTRL1_ADCHS", "ADC_RESET"),
+                ("LPC_ADCHS->STATUS0 & STATUS0_CLEAR", "ADC_STATUS0"),
+                ("LPC_ADCHS->STATUS1", "ADC_STATUS1"),
+            ),
+        ),
+        (
+            USB,
+            (
+                ("(RESET_ACTIVE_STATUS0 & RESET_CTRL0_USB0_RST) == 0", "USB_RESET"),
+                ("USB0_ENDPTPRIME & mask", "USB_PRIME"),
+                ("USB0_ENDPTFLUSH & mask", "USB_FLUSH"),
+                ("usb_controller_is_resetting()", "USB_CONTROLLER"),
+            ),
+        ),
+    ):
+        source = '#include "rx_boot.h"\n' + sources[path]
+        for condition, code in waits:
+            original = r"while\s*\(\s*" + re.escape(condition) + r"\s*\);"
+            cleanup = "LPC_GPDMA->CONFIG = 0" if code == "DMA_ENABLE" else "(void)0"
+            source, count = re.subn(
+                original, f"R2_WAIT_WHILE({condition}, R2_{code}, {cleanup});", source
+            )
+            if count != 1:
+                raise ValueError(f"expected one wait for {code}")
+        sources[path] = source
+
+    # Confirm M0SUB is parked before the M0APP copy and release. Otherwise
+    # a timeout while parking M0SUB could race the peer's USB startup.
+    sources[M0] = '#include "rx_boot.h"\n' + sources[M0].replace(
+        "  usb_run(&usb_device);", "  r2_live_io = 1;\n  usb_run(&usb_device);"
+    )
+    sources[M4] = '#include "rx_boot.h"\n' + section(
+        sources[M4],
+        "  /* Start M0 */",
+        "  while (true)",
+        """  ipc_halt_m0s();
+  CCU1_CLK_PERIPH_CORE_CFG &= ~(1);
+  r2_live_io = 1;
+  m0_startup();
+
+""",
+    )
+    ipc = '#include "../../../common/rx_boot.h"\n' + sources[IPC]
+    for condition, code in (
+        ("rst_active_status0 & RESET_CTRL0_M0_SUB_RST", "SUB_HALT"),
+        ("rst_active_status1 & RESET_CTRL1_M0APP_RST", "PEER_HALT"),
+        ("!(rst_active_status1 & RESET_CTRL1_M0APP_RST)", "PEER_RELEASE"),
+    ):
+        marker = f"while ({condition}) {{"
+        if ipc.count(marker) != 1:
+            raise ValueError(f"unexpected IPC wait for {code}")
+        # Withdraw a timed-out release. A reset request alone cannot
+        # establish that a delayed peer is physically quiescent.
+        cleanup = ""
+        if code == "PEER_RELEASE":
+            cleanup = "RESET_CTRL1 = (~rst_active_status1) | RESET_CTRL1_M0APP_RST;"
+        ipc = ipc.replace(
+            marker,
+            f"""uint32_t remaining = R2_IO_POLLS;
+    {marker}
+        if (--remaining == 0) {{
+            {cleanup}
+            r2_boot_stop(R2_{code});
+        }}""",
+        )
+    sources[IPC] = ipc
+
+    # A finite attempt count alone does not bound a blocked SPI byte.
+    # Retain the SSP0 order and release chip select even on a stalled read.
+    flash = section(
+        sources[FLASH],
+        "  device_id = 0;",
+        "\n}\n",
+        """  for (unsigned i = 0; r2_live_io || i < R2_ID_ATTEMPTS; ++i) {
+    device_id = w25q80bv_get_device_id();
+    if (device_id == W25Q80BV_DEVICE_ID_RES || device_id == S25FL032P_DEVICE_ID_RES)
+      return;
+  }
+  r2_boot_stop(R2_FLASH_ID);""",
+    )
+    flash = flash.replace("ssp_transfer(SSP0_NUM, ", "r2_flash_byte(")
+    sources[FLASH] = flash.replace(
+        "uint8_t device_id;",
+        """#include "rx_boot.h"
+uint8_t device_id;
+
+static void r2_flash_wait(uint32_t mask, uint32_t expected, uint32_t reason)
+{
+  for (uint32_t i = 0; i < R2_IO_POLLS; ++i)
+    if ((SSP0_SR & mask) == expected)
+      return;
+  gpio_set(PORT_SSP0_SSEL, PIN_SSP0_SSEL);
+  r2_boot_stop(reason);
+}
+
+static uint8_t r2_flash_byte(uint8_t value)
+{
+  if (r2_live_io)
+    return ssp_transfer(SSP0_NUM, value);
+  r2_flash_wait(SSP_SR_TNF, SSP_SR_TNF, R2_FLASH_TX);
+  SSP0_DR = value;
+  r2_flash_wait(SSP_SR_BSY, 0, R2_FLASH_BUSY);
+  r2_flash_wait(SSP_SR_RNE, SSP_SR_RNE, R2_FLASH_RX);
+  return SSP0_DR;
+}""",
+    )
 
 
 def apply(root):
@@ -336,6 +457,7 @@ _Static_assert(ADCHS_DMA_NUM_LLI == 2, "expected alternating DMA halves");
     )
     sources[REQUESTS] = requests(sources[REQUESTS])
     sources[FLASH] = section(sources[FLASH], "void w25q80bv_write_enable(void)", "/* read data */")
+    peripheral_waits(sources)
     for target in (
         "airspy_m0/rx_queue.h",
         "common/rx_shared.h",

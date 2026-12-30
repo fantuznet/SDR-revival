@@ -23,9 +23,37 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrbox plan --at 08:00` stays at 8 o'clock when the clocks change before it.
   A duration or a time window that is far too long gives a sentence instead of
   a traceback, and so does a recording's name that the disk refuses.
+- A clock that runs ahead no longer empties the network history, and hours it wrote in
+  the future do not stop the history once it is set right (#569).
+- The CSV export of 80,000 messages takes 1 s instead of 24 s. Each line went through the
+  web server by itself (#570).
 - The 3D map answers clicks while it plays a day on a slow computer. Between two pictures it
   now rests as long as the last one took to draw (#548).
-
+- Keep the station running when its [message log is
+  damaged](docs/troubleshooting.md#a-damaged-message-log), deleted or cannot
+  be opened. A damaged database is set aside and a new one started; before,
+  the service did not start at all. Decodes wait in memory while the disk is
+  full. A clock that jumps ahead no longer empties the log.
+- Start with [the last stations file that
+  worked](docs/maintenance.md#a-damaged-stations-file) when the present one is
+  damaged, empty or has a mistake. Transmitting and editing are off then.
+- Go on [when one part of the box
+  fails](docs/maintenance.md#when-something-breaks): a mistake in one section,
+  an error in a background loop, a health check that hangs or a driver that
+  crashes no longer stops the dashboard, the alerts or the other stations.
+- Keep [alerts](docs/maintenance.md#alerts) that could not be sent and send
+  them once the network is back. They were lost before, "resolved" for good.
+- End a transmission when its checks fail, for example on a disk that cannot
+  be read. The watchdog itself ended before, and only the planned length
+  of the transmission was left as a limit.
+- Move the waits of recovery, rules, reminders and power cycles along when
+  the clock is set. Set back by a day, a station waited a day longer.
+- Start a station again when its program could not start for lack of memory
+  or file handles. It was given up as "not installed".
+- Write settings to the disk before they replace the old ones, and say so when
+  the dashboard cannot save a switch, a booking or a station.
+- Make a login token anew when a power cut left only zeros in its file.
+  Keep a sound TLS pair whose marker file is damaged.
 - Update references for RF mapping, aircraft messages, satellite tracking
   and radio networks. Clarify local dashboard access and CodeQL coverage.
 - Keep scheduled satellite recovery pending when another process briefly
@@ -57,6 +85,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- `alerts: heartbeat:` sends [a sign of life](docs/maintenance.md#when-the-whole-box-falls-silent)
+  to healthchecks.io, Uptime Kuma or the like after every health check, so that somebody
+  hears when the whole box is dead (#567).
+- The health panel warns when a running station decodes [nothing for an
+  hour](docs/station-health.md#stations-without-an-indicator) that used to be busy every
+  day, and `sdrbox setup` watches new ADS-B stations with `stall_timeout` (#568).
 - Boxes can [find each other on one network](docs/fleet.md#find-boxes-on-this-network)
   (`sdrbox fleet announce on`, off by default, and `sdrbox fleet nearby`). A paired box
   with a new address is found again by its fingerprint (#478).
@@ -96,9 +130,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   The emulator checks both processor images before startup, including
   interrupted loads that leave correct old bytes in SRAM. Linux tests
   also cover losing the process that records recovery attempts.
-  Separate linked startup tests check configuration integrity, bias
-  latch ordering, clock programming and PLL timeouts. USB simulations
-  compare 32 and 48 KiB staging during bus contention and host pauses.
+  The linked preview bounds startup waits for clocks, ADC, peer cores,
+  USB and serial flash. It checks configuration integrity and bias latch
+  ordering. The simulations reject delayed handoffs after observer loss,
+  compare host buffering at 32 and 48 KiB staging and separate ADC copy
+  deadline misses from USB congestion.
   The [offline trace guide](firmware/airspy-r2/QUALIFICATION.md)
   explains how to identify missing samples and stale clock evidence.
 - Save the Airspy One sector and clock correction to disk with

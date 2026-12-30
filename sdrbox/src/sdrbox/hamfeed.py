@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import fileio, online
+from . import faults, fileio, online
 from .fileio import FileBoundaryError, read_regular_bytes_rooted
 from .hamlocal import rfmap_folder
 from .invent import PanelError, Slot, sdrdsp_json
@@ -176,19 +176,26 @@ class Directory:
             self._wake.clear()
             if self._stop.is_set():
                 return
-            state = self.status()
-            if not state["enabled"] or not state["available"]:
-                self._wake.wait(3600)
-                continue
-            age = max(0, time.time() - state["updated"]) if state["fresh"] else INTERVAL
-            delay = max(INTERVAL - age, state["retry_after"])
-            if delay > 0:
-                self._wake.wait(min(delay, INTERVAL))
-            elif state["busy"]:
-                self._wake.wait(60)
-            else:
-                with contextlib.suppress(PanelError):
-                    self.apply("daily")
+            wait = 60.0  # after a turn that failed
+            with faults.guard(None, self.source, "the daily look failed"):
+                wait = self._turn()
+            if wait != 0:
+                self._wake.wait(wait)
+
+    def _turn(self) -> float | None:
+        """Look for something new when it is time. How long to wait then; None: until woken."""
+        state = self.status()
+        if not state["enabled"] or not state["available"]:
+            return None
+        age = max(0, time.time() - state["updated"]) if state["fresh"] else INTERVAL
+        delay = max(INTERVAL - age, state["retry_after"])
+        if delay > 0:
+            return min(delay, INTERVAL)
+        if state["busy"]:
+            return 60.0
+        with contextlib.suppress(PanelError):
+            self.apply("daily")
+        return 0
 
     def start(self):
         if self._never or not self.folder or (self._thread and self._thread.is_alive()):

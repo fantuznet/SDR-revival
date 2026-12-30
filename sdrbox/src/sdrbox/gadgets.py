@@ -39,9 +39,11 @@ def salt(path: Path = SALT_FILE) -> str:
     """A random salt kept on this box, so individual counts stay stable but
     the hashes mean nothing anywhere else."""
     try:
-        return path.read_text().strip()
-    except OSError:
-        pass
+        kept = path.read_text().strip()
+        if kept.isprintable() and kept:
+            return kept
+    except (OSError, UnicodeDecodeError):
+        pass  # missing, or a power cut left something else there
     value = secrets.token_hex(16)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

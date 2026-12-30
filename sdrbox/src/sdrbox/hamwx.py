@@ -39,13 +39,14 @@ panel fetches the weather and the observatory for the new place at once.
 from __future__ import annotations
 
 import contextlib
+import math
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from . import callprefixes, hamdownlinks, hamlocal, online, regions
+from . import callprefixes, faults, hamdownlinks, hamlocal, online, regions
 from .invent import PanelError, sdrdsp_json
 from .paths import native
 
@@ -376,31 +377,33 @@ def make_extension(args, config, manager):
 
         def _loop(self) -> None:
             # The cached copy first (instant, no network), then a real refresh.
-            self.update_spacewx(offline_now=True)
-            self.update_stats()
-            next_wx = 0.0
-            next_stats = time.time() + STATS_EVERY_S
-            next_passes = 0.0
+            with faults.guard(manager, "hamwx", "the stored copy cannot be shown"):
+                self.update_spacewx(offline_now=True)
+                self.update_stats()
+            # Not the time of day: somebody may set the clock, back as well.
+            next_wx = next_passes = -math.inf
+            next_stats = time.monotonic() + STATS_EVERY_S
             while not self._stop.is_set():
-                now = time.time()
+                now = time.monotonic()
                 force = self._force.is_set()
                 if self._moved.is_set():
                     # Only the new place's sources are due; the global ones stay cached.
                     self._moved.clear()
                     self._force.clear()
                     force = False
-                    next_wx = next_stats = next_passes = 0.0
-                if now >= next_stats:
-                    self.update_stats()
-                    next_stats = time.time() + STATS_EVERY_S
-                if force or now >= next_wx:
-                    self._force.clear()
-                    self.update_spacewx(force=force)
-                    next_wx = time.time() + SPACEWX_EVERY_S
-                if now >= next_passes:
-                    self.update_passes()
-                    next_passes = time.time() + PASSES_EVERY_S
-                wait = max(1.0, min(next_wx, next_stats, next_passes) - time.time())
+                    next_wx = next_stats = next_passes = -math.inf
+                with faults.guard(manager, "hamwx", "space weather and passes grow old"):
+                    if now >= next_stats:
+                        next_stats = now + STATS_EVERY_S
+                        self.update_stats()
+                    if force or now >= next_wx:
+                        self._force.clear()
+                        next_wx = now + SPACEWX_EVERY_S
+                        self.update_spacewx(force=force)
+                    if now >= next_passes:
+                        next_passes = now + PASSES_EVERY_S
+                        self.update_passes()
+                wait = max(1.0, min(next_wx, next_stats, next_passes) - time.monotonic())
                 self._force.wait(wait)
 
         def attach(self, manager) -> None:

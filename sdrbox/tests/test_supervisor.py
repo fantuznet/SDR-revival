@@ -472,7 +472,8 @@ def test_a_program_whose_reader_died_can_still_be_stopped(wedged):
     wedged.stdout = io.BytesIO(b"hello\n")
     try:
         job = s.start("a", "d", ["wedged"])
-        assert wait_for(lambda: not s._threads["a"].is_alive())
+        assert wait_for(lambda: any("decoder stopped" in line for line in job.log))
+        assert s.leases.holder("d") == "a"
         other = s.start("b", "e", SLEEP)
         s.stop_all(timeout=0.05)
         assert job.state == "stopping" and s.leases.holder("d") == "a"

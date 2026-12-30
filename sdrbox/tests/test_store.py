@@ -260,7 +260,7 @@ def test_reading_a_closed_store_is_an_error(store):
 
 def test_store_without_wal_reads_on_the_writing_connection(tmp_path, monkeypatch):
     # Some network shares have no shared memory: a second connection would block writes.
-    monkeypatch.setattr(Store, "_use_wal", lambda self: False)
+    monkeypatch.setattr(Store, "_use_wal", lambda *_: False)
     store = Store(tmp_path / "plain.db")
     store.add("ism", ISM, 100.0)
     with store._reading() as db:
@@ -944,23 +944,33 @@ def test_csv_cells_never_start_a_formula():
     assert Store._csv_cell("") == ""
 
 
-def test_csv_stream_is_a_bounded_snapshot(tmp_path):
+def test_a_large_csv_comes_in_a_few_pieces(tmp_path):
+    store = Store(tmp_path / "messages.db")
+    rows = [("a", {"text": f"row {i}"}, float(i), None) for i in range(5000)]
+    store.add_many(rows)
+    pieces = list(store.iter_csv())
+    store.close()
+    # The web server hands each piece from thread to thread: not one for every row.
+    assert len(pieces) < 20 and "".join(pieces).count("\n") == 5001
+
+
+def test_csv_stream_is_a_bounded_snapshot(tmp_path, monkeypatch):
     store = Store(tmp_path / "messages.db")
     try:
         store.add_many([("a", {"text": f"row {i}"}, float(i), None) for i in range(1005)])
         stream = store.iter_csv(limit=2000)
-        assert next(stream).startswith("time,station,kind")
+        monkeypatch.setattr("sdrbox.store.CSV_PIECE", 1)  # one line a piece
         first = next(stream)  # fetches the first bounded keyset page
+        assert first.startswith("time,station,kind") and first.count("\n") == 2
         store.add("c", {"text": "after snapshot"}, 3000.0)
         # The paused response has no live read transaction, so it cannot pin
         # the WAL or stop a checkpoint while the client is slow.
         with sqlite3.connect(store.path) as probe:
             assert probe.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
         text = first + "".join(stream)
-        assert text.count("\n") == 1005
+        assert text.count("\n") == 1006
         assert "after snapshot" not in text
         cancelled = store.iter_csv(limit=100)
-        next(cancelled)  # header
         next(cancelled)  # fetches one bounded page
         cancelled.close()
         # Closing a cancelled response releases its independent connection.

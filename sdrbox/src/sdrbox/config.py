@@ -413,6 +413,8 @@ def load(path: str | Path = DEFAULT_PATH) -> Config:
         text = Path(path).read_text()
     except FileNotFoundError:
         raise ConfigError(f"stations file not found: {path}") from None
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path} is not UTF-8 text: {exc}") from None
     try:
         data = yaml.safe_load(text)
     except (yaml.YAMLError, RecursionError) as exc:

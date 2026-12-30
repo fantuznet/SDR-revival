@@ -454,7 +454,8 @@ class StationWatch(Extension):
 
         def alerts_on() -> bool:
             sections = getattr(self.manager.config, "sections", None) or {}
-            return bool(sections.get("alerts"))
+            raw = sections.get("alerts") or {}
+            return any(raw.get(t) for t in ("ntfy", "webhook", "email"))
 
         @app.get("/api/stationwatch")
         def state(hours: float = PANEL_HOURS):

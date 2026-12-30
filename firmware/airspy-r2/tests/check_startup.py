@@ -35,17 +35,44 @@ CONFIG, PIPE = 0x20001000, 0x20001C00
 REMAP, PEER_MAP = 0x40043100, 0x40043404
 PLL1, PLL_USB, USB_CONTROL = 0x40050040, 0x4005001C, 0x40050020
 RESET0, RESET1 = 0x40053150, 0x40053154
+CTRL0, CTRL1 = 0x40053100, 0x40053104
+DMA_CONFIG = 0x40002030
 USB_CMD = 0x40006140
 I2C0, I2C1, SSP = 0x400A1000, 0x400E0000, 0x40083000
 DIR, SET, CLEAR, BIAS = 0x400F6004, 0x400F6204, 0x400F6284, 1 << 13
 RW, RX = UC_PROT_READ | UC_PROT_WRITE, UC_PROT_READ | UC_PROT_EXEC
 # Test limits, not device timing. A missing response cannot hang the runner.
-POLL_LIMIT, PLL_LIMIT = 32, 65536
+IO_LIMIT, PLL_LIMIT = 4096, 65536
 PLL_FAULTS = {"pll1": 3, "usb-unlock": 4, "usb-lock": 5}
+M4_FAULTS = {
+    **PLL_FAULTS,
+    "dma": 6,
+    "adc": 7,
+    "adc-status0": 8,
+    "adc-status1": 9,
+    "sub-halt": 10,
+    "peer-halt": 11,
+    "peer": 12,
+}
+M0_FAULTS = {
+    "usb-reset": 13,
+    "usb-prime": 14,
+    "usb-flush": 15,
+    "out-prime": 14,
+    "out-flush": 15,
+    "in-prime": 14,
+    "in-flush": 15,
+    "usb-controller": 16,
+    "flash-id": 17,
+    "flash-tx": 18,
+    "flash-busy": 19,
+    "flash-rx": 20,
+}
 PROBE = [0x55, 0x99, 0xAA, 0xFF]
 PROBE_TX = b"".join(bytes([0xC0, 9, value, 0xC0, 9, 0xC1]) for value in PROBE)
 READ_ID = [0xAB] + [0xFF] * 4
 READ_SERIAL = [0x4B] + [0xFF] * 12
+READ_OTP = [0x4B, 0, 1, 2, 0xFF] + [0xFF] * 8
 INSTRUCTIONS = 3_000_000
 
 
@@ -63,8 +90,8 @@ def wait_address(elf, function):
 def image(root, name):
     symbols, _, payload = build.inspect_elf(root, name)
     elf = root / name / f"{name}.elf"
+    symbols["error_wait"] = wait_address(elf, "r2_boot_stop")
     if name == "airspy_rom_to_ram":
-        symbols["error_wait"] = wait_address(elf, "r2_boot_stop")
         # The pinned R2 configuration, including the expansion arrays,
         # must be the only object after .text in this preview.
         assert symbols["_etext"] == symbols["airspy_nos_conf"] == len(payload) - 620
@@ -72,16 +99,20 @@ def image(root, name):
     return symbols, payload, wait_address(elf, "main")
 
 
-class Stalled(Exception):
-    """The external observer stopped a simulated hardware wait."""
+def limit(name):
+    if name == "flash-id":
+        return 3
+    return PLL_LIMIT if name in PLL_FAULTS else IO_LIMIT
 
 
 class Board:
-    def __init__(self, fault=None, external=False, bad_probe=None, late=None, changed=None):
+    def __init__(
+        self, fault=None, external=False, bad_probe=None, late=None, changed=None, flash_id=0x13
+    ):
         self.fault = fault
-        self.stalled = None
         self.late = late
-        self.error = PLL_FAULTS.get(fault, 0)
+        self.error = M4_FAULTS.get(fault, 0)
+        self.peer_error = M0_FAULTS.get(fault, 0)
         self.changed = changed
         if changed is not None:
             self.error = 2
@@ -93,25 +124,50 @@ class Board:
         self.remaps = []
         self.bias = []
         self.serial = []
+        self.flushes = 0
+        self.selected = False
+        self.frames = []
+        self.usb_resets = []
+        self.spi_phase = 0
+        self.flash_id = flash_id
+        attempts = 3 if "flash-id" in (fault, late) else 1
+        self.expected = READ_ID * attempts
+        if fault != "flash-id":
+            self.expected += READ_SERIAL if flash_id == 0x13 else READ_OTP
         self.status = 0 if external else 16
         self.clock = PROBE + [self.status] * 4
         if bad_probe is not None:
             self.clock[bad_probe] ^= 1
 
-    def ready(self, name):
+    def ready(self, name, normal=3):
         self.polls[name] += 1
-        if name in PLL_FAULTS:
-            assert self.polls[name] <= PLL_LIMIT, name
-        elif self.polls[name] > POLL_LIMIT:
-            raise Stalled(name)
-        return name != self.fault and self.polls[name] >= (PLL_LIMIT if name == self.late else 3)
+        assert self.polls[name] <= limit(name), name
+        return name != self.fault and self.polls[name] >= (
+            limit(name) if name == self.late else normal
+        )
+
+    def spi_status(self):
+        # The final serial byte can stall before or after its command is sent.
+        # The other bytes are immediately ready. Observe all three phases.
+        assert self.selected
+        phase = self.spi_phase
+        position = len(self.serial) - int(phase != 0)
+        if (
+            self.fault != "flash-id"
+            and position == len(self.expected) - 1
+            and not self.ready(("flash-tx", "flash-busy", "flash-rx")[phase])
+        ):
+            return (0, 16, 0)[phase]
+        self.spi_phase = (phase + 1) % 3
+        return (2, 0, 4)[phase]
 
     def read(self, u, offset, size, page):
         try:
             return self.read_register(page + offset)
-        except Stalled as exc:
-            # Unicorn's native callback still needs an integer on exit.
-            self.stalled = exc
+        except AssertionError as exc:
+            # A failed assertion in a native read callback needs a return
+            # value even when the emulator is about to stop.
+            self.read_error = exc
             u.emu_stop()
             return 0
 
@@ -132,26 +188,47 @@ class Board:
             if self.regs[USB_CONTROL] & 1:
                 return int(not self.ready("usb-unlock"))
             return int(self.ready("usb-lock"))
+        if address == DMA_CONFIG:
+            assert self.regs.get(DMA_CONFIG) == 1
+            return int(self.ready("dma"))
+        if address == 0x400F0F0C:
+            return int(not self.ready("adc-status0"))
+        if address == 0x400F0F2C:
+            return int(not self.ready("adc-status1"))
         if address == RESET1:
             if PEER_MAP in self.regs:
+                if self.polls["peer"]:
+                    assert not (self.regs[CTRL1] & (1 << 24))
                 return (1 << 24) if self.ready("peer") else 0
+            if self.polls["sub-halt"]:
+                if self.polls["peer-halt"]:
+                    assert self.regs[CTRL1] & (1 << 24)
+                return 0 if self.ready("peer-halt") else (1 << 24)
+            assert self.regs[CTRL1] == 1 << 28
             return (1 << 28) if self.ready("adc") else 0
-        if address == RESET0 and self.regs.get(USB_CMD) is None and self.m0:
+        if address == RESET0 and not self.m0:
+            if self.polls["sub-halt"]:
+                assert self.regs[CTRL0] & (1 << 12)
+            return 0 if self.ready("sub-halt") else (1 << 12)
+        if address == RESET0 and self.m0:
+            assert self.usb_resets == [1 << 17, 0]
             return (1 << 17) if self.ready("usb-reset") else 0
         if address == USB_CMD and self.regs.get(address, 0) & 2 and self.ready("usb-controller"):
             self.regs[address] = 0
+        if address == 0x400061B0:
+            # A global flush precedes reset. Control OUT and IN each
+            # perform a separate masked flush on endpoint initialisation.
+            name = ("usb-prime", "out-prime", "in-prime")[self.flushes]
+            return 0 if self.ready(name) else 0xFFFFFFFF
         if address == 0x400061B4:
-            return 0  # endpoint flush completed
+            name = ("usb-flush", "out-flush", "in-flush")[self.flushes - 1]
+            return 0 if self.ready(name) else self.regs[address]
         if address == SSP + 12:
-            return 6  # transmit room and received byte
+            return self.spi_status()
         if address == SSP + 8:
-            if self.fault == "flash-id":
-                if len(self.serial) == 3 * len(READ_ID):
-                    assert self.serial == READ_ID * 3
-                    raise Stalled("flash-id")
-                return 0
-            if len(self.serial) == len(READ_ID):
-                return 0x13
+            assert self.selected and self.spi_phase == 0
+            if self.serial[-len(READ_ID) :] == READ_ID:
+                return self.flash_id if self.ready("flash-id", 1) else 0
             return 0x42
         return self.regs.get(address, 0)
 
@@ -159,23 +236,37 @@ class Board:
         address = page + offset
         if address == REMAP:
             self.remaps.append(value)
+        if address == CTRL0 and self.m0:
+            assert len(self.usb_resets) < 2
+            self.usb_resets.append(value)
+        if address == 0x400061B4:
+            assert value == (0xFFFFFFFF, 1, 1 << 16)[self.flushes]
+            self.flushes += 1
         if address in (SET, DIR, CLEAR) and value & BIAS:
             self.bias.append(address)
             assert address != SET and self.bias[0] == CLEAR and len(self.bias) <= 4
         if address == USB_CMD and value & 1:
-            assert self.serial == READ_ID + READ_SERIAL
+            assert not self.peer_error and self.serial == self.expected and not self.selected
+        if address in (SET + 16, CLEAR + 16) and value & (1 << 11):  # GPIO5[11] SSEL
+            if address == SET + 16 and self.selected:
+                assert len(self.frames) < 4
+                self.frames.append(len(self.serial) - sum(self.frames))
+            if address == CLEAR + 16:
+                assert not self.selected
+            self.selected = address == CLEAR + 16
         if address == SSP + 8:
-            expected = READ_ID * 3 if self.fault == "flash-id" else READ_ID + READ_SERIAL
-            assert value == expected[len(self.serial)]
+            assert self.selected and self.spi_phase == 1
+            assert value == self.expected[len(self.serial)]
             self.serial.append(value)
         if address == I2C0 + 8:
             assert len(self.clock_tx) < 165
             self.clock_tx.append(value)
-        assert len(self.regs) < 512 and len(self.remaps) <= 2 and len(self.serial) <= 18
+        assert len(self.regs) < 512 and len(self.remaps) <= 2 and len(self.serial) <= 28
         self.regs[address] = value
 
     def cpu(self, m0):
         self.m0 = m0
+        self.read_error = None
         u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M0 if m0 else UC_CPU_ARM_CORTEX_M4)
         # No host peripherals are accessed. Only the listed register pages
@@ -207,8 +298,8 @@ def run(board, u, base, wait):
     sp, pc = struct.unpack("<II", u.mem_read(base, 8))
     u.reg_write(UC_ARM_REG_SP, sp)
     u.emu_start(pc, wait, count=INSTRUCTIONS)
-    if board.stalled:
-        raise board.stalled
+    if board.read_error:
+        raise board.read_error
     assert u.reg_read(UC_ARM_REG_PC) == wait, hex(u.reg_read(UC_ARM_REG_PC))
 
 
@@ -245,9 +336,16 @@ def start(m4, m0, board):
     assert u.mem_read(SRAM, symbols["_etext"]) == payload[: symbols["_etext"]]
     assert board.bias[:2] == [CLEAR, DIR]
     assert int.from_bytes(u.mem_read(symbols["r2_boot_fault"], 4), "little") == board.error
+    assert board.regs.get(DMA_CONFIG, 0) == 0
+    assert int.from_bytes(u.mem_read(symbols["r2_live_io"], 4), "little") == int(
+        board.error in (0, 11, 12)
+    )
     if board.error:
         assert u.reg_read(UC_ARM_REG_PRIMASK) == 1
-        assert PEER_MAP not in board.regs and USB_CMD not in board.regs and not board.serial
+        assert (PEER_MAP in board.regs) == (board.fault == "peer")
+        if board.fault == "peer":
+            assert board.regs[CTRL1] & (1 << 24)  # release withdrawn
+        assert USB_CMD not in board.regs and not board.serial
         if board.error == 1:
             assert not any(seen) and u.mem_read(CONFIG, PIPE - CONFIG) == b"\xa5" * (PIPE - CONFIG)
             assert board.clock_tx in (PROBE_TX[:6], PROBE_TX)
@@ -256,7 +354,7 @@ def start(m4, m0, board):
         elif board.error == 2:
             assert all(seen) and board.clock_tx == PROBE_TX and "pll1" not in board.polls
         else:
-            assert board.polls[board.fault] == PLL_LIMIT
+            assert board.polls[board.fault] == limit(board.fault)
         return
     assert all(seen) and not board.clock
     # Pinned NOS layout: default IF and three expansion pointers. The
@@ -290,7 +388,7 @@ def start(m4, m0, board):
     )
     assert u.mem_read(PIPE, 72) == bytes(72)
     assert board.regs[PEER_MAP] == PEER
-    _, peer, wait = m0
+    peer_symbols, peer, wait = m0
     assert u.mem_read(PEER, len(peer)) == peer
     v = board.cpu(True)
     v.mem_write(CONFIG, bytes(u.mem_read(CONFIG, 0x3000)))
@@ -298,15 +396,34 @@ def start(m4, m0, board):
     # ROM_IAP_UNDEF_ADDR selects the pinned serial flash fallback.
     v.mem_map(0x10400000, 4096, UC_PROT_READ)
     v.mem_write(0x10400100, struct.pack("<I", 0x12345678))
-    run(board, v, PEER, wait)
+    run(board, v, PEER, peer_symbols["error_wait"] if board.peer_error else wait)
+    reason = int.from_bytes(v.mem_read(peer_symbols["r2_boot_fault"], 4), "little")
+    assert reason == board.peer_error and not board.selected
+    assert int.from_bytes(v.mem_read(peer_symbols["r2_live_io"], 4), "little") == int(not reason)
+    frames = [5] * board.polls["flash-id"]
+    if not reason or board.fault in ("flash-tx", "flash-busy", "flash-rx"):
+        frames.append(12 if board.fault == "flash-tx" else 13)
+    assert board.frames == frames
+    if reason:
+        assert v.reg_read(UC_ARM_REG_PRIMASK) == 1
+        assert not (board.regs.get(USB_CMD, 0) & 1)
+        assert board.polls[board.fault] == limit(board.fault)
+        if board.fault == "flash-id":
+            assert board.serial == READ_ID * 3
+        elif board.fault.startswith("flash-"):
+            assert board.serial == (
+                board.expected[:-1] if board.fault == "flash-tx" else board.expected
+            )
+        else:
+            assert not board.serial
+        return
     assert board.regs[USB_CMD] & 1
-    assert board.serial == READ_ID + READ_SERIAL
+    assert board.serial == board.expected
     assert all(
-        board.polls[name] >= 3
-        for name in (*PLL_FAULTS, "adc", "peer", "usb-reset", "usb-controller")
+        board.polls[name] >= (1 if name == "flash-id" else 3) for name in (*M4_FAULTS, *M0_FAULTS)
     )
     if board.late:
-        assert board.polls[board.late] == PLL_LIMIT
+        assert board.polls[board.late] == limit(board.late)
 
 
 if __name__ == "__main__":
@@ -322,19 +439,9 @@ if __name__ == "__main__":
     start(four, zero, Board(fault="i2c"))
     for offset in (0, 4, 116, 118, 124, 126, 132, 134, 140, 188, 260, 440, 619):
         start(four, zero, Board(changed=offset))
-    for pll in PLL_FAULTS:
-        start(four, zero, Board(fault=pll))
-        start(four, zero, Board(late=pll))
-    for stalled in ("adc", "peer", "usb-reset", "usb-controller", "flash-id"):
-        test = Board(fault=stalled)
-        try:
-            start(four, zero, test)
-        except Stalled as exc:
-            assert exc.args == (stalled,)
-            assert not (test.regs.get(USB_CMD, 0) & 1)
-            assert stalled == "flash-id" or not test.serial
-        else:
-            raise AssertionError(f"expected an observer stop at {stalled}")
+    for name in (*M4_FAULTS, *M0_FAULTS):
+        start(four, zero, Board(fault=name))
+        start(four, zero, Board(late=name, flash_id=0x15 if name == "flash-id" else 0x13))
     print(
-        "Linked preview: 5 simulated starts, 21 firmware stops and 5 external stops. No physical boot."
+        "Linked preview: 24 simulated starts, 40 firmware stops and no external stops. No physical boot."
     )

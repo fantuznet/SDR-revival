@@ -3,6 +3,29 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include "../rx_boot.h"
+
+volatile uint32_t r2_live_io;
+
+void r2_boot_stop(uint32_t reason)
+{
+    (void)reason;
+    abort();
+}
+
+static void shared_wait(void)
+{
+    unsigned polls = 0;
+    R2_WAIT_WHILE(++polls < R2_IO_POLLS, R2_USB_FLUSH, abort());
+    assert(polls == R2_IO_POLLS);
+    // A later bus reset may outlast the startup budget. The preview
+    // cannot park just one streaming core in response to that delay.
+    r2_live_io = 1;
+    polls = 0;
+    R2_WAIT_WHILE(++polls <= R2_IO_POLLS, R2_USB_FLUSH, abort());
+    assert(polls == R2_IO_POLLS + 1);
+}
 
 enum { USB_REQUEST_STATUS_OK, USB_REQUEST_STATUS_STALL, USB_TRANSFER_STAGE_SETUP };
 enum { RECEIVER_MODE_OFF = 0, RECEIVER_MODE_RX = 1, HW_TYPE_AIRSPY_NOS = 3 };
@@ -42,6 +65,7 @@ static void usb_bus_reset(usb_device_t *device)
 
 int main(void)
 {
+    shared_wait();
     usb_configuration_t config = {.number = 1};
     usb_device_t device = {.configuration = &config};
     usb_endpoint_t ep = {.in = 1, .device = &device};

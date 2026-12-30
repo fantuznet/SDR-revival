@@ -38,7 +38,8 @@ carry the name `sdrbox` and no number that tells one box from another.
 | Repeater directories | HearHam, ÖVSV | nothing about the box | once a day, after “Enable daily updates” on the Spectrum & RF page | the same button |
 | New version | GitHub | nothing about the box | once a day | `sdrbox online releases off` |
 
-[Alerts](maintenance.md) go to the address that you write into the stations file. Uploads to
+[Alerts](maintenance.md) and the [sign of life](maintenance.md#when-the-whole-box-falls-silent)
+go to the address that you write into the stations file. Uploads to
 WSPRnet and APRS-IS need a setting and `--send` ([data hub](data-sharing.md#share-opt-in)).
 OpenWebRX+ and WSJT-X have their own settings for uploads, such as PSK Reporter.
 

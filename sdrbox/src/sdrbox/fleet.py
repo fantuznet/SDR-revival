@@ -61,7 +61,7 @@ from typing import Any
 
 import yaml
 
-from . import __version__, fleetcall, fleetlog, fleetnode, nearby, online, origin, remotes
+from . import __version__, faults, fleetcall, fleetlog, fleetnode, nearby, online, origin, remotes
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
@@ -594,6 +594,7 @@ class Fleet:
         found: list[Remote],
         reporter: fleetnode.Reporter,
         *,
+        manager: Any = None,
         config_path: str | Path | None = None,
         instead: list[Remote] | None = None,
         make_asker: Callable[[Remote], Any] = Asker,
@@ -691,9 +692,11 @@ class Fleet:
     def _follow_file(self) -> None:
         search = time.monotonic() + SEARCH
         while not self._stop.wait(2.0):
-            self.reread()
+            with faults.guard(self.manager, "fleet file", "changes of the boxes are not seen"):
+                self.reread()
             if time.monotonic() >= search:
-                self.search()
+                with faults.guard(self.manager, "fleet search", "moved boxes are not found again"):
+                    self.search()
                 search = time.monotonic() + SEARCH
 
     def search(self) -> None:
@@ -1492,6 +1495,7 @@ class FleetExtension(Extension):
 
     def attach(self, manager: Any) -> None:
         manager.fleet = self.fleet
+        self.fleet.manager = manager
         self.fleet.reporter.attach(manager)
         manager.health_checks.append(self.fleet.health)
 

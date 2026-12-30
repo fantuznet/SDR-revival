@@ -57,7 +57,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import bench, sdrdsp_jobs
+from . import bench, faults, sdrdsp_jobs
 from . import config as cfg
 from .leases import DeviceBusy, Lease
 from .units import parse_hz
@@ -314,7 +314,8 @@ class Agent:
 
         def loop() -> None:
             while not self._cleanup_stop.wait(CLEANUP_INTERVAL):
-                self.cleanup()
+                with faults.guard(None, "tdoa node", "old captures stay"):
+                    self.cleanup()
 
         self._cleanup_thread = threading.Thread(target=loop, name="tdoa-node-cleanup", daemon=True)
         self._cleanup_thread.start()

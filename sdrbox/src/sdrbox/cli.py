@@ -250,7 +250,7 @@ def open_dashboard(args, out, opener=None) -> bool:
 
 
 def cmd_serve(args, out) -> int:
-    from . import editor, firstrun
+    from . import editor, firstrun, goodcopy
 
     if getattr(args, "open", False):
         args.open = False  # once, also when the first setup starts the server over
@@ -260,10 +260,27 @@ def cmd_serve(args, out) -> int:
     path, backups = Path(args.config), Path(args.backup_dir)
     if said := editor.StationsFile(path, backups).finish():
         out.write(f"note: {said}\n")
+    on_copy = None
     try:
         conf = cfg.load(path)
+        why = goodcopy.damage(path, backups)
     except cfg.ConfigError as exc:
-        out.write(f"error: {exc}\n")
+        conf, why = None, str(exc)
+    if why and path.exists():
+        on_copy = goodcopy.GoodCopy(path, backups, why)
+        if spare := on_copy.load():
+            conf = spare
+            out.write(f"error: {path} cannot be used: {on_copy.why}\n")
+            out.write(f"The station runs with the last file that worked: {on_copy.copy}\n")
+            # The jobs read the position and the licence from it, too.
+            os.environ["SDRBOX_STATIONS"] = str(on_copy.copy.absolute())
+            # Whoever changed the file may have meant to forbid it.
+            args.allow_tx = args.allow_edit = False
+            args.tx_off = f"{path} is damaged, the station runs with an older copy of it"
+        else:
+            on_copy = None
+    if conf is None:
+        out.write(f"error: {why}\n")
         if path.exists() and (backup := editor.newest_backup(path, backups)):
             out.write(f"The newest backup that loads: {backup}\n")
         return 2
@@ -350,6 +367,8 @@ def cmd_serve(args, out) -> int:
         )
     backend = make_backend(args.simulate, remotes_of(conf) if args.simulate is None else [])
     manager = Manager(conf, backend, settings)
+    if on_copy:
+        manager.health_checks.append(on_copy.health)
     exts = extensions.build(args, conf, manager)
     app = create_app(
         manager,
@@ -364,6 +383,9 @@ def cmd_serve(args, out) -> int:
         secure_cookie=args.secure_cookie or tls,
         max_event_clients=args.event_clients,
     )
+    if not on_copy and not args.first_run and (conf.devices or conf.stations):
+        with contextlib.suppress(OSError, ValueError):
+            goodcopy.keep(path, backups, path.read_text())
     oscompat.end_well_on_break()
     # Open dashboards hold /api/events streams; without a time limit they
     # would keep sdrbox (and its jobs) from stopping until systemd kills it.
@@ -445,6 +467,8 @@ def read_token(path: str | None, out) -> str | None:
         if len(raw) > 4096:
             raise OSError("larger than 4096 bytes")
         text = raw.decode().strip()
+        if not text.isprintable():
+            raise OSError("it is damaged, make a new one with `sudo sdrbox token`")
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as exc:
@@ -576,6 +600,8 @@ def cmd_token(args, out) -> int:
             raw = os.read(handle, 4097)
             try:
                 text = raw.decode().strip() if len(raw) <= 4096 else ""
+                if not text.isprintable():
+                    text = ""  # a power cut leaves zeros: nobody can log in with those
             except UnicodeDecodeError:
                 text = ""
             return handle, text

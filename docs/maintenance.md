@@ -79,6 +79,7 @@ alerts:
   level: FAIL          # FAIL (default) or WARN
   repeat_hours: 6      # remind while a problem lasts; 0 = once
   ignore: [usb]        # device or check names never to alert on
+  heartbeat: https://hc-ping.com/UUID       # a sign of life, see below
 ```
 
 To forecast radio conflicts, set `schedule_conflicts: true` and `level: WARN`
@@ -99,6 +100,29 @@ before](reception-3d.md#over-time).
 ```sh
 sdrbox alerts test       # sends a test message to every target, prints ok or the error
 ```
+
+A target that cannot be reached loses nothing: the last 50 messages wait, and
+sdrbox tries again after about 5 and 10 minutes, then every half hour, then every hour.
+They arrive together in one message with the time of each. The health panel
+says how many wait (`alerts`). They wait in memory only: after a restart you
+hear about what is still wrong, but not about what was solved meanwhile.
+
+### When the whole box falls silent
+
+Every alert above comes from the box. Without power, without a network or with a dead
+card it sends nothing, and nobody hears about it. Two things notice that:
+
+* **A service outside that waits for a sign of life.** `heartbeat:` is the address it gives
+  you. The box calls it after each health check that ended (every 5 minutes), and the
+  service tells you when the calls stop: [healthchecks.io](https://healthchecks.io) or the
+  push monitor of [Uptime Kuma](https://github.com/louislam/uptime-kuma), which both also run
+  on a computer of your own. Set the time to wait there to 15 minutes. The call holds
+  nothing about the box, the service sees only its internet address. If the health checks
+  themselves hang, the box does not call. Three calls in a row that fail are a warning
+  (`heartbeat`) in the health panel. `heartbeat:` works alone too, without another target.
+* **Another box of yours.** The [Fleet page](fleet.md) asks each paired box every few
+  seconds, and one that does not answer is a health problem of the box that asks: it
+  goes out with that box's alerts.
 
 The dashboard's **Test alert** buttons require `--allow-edit` and configured
 targets. Both panels share a limit of one test per minute and one active
@@ -285,6 +309,47 @@ must name your notification to the regulator
 recordings and scheduled runs alone, and the health check warns when it ended
 because of a fault.
 
+## When something breaks
+
+One part that fails does not take the others with it. The health panel names
+it, and with [alerts](#alerts) at `level: WARN` so does your phone.
+
+| What happens | What the box does |
+| --- | --- |
+| The stations file is damaged or has a mistake in it | It starts with [the last one that worked](#a-damaged-stations-file) |
+| The message log is damaged, deleted or cannot be opened | It starts a new one, or [keeps the messages in memory](troubleshooting.md#a-damaged-message-log) |
+| The disk is full | The stations go on. New decodes wait in memory, 20,000 or 16 MB of them, and are stored once there is room |
+| One section of the stations file has a mistake, or a part cannot start | That part is off, everything else runs: FAIL with its name until you correct it and restart |
+| `tx_guard:` or `tx_console:` has a mistake | Nothing transmits. The guard still pauses receivers, with its defaults |
+| Something cannot be checked during a transmission | The transmission ends |
+| Work in the background fails | It is tried again at its next turn: WARN with the error, how often and since when |
+| The computer has no memory or no free file handle for a decoder | The station is started again like one that ended |
+| The network is away | [Alerts wait](#alerts) |
+| Somebody or a time server sets the clock | Waiting times move along. After a jump of more than two days no message is deleted because of its age for a day |
+| Power is cut | Settings are on the disk before they replace the old ones |
+
+A box without power or with a dead network says nothing. Look at it from
+another box on the [Fleet page](fleet.md), or see
+[issue 567](https://github.com/fantuznet/sdr-revival/issues/567).
+
+These faults were provoked with simulated radios on a server. A real power cut on a real SD card
+is still to be tried ([issue 566](https://github.com/fantuznet/sdr-revival/issues/566)).
+
+### A damaged stations file
+
+After each start, and after each change on the dashboard, sdrbox keeps a copy of the stations
+file as `stations.yaml.good` in the backup folder. When the file does not load, is empty, or was
+cut off in the middle of a line, the box starts with that copy:
+
+- the health panel says FAIL `stations file` with the reason, for example the line of the mistake;
+- your file stays as it is, so you can repair it;
+- transmitting is off, and so is editing stations on the dashboard;
+- once the file is in order again, the health panel says so: `sudo systemctl restart sdrbox`.
+
+`sdrbox check` tells you about a mistake before you restart. A file that loads and has no
+radios in it is taken at its word. Without a copy, as on a box that never started with this
+version, sdrbox does not start and names the newest backup that loads.
+
 ## Watchdogs
 
 - **sdrbox.** `sdrbox.service` has `WatchdogSec=180`: sdrbox pings systemd
@@ -292,6 +357,9 @@ because of a fault.
   answers. A hung dashboard or a deadlock between jobs stops the pings and
   systemd restarts the service (`journalctl -u sdrbox` shows "Watchdog
   timeout"). Running sdrbox outside systemd changes nothing.
+- **The health check itself.** When it does not end within two minutes, most
+  often because a driver waits for a radio that hangs, the health panel and
+  the alerts say `health checks` FAIL. The other parts go on.
 - **Raspberry Pi.** The Pi images turn on the Broadcom hardware watchdog
   (`/etc/systemd/system.conf.d/50-sdr-box-watchdog.conf`,
   `RuntimeWatchdogSec=15s`): if the kernel or systemd hangs, the Pi reboots

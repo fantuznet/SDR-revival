@@ -776,6 +776,7 @@ class SystemExtension(Extension):
                 out.update(
                     configured=True,
                     targets=s.targets,
+                    heartbeat=bool(s.heartbeat),
                     level=s.level,
                     repeat_hours=round(s.repeat_s / 3600, 2),
                     ignore=s.ignore,
@@ -785,7 +786,7 @@ class SystemExtension(Extension):
 
         @app.post("/api/system/alerts/test")
         def system_alert_test():
-            from . import __version__, alerts
+            from . import alerts
 
             editing()
             if self.demo:
@@ -816,13 +817,7 @@ class SystemExtension(Extension):
                     )
                 # Reserve before delivery, including attempts that fail downstream.
                 self._last_test_at = now
-                host = platform.node()
-                results = alerts.send(
-                    s,
-                    f"sdrbox {host}: test alert",
-                    f"This is a test from sdrbox {__version__} on {host}. Alerts work.",
-                    "default",
-                )
+                results = alerts.send_test(s)
             finally:
                 self._send_lock.release()
             return {"results": results, "ok": all(v == "ok" for v in results.values())}

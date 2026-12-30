@@ -215,6 +215,7 @@ class Extension:
     name: str = "extension"
     script: str | None = None  # file in static/ the dashboard loads as a panel
     page: str = "home"  # which dashboard page shows the panel (a key of PAGES)
+    required: bool = False  # sdrbox does not run without it (see REQUIRED)
     home_script: str | None = None  # optional compact controls for the same extension
 
     def attach(self, manager: Any) -> None:
@@ -243,16 +244,30 @@ def modules(names: Iterable[str] | None = None) -> list[ModuleType]:
     return [importlib.import_module(m) for m in (FEATURES if names is None else names)]
 
 
+# Without these sdrbox does not start: they keep a transmission from harming a radio.
+REQUIRED = {"sdrbox.txguard"}
+OFF = "this part is off until sdrbox is restarted"
+
+
 def build(args: Any, config: Any, manager: Any) -> list[Extension]:
+    """The parts of this box. One that cannot start is left out, and the health panel says
+    why: a mistake in one section of the stations file must not silence the radios."""
     out = []
     manager.extensions = {}  # name -> extension, for a feature that reads another one
-    for mod in modules():
+    for name, mod in zip(FEATURES, modules(), strict=True):
         factory = getattr(mod, "make_extension", None)
         if factory is None:
             continue
-        ext = factory(args, config, manager)
+        try:
+            ext = factory(args, config, manager)
+            if ext is not None:
+                ext.attach(manager)
+        except Exception as exc:
+            if name in REQUIRED or not hasattr(manager, "faults"):
+                raise
+            manager.faults.add(name.removeprefix("sdrbox."), OFF, exc, "FAIL")
+            continue
         if ext is not None:
-            ext.attach(manager)
             manager.extensions[ext.name] = ext
             out.append(ext)
     return out

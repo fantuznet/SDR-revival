@@ -17,10 +17,16 @@ doesn't fail for days unnoticed. Configured in the stations file::
       level: FAIL          # FAIL (default) or WARN
       repeat_hours: 6      # remind while a problem lasts; 0 = once
       ignore: [usb]        # checks never to alert on (device or check name)
+      heartbeat: https://hc-ping.com/UUID     # called after each health check, see below
 
 One message per new problem, a reminder every ``repeat_hours`` while it
 lasts, and one "resolved" message when it clears. ``sdrbox alerts test``
 sends a test message to every target.
+
+A box without power, network or a working card sends nothing at all. `heartbeat:` is an
+address of a service that waits for a sign of life and tells you when none comes, such as
+healthchecks.io or a push monitor of Uptime Kuma, both also to run at home. The call holds
+nothing about the box.
 """
 
 from __future__ import annotations
@@ -34,14 +40,15 @@ import sys
 import threading
 import time
 import urllib.request
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections import deque
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, clocks
 from .paths import native
 
 LEVELS = {"PASS": 0, "WARN": 1, "FAIL": 2}
@@ -62,6 +69,7 @@ class Settings:
     repeat_s: float = 6 * 3600
     ignore: list[str] = field(default_factory=list)
     schedule_conflicts: bool = False
+    heartbeat: str | None = None
 
     @property
     def targets(self) -> list[str]:
@@ -75,7 +83,7 @@ def parse(raw: Any) -> Settings | None:
     if not isinstance(raw, dict):
         raise AlertError("alerts: must be a mapping")
     s = Settings()
-    for key in ("ntfy", "webhook"):
+    for key in ("ntfy", "webhook", "heartbeat"):
         url = raw.get(key)
         if url is not None:
             if not isinstance(url, str) or not url.startswith(("https://", "http://")):
@@ -102,8 +110,8 @@ def parse(raw: Any) -> Settings | None:
     except (TypeError, ValueError) as exc:
         raise AlertError("alerts.repeat_hours: a number") from exc
     s.ignore = [str(x) for x in raw.get("ignore") or []]
-    if not s.targets:
-        raise AlertError("alerts: give at least one of ntfy, webhook, email")
+    if not s.targets and not s.heartbeat:
+        raise AlertError("alerts: give at least one of ntfy, webhook, email, heartbeat")
     return s
 
 
@@ -115,6 +123,11 @@ def _post(url: str, body: bytes, headers: dict[str, str]) -> None:
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
         # Delivery only needs the status line. Never retain an arbitrary
         # webhook response: a peer may stream forever or return a huge body.
+        r.read(RESPONSE_PROBE_BYTES)
+
+
+def _call(url: str) -> None:
+    with urllib.request.urlopen(url, timeout=TIMEOUT) as r:
         r.read(RESPONSE_PROBE_BYTES)
 
 
@@ -179,6 +192,61 @@ def send(
     return results
 
 
+def send_test(s: Settings) -> dict[str, str]:
+    """A test message to every target, and one sign of life."""
+    host = platform.node()
+    out = send(
+        s,
+        f"sdrbox {host}: test alert",
+        f"This is a test from sdrbox {__version__} on {host}. Alerts work.",
+        "default",
+    )
+    if s.heartbeat:
+        beat = Heartbeat(s.heartbeat)
+        beat.call()
+        out["heartbeat"] = beat.error or "ok"
+    return out
+
+
+class Heartbeat:
+    """The sign of life to a service outside. When it stops, that service speaks up."""
+
+    MISSED = 3  # calls in a row that failed, until the health panel says so
+
+    def __init__(self, url: str, call: Callable[[str], None] | None = None):
+        self._url, self._ask = url, call or _call
+        self._busy = threading.Lock()
+        self.last: float | None = None  # the last one that got through
+        self.error = ""
+        self.failed = 0  # in a row
+
+    def after(self, results: Iterable[dict]) -> None:
+        """Call, unless the health checks themselves hang: then the box is not well."""
+        from .health import STUCK
+
+        if not any(r.get("check") == STUCK for r in results):
+            self.call()
+
+    def call(self) -> None:
+        if not self._busy.acquire(blocking=False):
+            return  # a slow answer to the one before
+        try:
+            self._ask(self._url)
+            self.last, self.error, self.failed = time.time(), "", 0
+        except Exception as exc:  # the address is a secret: only what went wrong
+            self.error, self.failed = str(exc).replace(self._url, "..."), self.failed + 1
+        finally:
+            self._busy.release()
+
+    def health(self) -> list:
+        from .health import Result
+
+        if self.failed < self.MISSED:
+            return []
+        said = f"the last {self.failed} signs of life did not get through: {self.error}"
+        return [Result("sdrbox", "heartbeat", "WARN", said)]
+
+
 # -- deciding what to send -------------------------------------------------------
 
 
@@ -190,14 +258,111 @@ class Open:
     sent: float
 
 
+MOST_WAITING = 50  # messages for a target that cannot be reached
+RETRY_S = (240.0, 600.0, 1800.0, 3600.0)
+MAX_TEXT = 3500  # characters; ntfy takes 4096 bytes
+
+
+class Outbox:
+    """Sends, and keeps what did not get through: the alert that the network was away is
+    worth nothing if it was lost with the network. Later all of it comes in one message."""
+
+    def __init__(self, s: Settings, sender=send, tick=time.monotonic):
+        self.s = s
+        self.sender = sender
+        self.tick = tick
+        self.waiting: dict[str, deque[tuple[float, str, str, str]]] = {}
+        self._tries: dict[str, int] = {}
+        self._next: dict[str, float] = {}
+        self._errors: dict[str, str] = {}
+        self._lock = threading.Lock()
+
+    def _only(self, targets: list[str]) -> Settings:
+        drop = {t: None for t in ("ntfy", "webhook", "email") if t not in targets}
+        return replace(self.s, **drop) if drop else self.s
+
+    def send(self, title: str, text: str, priority: str = "high") -> dict[str, str]:
+        with self._lock:
+            behind = [t for t in self.s.targets if self.waiting.get(t)]
+            results: dict[str, str] = {}
+            if len(behind) < len(self.s.targets) or not self.s.targets:
+                free = [t for t in self.s.targets if t not in behind]
+                results = self.sender(self._only(free) if behind else self.s, title, text, priority)
+            for target in behind:  # in their order
+                results[target] = f"waits: {self._errors.get(target, '')}"
+            for target, result in results.items():
+                if result != "ok":
+                    self._keep(target, (time.time(), title, text, priority), result)
+        self.again()
+        return results
+
+    def _keep(self, target: str, message: tuple[float, str, str, str], why: str) -> None:
+        if target not in self.s.targets:
+            return
+        if not self.waiting.get(target):
+            self.waiting[target] = deque(maxlen=MOST_WAITING)
+            self._put_off(target, why)
+        self.waiting[target].append(message)
+
+    def _put_off(self, target: str, why: str) -> None:
+        n = self._tries.get(target, 0)
+        self._tries[target], self._errors[target] = n + 1, why
+        self._next[target] = self.tick() + RETRY_S[min(n, len(RETRY_S) - 1)]
+
+    def again(self) -> None:
+        """Try what waits, for each target whose time has come."""
+        with self._lock:
+            for target, kept in self.waiting.items():
+                if not kept or self.tick() < self._next[target]:
+                    continue
+                title, text, priority = self._joined(list(kept))
+                result = self.sender(self._only([target]), title, text, priority)
+                if (said := result.get(target, "ok")) == "ok":
+                    kept.clear()
+                    self._tries.pop(target, None)
+                else:
+                    self._put_off(target, said)
+
+    @staticmethod
+    def _joined(kept: list[tuple[float, str, str, str]]) -> tuple[str, str, str]:
+        parts = [
+            f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(when))} {title}\n{text}"
+            for when, title, text, _ in kept
+        ]
+        text = "\n\n".join(parts)
+        if len(text) > MAX_TEXT:  # the newest say most
+            text = "(older ones left out)\n" + text[-MAX_TEXT:].partition("\n")[2]
+        if len(kept) == 1:
+            title = f"{kept[0][1]} (sent late)"
+        else:
+            title = f"sdrbox: {len(kept)} messages that could not be sent before"
+        urgent = any(p == "high" for *_, p in kept)
+        return title, text, "high" if urgent else "default"
+
+    def health(self) -> list:
+        from .health import Result
+
+        return [
+            Result(
+                "sdrbox",
+                "alerts",
+                "WARN",
+                f"{len(kept)} messages wait for {target}: {self._errors[target]}",
+            )
+            for target, kept in list(self.waiting.items())
+            if kept
+        ]
+
+
 class Alerter:
     """Turns health results into new / reminder / resolved messages."""
 
     def __init__(self, s: Settings, host: str | None = None, sender=send, clock=time.time):
         self.s = s
         self.host = host or platform.node() or "sdrbox"
-        self.sender = sender
+        self.outbox = Outbox(s, sender)
         self.clock = clock
+        self._set = clocks.Shift(clock)
         self.open: dict[tuple[str, str], Open] = {}
         self.last: dict[str, Any] = {}
         self._lock = threading.Lock()
@@ -208,6 +373,9 @@ class Alerter:
     def evaluate(self, results: list[dict], *, plan_known: bool = True) -> list[tuple[str, str]]:
         """Messages (title, text) for these results; sends them. Thread-safe."""
         with self._lock:
+            if by := self._set.moved():
+                for cur in self.open.values():
+                    cur.since, cur.sent = cur.since + by, cur.sent + by
             now = self.clock()
             floor = LEVELS[self.s.level]
             seen: set[tuple[str, str]] = set()
@@ -244,8 +412,10 @@ class Alerter:
             self.last = {
                 "time": now,
                 "title": title,
-                "results": self.sender(self.s, title, text, prio),
+                "results": self.outbox.send(title, text, prio),
             }
+        if not msgs:
+            self.outbox.again()
         return msgs
 
     def status(self) -> dict[str, Any]:
@@ -257,6 +427,7 @@ class Alerter:
                 for k, v in self.open.items()
             ],
             "last": self.last,
+            "waiting": {t: len(kept) for t, kept in list(self.outbox.waiting.items()) if kept},
         }
 
 
@@ -296,6 +467,7 @@ def make_extension(args, config, manager):
     if s is None or getattr(getattr(manager, "settings", None), "demo", False):
         return None
     alerter = Alerter(s)
+    beat = Heartbeat(s.heartbeat) if s.heartbeat else None
     forecasting = threading.Lock()
 
     class Alerts(Extension):
@@ -303,6 +475,10 @@ def make_extension(args, config, manager):
 
         def attach(self, manager: Any) -> None:
             manager.subscribe("health", self.on_health)
+            if (checks := getattr(manager, "health_checks", None)) is not None:
+                checks.append(alerter.outbox.health)
+                if beat is not None:
+                    checks.append(beat.health)
 
         def on_health(self, results: list[dict]) -> None:
             # Sending can take seconds (SMTP): never hold up the health loop.
@@ -311,6 +487,12 @@ def make_extension(args, config, manager):
             ).start()
 
         def _evaluate(self, results: list[dict]) -> None:
+            if beat is not None:
+                beat.after(results)
+            if s.targets:
+                self._tell(results)
+
+        def _tell(self, results: list[dict]) -> None:
             if not s.schedule_conflicts:
                 alerter.evaluate(results)
                 return
@@ -333,7 +515,12 @@ def make_extension(args, config, manager):
                 alerter.evaluate([*results, *forecast])
 
         def status(self) -> dict | None:
-            return {**alerter.status(), "can_test": bool(getattr(args, "allow_edit", False))}
+            life = {"heartbeat": {"last": beat.last, "error": beat.error}} if beat else {}
+            return {
+                **alerter.status(),
+                **life,
+                "can_test": bool(getattr(args, "allow_edit", False)),
+            }
 
     return Alerts()
 
@@ -350,13 +537,7 @@ def cmd_alerts(args, out=sys.stdout) -> int:
     if s is None:
         out.write(f"no `alerts:` section in {args.config} (see docs/maintenance.md)\n")
         return 2
-    host = platform.node()
-    res = send(
-        s,
-        f"sdrbox {host}: test alert",
-        f"This is a test from sdrbox {__version__} on {host}. Alerts work.",
-        "default",
-    )
+    res = send_test(s)
     for target, result in res.items():
         out.write(f"{target}: {result}\n")
     return 0 if all(v == "ok" for v in res.values()) else 1

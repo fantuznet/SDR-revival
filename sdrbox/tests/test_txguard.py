@@ -674,8 +674,10 @@ def test_the_extension_gets_its_settings():
     guard = txguard.make_extension(SimpleNamespace(allow_tx=True, token_set=True), conf, m)
     assert guard.console.allow_tx is True and guard.console.token_set is True
     conf.sections["tx_guard"] = {"pause": ["vfh"]}
-    with pytest.raises(cfg.ConfigError, match="unknown station vfh"):
-        txguard.make_extension(None, conf, m)
+    # A mistake there keeps no receiver silent, but nothing transmits (test_faults.py).
+    guard = txguard.make_extension(SimpleNamespace(allow_tx=True, token_set=True), conf, m)
+    assert guard.guard == txguard.GuardConfig() and guard.console.switched_on() is None
+    assert any("unknown station vfh" in why for why in guard.console.reasons())
     m.shutdown()
 
 

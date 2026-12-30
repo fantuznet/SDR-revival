@@ -534,7 +534,11 @@ def alerts(b: Box) -> Found:
     from . import alerts
 
     s = alerts.parse(b.config.sections.get("alerts"))
-    return Found(True, "Alerts go to " + _names(s.targets)) if s else Found(False, "No alerts yet.")
+    return (
+        Found(True, "Alerts go to " + _names(s.targets))
+        if s and s.targets
+        else Found(False, "No alerts yet.")
+    )
 
 
 def backup(b: Box) -> Found:
