@@ -20,6 +20,48 @@ static inline void r2_ack_error(void) { LPC_GPDMA->INTERRCLR = 1u; }
 // in Airspy packed order. Upper ADC flag bits must not contaminate a neighbour.
 static inline void r2_copy(const volatile uint32_t *src, uint32_t *dst, int packed)
 {
+#if defined(__ARM_ARCH_7EM__) && !defined(R2_SIMULATED)
+    // Both SRAM regions are word aligned and disjoint. Write back both
+    // pointers after each group. Early clobbers keep the bases distinct.
+    // Leave r7 available as a frame pointer. Interrupts remain enabled.
+    _Static_assert(R2_WORDS % 8 == 0 && R2_PACKED * 4 == R2_BYTES * 3,
+                   "copy requires whole raw and packed groups");
+    if (!packed) {
+        for (unsigned i = 0; i < R2_WORDS; i += 8)
+            __asm__ volatile (
+                "ldmia %[src]!, {r0-r6, r8}\n\t"
+                "stmia %[dst]!, {r0-r6, r8}"
+                : [src] "+&r" (src), [dst] "+&r" (dst)
+                :
+                : "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r8", "memory");
+        return;
+    }
+    // r0..r3 hold pairs of samples 0..7, low halfword first. Insert
+    // only the payload bits. The three results are stored in register order.
+    for (unsigned i = 0; i < R2_WORDS; i += 4)
+        __asm__ volatile (
+            "ldmia %[src]!, {r0-r3}\n\t"
+            // r4 = samples 0, 1, high 8 bits of 2
+            "lsr r4, r1, #4\n\t"
+            "lsr r5, r0, #16\n\t"
+            "bfi r4, r5, #8, #12\n\t"
+            "bfi r4, r0, #20, #12\n\t"
+            // r5 = low 4 bits of 2, samples 3, 4, high 4 bits of 5
+            "bfi r1, r1, #28, #4\n\t"
+            "ubfx r5, r2, #24, #4\n\t"
+            "bfi r5, r2, #4, #12\n\t"
+            "pkhbt r5, r5, r1\n\t"
+            // r6 = low 8 bits of 5, samples 6, 7
+            "lsr r2, r2, #16\n\t"
+            "lsr r6, r3, #16\n\t"
+            "bfi r6, r3, #12, #12\n\t"
+            "bfi r6, r2, #24, #8\n\t"
+            "stmia %[dst]!, {r4-r6}"
+            : [src] "+&r" (src), [dst] "+&r" (dst)
+            :
+            : "r0", "r1", "r2", "r3", "r4", "r5", "r6", "cc", "memory");
+#else
+    // Portable path for native fault injection and byte comparisons.
     if (!packed) {
         for (unsigned i = 0; i < R2_WORDS; i += 4) {
 #ifdef R2_SIMULATED
@@ -44,6 +86,7 @@ static inline void r2_copy(const volatile uint32_t *src, uint32_t *dst, int pack
         *dst++ = (b << 28) | (b & 0x0fff0000u) | ((c & 0xfffu) << 4) | ((c >> 24) & 15u);
         *dst++ = ((c >> 16) << 24) | ((d & 0xfffu) << 12) | ((d >> 16) & 0xfffu);
     }
+#endif
 }
 
 // The current destination points at the writing half. Its next linked list
