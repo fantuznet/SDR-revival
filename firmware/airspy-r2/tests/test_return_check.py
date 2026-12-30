@@ -71,6 +71,22 @@ class ReturnCheck(unittest.TestCase):
         bench.begin(RUN + 1, other[0])
         bench.complete(other[1:])
 
+    def test_replacement_cannot_skip_guest_detach(self):
+        bench = Rehearsal()
+        detached = False
+        bench.begin(RUN, self.events[0], unloaded=lambda: detached)
+        for status in (False, None, 1):
+            detached = status
+            bench = bench.reopen(bench.checkpoint)
+            with self.assertRaisesRegex(ValueError, "still attached"):
+                bench.observe(self.events[1])
+            with self.assertRaisesRegex(ValueError, "still attached"):
+                bench.complete(self.events[1:])
+            self.assertEqual(bench.checkpoint.events, self.events[:1])
+        detached = True
+        bench.complete(self.events[1:])
+        self.assertEqual(bench.checkpoint.events, self.events)
+
     def test_observer_cannot_be_forked_or_serialized(self):
         bench = Rehearsal()
         bench.begin(RUN, self.events[0])

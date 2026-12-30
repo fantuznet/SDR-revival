@@ -19,6 +19,7 @@ class Shadow:
     """A test coordinator observes which SRAM bank backs the zero page."""
 
     def __init__(self, core, run):
+        self.core = core
         self.u, self.base, self.run = core.u, core.base, run
         self.direct = core.vector
         self.table = core.code[: 4 * VECTORS[core.base][0]]
@@ -33,6 +34,8 @@ class Shadow:
         core.vector = self.vector
 
     def select(self, run, source, page):
+        # A retained alias must not recreate mappings after unload.
+        self.core.require_live()
         # The source label is a simulated observation. Bind the actual bank
         # as well, retaining its owner for the lifetime of the alias.
         assert ctypes.sizeof(page) == PAGE

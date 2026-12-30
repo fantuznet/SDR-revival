@@ -156,6 +156,7 @@ class Rehearsal:
     def __init__(self):
         self._latest = None
         self._retired = False
+        self._unloaded = None
 
     def __reduce_ex__(self, protocol):
         raise TypeError("the in-memory recovery observer cannot be copied or saved")
@@ -166,19 +167,28 @@ class Rehearsal:
             raise ValueError("operator superseded")
         return self._latest
 
-    def begin(self, run_id, before):
+    def begin(self, run_id, before, *, unloaded=None):
         _check_id(run_id)
         last = self.checkpoint
         if last and (len(last.events) != len(PHASES) or run_id <= last.run_id):
             raise ValueError("unresolved or reused simulated trial")
         _validate(run_id, before, "before")
+        # A replay without guests needs only the observations. A live
+        # emulation must also prove both CPUs have been detached, even
+        # when the operator is replaced during shutdown.
+        self._unloaded = unloaded
         self._latest = Checkpoint(run_id, (before,))
+
+    def _require_unloaded(self):
+        if self._unloaded is not None and self._unloaded() is not True:
+            raise ValueError("emulated receiver still attached")
 
     def observe(self, event):
         """Record one return phase. An interrupted collector cannot skip a phase."""
         last = self.checkpoint
         if not last or len(last.events) >= len(PHASES):
             raise ValueError("no pending trial")
+        self._require_unloaded()
         _validate(last.run_id, event, PHASES[len(last.events)])
         self._latest = Checkpoint(last.run_id, (*last.events, event))
 
@@ -187,6 +197,7 @@ class Rehearsal:
         last = self.checkpoint
         if not last or len(last.events) != 1 or type(after) is not tuple or len(after) != 4:
             raise ValueError("expected the four return observations for one pending trial")
+        self._require_unloaded()
         events = last.events + after
         verify_return(last.run_id, events)
         self._latest = Checkpoint(last.run_id, events)
@@ -210,6 +221,7 @@ class Rehearsal:
         if record.events != last.events:
             raise ValueError("checkpoint disagrees with the independent witness")
         other = Rehearsal()
+        other._unloaded, self._unloaded = self._unloaded, None
         other._latest = Checkpoint(last.run_id, last.events)
         self._retired = True
         self._latest = None
