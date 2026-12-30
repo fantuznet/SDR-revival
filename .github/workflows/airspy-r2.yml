@@ -38,7 +38,7 @@ jobs:
           git archive --format=tar.gz --prefix="$name/" --mtime=2020-05-08T00:00:00Z \
             --output="$RUNNER_TEMP/dist/$name.tar.gz" HEAD:firmware/airspy-r2 -- \
             VERSION README.md QUALIFICATION.md NO_FLASH.md COPYING build.py overlay.py rx_queue.h rx_capture.h rx_shared.h \
-            tests/check_m4.py tests/check_m0.py tests/arm-requirements.txt tests/test_service.c tests/test_restart.c tests/test_host.c \
+            rx_boot.h tests/check_startup.py tests/check_m4.py tests/check_m0.py tests/arm-requirements.txt tests/test_service.c tests/test_restart.c tests/test_host.c \
             tests/check_reset.py tests/check_shadow.py tests/check_handoff.py tests/ram_reset.c tests/check_profile.py tests/ram_profile.h \
             tests/check_ram.py tests/ram_probe.c tests/ram_probe.ld tests/usb_fixture.h tests/test_buffers.c tests/test_sram32.c \
             return_check.py tests/test_return_check.py tests/test_return_process.py tests/test_inventory.py \
@@ -92,6 +92,7 @@ jobs:
           python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
             --target "$RUNNER_TEMP/emulator" -r tests/arm-requirements.txt
           export PYTHONPATH="$RUNNER_TEMP/emulator"
+          python3 -B tests/check_startup.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_ram.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_reset.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_shadow.py "$RUNNER_TEMP/arm/source"

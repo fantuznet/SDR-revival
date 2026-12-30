@@ -12,11 +12,13 @@ ENDPOINTS = "airspy_m0/usb_endpoint.c"
 REQUESTS = "airspy_m0/airspy_usb_req.c"
 FLASH = "common/w25q80bv.c"
 CORE = "common/airspy_core.c"
+NOS = "common/airspy_nos_conf.c"
 USB = "common/usb.c"
 M4 = "airspy_m4/airspy_m4.c"
 ADC = "airspy_m4/adchs.c"
 GEOMETRY = "airspy_m4/adchs.h"
 ORIGINAL = {
+    NOS: "e11c902b4b92fbbbc7664d2c438682fcf7eccfcd3affad22559d5d6cde3f790e",
     M4: "e277ea76a5d1c4002c71d69b6adc433342f6168ddd76158c9d331aca90a28a7c",
     ADC: "f59afc35866a98fc9320c413b57d6cb120b6b1a1ebf367948bee80f99b921e4e",
     GEOMETRY: "d40b275006979d02f8b219943b1e0cbd0683f63e9ea951b85f09765f16f077a5",
@@ -213,6 +215,51 @@ def producer(source):
     )
 
 
+def startup(source):
+    # Only the R2 is in scope. A failed clock-chip probe is not identification
+    # of a Mini. The pinned NOS definition includes all expansion records.
+    source = section(
+        source,
+        "  if (si5351c_disable_oeb_pin_control() == true)",
+        "  /* Compute & update 1st",
+        """  if (!si5351c_disable_oeb_pin_control())
+    r2_boot_stop(R2_NO_SI5351C);
+  if (r2_nos_size != 620 || r2_nos_size > AIRSPY_CONF_MAX_DATA_SIZE)
+    r2_boot_stop(R2_BAD_CONFIG);
+  src = (unsigned char *)((uint32_t)&airspy_nos_conf | ROMFLASH_BASE_ADDR);
+  dest = (unsigned char *)airspy_conf;
+  for (uint32_t i = 0; i < AIRSPY_CONF_MAX_DATA_SIZE; ++i)
+    dest[i] = i < r2_nos_size ? src[i] : 0;
+  r2_check_nos(dest);
+
+""",
+    )
+    # Only the first PLL1 wait is on the low-speed startup path.
+    for old, new in (
+        ("#define ROMFLASH_BASE_ADDR", '#include "rx_boot.h"\n#define ROMFLASH_BASE_ADDR'),
+        (
+            "  GPIO1_DIR |= PIN_EN_BIAST;\n  disable_biast_power();",
+            "  disable_biast_power();\n  GPIO1_DIR |= PIN_EN_BIAST;",
+        ),
+        (
+            "while (!(CGU_PLL1_STAT & CGU_PLL1_STAT_LOCK));",
+            "r2_boot_wait(&CGU_PLL1_STAT, CGU_PLL1_STAT_LOCK, true, R2_PLL1_LOCK);",
+        ),
+        (
+            "while (CGU_PLL0USB_STAT & CGU_PLL0USB_STAT_LOCK);",
+            "r2_boot_wait(&CGU_PLL0USB_STAT, CGU_PLL0USB_STAT_LOCK, false, R2_USB_UNLOCK);",
+        ),
+        (
+            "while (!(CGU_PLL0USB_STAT & CGU_PLL0USB_STAT_LOCK));",
+            "r2_boot_wait(&CGU_PLL0USB_STAT, CGU_PLL0USB_STAT_LOCK, true, R2_USB_LOCK);",
+        ),
+    ):
+        if old not in source:
+            raise ValueError(f"missing R2 startup statement {old}")
+        source = source.replace(old, new, 1)
+    return source
+
+
 def apply(root):
     sources = {}
     for path, expected in ORIGINAL.items():
@@ -280,6 +327,8 @@ _Static_assert(ADCHS_DMA_NUM_LLI == 2, "expected alternating DMA halves");
             + ui,
         )
     )
+    sources[NOS] += "\nconst uint32_t r2_nos_size = sizeof(airspy_nos_conf);\n"
+    sources[CORE] = startup(sources[CORE])
     # Keep the four existing M4 status observations visible to a debugger.
     # Do not introduce I2C traffic, change clock selection or export a USB command.
     sources[CORE] = sources[CORE].replace(
@@ -287,7 +336,12 @@ _Static_assert(ADCHS_DMA_NUM_LLI == 2, "expected alternating DMA halves");
     )
     sources[REQUESTS] = requests(sources[REQUESTS])
     sources[FLASH] = section(sources[FLASH], "void w25q80bv_write_enable(void)", "/* read data */")
-    for target in ("airspy_m0/rx_queue.h", "common/rx_shared.h", "airspy_m4/rx_capture.h"):
+    for target in (
+        "airspy_m0/rx_queue.h",
+        "common/rx_shared.h",
+        "airspy_m4/rx_capture.h",
+        "common/rx_boot.h",
+    ):
         with (root / target).open("xb") as header:
             header.write((HERE / Path(target).name).read_bytes())
     for name, source in sources.items():

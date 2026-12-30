@@ -284,6 +284,98 @@ static void replay(unsigned phase, int packed)
     assert(model.missing_samples > model.skipped_irqs * SAMPLES);
 }
 
+// Replay the same bus schedule at both rates, formats and depths.
+// As in test_service.c, one tick is 1/130 us, with thirteen opportunities
+// for 512 bytes per 125 us frame. Copies and priming take no simulated time.
+enum { FRAME = 13, TICKS = 1250, FAST = 2048 * 13, SLOW = 8192 * 13,
+       FRAMES = 32768, PACKET = 512, READS = 16 };
+
+static unsigned endurance(unsigned period, bool pause_callbacks)
+{
+    assert(period == FAST || period == SLOW);
+    const unsigned blocks = FRAMES * FRAME * TICKS / period;
+    const unsigned per_read = use_packing ? 24 : 32; // host sizes in test_host.c
+    unsigned completed = model.completed, lost = model.full;
+    uint32_t seed = 0x52325553u, burst = 0;
+    unsigned next = 0, ack = 0, offset = 0, sent = 0;
+    unsigned waiting = 0, callbacks = 0, exhausted = 0;
+    // After 4.096 s, drain with full service. Two frames suffice for each
+    // remaining descriptor (at most 16 packets and 3 slots of IRQ latency).
+    for (unsigned f = 0; f < FRAMES + 2 * R2_STAGES + 1; f++) {
+        const uint32_t noise = draw(&seed);
+        if (f % 512 == 0)
+            burst = draw(&seed);
+        unsigned phase = f % 512;
+        unsigned quota = FRAME;
+        if (f < FRAMES) {
+            if (phase < 4 + burst % 13) // 0.5..2 ms blackout every 64 ms
+                quota = 0;
+            else if (phase < 32)
+                quota = 5 + noise % 5; // competing traffic
+        }
+        // Resubmit at the next frame except during four optional 128 ms
+        // callback pauses. Posted reads accept packets until all 16 fill.
+        if (!pause_callbacks || f % 8192 < 2048 || f % 8192 >= 3072) {
+            callbacks += waiting;
+            waiting = 0;
+        }
+        for (unsigned j = 0; j < FRAME; j++) {
+            unsigned i = f * FRAME + j, start = i * TICKS;
+            if (ack && i == ack) {
+                deliver();
+                ack = 0;
+            }
+            if (f < FRAMES && next == start) {
+                capture(0, false);
+                next += period;
+            }
+            poll(false);
+            // A capture inside this slot cannot take the current packet
+            // opportunity or reuse a descriptor retiring at the end.
+            if (f < FRAMES && next < start + TICKS) {
+                assert(next > start);
+                capture(0, false);
+                next += period;
+            }
+            if (!model.active || ack || j >= quota || waiting == READS)
+                continue;
+            const struct block *b = &model.fifo[model.retired % R2_STAGES];
+            assert(offset + PACKET <= b->bytes);
+            uint32_t page = slot.td.buffer_pointer_page[offset / 4096] -
+                            (uint32_t)(uintptr_t)r2_usb_base;
+            assert(page % 4096 == 0 && page <= sizeof r2_usb_base - 4096);
+            assert(!memcmp((uint8_t *)r2_usb_base + page + offset % 4096,
+                           (const uint8_t *)b->data + offset, PACKET));
+            offset += PACKET;
+            if (offset == b->bytes) {
+                offset = 0;
+                slot.td.total_bytes = 0;
+                ack = i + 1 + (noise >> 30); // defer the device completion IRQ
+                sent++;
+                if (sent % per_read == 0 && ++waiting == READS)
+                    exhausted++;
+            }
+        }
+        verify();
+    }
+    lost = model.full - lost;
+    assert(!ack && !offset && !waiting && !model.active && r2_idle());
+    assert(sent == model.completed - completed && sent + lost == blocks);
+    assert(callbacks == sent / per_read && model.skipped_irqs == model.full);
+    assert(model.missing_samples == (uint64_t)model.full * SAMPLES);
+    assert(exhausted == (period == FAST && pause_callbacks ? 4u : 0u));
+    assert(period == FAST ? lost > 0 : lost == 0);
+    // Cancel the last partial read at the drained restart. These blocks
+    // reached the host but are not a successful full read callback.
+    printf("%u KiB %s MS/s IQ %s %s: %u/%u blocks transferred, %u full drops, "
+           "%u host reads, %u blocks in partial tail, %u credit stalls.\n",
+           R2_STAGES * 8u, period == FAST ? "10" : "2.5",
+           use_packing ? "packed" : "raw", pause_callbacks ? "paused" : "control",
+           sent, blocks, lost, callbacks,
+           sent % per_read, exhausted);
+    return lost;
+}
+
 #if R2_SRAM_LAB == 6
 static void corrupt_cursors(void)
 {
@@ -328,6 +420,25 @@ int main(void)
     for (unsigned phase = 0; phase < 3; phase++) {
         replay(phase, 0);
         replay(phase, 1);
+    }
+    boot(UINT32_MAX - 31u, 0);
+    // Seed-specific regression counts, not targets for a physical receiver.
+    const unsigned drops[2][2][2] = {
+        {{514, 950}, {340, 1299}}, // four stages, raw then packed
+        {{386, 834}, {215, 1209}}, // six stages
+    };
+    for (int packed = 0; packed < 2; packed++) {
+        if (packed)
+            restart(1);
+        unsigned control = endurance(FAST, false);
+        restart(packed);
+        unsigned paused = endurance(FAST, true);
+        assert(control == drops[R2_STAGES == 6][packed][0]);
+        assert(paused == drops[R2_STAGES == 6][packed][1]);
+        restart(packed);
+        endurance(SLOW, false);
+        restart(packed);
+        endurance(SLOW, true);
     }
 #if R2_SRAM_LAB == 6
     corrupt_cursors();

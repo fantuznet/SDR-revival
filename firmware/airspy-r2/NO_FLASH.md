@@ -214,9 +214,35 @@ independent evidence to establish freshness.
   even a successful read could return the wrong table. An RX request
   check runs too late to protect startup.
 
-The linked startup can also wait indefinitely for
-[the USB PLL](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L556-L567)
-or [a recognised flash ID](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100).
+## Linked preview startup
+
+The [linked preview test](tests/check_startup.py) executes the experimental
+16 KiB build against synthetic flash and registers. It checks both remap
+requests and the SRAM copy while keeping the address-zero alias fixed.
+Once M4 reaches its event wait, the emulator starts M0APP from the copied
+image and a snapshot of shared memory. It records the bias latch clear
+before output enable, the two possible Si5351 programming sequences, the
+serial flash commands and the USB controller run bit. The test covers
+neither physical pin levels nor host enumeration.
+
+- Two starts exercise the crystal and external reference. Three more
+  allow the low-speed PLL1 lock, USB PLL unlock or USB PLL lock to respond
+  on the final poll. The [startup guard](rx_boot.h) caps each of these
+  waits at 65,536 register reads. This simulation budget replaces the
+  [upstream USB PLL wait](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L556-L567).
+  A board-specific deadline still requires measurement.
+- Four bad probe replies, a stalled I²C probe returning stale data,
+  thirteen changed configuration bytes tested separately and three
+  unresponsive PLL transitions park M4 before peer release. Interrupts
+  are masked and `r2_boot_fault` records the reason in RAM. The CRC covers
+  the pinned NOS object before pointer fixups. It cannot establish board
+  identity or authenticate hardware. Later I²C transfers assume a response.
+- Five more faults require the **test harness** to stop execution. The
+  linked preview can still wait indefinitely for ADC reset, M0 release,
+  USB peripheral or controller reset, or
+  [a recognised flash ID](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100).
+  These tests demonstrate outstanding dependencies.
+
 A volatile receiver needs finite waits, a safe source of configuration,
 calibration and identity, and an error path independent of those reads.
 Review [NXP reset errata RESET.1–3](https://cache.nxp.com/docs/en/errata/ES_LPC43X0.pdf#page=32)

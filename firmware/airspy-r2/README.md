@@ -44,6 +44,12 @@ cannot measure exact sample loss. Neither structure is exposed over USB.
 
 ## Clock and device boundaries
 
+- The linked R2 preview clears the bias latch before enabling its output.
+  Failed Si5351 probe patterns stop startup instead of selecting a Mini.
+  It copies the 620-byte NOS configuration, clears the rest of the 3 KiB
+  area and checks CRC-32 before interpreting the expansion records.
+  [Linked startup tests](NO_FLASH.md#linked-preview-startup) also check
+  clock programming, bounded PLL waits and the flash serial-number fallback.
 - The M4 retains four existing Si5351 status observations in
   `si5351c_read`. The second read records only the CLKIN loss bit.
   As in stock firmware, that bit selects either the crystal with any valid
@@ -134,6 +140,7 @@ cross-link output. The emulator needs no connected devices.
 ```sh
 python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
   --target "$work/emulator" -r tests/arm-requirements.txt
+PYTHONPATH="$work/emulator" python3 -B tests/check_startup.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_ram.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_reset.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_shadow.py "$work/arm/source"
@@ -165,6 +172,7 @@ not authenticate the archive.
 | Sample integrity | Split USB reads across 1,024 more ADC completions in each format, pending interrupt at startup, mid-copy changes, reset while busy and exhaustive 12-bit packing lanes |
 | Mixed traffic | 1,000,000 deterministic events with a separate host queue, raw and packed sample comparison, delayed completions and stream restarts |
 | ARM cross-link | Two clean builds from one download with matching loadable segments, vector addresses, reset handlers, image size budgets, required and forbidden symbols, labelled M0 embedded in M4. The separate M0s links but stays halted by upstream design |
+| Linked preview startup | 5 runs to USB controller start, 21 firmware stops and 5 observer stops on synthetic peripherals |
 | M4 clock replay | 4,096 combinations of status, reference changes and calibration validity using the staged selection code with simulated reads |
 | M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs, plus 128 USB interrupt snapshots using the staged handlers |
 
@@ -326,6 +334,34 @@ extra 160 µs of interrupt delay every seventeenth block. Even eight lose
 154 blocks under sustained service of nine packets per microframe.
 At 2.5 MS/s a single 1 ms pause costs no blocks at any tested depth.
 For continuity, compare the lower rate first when bandwidth permits.
+
+### Bus contention and slow host callbacks
+
+The [native queue replay](tests/test_sram32.c) runs 32,768 high-speed
+microframes (4.096 simulated seconds) per case. Every 64 ms a seeded
+schedule withholds all packets for 0.5–2 ms, then allows 5–9 per
+microframe until 4 ms. The remaining frames allow 13. Completion
+notifications incur up to three extra packet slots of delay.
+
+Both columns include that traffic. The second also pauses host callbacks
+for 128 ms four times. Counts are dropped blocks out of 20,000 at
+10 MS/s I/Q. At 2.5 MS/s, all eight cases delivered all 5,000 blocks.
+
+| Staging and format | Ordinary callbacks | Paused callbacks |
+| --- | ---: | ---: |
+| 32 KiB raw | 514 | 950 |
+| 32 KiB packed | 340 | 1,299 |
+| 48 KiB raw | 386 | 834 |
+| 48 KiB packed | 215 | 1,209 |
+
+Packing reduces bus traffic. During callback stalls the [modelled host](tests/test_host.c)
+has 16 posted reads holding 24 packed blocks each, compared with 32 raw.
+The packed queue therefore runs out of space sooner. Extra staging helps
+brief interruptions but cannot absorb a long host stall. The test checks
+each packet through its descriptor, accounts for gaps and excludes the
+last partial read from completed callbacks. Copies and priming take zero
+simulated time. Actual host scheduling, USB retries and DMA contention
+remain unmeasured.
 
 ### Stop and restart
 
