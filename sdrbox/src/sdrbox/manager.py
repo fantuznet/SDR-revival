@@ -109,6 +109,7 @@ class Manager:
     # "gains"    (device: str)  a band's gain was pinned, tuned or forgotten (gain.py)
     # "decoded"  (item: dict)  a feed item with the annotators' meta (kind,
     #            ident, back_after_s, ...), right after "message"
+    # "rule"     (rule: str, station: str, ident: str, text: str)  a rule fired (autopilot.py)
     def subscribe(self, event: str, fn: Callable[..., None]) -> None:
         self._listeners.setdefault(event, []).append(fn)
 

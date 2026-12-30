@@ -8,7 +8,7 @@
         <input id="msg-q" type="search" placeholder="Search callsign, hex, MMSI, text…" aria-label="Search messages"
           style="flex:2 1 180px;min-width:0;">
         <select id="msg-kind" aria-label="Kind" style="flex:none;min-width:7em"><option value="">All kinds</option>
-          ${["adsb", "ais", "aprs", "pager", "ism", "acars", "other"].map((k) => `<option>${k}</option>`).join("")}</select>
+          ${["adsb", "ais", "aprs", "pager", "ism", "acars", "ham", "other"].map((k) => `<option>${k}</option>`).join("")}</select>
         <select id="msg-box" aria-label="Box" style="flex:none;min-width:7em" hidden></select>
         <select id="msg-since" aria-label="Time window" style="flex:none;min-width:7em"><option value="">Any time</option>
           <option value="1h">Last hour</option><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select>

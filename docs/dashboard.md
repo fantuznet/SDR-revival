@@ -29,7 +29,7 @@ the demo website is this page fed a recording of
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
-| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md) |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md), MQTT and Home Assistant ([when it is set up](home-assistant.md)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Point** | `/point` | [Point a directional antenna by hand](pointing.md): meter with a tone, compass rose, bearings, antenna pattern, satellite passes; made for a phone |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
@@ -170,6 +170,9 @@ values stay in km and m. These are not converted:
   on the command line.
 - **What goes online**: every public service that the box asks by itself, one switch that stops
   it all, and the optional question for a new version ([privacy.md](privacy.md)).
+- **MQTT and Home Assistant**, with an `mqtt:` section in the stations file only: whether the
+  box is connected to the broker, what it told, and how much of each mode came from
+  OpenWebRX+ ([home-assistant.md](home-assistant.md)).
 - **Station check-up**: noise and carriers that never stop at one radio, and what to do about
   them ([checkup.md](checkup.md)).
 
@@ -605,8 +608,9 @@ names or hides one.
 ## Callsign log
 
 The **Callsign log** lists every callsign the box heard: APRS packets from
-the message log (Dire Wolf stations) and WSPR spots from the radio log's
-`ALL_WSPR.TXT` (`--wspr-log`). One row per callsign with its country (from
+the message log (Dire Wolf stations), WSPR spots from the radio log's
+`ALL_WSPR.TXT` (`--wspr-log`) and the FT8, WSPR and similar spots that
+[OpenWebRX+ reports](home-assistant.md#decodes-from-openwebrx-into-the-message-log). One row per callsign with its country (from
 the prefix, for every country the ITU gives call signs to: `HB9` Switzerland,
 `JA` Japan; a visitor such as `F/HB9XYZ` shows as France with a licence from
 `CH`), when it was last and first heard, how often, by which station, how far away its

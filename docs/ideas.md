@@ -23,6 +23,8 @@ need. Experiments of our own, with code you can run today, are in
 | A map that says when it gets no traffic | [docker-tar1090](https://github.com/sdr-enthusiasts/docker-tar1090) checks its own health | The dashboard compares the map's traffic with what the box receives ([adsb.md](adsb.md)) |
 | Names of all FM stations, to notice distant reception | [redsea](https://github.com/windytan/redsea), [FMLIST](https://www.fmlist.org/) | The dashboard's FM stations panel, own RDS decoder ([inventions.md](inventions.md#fm-stations)) |
 | Guides beside the page they explain, with steps that check themselves | Grafana's [interactive guides](https://grafana.com/docs/plugins/grafana-pathfinder-app/latest/getting-started/) | The dashboard's Guide page and its strip ([guide.md](guide.md)) |
+| Sensors and states in Home Assistant by themselves | [rtl_433_mqtt_hass](https://github.com/merbanan/rtl_433/blob/master/examples/rtl_433_mqtt_hass.py) announces the sensors of rtl_433 | `mqtt:` in the stations file: sensors with the names of the Sensors panel, and stations, radios and problems too ([home-assistant.md](home-assistant.md)) |
+| Decodes from OpenWebRX+ in the box's message log | [OpenWebRX+](https://github.com/luarvique/openwebrx) can report what it decodes over MQTT | The same `mqtt:` section reads them into the log, the Map and the callsign log ([home-assistant.md](home-assistant.md#decodes-from-openwebrx-into-the-message-log)) |
 
 ## Open
 
@@ -34,4 +36,3 @@ need. Experiments of our own, with code you can run today, are in
 | Alerts when a known signal appears; signal fingerprint library | Spectrum loggers on DragonOS | Fingerprints from workbench captures (bandwidth, modulation, burst timing); a matcher on `sdrdsp rx --events`; notifications |
 | DAB+ audio and ensemble listing | welle.io (already installed), dablin | A decoder station type; the calibration scan already finds the ensembles |
 | Satellite automation | SatNOGS, SatDump, gr-satellites | Weather and [amateur satellites](amateur-satellites.md#compared-with-other-projects) are recorded and decoded by themselves ([satellite-pictures.md](satellite-pictures.md)); SatNOGS network client as an option. SatDump's [autotrack](https://github.com/SatDump/SatDump/tree/9fee0793c7d42bea2d401d330422e18c33c126fa/src-cli/legacy/autotrack) decodes during the pass and reports its state over HTTP; sdrbox records first |
-| Decodes from OpenWebRX+ in the box's message log | [OpenWebRX+](https://github.com/luarvique/openwebrx) can report aircraft, APRS, ships, weather balloons and FT8 over MQTT | A small MQTT broker on the box (local only) and a reader into the message store, marked by radio and band, without counting a sender twice |

@@ -94,6 +94,7 @@ Start with the task at hand, or look for a topic in the [list of all pages](#all
 | [Dashboard backups](security.md#dashboard-backups) | Request a private snapshot from the System page and check it on the host |
 | [radio-plan.md](radio-plan.md) | **Who gets which radio** (dashboard Overview, `sdrbox plan`): what holds each radio now, what is planned, who wins and why, warnings ahead of time; book a radio for a while or for one program |
 | [maintenance.md](maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, what the box does when a file, the disk, the network or the clock fails, recovery of failed stations and radios plugged in late, rules that react to decodes (alert, start a station), schedules that retry and refresh orbital elements, the sdrbox and Raspberry Pi watchdogs |
+| [home-assistant.md](home-assistant.md) | **Home Assistant and MQTT**: sensors, stations, radios and problems appear in Home Assistant by themselves; decodes of OpenWebRX+ (FT8, APRS, ships, aircraft, balloons) come into the message log |
 | [monitoring.md](monitoring.md) | Lost samples and what they mean for each radio, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [security.md](security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
 | [SECURITY.md](../SECURITY.md) | Supported security-fix policy and vulnerability reporting without publishing sensitive details |

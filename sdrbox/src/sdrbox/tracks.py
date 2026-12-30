@@ -135,7 +135,8 @@ def facts(kind: str, data: dict) -> list[list[str]]:
 
     if kind == "adsb":
         add("flight", (data.get("flight") or "").strip())
-        add("alt", _fmt(data.get("alt_baro", data.get("altitude")), " ft"))
+        alt = data.get("alt_baro", data.get("altitude"))
+        add("alt", _fmt(data.get("alt_geom") if alt is None else alt, " ft"))
         add("speed", _fmt(data.get("gs", data.get("speed")), " kt"))
         add("track", _fmt(data.get("track"), "°"))
         add("squawk", data.get("squawk"))
@@ -168,6 +169,11 @@ def facts(kind: str, data: dict) -> list[list[str]]:
         add("tail", (data.get("tail") or "").lstrip("."))
         add("label", data.get("label"))
         add("mode", data.get("mode"))
+        add("text", data.get("text"))
+    elif kind == "ham":
+        add("mode", data.get("mode"))
+        add("locator", data.get("locator"))
+        add("power", _fmt(data.get("dbm"), " dBm"))
         add("text", data.get("text"))
     elif data.get("type") == "radiosonde":
         add("height", _fmt(data.get("alt"), " m"))

@@ -8,6 +8,7 @@ last said it was and how far that is, and your own note. Sources:
     APRS   every packet Dire Wolf decoded (message store, kind aprs)
     WSPR   wsprd / WSJT-X ALL_WSPR.TXT (the radio log's --wspr-log): calls,
            locators, best SNR, bands
+    FT8, WSPR and more that OpenWebRX+ decoded (message store, kind ham, see mqtt.py)
 
 Ham callsigns are told apart from APRS objects and tactical names (WIDE1,
 RELAY, BEACON) by their shape; the dashboard shows only real callsigns
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import math
 import re
 import threading
@@ -195,19 +197,50 @@ def merge_wspr(entries: dict[str, dict], spots: list[dict], since: float) -> Non
                 "last_text": "",
                 "via": [],
             }
-        if "wspr" not in e["sources"]:
-            e["sources"].append("wspr")
+        source = s.get("source", "wspr")
+        if source not in e["sources"]:
+            e["sources"].append(source)
         e["count"] += 1
         e["first"] = min(e["first"], s["time"])
         if s["time"] >= e["last"]:
             e["last"] = s["time"]
             e["locator"] = s.get("tx_loc")
-            e["dbm"] = s.get("dbm")
+            if s.get("dbm") is not None:
+                e["dbm"] = s["dbm"]
         if s.get("snr") is not None:
             e["best_snr"] = max(e.get("best_snr", -99), s["snr"])
         bands = set(e.get("bands", []))
-        bands.add(s["band"])
+        if s["band"]:
+            bands.add(s["band"])
         e["bands"] = sorted(bands)
+
+
+def ham_heard(store: Any, since: float) -> list[dict]:
+    """What OpenWebRX+ decoded with a callsign, in the form of the WSPR spots."""
+    from .trafficmap import WsprLite
+
+    out = []
+    for ts, station, call, _label, raw in store.rows("ham", since, newest=True):
+        try:
+            d = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        mhz = d.get("freq")
+        out.append(
+            {
+                "time": ts,
+                "station": station,
+                "source": str(d.get("mode") or "ham").lower(),
+                "tx_call": call or "",
+                "tx_loc": d.get("locator"),
+                "snr": d.get("snr"),
+                "dbm": d.get("dbm"),
+                "mhz": mhz,
+                "band": WsprLite.band(mhz) if mhz else None,
+                "text": d.get("text") or "",
+            }
+        )
+    return out
 
 
 class Callsigns:
@@ -228,7 +261,8 @@ class Callsigns:
         if store is not None:
             for row in store.idents("aprs", since, q or None):
                 entries[row["ident"]] = _aprs_entry(row, self.home)
-        merge_wspr(entries, [s for s in self.wspr.spots() if q in str(s["tx_call"]).upper()], since)
+        spots = self.wspr.spots() + (ham_heard(store, since) if store is not None else [])
+        merge_wspr(entries, [s for s in spots if q in str(s["tx_call"]).upper()], since)
         notes = self.notes.load()
         out, others = [], 0
         for call, e in entries.items():
@@ -292,6 +326,19 @@ class Callsigns:
                         "station": "",
                         "text": f"{s['band']} {s['mhz']:.6f} MHz {s['tx_loc']} {s['dbm']} dBm",
                         "snr": s.get("snr"),
+                    }
+                )
+        for s in ham_heard(store, since) if store is not None else []:
+            if s["tx_call"] == call or base_call(s["tx_call"]) == call:
+                where = f"{s['band']} {s['mhz']:.6f} MHz " if s["mhz"] else ""
+                items.append(
+                    {
+                        "time": s["time"],
+                        "source": s["source"],
+                        "call": s["tx_call"],
+                        "station": s["station"],
+                        "text": f"{where}{s['tx_loc'] or ''} {s['text']}".strip(),
+                        "snr": s["snr"],
                     }
                 )
         items.sort(key=lambda i: -i["time"])

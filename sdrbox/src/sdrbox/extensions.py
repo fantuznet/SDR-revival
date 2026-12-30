@@ -41,6 +41,7 @@ FEATURES: list[str] = [
     "sdrbox.backup",
     "sdrbox.clean",
     "sdrbox.alerts",
+    "sdrbox.mqtt",
     # after scheduler: leaves radios with a schedule run alone
     "sdrbox.autopilot",
     "sdrbox.storage",
@@ -146,6 +147,7 @@ COMMANDS = {
     "gpsdo": "sdrbox.bodnar",
     "gpu": "sdrbox.gpu",
     "messages": "sdrbox.store",
+    "mqtt": "sdrbox.mqtt",
     "netwatch": "sdrbox.netwatch",
     "nodes": "sdrbox.remotes",
     "online": "sdrbox.online",

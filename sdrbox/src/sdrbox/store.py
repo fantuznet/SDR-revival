@@ -1,7 +1,7 @@
 """Decoded-message store: every decode in SQLite, searchable from the API.
 
 Each message a decoder prints is classified (adsb, ais, aprs, pager, ism,
-acars, other), its key fields go into indexed columns and the whole message is
+acars, ham, other), its key fields go into indexed columns and the whole message is
 kept as JSON. Text search uses SQLite FTS5 when the library has it and
 falls back to LIKE. readsb and dump1090 write aircraft.json files rather
 than printing lines, so a poller reads those; Direwolf and multimon-ng
@@ -43,7 +43,7 @@ from .paths import native
 from .positions import adsc_frame, adsc_sender
 
 DEFAULT_DB = native("/var/lib/sdrbox/messages.db")
-KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "other")
+KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "ham", "other")
 DECODER_KIND = {
     "readsb": "adsb",
     "dump1090": "adsb",
@@ -113,6 +113,9 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
     """
     if data.get("type") == "radiosonde":  # sdrdsp invent live radiosonde
         return "other", _s(data.get("serial")), _s(data.get("model"))
+    if data.get("type") == "ham_spot":  # FT8, WSPR and the like, from OpenWebRX+ (mqtt.py)
+        said = (data.get("mode"), data.get("locator"), data.get("text"))
+        return "ham", _s(data.get("callsign")), " ".join(str(x) for x in said if x)
     if data.get("event") == "call" and data.get("system"):  # sdrdsp calls live
         hz = data.get("frequency_hz")
         where = f"{hz / 1e6:.5f} MHz" if isinstance(hz, int | float) else ""
@@ -134,12 +137,16 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
     if kind is None:
         if "mmsi" in data:
             kind = "ais"
+        elif (
+            "label" in data
+            and "model" not in data
+            and ("tail" in data or "flight" in data or "text" in data)
+        ):  # before adsb: such a message can name the ICAO address too
+            kind = "acars"
         elif "hex" in data or "icao" in data:
             kind = "adsb"
         elif "model" in data:
             kind = "ism"
-        elif "label" in data and ("tail" in data or "flight" in data or "text" in data):
-            kind = "acars"
         elif "address" in data and ("message" in data or "protocol" in data):
             kind = "pager"
         elif ("src" in data or "from" in data) and ("info" in data or "path" in data):

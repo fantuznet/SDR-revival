@@ -11,7 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Home Assistant and other programs that speak MQTT: with an `mqtt:` section in the stations file,
+  wireless sensors, stations, radios and problems appear in Home Assistant by themselves. The box
+  only tells, nothing there can start or change it ([home-assistant.md](docs/home-assistant.md)).
+- What OpenWebRX+ decodes comes into the message log, the Map and the callsign log: FT8, WSPR and
+  other digital modes (new kind `ham`), APRS, ships, aircraft, ACARS, balloons and sensors
+  ([home-assistant.md](docs/home-assistant.md#decodes-from-openwebrx-into-the-message-log)).
 
 ## [0.29.0] - 2026-12-30
 

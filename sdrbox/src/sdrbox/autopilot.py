@@ -759,8 +759,11 @@ class Autopilot:
         f["last"] = now
         results = []
         who = (item.get("meta") or {}).get("ident") or "?"
+        text = render(rule.alert, rule.name, item) if rule.alert else ""
+        if emit := getattr(self.manager, "emit", None):
+            emit("rule", rule=rule.name, station=item.get("station"), ident=who, text=text)
         if rule.alert:
-            results.append(self._queue_alert(rule, render(rule.alert, rule.name, item)))
+            results.append(self._queue_alert(rule, text))
         if rule.start:
             if len(self._pending) == self._pending.maxlen:
                 results.append("start dropped: too many waiting")
