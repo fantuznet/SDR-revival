@@ -1,5 +1,5 @@
 {
-  "_comment": "Decoders with official Windows builds, unpacked into bin\\\\decoders\\\\<name> of the bundle (on PATH in the launchers). Each download is pinned by URL and sha256 (GitHub's release digest); build.ps1 refuses a file whose hash differs, and leaves out what `drop` names. `licence_url` is the project's own licence text at that version, pinned the same way; it goes beside the program. discover.ps1 lists newer releases.",
+  "_comment": "Decoders with official Windows builds, unpacked into bin\\\\decoders\\\\<name> of the bundle (on PATH in the launchers). Each download is pinned by URL and sha256 (GitHub's release digest); build.ps1 refuses a file whose hash differs, and leaves out what `drop` names. `licence_url` is the project's own licence text at that version, pinned the same way; it goes beside the program. `parts` names what a download brings from other projects (licences.py stops the build for a DLL that is not named): `text` is in texts\\ here, in licences\\NAME of the bundle, or in the download itself (own/). discover.ps1 lists newer releases.",
   "decoders": [
     {
       "name": "rtl_433",
@@ -10,7 +10,12 @@
       "licence_url": "https://raw.githubusercontent.com/merbanan/rtl_433/25.12/COPYING",
       "licence_sha256": "ab15fd526bd8dd18a9e77ebc139656bf4d33e97fc7238cd11bf60e2b9b8666c6",
       "source": "https://github.com/merbanan/rtl_433/tree/25.12",
-      "exe": "rtl_433.exe"
+      "exe": "rtl_433.exe",
+      "parts": [
+        {"name": "librtlsdr", "licence": "GPL-2.0-or-later", "files": ["librtlsdr.dll"], "text": ["licences/rtl-sdr"], "source": "https://github.com/osmocom/rtl-sdr"},
+        {"name": "libusb", "licence": "LGPL-2.1-or-later", "files": ["libusb-1.0.dll"], "text": ["licences/libusb"], "source": "https://github.com/libusb/libusb"},
+        {"name": "SoapySDR", "licence": "BSL-1.0", "files": ["SoapySDR.dll"], "text": ["licences/soapysdr"], "source": "https://github.com/pothosware/SoapySDR"}
+      ]
     },
     {
       "name": "multimon-ng",
@@ -44,7 +49,21 @@
       "licence_url": "https://raw.githubusercontent.com/jvde-github/AIS-catcher/v0.71/LICENSE",
       "licence_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
       "source": "https://github.com/jvde-github/AIS-catcher/tree/v0.71",
-      "exe": "AIS-catcher.exe"
+      "exe": "AIS-catcher.exe",
+      "parts": [
+        {"name": "librtlsdr", "licence": "GPL-2.0-or-later", "files": ["rtlsdr.dll"], "text": ["own/Licenses/RTLSDR"], "source": "https://github.com/osmocom/rtl-sdr"},
+        {"name": "libairspy", "licence": "BSD-3-Clause AND GPL-2.0-or-later", "files": ["airspy.dll"], "text": ["own/Licenses/AIRSPY"], "source": "https://github.com/airspy/airspyone_host"},
+        {"name": "libairspyhf", "licence": "BSD-3-Clause", "files": ["AIRSPYHF.dll"], "text": ["own/Licenses/AIRSPYHF"], "source": "https://github.com/airspy/airspyhf"},
+        {"name": "libhackrf", "licence": "GPL-2.0-or-later", "files": ["hackrf.dll"], "text": ["own/Licenses/HACKRF"], "source": "https://github.com/greatscottgadgets/hackrf"},
+        {"name": "libusb", "licence": "LGPL-2.1-or-later", "files": ["libusb-1.0.dll"], "text": ["licences/libusb"], "source": "https://github.com/libusb/libusb"},
+        {"name": "OpenSSL", "licence": "Apache-2.0", "files": ["libcrypto-3-x64.dll", "libssl-3-x64.dll"], "text": ["licences/openssl"], "source": "https://github.com/openssl/openssl"},
+        {"name": "ZeroMQ", "licence": "MPL-2.0", "files": ["libzmq-mt-*.dll"], "text": ["licences/zeromq"], "source": "https://github.com/zeromq/libzmq"},
+        {"name": "zlib", "licence": "Zlib", "files": ["z.dll"], "text": ["licences/libzlib"], "source": "https://github.com/madler/zlib"},
+        {"name": "soxr", "licence": "LGPL-2.1-or-later", "files": ["soxr.dll"], "text": ["texts/soxr.txt", "texts/LGPL-2.1.txt"], "source": "https://github.com/chirlu/soxr"},
+        {"name": "libpq", "licence": "PostgreSQL", "files": ["libpq.dll"], "text": ["texts/postgresql.txt"], "source": "https://github.com/postgres/postgres"},
+        {"name": "pthreads4w", "licence": "Apache-2.0", "files": ["pthreadVC3.dll"], "text": ["licences/openssl"], "source": "https://sourceforge.net/projects/pthreads4w/"},
+        {"name": "SQLite", "licence": "public domain", "files": ["sqlite3.dll"], "text": [], "source": "https://www.sqlite.org/src"}
+      ]
     },
     {
       "name": "dump1090",
@@ -56,7 +75,15 @@
       "licence_sha256": "ae0355eec66150f4f2c1b2bd299421ad3f41cc1b1d395997f3d4f2347a43c603",
       "source": "https://github.com/gvanem/Dump1090/tree/v1.0.1",
       "exe": "dump1090.exe",
-      "drop": ["web_root-FlightAware", "web_root-OpenLayers3"]
+      "drop": ["web_root-FlightAware", "web_root-OpenLayers3"],
+      "parts": [
+        {"name": "Mongoose, inside dump1090.exe", "licence": "GPL-2.0-only", "files": ["dump1090.exe"], "text": ["texts/mongoose.txt", "licences/rtl-sdr"], "source": "https://github.com/cesanta/mongoose"},
+        {"name": "SQLite, inside dump1090.exe", "licence": "public domain", "files": ["dump1090.exe"], "text": [], "source": "https://www.sqlite.org/src"},
+        {"name": "tar1090, the web page", "licence": "GPL-2.0-or-later", "files": ["web_root-Tar1090/script.js"], "text": ["texts/tar1090.txt"], "source": "https://github.com/wiedehopf/tar1090"},
+        {"name": "OpenLayers, in the web page", "licence": "BSD-2-Clause", "files": ["web_root-Tar1090/libs/ol-custom-*.js"], "text": ["texts/openlayers.txt"], "source": "https://github.com/openlayers/openlayers"},
+        {"name": "jQuery, in the web page", "licence": "MIT", "files": ["web_root-Tar1090/libs/jquery-3*.min.js"], "text": ["texts/jquery.txt"], "source": "https://github.com/jquery/jquery"},
+        {"name": "jQuery UI, in the web page", "licence": "MIT", "files": ["web_root-Tar1090/libs/jquery-ui-*.min.js"], "text": ["texts/jquery-ui.txt"], "source": "https://github.com/jquery/jquery-ui"}
+      ]
     }
   ]
 }

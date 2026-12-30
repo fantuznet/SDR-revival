@@ -18,6 +18,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   The Airspy guide names [three rates](docs/airspy-families.md#rates-that-the-r2-does-not-list)
   that the R2 has and does not list. Read in the source, not tried on a radio (#583 to #586).
 
+### Fixed
+
+- `THIRD-PARTY.txt` in the Windows zip and setup program also lists what the decoders bring
+  along, with its licence text: OpenSSL, libusb, soxr and others beside AIS-catcher and rtl_433,
+  Mongoose and the tar1090 page in dump1090. A build with a DLL that nobody has named fails (#581).
+- The Windows zip says what goes online by itself, as the setup program does. [What the box asks
+  online](docs/privacy.md) now also names the map pages of AIS-catcher and tar1090 (#581).
+
 ## [0.29.0] - 2026-12-30
 
 [SDR box v0.29.0](docs/releases/v0.29.0.md) keeps an unattended station running
