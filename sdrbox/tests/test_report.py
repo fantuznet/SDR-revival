@@ -328,6 +328,16 @@ def test_what_a_recording_gave_again_was_not_heard(store):
     assert store.farthest("adsb", NOW - DAY, NOW, HERE, 700) is None
 
 
+def test_many_relayed_ones_do_not_hide_the_farthest_heard_by_itself(store):
+    for n in range(600):
+        far = adsb(f"{n:06x}", 47.9 + n / 10_000, 8.0, type="tisb_icao")
+        store.add("adsb", far, NOW - 60, "readsb")
+    store.add("adsb", adsb("400001", 47.5, 8.0), NOW - 60, "readsb")
+    while store.index_places("messages"):
+        pass
+    assert store.farthest("adsb", NOW - DAY, NOW, HERE, 700)["ident"] == "400001"
+
+
 def test_the_farthest_was_heard_by_itself(store):
     store.add("adsb", adsb("400001", 47.5, 8.0), NOW - 60, "readsb")
     store.add("adsb", adsb("400002", 47.9, 8.0, type="tisb_icao"), NOW - 60, "readsb")  # relayed

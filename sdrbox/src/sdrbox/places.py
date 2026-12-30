@@ -293,7 +293,7 @@ def functions(db: sqlite3.Connection) -> None:
     db.create_function("place_in", 3, _place_in, deterministic=True)
 
 
-MOST_FAR = 500  # places looked at for the farthest one: relayed ones may come first
+MOST_FAR = 20_000  # places looked at for the farthest one: many relayed ones may come first
 
 
 def from_far(
