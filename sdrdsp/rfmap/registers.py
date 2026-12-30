@@ -376,14 +376,21 @@ def _table(stream, separator: str, *names: str) -> Iterator[list[str]]:
 
 
 def _picked(rows: Iterator[list[str]], *names: str) -> Iterator[list[str]]:
-    """The named columns of rows that begin with the names."""
+    """The named columns of rows that begin with the names. "tiimain*?" is a column whose
+    name begins so, and "" where the file has none."""
     head = [_plain(name) for name in next(rows, [])]
-    at = [next((head.index(n) for n in name.split("|") if n in head), -1) for name in names]
+
+    def find(name: str) -> int | None:
+        if name.endswith("*?"):
+            return next((i for i, h in enumerate(head) if h.startswith(name[:-2])), None)
+        return next((head.index(n) for n in name.split("|") if n in head), -1)
+
+    at = [find(name) for name in names]
     if -1 in at:
         raise ValueError("this is not the register's file")
     for row in rows:
-        if len(row) > max(at):
-            yield [row[i] for i in at]
+        if len(row) > max(i for i in at if i is not None):
+            yield ["" if i is None else row[i] for i in at]
 
 
 def _json(rows: str, read: Callable[[dict], list[dict]]) -> Callable:
@@ -400,6 +407,10 @@ def _json(rows: str, read: Callable[[dict], list[dict]]) -> Callable:
 def _british(kind: str, row: list[str]) -> list[dict]:
     """One station (FM) or multiplex (DAB+) at one site, in Ofcom's tables."""
     label, site, mhz, lat, lon, code, *powers = row
+    tii = None
+    if kind == "dab":
+        *powers, main, sub = powers
+        tii = tii_code(main, sub, 16)
     lat, lon = _signed(lat), _signed(lon)
     # Kilowatts written as 0.025,000. A station may send in both polarisations.
     watts = 1000 * sum(_number(p.replace(",", "")) or 0 for p in powers)
@@ -418,12 +429,33 @@ def _british(kind: str, row: list[str]) -> list[dict]:
     if kind == "fm" and label:
         rds = code.upper() if re.fullmatch(r"[0-9A-Fa-f]{4}", code) else None
         out["stations"] = [[round(mhz * 1e6), label, rds]]
+    if tii:
+        out["tii"] = tii
     return [out]
+
+
+def tii_code(main: str, sub: str, base: int = 10) -> str | None:
+    """The code of a DAB+ transmitter, "12-3" (ETSI EN 300 401: main 0 to 69, sub 1 to 23)."""
+    try:
+        a, b = int(main.strip(), base), int(sub.strip(), base)
+    except ValueError:
+        return None
+    return f"{a}-{b}" if 0 <= a <= 69 and 1 <= b <= 23 else None
 
 
 BRITISH_TABLES = {
     "fm": ("station", "site", "frequency", "lat", "long", "rdspi", "inuseerphp", "inuseerpvp"),
-    "dab": ("ensemble", "site", "freq", "lat", "long", "block", "inuseerptotal"),
+    "dab": (
+        "ensemble",
+        "site",
+        "freq",
+        "lat",
+        "long",
+        "block",
+        "inuseerptotal",
+        "tiimain*?",
+        "tiisub*?",
+    ),  # hexadecimal, as in the ensemble
 }
 
 

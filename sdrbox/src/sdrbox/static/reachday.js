@@ -239,29 +239,33 @@
   r3.on("build", () => { if (on && radio && day) frame(); });  // heights may count from another antenna now
 
   // ---- the clock runs ----
-  let raf = 0, timer = 0, last = 0, came = 0, pace = 16;
+  let raf = 0, timer = 0, last = 0, cost = 0, seenAt = 0, step = 0;
+  const LONGEST_REST = 3000;
   function setPlaying(v) {
     playing = v && on;
     $("r3-day-play").textContent = playing ? "Pause" : "Play";
     $("r3-day-now").setAttribute("aria-live", playing ? "off" : "polite");
-    cancelAnimationFrame(raf); clearTimeout(timer); raf = timer = 0; last = came = 0;
+    cancelAnimationFrame(raf); clearTimeout(timer); raf = timer = last = step = 0;
     if (playing) run();
   }
-  function run() {
+  function run(rest = 0) {
     if (!playing || !seen || raf || timer) return;
     if (still.matches) timer = setTimeout(() => { timer = 0; if (!document.hidden) advance(1); run(); }, 1000);
+    else if (rest > 50) timer = setTimeout(() => { timer = 0; run(); }, rest - 16);
     else raf = requestAnimationFrame(tick);
   }
   function tick(now) {
     raf = 0;
-    if (!playing || !seen) { last = came = 0; return; }
-    // 25 pictures a second, and half of what a slow computer manages.
-    if (came) pace = 0.9 * pace + 0.1 * Math.min(400, now - came);
-    came = now;
-    const wait = pace > 45 ? Math.min(250, 2 * pace) : 38;
-    if (last && now - last < wait) { run(); return; }
-    const dt = last ? Math.min(0.5, (now - last) / 1000) : 0;
-    last = now;
+    if (!playing || !seen) { last = step = 0; return; }
+    // The picture is drawn in the next frame, and the browser calls again once it is out: so
+    // long it took. 25 pictures a second, and half of what a slow computer manages, however
+    // slow that is: the page needs the other half for its buttons.
+    if (step === 1) { step = 2; seenAt = now; run(); return; }
+    if (step === 2) { const took = now - seenAt; cost = took > cost ? took : 0.8 * cost + 0.2 * took; step = 0; }
+    const rest = last + Math.min(LONGEST_REST, cost > 45 ? 2 * cost : 38) - now;
+    if (last && rest > 0) { run(rest); return; }
+    const dt = last ? Math.min(1, (now - last) / 1000) : 0;
+    last = now; step = 1;
     advance(dt);
     run();
   }

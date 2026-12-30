@@ -111,6 +111,8 @@ def reduce(
             elif follow is not None and (followed := _middle(part, out_rate, follow)):
                 middle = follow
             real = centre + shift * in_rate / sizes[0]
+            if followed and "track" in followed:
+                followed["centre"] = real
             _write_meta(raw, meta, out_rate, real, width, source, middle)
             part.replace(data)
         except BaseException:
@@ -139,8 +141,15 @@ def _middle(path: Path, rate: float, baud: float) -> dict | None:
         return None
     carrier.centre(samples, rate, track)
     first, last = track.ends()
+    each = round(1 / carrier.HOP_S)  # one point a second, where the signal was clear
+    points = [
+        [round(float(t), 2), round(float(hz), 1)]
+        for t, hz, clear in zip(track.seconds, track.hz, track.clear, strict=True)
+        if clear
+    ][::each]
     return {
         "baud": baud,
+        "track": points,
         "clear_s": track.clear_s,
         "from_hz": round(first, 1),
         "to_hz": round(last, 1),

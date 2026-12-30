@@ -163,16 +163,15 @@ def cmd_show(args, out) -> int:
 def _begin(text: str | None) -> datetime | None:
     if not text:
         return None
-    now = datetime.now().astimezone()
+    now = datetime.now()  # the wall clock, so that 08:00 stays 08:00 when the clocks change
     try:
         if len(text) <= 5 and ":" in text:
             t = datetime.strptime(text, "%H:%M")
             at = now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
-            return at if at > now else at + timedelta(days=1)
-        t = datetime.fromisoformat(text)
-    except ValueError:
+            return (at if at > now else at + timedelta(days=1)).astimezone()
+        return datetime.fromisoformat(text).astimezone()
+    except (ValueError, OverflowError):
         raise ScheduleError(f"bad time {text!r}: use HH:MM or 2026-12-31T21:00") from None
-    return t.astimezone()
 
 
 def _book(args, out, body: dict) -> dict | None:

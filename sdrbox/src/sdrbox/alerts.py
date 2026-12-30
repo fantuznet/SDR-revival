@@ -17,10 +17,16 @@ doesn't fail for days unnoticed. Configured in the stations file::
       level: FAIL          # FAIL (default) or WARN
       repeat_hours: 6      # remind while a problem lasts; 0 = once
       ignore: [usb]        # checks never to alert on (device or check name)
+      heartbeat: https://hc-ping.com/UUID     # called after each health check, see below
 
 One message per new problem, a reminder every ``repeat_hours`` while it
 lasts, and one "resolved" message when it clears. ``sdrbox alerts test``
 sends a test message to every target.
+
+A box without power, network or a working card sends nothing at all. `heartbeat:` is an
+address of a service that waits for a sign of life and tells you when none comes, such as
+healthchecks.io or a push monitor of Uptime Kuma, both also to run at home. The call holds
+nothing about the box.
 """
 
 from __future__ import annotations
@@ -35,7 +41,7 @@ import threading
 import time
 import urllib.request
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from email.message import EmailMessage
@@ -63,6 +69,7 @@ class Settings:
     repeat_s: float = 6 * 3600
     ignore: list[str] = field(default_factory=list)
     schedule_conflicts: bool = False
+    heartbeat: str | None = None
 
     @property
     def targets(self) -> list[str]:
@@ -76,7 +83,7 @@ def parse(raw: Any) -> Settings | None:
     if not isinstance(raw, dict):
         raise AlertError("alerts: must be a mapping")
     s = Settings()
-    for key in ("ntfy", "webhook"):
+    for key in ("ntfy", "webhook", "heartbeat"):
         url = raw.get(key)
         if url is not None:
             if not isinstance(url, str) or not url.startswith(("https://", "http://")):
@@ -103,8 +110,8 @@ def parse(raw: Any) -> Settings | None:
     except (TypeError, ValueError) as exc:
         raise AlertError("alerts.repeat_hours: a number") from exc
     s.ignore = [str(x) for x in raw.get("ignore") or []]
-    if not s.targets:
-        raise AlertError("alerts: give at least one of ntfy, webhook, email")
+    if not s.targets and not s.heartbeat:
+        raise AlertError("alerts: give at least one of ntfy, webhook, email, heartbeat")
     return s
 
 
@@ -116,6 +123,11 @@ def _post(url: str, body: bytes, headers: dict[str, str]) -> None:
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
         # Delivery only needs the status line. Never retain an arbitrary
         # webhook response: a peer may stream forever or return a huge body.
+        r.read(RESPONSE_PROBE_BYTES)
+
+
+def _call(url: str) -> None:
+    with urllib.request.urlopen(url, timeout=TIMEOUT) as r:
         r.read(RESPONSE_PROBE_BYTES)
 
 
@@ -178,6 +190,61 @@ def send(
         except Exception as exc:
             results["email"] = str(exc)
     return results
+
+
+def send_test(s: Settings) -> dict[str, str]:
+    """A test message to every target, and one sign of life."""
+    host = platform.node()
+    out = send(
+        s,
+        f"sdrbox {host}: test alert",
+        f"This is a test from sdrbox {__version__} on {host}. Alerts work.",
+        "default",
+    )
+    if s.heartbeat:
+        beat = Heartbeat(s.heartbeat)
+        beat.call()
+        out["heartbeat"] = beat.error or "ok"
+    return out
+
+
+class Heartbeat:
+    """The sign of life to a service outside. When it stops, that service speaks up."""
+
+    MISSED = 3  # calls in a row that failed, until the health panel says so
+
+    def __init__(self, url: str, call: Callable[[str], None] | None = None):
+        self._url, self._ask = url, call or _call
+        self._busy = threading.Lock()
+        self.last: float | None = None  # the last one that got through
+        self.error = ""
+        self.failed = 0  # in a row
+
+    def after(self, results: Iterable[dict]) -> None:
+        """Call, unless the health checks themselves hang: then the box is not well."""
+        from .health import STUCK
+
+        if not any(r.get("check") == STUCK for r in results):
+            self.call()
+
+    def call(self) -> None:
+        if not self._busy.acquire(blocking=False):
+            return  # a slow answer to the one before
+        try:
+            self._ask(self._url)
+            self.last, self.error, self.failed = time.time(), "", 0
+        except Exception as exc:  # the address is a secret: only what went wrong
+            self.error, self.failed = str(exc).replace(self._url, "..."), self.failed + 1
+        finally:
+            self._busy.release()
+
+    def health(self) -> list:
+        from .health import Result
+
+        if self.failed < self.MISSED:
+            return []
+        said = f"the last {self.failed} signs of life did not get through: {self.error}"
+        return [Result("sdrbox", "heartbeat", "WARN", said)]
 
 
 # -- deciding what to send -------------------------------------------------------
@@ -400,6 +467,7 @@ def make_extension(args, config, manager):
     if s is None or getattr(getattr(manager, "settings", None), "demo", False):
         return None
     alerter = Alerter(s)
+    beat = Heartbeat(s.heartbeat) if s.heartbeat else None
     forecasting = threading.Lock()
 
     class Alerts(Extension):
@@ -409,6 +477,8 @@ def make_extension(args, config, manager):
             manager.subscribe("health", self.on_health)
             if (checks := getattr(manager, "health_checks", None)) is not None:
                 checks.append(alerter.outbox.health)
+                if beat is not None:
+                    checks.append(beat.health)
 
         def on_health(self, results: list[dict]) -> None:
             # Sending can take seconds (SMTP): never hold up the health loop.
@@ -417,6 +487,12 @@ def make_extension(args, config, manager):
             ).start()
 
         def _evaluate(self, results: list[dict]) -> None:
+            if beat is not None:
+                beat.after(results)
+            if s.targets:
+                self._tell(results)
+
+        def _tell(self, results: list[dict]) -> None:
             if not s.schedule_conflicts:
                 alerter.evaluate(results)
                 return
@@ -439,7 +515,12 @@ def make_extension(args, config, manager):
                 alerter.evaluate([*results, *forecast])
 
         def status(self) -> dict | None:
-            return {**alerter.status(), "can_test": bool(getattr(args, "allow_edit", False))}
+            life = {"heartbeat": {"last": beat.last, "error": beat.error}} if beat else {}
+            return {
+                **alerter.status(),
+                **life,
+                "can_test": bool(getattr(args, "allow_edit", False)),
+            }
 
     return Alerts()
 
@@ -456,13 +537,7 @@ def cmd_alerts(args, out=sys.stdout) -> int:
     if s is None:
         out.write(f"no `alerts:` section in {args.config} (see docs/maintenance.md)\n")
         return 2
-    host = platform.node()
-    res = send(
-        s,
-        f"sdrbox {host}: test alert",
-        f"This is a test from sdrbox {__version__} on {host}. Alerts work.",
-        "default",
-    )
+    res = send_test(s)
     for target, result in res.items():
         out.write(f"{target}: {result}\n")
     return 0 if all(v == "ok" for v in res.values()) else 1

@@ -237,6 +237,17 @@ def test_british_radio_comes_from_two_tables(tmp_path):
     assert kept["id"] == "gb-radio" and kept["by_hand"] == "ofcom" and kept["sites"] == 3
 
 
+def test_a_dab_transmitter_has_a_code_of_its_own(tmp_path):
+    row = DAB_ROW | {"TII Main Id (Hex)": "1A", "TII Sub Id (Hex)": "0B"}
+    imported(tmp_path, "TxParamsDAB.csv", quoted(row, row | {"TII Sub Id (Hex)": "", "Site": "B"}))
+    assert [e.get("tii") for e in registers.emitters(tmp_path / "rfmap")] == ["26-11", None]
+    assert registers.tii_code("70", "1") is None and registers.tii_code("1", "0") is None
+    (own,) = sources.parse_transmitters(
+        "name,lat,lon,freq_mhz,erp_kw,kind,tii\nHill,50.1,8.4,227.36,10,dab,12-03\n"
+    )
+    assert own["tii"] == "12-3"
+
+
 def test_ofcoms_site_is_for_people(tmp_path):
     def never(*a, **kw):
         raise AssertionError("no program may ask it")

@@ -1,10 +1,11 @@
 """Transmitters that never move: who stands where, and how the signal gets here.
 
 The registers of the authorities and the repeater directories the box keeps
-(RF map) name the place of FM transmitters and of amateur repeaters with DMR or
-TETRA. The terrain between says what of each should arrive: along the ground,
-bent over the ridges, or scattered in the air above. sdrbox compares that with
-what the box really heard (sdrbox/reachfixed.py).
+(RF map) name the place of FM and DAB+ transmitters, of amateur beacons and of
+amateur repeaters with DMR, TETRA or FM. A list that comes with the program
+names the VOR of the airports. The terrain between says what of each should
+arrive: along the ground, bent over the ridges, or scattered in the air above.
+sdrbox compares that with what the box really heard (sdrbox/reachfixed.py).
 
 Nothing here is measured. Between 380 and 400 MHz are the networks of the
 authorities in Europe: nothing in that range is ever listed.
@@ -13,13 +14,21 @@ authorities in Europe: nothing in that range is ever listed.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
 from ..inventions._common import bearing_deg, haversine_m
 from . import hearham, registers, repeaters, sources, store
 
-MAST_M = {"fm": 50.0, "dmr": 15.0, "tetra": 15.0}  # above its ground, where no list says it
+# Above its ground, where no list says it.
+MAST_M = {"fm": 50.0, "dmr": 15.0, "tetra": 15.0, "nav": 5.0, "beacon": 10.0, "repeater": 15.0,
+          "dab": 50.0}  # fmt: skip
+USUAL = ("fm", "dmr", "tetra")
+# Each of these has room of its own: a region full of FM transmitters crowds out no repeater.
+GROUPS = (("fm",), ("dab",), ("dmr", "tetra", "repeater"), ("nav",), ("beacon",))
+BLOCK_HZ = 1.6e6  # a DAB+ transmitter with a wider band is one whose block is not known
+FM_MODES = ("FM", "NFM", "ANALOG", "ANALOGUE")
 SILENT_HZ = (380e6, 400e6)
 PER_CHANNEL = 3  # of the transmitters on one frequency, the strongest
 MOST = 600
@@ -40,24 +49,64 @@ def _fm(folder: Path, near) -> Iterable[dict]:
                    "power_dbm": e.get("eirp_dbm"), "credit": credit}  # fmt: skip
 
 
-def _digital(folder: Path, near) -> Iterable[dict]:
-    """Repeaters whose mode says DMR or TETRA; the others do not tell their name."""
+def _dab(folder: Path, near) -> Iterable[dict]:
+    """DAB+ transmitters whose block is known, with the code of each in the null symbol
+    (TII) where the register has it."""
+    from .. import dabcal
+
+    kept = registers.emitters(folder, lambda e: e.get("kind") == "dab" and near(e))
+    own = store._read(folder / "transmitters.json", [])
+    kept += [r for r in own if isinstance(r, dict) and r.get("kind") == "dab" and near(r)]
+    blocks = [round(mhz * 1e6) for mhz in dabcal.CHANNELS.values()]
+    for e in kept:
+        credit = registers.REGISTERS.get(e.get("source"), {}).get("credit")
+        for low, high in e.get("bands") or ():
+            hz = min(blocks, key=lambda b: abs(b - (low + high) / 2))
+            if high - low > BLOCK_HZ or abs(hz - (low + high) / 2) > 100e3:
+                continue
+            yield {"kind": "dab", "hz": hz, "name": e.get("name") or "DAB+", "site": None,
+                   "code": e.get("tii"), "lat": e["lat"], "lon": e["lon"],
+                   "power_dbm": e.get("eirp_dbm"), "credit": credit}  # fmt: skip
+
+
+def _nav(near) -> Iterable[dict]:
+    """The VOR of the airports, all over the Earth."""
+    from ..known import navaids
+
+    for ident, name, hz, lat, lon in navaids.places():
+        if near({"lat": lat, "lon": lon}):
+            yield {"kind": "nav", "hz": hz, "name": f"{ident} {name}", "site": None, "code": ident,
+                   "lat": lat, "lon": lon, "power_dbm": None, "credit": None}  # fmt: skip
+
+
+def _amateur(folder: Path, near) -> Iterable[dict]:
+    """Repeaters whose mode says DMR, TETRA or FM, and beacons."""
     own = [r for r in store._read(folder / "repeaters.json", []) if isinstance(r, dict)]
     national = list(hearham.cached(folder, "oevsv"))
     world = repeaters.without_copies(hearham.cached(folder), national)
     for r in [*own, *national, *world]:
         mode = str(r.get("mode") or "").upper()
-        if r.get("kind") == "beacon" or not near(r):
+        if not near(r):
+            continue
+        if r.get("kind") == "beacon":
+            yield {"kind": "beacon", "hz": round(r["freq"]), "name": r["name"], "site": None,
+                   "code": None, "lat": r["lat"], "lon": r["lon"], "power_dbm": None,
+                   "credit": None}  # fmt: skip
             continue
         for kind in ("dmr", "tetra"):
             if kind.upper() in mode:
                 yield {"kind": kind, "hz": round(r["freq"]), "name": r["name"], "site": None,
                        "code": r.get("cc") if kind == "dmr" else None, "lat": r["lat"],
                        "lon": r["lon"], "power_dbm": None, "credit": None}  # fmt: skip
+        if set(re.split(r"[^A-Z0-9]+", mode)) & set(FM_MODES):
+            # What opens it is often what it sends too, and not always.
+            yield {"kind": "repeater", "hz": round(r["freq"]), "name": r["name"], "site": None,
+                   "code": r.get("tone_out"), "lat": r["lat"], "lon": r["lon"], "power_dbm": None,
+                   "credit": None}  # fmt: skip
 
 
 def senders(
-    folder: Path, lat: float, lon: float, within_km: float, kinds: Iterable[str] = tuple(MAST_M)
+    folder: Path, lat: float, lon: float, within_km: float, kinds: Iterable[str] = USUAL
 ) -> list[dict]:
     """The known transmitters around a place, on each frequency the strongest few.
 
@@ -73,7 +122,12 @@ def senders(
 
     channels: dict[tuple, list[tuple[float, dict]]] = {}
     seen = set()
-    found = [*(_fm(folder, near) if "fm" in kinds else ()), *_digital(folder, near)]
+    found = [
+        *(_fm(folder, near) if "fm" in kinds else ()),
+        *(_dab(folder, near) if "dab" in kinds else ()),
+        *(_nav(near) if "nav" in kinds else ()),
+        *(_amateur(folder, near) if set(kinds) - {"fm", "dab", "nav"} else ()),
+    ]
     for s in (s for s in found if s["kind"] in kinds):
         same = (s["kind"], s["hz"], round(s["lat"], 2), round(s["lon"], 2))
         if same in seen or SILENT_HZ[0] <= s["hz"] < SILENT_HZ[1]:
@@ -129,7 +183,8 @@ def ways(dem, site: tuple[float, float, float], points: list[tuple]) -> list[dic
 def around(dem, site: tuple[float, float, float], folder: Path | None, within_km: float,
            points: list[tuple]) -> dict:  # fmt: skip
     """The known transmitters with their ways, and the ways of `points`."""
-    known = senders(folder, site[0], site[1], within_km) if folder else []
+    known = [s for kinds in GROUPS for s in senders(folder, site[0], site[1], within_km, kinds)
+             ] if folder else []  # fmt: skip
     ask = [(s["lat"], s["lon"], s["hz"], MAST_M[s["kind"]]) for s in known]
     found = ways(dem, site, [*ask, *points])
     return {

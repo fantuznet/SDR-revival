@@ -46,7 +46,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import callprefixes, faults, hamdownlinks, hamlocal, regions
+from . import callprefixes, faults, hamdownlinks, hamlocal, moving, online, regions
+from .coverage import distance_km
 from .invent import PanelError, sdrdsp_json
 from .paths import native
 
@@ -288,6 +289,7 @@ def make_extension(args, config, manager):
             self._stop = threading.Event()
             self._thread: threading.Thread | None = None
             self.busy = False
+            self._asked_for: tuple[float, float] | None = None  # where a moving station was
 
         # -- work (background thread only) ---------------------------------
         def location(self) -> tuple[float, float] | None:
@@ -298,8 +300,13 @@ def make_extension(args, config, manager):
         def point(self) -> tuple[float, float]:
             return self.location() or EXAMPLE_POINT
 
-        def moved(self, _where) -> None:
-            """New position: weather, observatory and passes for the new place."""
+        def moved(self, where) -> None:
+            """New position: weather, observatory and passes for the new place. A station
+            that moves says so every 100 m: here only every 10 km."""
+            asked, on = self._asked_for, moving.under_way(manager) is not None
+            if on and where and asked and distance_km(*where, *asked) < moving.PLAN_KM:
+                return
+            self._asked_for = where
             with self.lock:
                 self.passes_at = 0.0
                 self.passes = []
@@ -316,7 +323,9 @@ def make_extension(args, config, manager):
                 argv += ["--country", country, *licence_class(manager.config)]
                 if self.location():  # abroad: what both countries allow
                     argv.append("--stands-here")
-            if offline or offline_now:
+            if moving.follows(manager):
+                argv += ["--coarse", str(moving.COARSE_DEG)]
+            if offline or offline_now or (online.off() and not force):
                 argv.append("--offline")
             if force:
                 argv.append("--force")

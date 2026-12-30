@@ -27,7 +27,7 @@ dashboard what they hear and how far your antenna really reaches.
   <a href="LICENSE"><img src="https://img.shields.io/github/license/fantuznet/sdr-revival" alt="License: MIT" height="20"></a>
 </p>
 
-- **Works on its own.** What your radios hear stays on your box. No account, no cloud.
+- **Works on its own.** What your radios hear stays on your box. No account, no cloud, and one switch for [what it asks online](docs/privacy.md).
 - **Several radios at once.** Each one has its job, a schedule and a watchdog, and lends itself to you when you want to tune by hand.
 - **Built on programs you know.** [OpenWebRX+](https://github.com/luarvique/openwebrx), [readsb](https://github.com/wiedehopf/readsb), [rtl_433](https://github.com/merbanan/rtl_433), [Dire Wolf](https://github.com/wb2osz/direwolf), [SatDump](https://github.com/SatDump/SatDump) and GNU Radio, with decoders of its own beside them.
 - **Receives only**, until you, as a licensed amateur, allow it to transmit.
@@ -192,6 +192,7 @@ their radio did, or change it. You don't have to write code.
 | Boot a live system, prepare a Pi or use Windows | [USB images](image/README.md), [Raspberry Pi](docs/raspberry-pi.md), [Windows](docs/windows.md) |
 | Configure and operate the controller | [Dashboard](docs/dashboard.md), [Controller reference](sdrbox/README.md), [Troubleshooting](docs/troubleshooting.md) |
 | Bring up a physical radio | [Bring-up plan](docs/bringup.md), [Hardware reference](docs/hardware.md), [Inventory](docs/inventory.md) |
+| See what the box asks online, and stop it | [Privacy](docs/privacy.md) |
 | Understand deployment security or report a vulnerability | [Security and backups](docs/security.md), [Hardening review and follow-ups](docs/security-review.md), [Security policy](SECURITY.md) |
 | Develop or release the project | [Contributing](CONTRIBUTING.md), [Architecture](docs/architecture.md), [Releasing](docs/releasing.md) |
 

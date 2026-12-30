@@ -1,5 +1,6 @@
-"""Senders that never move, for the 3D reception map (reception.py): FM transmitters,
-amateur repeaters with DMR or TETRA, APRS digipeaters and AIS base stations.
+"""Senders that never move, for the 3D reception map (reception.py): FM and DAB+
+transmitters, amateur repeaters with DMR, TETRA or FM, amateur beacons, the VOR of the
+airports, APRS digipeaters and AIS base stations.
 
 Aircraft tell how an antenna hears the sky. These tell how it hears along the
 ground, one test signal per place and band. Two things come together here:
@@ -21,6 +22,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import re
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -35,7 +37,14 @@ if TYPE_CHECKING:
 SILENT_HZ = (380e6, 400e6)
 FM_RASTER = 50_000
 DIGITAL_RASTER = 6_250
-SAME_HZ = {"fm": 60_000, "dmr": 6_300, "tetra": 13_000}  # the radio's own error included
+# The radio's own error included. A beacon is told by its call, so far more may be off.
+SAME_HZ = {"fm": 60_000, "dmr": 6_300, "tetra": 13_000, "nav": 12_000, "beacon": 100_000,
+           "repeater": 6_300, "dab": 100_000}  # fmt: skip
+# What the experiment known-senders calls them (sdrdsp/known), and what is not for this part.
+KNOWN = ("nav", "beacon", "repeater", "dab")
+BY_LIST = ("dmr", "tetra", "nav", "repeater", "dab")  # they do not say where they are
+ON_DEMAND = ("dmr", "tetra", "repeater")  # they send when somebody talks
+FAR_KM = 1000.0  # a beacon from further away came by the ionosphere: no way over land
 SLICE = 0.45  # of the bandwidth to each side: the edges of a slice are deaf
 WITHIN_KM = 200.0
 MOVED_KM = 2.0  # further from where it was: it drives about
@@ -47,9 +56,13 @@ ENOUGH_S = 3600.0  # of listening before a repeater counts as not heard: it only
 
 # What it takes: bandwidth (Hz) and signal over noise (dB), as in static/landways.js.
 NEEDS = {"fm": (200e3, 25), "dmr": (12_500, 10), "tetra": (25e3, 12), "aprs": (12_500, 10),
-         "ais": (25e3, 12)}  # fmt: skip
+         "ais": (25e3, 12), "nav": (20e3, 10), "beacon": (500, 10), "repeater": (12_500, 12),
+         "dab": (1.536e6, 8)}  # fmt: skip
 POWER_DBM = 47.0  # 25 W and a small antenna, where no list says it
-MAST_M = {"fm": 50.0, "dmr": 15.0, "tetra": 15.0, "aprs": 10.0, "ais": 20.0}
+POWER_OF = {"nav": 50.0, "beacon": 40.0, "dab": 60.0}  # 100 W, 10 W, 1 kW
+MAST_M = {"fm": 50.0, "dmr": 15.0, "tetra": 15.0, "aprs": 10.0, "ais": 20.0, "nav": 5.0,
+          "beacon": 10.0, "repeater": 15.0, "dab": 50.0}  # fmt: skip
+EDGES = {"beacon": (60e6, 100e6, 300e6, 1e9)}  # beacons are on many bands, each for itself
 HERE_DBI, NOISE_FIGURE_DB, OPEN_DB = 2.0, 6.0, 10.0
 SECTORS = 8
 MIN_LEVELS = 5  # to know the usual level of a band
@@ -176,6 +189,10 @@ class Fixed(Part):
     def _scan(self, at: tuple, d: Decode) -> None:
         """One block of an experiment that lists what is in a slice of a band."""
         num, v, result = coverage._num, d.data, d.data["result"]
+        if v.get("name") == "known-senders":
+            if result.get("kind") in KNOWN:
+                self._known(at, d, str(result["kind"]))
+            return
         kind = {"fm-stations": "fm", "dmr": "dmr", "tetra": "tetra"}.get(v.get("name"))
         if kind is None:
             return
@@ -204,6 +221,39 @@ class Fixed(Part):
             low, high = centre - SLICE * rate, centre + SLICE * rate
             if not (low < SILENT_HZ[1] and high > SILENT_HZ[0]):
                 self._look(at, kind, low, high, d.ts, seconds or 0.0)
+
+    def _known(self, at: tuple, d: Decode, kind: str) -> None:
+        """One look of the experiment for senders that are always on. Each of them says who
+        it is: its name in Morse, its tone, or the code in the null symbol of DAB+."""
+        num, v, result = coverage._num, d.data, d.data["result"]
+        found = result.get("senders")
+        for s in found if isinstance(found, list) else []:
+            hz = num(s.get("frequency_hz")) if isinstance(s, dict) else None
+            if hz is None or SILENT_HZ[0] <= hz < SILENT_HZ[1]:
+                continue
+            place = None
+            if kind == "nav":
+                if s.get("system") != "VOR":
+                    continue  # an ILS sends along its runway: it is no test of an antenna
+                who = str(s.get("name") or "")
+            elif kind == "beacon":
+                who = str(s.get("call") or "")
+                lat, lon = num(s.get("lat")), num(s.get("lon"))
+                # Four characters of a locator are an area of 200 km.
+                if len(str(s.get("locator") or "")) >= 6 and lat is not None:
+                    place = (lat, lon) if positions.valid(lat, lon) else None
+                hz = round(hz / 1000) * 1000
+            elif kind == "repeater":
+                tone = num(s.get("tone"))
+                who = "" if tone is None else f"{tone:.1f}"
+                hz = round(hz / DIGITAL_RASTER) * DIGITAL_RASTER
+            else:
+                who = f"{s.get('main')}-{s.get('sub')}"
+            self._note(at, kind, hz, who, d.ts, 1, num(s.get("level_db")), place)
+        centre, rate, seconds = (num(v.get(k)) for k in ("freq", "rate", "seconds"))
+        if centre and rate and not result.get("capped"):
+            half = SLICE * rate if kind != "dab" else 100e3  # one block at a time
+            self._look(at, kind, centre - half, centre + half, d.ts, seconds or 0.0)
 
     def _aprs(self, at: tuple, d: Decode) -> None:
         """A digipeater stands where its own beacon puts it. It is heard when it
@@ -370,8 +420,8 @@ class Fixed(Part):
             return self._empty(number)
         out = got.senders
         bands = [
-            self._band(kind, high, got.radio.get(kind), group, got.looks)
-            for (kind, high), group in _by_band(out).items()
+            self._band(kind, part, got.radio.get(kind), group, got.looks)
+            for (kind, part), group in _by_band(out).items()
         ]
         shown = sorted(out, key=_order)[:MAX_SHOWN]
         credits = sorted({s["credit"] for s in shown if s.get("credit")})
@@ -445,14 +495,21 @@ class Fixed(Part):
             elif said.get("transmitter") and said.get("km") is not None:
                 lat, lon = coverage.destination(*home, said["bearing_deg"], said["km"])
                 own.append(s | {"lat": round(lat, 5), "lon": round(lon, 5), "rough": True})
+        own = [s for s in own if s["kind"] != "beacon"
+               or coverage.distance_km(*home, s["lat"], s["lon"]) <= FAR_KM]  # fmt: skip
         own = sorted(own, key=lambda s: -s["row"][7])[:MAX_ASKED]
         points = [(s["lat"], s["lon"], s["hz"], MAST_M[s["kind"]]) for s in own]
-        lists = not self.engine.demo and any(k in ("fm", "dmr", "tetra") for k in kinds)
+        lists = not self.engine.demo and any(k in SAME_HZ for k in kinds)
         # The demo's digipeaters are known from what was heard, like real ones.
         made = [s for s in self._demo_senders(home) if s["kind"] in kinds and s["kind"] != "aprs"]
         points += [(s["lat"], s["lon"], s["hz"], MAST_M[s["kind"]]) for s in made]
         got = self._around(home, agl, points, lists)
-        known = [s for s in got["senders"] if s["kind"] in kinds]
+        # The VOR are always known: they are told once somebody looked for them.
+        asked = {k[1] for k in looks}
+        known = [
+            s for s in got["senders"]
+            if s["kind"] in kinds and (s["kind"] not in KNOWN or s["kind"] in asked)
+        ]  # fmt: skip
         known += [s | w for s, w in zip(made, got["points"][len(own) :], strict=False)]
         echoes = self._echoes(home, agl)
         out = [self._costs(dict(s), echoes) for s in known]
@@ -461,7 +518,7 @@ class Fixed(Part):
             row = s.pop("row")
             twin = _same_sender(out, s, row)
             if twin is None:
-                if s["kind"] in ("dmr", "tetra"):
+                if s["kind"] in BY_LIST:
                     continue
                 twin = self._costs(s | way, echoes)
                 out.append(twin)
@@ -471,7 +528,10 @@ class Fixed(Part):
         unplaced: list[tuple] = []
         for r in rows:
             twin = None
-            if r[1] in ("dmr", "tetra") or (
+            if r[1] == "beacon" and r[8] is not None and coverage.distance_km(
+                    *home, r[8], r[9]) <= FAR_KM:  # fmt: skip
+                continue  # it said where it is
+            if r[1] in (*BY_LIST, "beacon") or (
                 r[4] and r[1] == "fm" and not (r[10] and "transmitter" in r[10])
             ):
                 twin = _same_sender(out, {"kind": r[1], "hz": r[2], "code": r[3], "site": None}, r)
@@ -479,7 +539,8 @@ class Fixed(Part):
                     _heard(twin, r)
             elif r[1] != "aprs" or r[8] is not None:
                 continue
-            if twin is None and r[4]:
+            # An FM signal that is on no list may be anybody who talks there.
+            if twin is None and r[4] and r[1] != "repeater":
                 unplaced.append((r[1], r[2], *r[4:8]))
         # Digipeaters and base stations share one frequency: there it means nothing.
         busy = {(r[1], r[2]) for r in rows if r[4] and r[1] in SAME_HZ}
@@ -493,7 +554,12 @@ class Fixed(Part):
         """The way of its signal, and what should arrive of it."""
         way, extra = cheapest(s, echoes.at(s["az"], s["km"]))
         power = s.get("power_dbm")
-        rx = (POWER_DBM if power is None else power) + HERE_DBI - s["free"] - extra
+        rx = (
+            (POWER_OF.get(s["kind"], POWER_DBM) if power is None else power)
+            + HERE_DBI
+            - s["free"]
+            - extra
+        )
         snr = rx - noise_dbm(s["kind"], s["hz"])
         return {
             "kind": s["kind"], "hz": s["hz"], "name": s["name"], "site": s.get("site"),
@@ -501,15 +567,15 @@ class Fixed(Part):
             "power_dbm": power, "credit": s.get("credit"), "rough": s.get("rough") or None,
             "way": way, "extra_db": round(extra), "snr_db": round(snr, 1),
             "margin": round(snr - NEEDS[s["kind"]][1]), "n": 0, "ts": None, "level": None,
-            "against": None, "state": "never",
+            "against": None, "state": "never", "part": part_of(s["kind"], s["hz"]),
         }  # fmt: skip
 
-    def _band(self, kind: str, high: bool, device: str | None, group: list[dict],
+    def _band(self, kind: str, part: int, device: str | None, group: list[dict],
               looks: list[tuple]) -> dict:  # fmt: skip
         """What one band says: counts, directions, how long it was listened to."""
         mine = [k for k in looks if k[0] == device and k[1] == kind]
-        if kind in ("dmr", "tetra"):
-            mine = [k for k in mine if (k[3] > 300e6) == high]
+        if kind not in ("fm", "aprs", "ais"):
+            mine = [k for k in mine if part_of(kind, k[3]) == part]
         count = {st: sum(s["state"] == st for s in group) for st in STATES}
         should = [s for s in group if _should(s)]
         sectors = []
@@ -523,7 +589,7 @@ class Fixed(Part):
                 "against": round(_median(off), 1) if len(off) >= MIN_SECTOR else None,
             })  # fmt: skip
         return {
-            "kind": kind, "device": device if mine else None,
+            "kind": kind, "part": part, "device": device if mine else None,
             "low_hz": min(s["hz"] for s in group), "high_hz": max(s["hz"] for s in group),
             "known": len(group), "count": count, "due": len(should),
             "due_heard": sum(s["n"] > 0 for s in should),
@@ -595,7 +661,7 @@ class Fixed(Part):
             self._made = None
 
 
-TOLD = ("kind", "hz", "name", "site", "lat", "lon", "km", "az", "power_dbm", "rough", "way",
+TOLD = ("kind", "part", "hz", "name", "site", "lat", "lon", "km", "az", "power_dbm", "rough", "way",
         "extra_db", "margin", "n", "ts", "level", "against", "state")  # fmt: skip
 STATES = ("heard", "missing", "unsure", "hidden", "masked", "few", "never")
 RANK = {"missing": 0, "heard": 1, "unsure": 2, "few": 3, "never": 4, "masked": 5, "hidden": 6}
@@ -613,12 +679,17 @@ def _order(s: dict) -> tuple:
     return (RANK[s["state"]], 0, -s["margin"])
 
 
-def _by_band(senders: Iterable[dict]) -> dict[tuple[str, bool], list[dict]]:
-    out: dict[tuple[str, bool], list[dict]] = {}
+def part_of(kind: str, hz: float) -> int:
+    """The senders of one kind on bands far apart are judged each for themselves."""
+    return sum(hz > edge for edge in EDGES.get(kind, (300e6,)))
+
+
+def _by_band(senders: Iterable[dict]) -> dict[tuple[str, int], list[dict]]:
+    out: dict[tuple[str, int], list[dict]] = {}
     for kind in NEEDS:
         for s in senders:
             if s["kind"] == kind:
-                out.setdefault((kind, s["hz"] > 300e6), []).append(s)
+                out.setdefault((kind, part_of(kind, s["hz"])), []).append(s)
     return out
 
 
@@ -632,9 +703,25 @@ def _same_sender(out: list[dict], s: dict, row: tuple) -> dict | None:
     if kind == "fm":
         site = [o for o in near if s["site"] and o["site"] == s["site"]]
         near = site or [o for o in near if s["code"] and str(o["code"] or "") == s["code"]]
-    elif kind == "dmr" and s["code"]:
+    elif (kind == "dmr" and s["code"]) or kind == "repeater":
         near = [o for o in near if o["code"] is None or str(o["code"]) == s["code"]]
+    elif kind == "nav" and s["code"]:
+        near = [o for o in near if str(o["code"]) == s["code"]]
+    elif kind == "beacon":
+        near = [o for o in near if _call(o["name"]) == _call(s["code"])]
+    elif kind == "dab":
+        exact = [o for o in near if o["code"] == s["code"]]
+        # Without its code on a list it is that one only when no other can be it.
+        near = exact or [o for o in near if o["margin"] >= 0]
+        if not exact and (len(near) != 1 or near[0]["code"]):
+            return None
     return max(near, key=lambda o: o["snr_db"], default=None)
+
+
+def _call(name: Any) -> str:
+    """The callsign of a beacon: HB9F/B and HB9F are one."""
+    found = re.search(r"[A-Z0-9]{1,2}[0-9][A-Z]{1,4}", str(name or "").upper())
+    return found[0] if found else ""
 
 
 def _heard(s: dict, row: tuple) -> None:
@@ -690,7 +777,7 @@ def _states(out: list[dict], looks: list[tuple], busy: set[tuple[str, int]]) -> 
             s["state"] = "hidden"
         elif s["kind"] == "fm" and under(s):
             s["state"] = "masked"
-        elif s["kind"] in ("dmr", "tetra") and sum(k[5] for k in listened) < ENOUGH_S:
+        elif s["kind"] in ON_DEMAND and sum(k[5] for k in listened) < ENOUGH_S:
             s["state"] = "few"
         elif s["margin"] < OPEN_DB or (s["kind"], s["hz"]) in busy:
             s["state"] = "unsure"  # hardly strong enough, or somebody else was heard there

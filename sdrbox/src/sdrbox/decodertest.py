@@ -300,6 +300,8 @@ class DecoderTest(Extension):
                 raise HTTPException(422, str(exc)) from None
             except PanelError as exc:
                 raise HTTPException(409, str(exc)) from None
+            except OSError as exc:  # a name longer than the disk takes, a folder closed to us
+                raise HTTPException(422, f"cannot read this recording: {exc.strerror}") from None
 
         @app.post("/api/decodertest/run")
         async def run(body: dict = Body(default={})):  # noqa: B008

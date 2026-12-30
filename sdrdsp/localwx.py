@@ -60,8 +60,9 @@ def url(lat: float, lon: float, days: int = 3) -> str:
             f"relative_humidity_{p}hPa",
             f"geopotential_height_{p}hPa",
         ]
+    # Two decimals, about 1 km: the forecast's grid is no finer, and it need not know the house.
     q = {
-        "latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}", "current": ",".join(CURRENT),
+        "latitude": f"{lat:.2f}", "longitude": f"{lon:.2f}", "current": ",".join(CURRENT),
         "hourly": ",".join(hourly), "daily": ",".join(DAILY), "forecast_days": days,
         "past_days": 1, "timezone": "UTC", "wind_speed_unit": "kmh",
     }  # fmt: skip

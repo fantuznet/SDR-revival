@@ -36,6 +36,7 @@ profiles:
   msf:        {name: "MSF time signal 60 kHz (Anthorn)", low: 52k, high: 68k, start_freq: 60k,
                start_mod: am, tuning_step: 100, group: utility}
   60m:        {name: "60 m (UK segments)", low: 5.2585M, high: 5.4065M}
+  23cm:       {name: "23 cm (UK, to 1325)", high: 1325M}
   cb-uk:      {name: "CB 27 MHz, UK channels", low: 27.60125M, high: 27.99125M,
                start_freq: 27.78125M, start_mod: nfm, tuning_step: 10000, group: pmr}
 presets:

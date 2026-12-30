@@ -203,11 +203,18 @@ stations:
   of a 2.1 GHz server processor, and 80 MB of memory. On a Windows laptop with real morning traffic
   near an airport it took 36 % of a core for 22 messages a second from up to 10 aircraft at once.
   Above half a core two more processes help, and a computer that still cannot keep up leaves the
-  weakest messages out and says so in the station's log. It has not been measured on a Raspberry Pi
+  weakest messages out and says so in the station's log. If it is late even then, the log says
+  how much of the signal is lost: take `own_decoder` out, and readsb does the work. On Windows,
+  where it is the only decoder, stop another station. It has not been measured on a Raspberry Pi
   yet ([#448](https://github.com/fantuznet/SDR-revival/issues/448)).
 - It counts the messages of every aircraft by what they say. From that the
   [3D reception map](reception-3d.md#how-many-of-the-messages-arrive) works out how many of those that
   were sent arrive, and why the others are lost.
+- [dump1090x](https://github.com/CharlesBaud/dump1090x) also reads weak messages and needs far less
+  computing, but it is not offered as a third decoder. On five recordings of a minute it read
+  6,685 messages, this one 11,221 and FlightAware's dump1090 3,319
+  ([#413](https://github.com/fantuznet/SDR-revival/issues/413)). `decoder: dump1090` on an RTL-SDR
+  starts the program `dump1090-fa`, whichever version of it you have installed.
 - With an RTL-SDR it takes 2.4 MS/s, as readsb does. It needs GNU Radio, which the images and
   the packages of sdrdsp bring along.
 

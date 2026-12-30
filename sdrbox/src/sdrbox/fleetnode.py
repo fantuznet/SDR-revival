@@ -40,6 +40,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +78,9 @@ MAX_RADIOS = 32
 MAX_STATIONS = 64
 MAX_PROBLEMS = 20
 MAX_DECODES = 20
+MAX_RUNS = 40  # planned ones
+PLAN_AHEAD = timedelta(hours=24)
+PLAN_TTL = 20.0  # seconds; working out a day of passes takes longer than the rest
 MAX_TEXT = 200
 MAX_ADVICE = 600  # what is wrong with a radio, and what to do
 # Several main boxes, or one that asks fast: the report is built this often at most.
@@ -292,6 +296,25 @@ def host_facts(data_dir: Path | None) -> dict[str, Any]:
     }
 
 
+def planned(manager: Any) -> list[dict]:
+    """The runs and bookings of the next day (scheduler.py), without what a person wrote."""
+    sch = getattr(manager, "scheduler", None)
+    if sch is None:
+        return []
+    return [
+        {
+            "radio": clip(r.device, 80),
+            "title": "a booking" if r.booking else clip(r.satellite or r.schedule, 80),
+            "station": "" if r.booking else clip(r.station, 80),
+            "start": round(r.start.timestamp()),
+            "end": round(r.end.timestamp()),
+            "status": r.status,
+            "booked": bool(r.booking),
+        }
+        for r in sch.plan(window=PLAN_AHEAD, wait=False)[:MAX_RUNS]
+    ]
+
+
 class Reporter:
     """Builds this box's report from what the manager already knows."""
 
@@ -312,6 +335,7 @@ class Reporter:
         self._lock = threading.Lock()
         self._cached: tuple[float, dict] | None = None
         self._places: tuple[float, list[dict]] | None = None
+        self._plan: tuple[float, list[dict]] = (0.0, [])  # good until then
         self._paging = threading.Lock()
 
     def attach(self, manager: Any) -> None:
@@ -430,6 +454,12 @@ class Reporter:
             "newest": page["newest"],
         }
 
+    def _planned(self) -> list[dict]:
+        now = time.monotonic()
+        if now >= self._plan[0]:
+            self._plan = (now + PLAN_TTL, planned(self.manager))
+        return self._plan[1]
+
     def _build(self) -> dict:
         snap = self.manager.snapshot()
         hour = self.counts.counts()
@@ -492,6 +522,7 @@ class Reporter:
                 ],
             },
             "hour": sum(hour.values()),
+            "plan": self._planned(),
             "decodes": [decode_row(m) for m in reversed(feed[-MAX_DECODES:])],
         }
 

@@ -243,7 +243,6 @@ def test_the_command_says_that_the_log_is_damaged(tmp_path, capsys):
 
     path = tmp_path / "messages.db"
     path.write_bytes(b"broken" * 1000)
-    with pytest.raises(SystemExit) as end:
-        main(["messages", "stats", "--db", str(path)])
-    assert "cannot open" in str(end.value)
+    assert main(["messages", "stats", "--db", str(path)]) == 1
+    assert "docs/troubleshooting.md" in capsys.readouterr().err
     assert path.exists()  # only the service moves it

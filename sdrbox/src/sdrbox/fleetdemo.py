@@ -78,6 +78,16 @@ BOXES: dict[str, dict[str, Any]] = {
     },
 }  # fmt: skip
 
+# What the boxes have planned: radio, what, station, hours from now, minutes long, status.
+PLANS = {
+    "attic": [
+        ("airspy", "METEOR-M2 4", "meteor", 1.6, 14, "planned"),
+        ("airspy", "METEOR-M2 3", "meteor", 4.1, 13, "planned"),
+        ("airspy", "night-airband", "airspy-shared", 9.0, 120, "planned"),
+        ("rtl-ism", "METEOR-M2 4", "meteor-rtl", 1.6, 14, "skipped"),
+    ],
+}
+
 HEARD = {
     "attic": [
         ("sensors", "ism", "Demo-TH 71", "Weather sensor", "temperature 4.2 °C · humidity 81 %"),
@@ -177,6 +187,19 @@ class Demo:
             "unnamed": 0,
             "radios": [{**r, "active": running.get(r["name"], "")} for r in box["radios"]],
             "stations": stations,
+            "plan": [
+                {
+                    "radio": radio,
+                    "title": title,
+                    "station": station,
+                    "status": status,
+                    "start": begin,
+                    "end": begin + 60 * minutes,
+                    "booked": False,
+                }
+                for radio, title, station, hours, minutes, status in PLANS.get(self.name, ())
+                for begin in [round((self.started + 86400) // 3600 * 3600 + 3600 * hours)]
+            ],
             "hour": sum(s["hour"] for s in stations),
             "decodes": [
                 dict(

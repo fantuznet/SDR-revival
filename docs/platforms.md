@@ -142,6 +142,7 @@ operation.
 | Experiment: dmr (live) | yes | yes | no | yes | yes | yes |
 | Experiment: radiosonde (live) | yes | yes | no | yes | yes | yes |
 | Experiment: fm-stations (live) | yes | yes | no | yes | yes | with XB-200 |
+| Experiment: known-senders (live) | yes | yes | no | yes | yes | with XB-200 |
 | Experiment: doppler-pass (live) | yes | yes | yes | yes | yes | with XB-200 |
 | Experiment: sid (live) | no | with SpyVerter | yes | yes | no | no |
 | Experiment: sferics (live) | no | with SpyVerter | yes | yes | no | no |

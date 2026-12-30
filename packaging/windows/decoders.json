@@ -1,11 +1,15 @@
 {
-  "_comment": "Decoders with official Windows builds, unpacked into bin\\\\decoders\\\\<name> of the bundle (on PATH in the launchers). Each download is pinned by URL and sha256 (GitHub's release digest); build.ps1 refuses a file whose hash differs, and leaves out what `drop` names. discover.ps1 lists newer releases.",
+  "_comment": "Decoders with official Windows builds, unpacked into bin\\\\decoders\\\\<name> of the bundle (on PATH in the launchers). Each download is pinned by URL and sha256 (GitHub's release digest); build.ps1 refuses a file whose hash differs, and leaves out what `drop` names. `licence_url` is the project's own licence text at that version, pinned the same way; it goes beside the program. discover.ps1 lists newer releases.",
   "decoders": [
     {
       "name": "rtl_433",
       "version": "25.12",
       "url": "https://github.com/merbanan/rtl_433/releases/download/25.12/rtl_433-win-x64-25.12.zip",
       "sha256": "ed42651d2a2a94f6419f7675955bd65449d8247e27822c65c363595b715b7de6",
+      "licence": "GPL-2.0-or-later",
+      "licence_url": "https://raw.githubusercontent.com/merbanan/rtl_433/25.12/COPYING",
+      "licence_sha256": "ab15fd526bd8dd18a9e77ebc139656bf4d33e97fc7238cd11bf60e2b9b8666c6",
+      "source": "https://github.com/merbanan/rtl_433/tree/25.12",
       "exe": "rtl_433.exe"
     },
     {
@@ -13,6 +17,10 @@
       "version": "1.6.1",
       "url": "https://github.com/EliasOenal/multimon-ng/releases/download/1.6.1/multimon-ng-win64.zip",
       "sha256": "115946771798e110c76b9dc40eedf285692c5ac0a37386509586d904d92244a0",
+      "licence": "GPL-2.0-or-later",
+      "licence_url": "https://raw.githubusercontent.com/EliasOenal/multimon-ng/1.6.1/COPYING",
+      "licence_sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+      "source": "https://github.com/EliasOenal/multimon-ng/tree/1.6.1",
       "exe": "multimon-ng.exe"
     },
     {
@@ -20,6 +28,10 @@
       "version": "1.8.1",
       "url": "https://github.com/wb2osz/direwolf/releases/download/1.8.1/direwolf-1.8.1-a231971_x86_64.zip",
       "sha256": "5389257646882f8c86cf598c1d403fd3400fa915ca70b1843cd61cc43656a1fa",
+      "licence": "GPL-2.0-or-later",
+      "licence_url": "https://raw.githubusercontent.com/wb2osz/direwolf/1.8.1/LICENSE",
+      "licence_sha256": "c1dd2970ee89f6e55b1b6513129abd703cd7f58175cd61720414061b20279bff",
+      "source": "https://github.com/wb2osz/direwolf/tree/1.8.1",
       "exe": "direwolf.exe",
       "drop": ["doc"]
     },
@@ -28,6 +40,10 @@
       "version": "0.71",
       "url": "https://github.com/jvde-github/AIS-catcher/releases/download/v0.71/AIS-catcher.x64.zip",
       "sha256": "204f1902a352e7badbbdb72e7ee4ca331d322dcfe2bacf0ccb20c87db1a88b5b",
+      "licence": "GPL-3.0-or-later",
+      "licence_url": "https://raw.githubusercontent.com/jvde-github/AIS-catcher/v0.71/LICENSE",
+      "licence_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "source": "https://github.com/jvde-github/AIS-catcher/tree/v0.71",
       "exe": "AIS-catcher.exe"
     },
     {
@@ -35,6 +51,10 @@
       "version": "1.0.1",
       "url": "https://github.com/gvanem/Dump1090/releases/download/v1.0.1/Dump1090-for-Windows-1.0.1-x64.zip",
       "sha256": "d4ebc85c9f55a15026645d44438286cb88ab3fb962d44a8e627e906017e736cf",
+      "licence": "MIT",
+      "licence_url": "https://raw.githubusercontent.com/gvanem/Dump1090/v1.0.1/LICENSE",
+      "licence_sha256": "ae0355eec66150f4f2c1b2bd299421ad3f41cc1b1d395997f3d4f2347a43c603",
+      "source": "https://github.com/gvanem/Dump1090/tree/v1.0.1",
       "exe": "dump1090.exe",
       "drop": ["web_root-FlightAware", "web_root-OpenLayers3"]
     }

@@ -65,6 +65,7 @@ class Settings:
     adsb_hub: bool = False
     adsb_hub_port: int = 30005  # the merged Beast output (BEAST_PORT unless set)
     adsb_slots: dict[str, int] = field(default_factory=dict)
+    gpsd: str = ""  # "host,port" while the station moves (moving.py): readsb follows it
 
 
 def live_json_dir(s: Settings, station: str, env: dict | None = None) -> Path:
@@ -227,10 +228,16 @@ def _sdrdsp_adsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
     return sdrdsp_jobs.assert_receive_only(argv)
 
 
+def readsb_place(s: Settings) -> list[str]:
+    """Where the antenna is, and for a station that moves the gpsd that says it from then on."""
+    where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
+    return [*where, "--net-connector", f"{s.gpsd},gpsd_in,silent_fail"] if s.gpsd else where
+
+
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     if own_decoder(st):
         return _sdrdsp_adsb(st, dev, spec, s)
-    where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
+    where = readsb_place(s)
     if dev.driver == "airspy":
         return _readsb_airspy(st, dev, spec, s, where)
     if dev.driver == "hackrf":

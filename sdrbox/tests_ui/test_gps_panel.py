@@ -164,3 +164,38 @@ def test_gps_apply_only_for_current_candidate(dashboard_page):  # noqa: F811
     expect(page.locator("#gps-msg")).to_contain_text("written to the stations file")
     expect(buttons).to_have_count(0)
     assert writes == [{"device": "live", "receipt": "first"}]
+
+
+def test_a_station_that_moves(dashboard_page):  # noqa: F811
+    page = dashboard_page
+    state = {"on": False, "gpsd": "localhost:2947", "why": "", "editable": True, "reason": None}
+    asked = []
+
+    def moving(route):
+        if route.request.method == "PUT":
+            asked.append(route.request.post_data_json)
+            if len(asked) == 1:
+                route.fulfill(status=422, json={"detail": "folder <x> is read-only"})
+                return
+            state.update(on=True, lat=10.1234, lon=20.5, moving=True, sure_m=6, age_s=2,
+                         fresh=True, source="gpsd")  # fmt: skip
+        route.fulfill(json=state)
+
+    page.route("**/api/moving", moving)
+    log_in(page)
+    go(page, "track")
+    show(page, "#gps-radios")
+    row = page.locator("#gps-moving")
+    expect(row).to_contain_text("no track is kept")
+    tick = page.locator("#gps-moves")
+    tick.click()  # refused: the tick goes away again, and the reason is said
+    expect(page.locator("#gps-msg")).to_have_text("folder <x> is read-only")
+    expect(tick).not_to_be_checked()
+    tick.click()
+    expect(row).to_contain_text("Under way at 10.1234, 20.5000, by GPS, within 6 m.")
+    expect(tick).to_be_checked()
+    assert asked == [{"on": True}, {"on": True}]
+    state.update(moving=False, fresh=False, age_s=600, why="no gpsd on localhost:2947")
+    expect(row).to_contain_text("Standing at", timeout=15_000)
+    expect(row).to_contain_text("last fix 10 min ago")
+    expect(row).to_contain_text("no gpsd on localhost:2947")

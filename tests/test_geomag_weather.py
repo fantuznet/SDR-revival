@@ -113,7 +113,7 @@ def test_dst_hp30_and_solar_wind():
 def test_weather_url_and_words():
     u = wx.url(LAT, LON)
     assert u.startswith(wx.URL) and "current=" in u and "geopotential_height_850hPa" in u
-    assert "latitude=46.500" in u
+    assert "latitude=46.50&" in u
     assert wx.tendency(None) == "unknown" and wx.tendency(0.05) == "steady"
     assert wx.tendency(-1.0) == "falling slowly" and wx.tendency(2.0) == "rising"
     assert wx.tendency(-5) == "falling quickly" and wx.tendency(7) == "rising very rapidly"

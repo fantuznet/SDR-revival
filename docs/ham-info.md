@@ -48,6 +48,7 @@ at once, and a cached copy for another place is never shown for this one.
 
 `/api/hamwx` returns the latest snapshot at once. **Refresh now**
 (`POST /api/hamwx/refresh`) requests weather updates at most once a minute.
+[What goes online](privacy.md) on the System page stops all updates by themselves.
 `sdrbox serve --spacewx-offline` uses cached weather and disables the
 SatNOGS lookup. Satellite orbital elements have separate settings. Use a
 local `satellites.tle_file` to predict passes without fetching elements.

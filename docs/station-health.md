@@ -3,7 +3,8 @@
 Set `stall_timeout` on an unattended station to restart it if its progress
 indicator stops. Omit the setting to keep the usual restart-on-exit policy.
 Choose an integer from 10 to 300 seconds. Allow time for driver startup and
-gain tuning, which count towards the first deadline.
+gain tuning, which count towards the first deadline. `sdrbox setup` writes
+300 seconds for new ADS-B stations. It does not change stations that are in the file.
 
 For example, start with 30 seconds on a continuous receive station. Replace
 the serial with the one reported by `sdrbox devices`.
@@ -51,6 +52,16 @@ in total. The smaller [shared capture](shared-capture.md) limits still apply
 to inline channels. Use the standard station command without custom `args`.
 Timed DSP jobs, replays and decoders without a periodic indicator cannot opt
 in. Demo mode runs stand-in commands with the watch disabled.
+
+## Stations without an indicator
+
+Most decoders print only what they decode, and silence is normal on a quiet band. For
+these the health panel compares with the message log: a station that has run for an hour
+without a single message is a warning (`silent`) when something came in every ten
+minutes at this time of day on at least three of the last seven days, and never nothing at
+all. It goes out with the [alerts](maintenance.md#alerts) if their level is `WARN`.
+Nothing is restarted, because the box cannot tell a hanging decoder from a loose
+antenna. This also covers `readsb` behind an Airspy whose feeder stopped.
 
 ## Recovery
 

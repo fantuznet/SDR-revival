@@ -140,6 +140,7 @@ class Window(Reception):
         self._times(part, number, self.run, self.until)
         if self.earlier:
             self._times(part, number - 1, self.earlier, self.earlier["listened_until"])
+        part.look_up(self.until)
         hist.save(part.write)
         part.logs = self._logs()
         if part.logs:

@@ -11,8 +11,8 @@ above ground and where it sits (above the roof, attic, window...). Then:
    the radio menu; a radio busy with something else is left alone unless
    the answer says "take it over", and the station it replaced is started
    again at the end). A radio can also take every source in turn
-   (surveyturns.py): aircraft, GPS, DMR, TETRA, FM, APRS, ships, ACARS,
-   weather balloons,
+   (surveyturns.py): aircraft, GPS, DMR, TETRA, FM, DAB+, VOR, APRS, ships,
+   ACARS, weather balloons, satellites,
 2. listens for the chosen time; the panel shows the coverage building up,
 3. stops what it started, runs a short noise check per band on the radios
    that are now free (`sdrdsp noisemap`, one gain, receive only),
@@ -47,7 +47,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import coverage, fileio, netplan, origin, sdrdsp_jobs, surveyturns
+from . import coverage, fileio, moving, netplan, origin, sdrdsp_jobs, surveyturns
 from .gainmodel import stored_stages
 from .paths import native
 
@@ -318,7 +318,7 @@ def band_names(ids: Any, known: dict = NOISE_BANDS) -> list[str]:
 
 
 def source_names(device: str, raw: Any) -> list[str]:
-    """What a radio takes in turn; without an answer all but TETRAPOL."""
+    """What a radio takes in turn; without an answer the usual ones."""
     if raw is None:
         return list(surveyturns.USUAL)
     known = surveyturns.CHOICES
@@ -606,6 +606,8 @@ class Survey:
                 "the box has no position: set it in the RF map panel (Set the box's position) "
                 "or as location: in the stations file; coverage is measured from there"
             )
+        if why := moving.under_way(self.manager):
+            raise SurveyError(why)
         if self.store() is None and not self.demo:
             raise SurveyError("the message store is off (--no-store): there are no decodes to read")
         with self._lock:
@@ -760,14 +762,14 @@ class Survey:
         able = next(r["turns"] for r in self.radios() if r["device"] == dev)
         fm = local_bands(self.manager.config)["fm"][2:]
         plan = surveyturns.plan(
-            self.manager, rx, able, run["setup"]["duration_s"], fm, self._known_fm(run)
+            self.manager, rx, able, run["setup"]["duration_s"], fm, self._known(run)
         )
         for source, why in plan["cannot"].items():
             run["notes"].append(f"{dev}: no turn for {surveyturns.whom([source])}: {why}.")
         if plan["left_out"]:
             run["notes"].append(
                 f"{dev}: too little time for {surveyturns.whom(plan['left_out'])}. "
-                "A quarter of an hour is enough for all of them."
+                f"{plan['enough_min']} minutes are enough for all of them."
             )
         if not plan["steps"]:
             return
@@ -784,17 +786,21 @@ class Survey:
         self._rotas.append(rota)
         rota.step(run["started"])
 
-    def _known_fm(self, run: dict) -> list[float]:
-        """Frequencies of the FM transmitters around, from the registers on the box."""
+    def _known(self, run: dict) -> dict[str, list[float]]:
+        """Frequencies of the known senders around, by kind, from the registers on the box."""
         engine = getattr(self.manager, "reception", None)
         if run["demo"] or engine is None:
-            return []
+            return {}
         fixed = next((p for p in engine.parts if p.name == "fixed"), None)
         try:
             known = fixed.known(run["home"]) if fixed else []
         except Exception:  # without them the slices are taken in a fixed order
-            return []
-        return [s["hz"] for s in known if s["kind"] == "fm" and s["km"] <= NEAR_FM_KM]
+            return {}
+        out: dict[str, list[float]] = {}
+        for s in known:
+            if s["km"] <= NEAR_FM_KM:
+                out.setdefault(s["kind"], []).append(s["hz"])
+        return out
 
     # -- the run --------------------------------------------------------------
     def _main(self) -> None:
@@ -814,6 +820,10 @@ class Survey:
                 if self._wake.wait(max(0.0, nap)):
                     break
                 self._take_turns(run)
+                gone = moving.trips(self.manager)
+                if gone and gone[-1][0] >= run["started"]:
+                    run["ends"] = min(run["ends"], gone[-1][0])
+                    run["notes"].append("The station drove off: the survey ended there.")
                 if self.clock() >= run["ends"]:
                     break
             with self._lock:

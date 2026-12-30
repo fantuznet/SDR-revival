@@ -41,6 +41,7 @@ MODULES = (
     "dmr_monitor",
     "radiosonde",
     "fm_stations",
+    "known_senders",
     "gps_watch",
     "pmr446",
     "sidereal",

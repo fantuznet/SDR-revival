@@ -39,6 +39,13 @@
         </div>
         <a id="sp-link" target="_blank" rel="noopener"><img id="sp-img" alt="" style="display:block;max-width:100%;max-height:560px;margin-top:8px"></a>
       </div>
+      <details id="sp-weeks" class="small" style="margin-top:12px" hidden><summary>Frequency over the weeks</summary>
+        <label style="display:block;margin:6px 0">Satellite <select id="sp-who"></select></label>
+        <div id="sp-moves"></div>
+        <div id="sp-line"></div>
+        <div class="muted">Millionths (ppm) above its listed frequency, one point for each pass: filled in the sun, open in the Earth's shadow, small where it is not known.
+          The radio's own error is in it: what all satellites do together is the radio.</div>
+      </details>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById("sp-" + id);
@@ -91,7 +98,7 @@
     const heard = (p.downlinks || []).filter((d) => d.peak_db != null).map((d) =>
       `${mhz(d.freq)}: signal for ${Math.round(d.signal_s)} s, up to ${Math.round(d.peak_db)} dB over the noise, ${d.offset_hz > 0 ? "+" : ""}${d.offset_hz} Hz from its frequency.`);
     const from = (p.senders || []).map(([who, n]) => `${who} ${n}`).join(", ");
-    $("heard").textContent = heard.join(" ") + (from ? ` Packets from ${from}.` : "");
+    $("heard").textContent = heard.join(" ") + (from ? ` Packets from ${from}.` : "") + (p.curve ? `Doppler curve: ${p.curve}.` : "");
     const rows = [...(p.beacons || []).map((b) => [b.at, `Morse, ${Math.round(b.wpm)} words a minute`, b.text]),
       ...(p.texts || []).map((t) => [t.at, `packet from ${t.src}`, t.text])];
     rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
@@ -333,6 +340,7 @@
   function render(res) {
     state = res;
     observations(res.observations || []);
+    frequency(res.weeks || []);
     const said = [];
     if (!res.satdump) said.push("Weather satellites need SatDump, which is not on this computer: sudo sdrbox extras install more-decoders.");
     said.push(res.schedules.length ? `Automatic decoding is enabled for ${res.schedules.join(", ")}.`
@@ -356,6 +364,45 @@
     }
   }
 
+  // -- how the frequency of one satellite moves from pass to pass
+  let weeks = [];
+  function frequency(rows) {
+    weeks = rows.filter((r) => r.points.length > 1);
+    $("weeks").hidden = !weeks.length;
+    if (!weeks.length) return;
+    const old = $("who").value;
+    $("who").replaceChildren(...weeks.map((r) => new Option(r.satellite, r.satellite)));
+    $("who").value = weeks.some((r) => r.satellite === old) ? old : weeks[0].satellite;
+    drawWeeks();
+  }
+  function drawWeeks() {
+    const row = weeks.find((r) => r.satellite === $("who").value);
+    if (!row) return;
+    $("moves").textContent = `${row.said}.`;
+    const W = 640, H = 200, at = row.points.map((p) => +new Date(p.time)), ppm = row.points.map((p) => p.ppm);
+    const [a, b] = [at[0], at[at.length - 1]], span = b - a || 1;
+    let [lo, hi] = [Math.min(...ppm), Math.max(...ppm)];
+    const room = Math.max(0.1, (hi - lo) * 0.15);
+    lo -= room; hi += room;
+    const x = (t) => LEFT + (t - a) / span * (W - LEFT - 14), y = (v) => TOP + 6 + (hi - v) / (hi - lo) * (H - BOTTOM - TOP - 6);
+    const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Frequency of ${row.satellite} over its passes`, style: "width:100%;max-width:760px;height:auto"});
+    for (const v of [lo + room, (lo + hi) / 2, hi - room]) {
+      s.append(svg("line", {x1: LEFT, x2: W - 14, y1: y(v), y2: y(v), style: "stroke:var(--line)"}),
+        svg("text", {x: LEFT - 6, y: y(v) + 4, "text-anchor": "end", "font-size": 11, style: "fill:var(--muted)"}, `${v >= 0 ? "+" : ""}${v.toFixed(2)}`));
+    }
+    const day = (t) => new Date(t).toLocaleDateString([], {day: "numeric", month: "short"});
+    s.append(svg("text", {x: LEFT, y: H - 8, "font-size": 11, style: "fill:var(--muted)"}, day(a)),
+      svg("text", {x: W - 14, y: H - 8, "text-anchor": "end", "font-size": 11, style: "fill:var(--muted)"}, day(b)),
+      svg("polyline", {points: at.map((t, i) => `${x(t)},${y(ppm[i])}`).join(" "), fill: "none", style: "stroke:var(--muted);stroke-width:1.5"}));
+    row.points.forEach((p, i) => {
+      const lit = p.sunlit == null ? null : p.sunlit >= 0.5;
+      const dot = svg("circle", {cx: x(at[i]), cy: y(ppm[i]), r: lit == null ? 2.5 : 4.5, style: `stroke:var(--accent);stroke-width:1.5;fill:${lit === false ? "var(--card)" : "var(--accent)"}`});
+      dot.append(svg("title", {}, `${when(p.time)}: ${p.offset_hz > 0 ? "+" : ""}${p.offset_hz} Hz${lit == null ? "" : lit ? ", in the sun" : ", in the shadow"}`));
+      s.append(dot);
+    });
+    $("line").replaceChildren(s);
+  }
+
   async function load() {
     last = Date.now();
     try {
@@ -366,6 +413,7 @@
     } catch (e) { fail(e); }
   }
   $("pick").addEventListener("change", pick);
+  $("who").addEventListener("change", drawWeeks);
   $("zoom").addEventListener("change", drawFall);
   $("level").addEventListener("change", drawFall);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawFall);

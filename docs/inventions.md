@@ -1,6 +1,6 @@
 # Inventions: fun and useful things to do with the box
 
-Forty experiments for the radios on the desk (three RTL sticks,
+Forty-one experiments for the radios on the desk (three RTL sticks,
 Airspy R2, bladeRF x115 with XB-200, HackRF with PortaPack), the 10 MHz
 GPSDO, the antennas, the dish and the Raspberry Pi nodes, chosen for a
 house near a busy airport. Each one comes with the physics behind it, what
@@ -110,7 +110,7 @@ made-up signals only.
 
 | Kind | Experiments | Each update |
 | --- | --- | --- |
-| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, sync-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
+| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, sync-id, tetra, dmr, radiosonde, fm-stations, known-senders, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
 | text, fed from a radio by sdrdsp | aprs (Dire Wolf), ism-census (rtl_433), pmr446, spectrum-watch, coax-light (power sweep) | the last lines, every `--every` s |
 | text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather, gps-watch and sky-bingo (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
 | not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data), johnson-noise, gain-linearity (measurement steps), fuzz (makes its own inputs) | record, then `run` |
@@ -135,7 +135,7 @@ Airspy R2 and the HackRF One, with no converter fitted:
 
 | Experiment | Airspy R2 | HackRF One | Why not |
 | --- | --- | --- | --- |
-| meteors, hydrogen, presence, navaids, trunk-id, sync-id, tetra, dmr, radiosonde, fm-stations, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
+| meteors, hydrogen, presence, navaids, trunk-id, sync-id, tetra, dmr, radiosonde, fm-stations, known-senders, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
 | aprs, ism-census, pmr446, coax-light | yes | yes | coax-light: the Airspy sweeps from 24 MHz |
 | clocks, wspr | with a SpyVerter | yes | HF: the Airspy R2 starts at 24 MHz (clocks: measure a harmonic, `--freq 30M`) |
 | spectrum-watch | `--span` below 1.8 GHz | yes (hackrf_sweep) | 2.4 GHz is above the Airspy R2 |
@@ -160,7 +160,7 @@ temporary SigMF file and given to the experiment's `run()`, so live and
 recorded data go through the same code. Zero-IF radios (RTL-SDR, HackRF,
 bladeRF) are tuned 250 kHz off and the channel cut out beside the DC spike.
 Wideband blocks are tuned a quarter of their width off instead, except for
-`gps-tof`, `echo-tof`, `dmr`, `radiosonde` and `fm-stations`, which stay centred on `--freq`.
+`gps-tof`, `echo-tof`, `dmr`, `radiosonde`, `fm-stations` and the wide looks of `known-senders`, which stay centred on `--freq`.
 
 **Receive only, and polite to sdrbox.** Before opening a radio by hand,
 `live` asks the local sdrbox (`--sdrbox`, default `https://127.0.0.1:8080`,
@@ -191,47 +191,48 @@ difficulty (hardware and fiddling). **Score** = 2 Inv + 2 Use - Diff.
 
 | # | Invention | Inv | Use | Diff | Score | Main hardware |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | [Winds and temperature aloft from airliners](#aircraft-weather) `aircraft-weather` | 5 | 4 | 2 | 16 | ADS-B antenna + RTL (readsb, already running) |
-| 2 | [Drone Remote ID decoder](#remote-id) `remote-id` | 4 | 5 | 2 | 16 | BLE sniffer or Pi Bluetooth, monitor-mode WiFi |
-| 3 | [Speed of light and coax velocity factor](#coax-light) `coax-light` | 4 | 4 | 1 | 15 | HackRF sweep, a T, a cable stub |
-| 4 | [Fuzzer for the box's own parsers and experiments](#fuzz) `fuzz` | 3 | 5 | 1 | 15 | None: the box's own software |
-| 5 | [FM station finder: names, countries and distant reception](#fm-stations) `fm-stations` | 4 | 4 | 1 | 15 | Any radio, FM antenna |
-| 6 | [ISM census of 315/433/868 MHz transmitters](#ism-census) `ism-census` | 3 | 5 | 2 | 14 | RTL sticks + rtl_433, Pi nodes for location |
-| 7 | [Meteor scatter counter (GRAVES radar)](#meteors) `meteors` | 4 | 4 | 2 | 14 | Any radio, 2 m Yagi or VHF vertical |
-| 8 | [WSPR propagation panel](#wspr) `wspr` | 3 | 5 | 2 | 14 | HF wire + Airspy/SpyVerter or bladeRF/XB-200 |
-| 9 | [Johnson noise thermometer: noise figure from a hot and cold resistor](#johnson-noise) `johnson-noise` | 4 | 4 | 2 | 14 | Airspy R2 or HackRF, 50 ohm terminator, ice and hot water |
-| 10 | [Weather balloons (RS41 radiosondes)](#radiosonde) `radiosonde` | 3 | 5 | 2 | 14 | Any radio, 400-406 MHz antenna with a view of the sky |
-| 11 | [APRS station, track and weather map](#aprs) `aprs` | 2 | 5 | 1 | 13 | RTL on 144.800 MHz (Dire Wolf) |
-| 12 | [Quartz crystal warm-up and temperature coefficient](#crystal-tempco) `crystal-tempco` | 3 | 4 | 1 | 13 | GPSDO, each radio, a thermometer |
-| 13 | [GPS interference watch: jamming seen through the aircraft overhead](#gps-watch) `gps-watch` | 3 | 4 | 1 | 13 | ADS-B antenna + RTL (readsb, already running) |
-| 14 | [Photon detector: 21 cm hydrogen line and Sun scans](#hydrogen) `hydrogen` | 5 | 3 | 3 | 13 | Airspy R2 + LNA + dish or horn; the satellite dish |
-| 15 | [Human presence and breathing detector](#presence) `presence` | 4 | 4 | 3 | 13 | Any radio on a steady carrier |
-| 16 | [PMR and trunked-radio signal identifier](#trunk-id) `trunk-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
-| 17 | [Digital-voice mode by its frame sync pattern](#sync-id) `sync-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
-| 18 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
-| 19 | [Atmospheric refraction: the k-factor from ADS-B range](#refraction) `refraction` | 4 | 3 | 2 | 12 | ADS-B antenna + RTL (readsb, already running) |
-| 20 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
-| 21 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
-| 22 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
-| 23 | [Time of flight of broadcast echoes (and of a cable)](#echo-tof) `echo-tof` | 4 | 3 | 2 | 12 | Airspy R2 or HackRF, VHF antenna (or a splitter and two cables) |
-| 24 | [Radio self-test: ppm, image rejection, phase noise, spurs](#radio-check) `radio-check` | 2 | 5 | 2 | 12 | Airspy R2 or HackRF, a clean carrier (GPSDO, generator) |
-| 25 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
-| 26 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
-| 27 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
-| 28 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
-| 29 | [PMR446 walkie-talkie channel census](#pmr446) `pmr446` | 2 | 4 | 1 | 11 | RTL stick, rtl_power or hackrf_sweep |
-| 30 | [Trunked-radio traffic: talkgroups, Erlangs and blocking](#trunk-stats) `trunk-stats` | 3 | 4 | 3 | 11 | Airspy or HackRF + trunk-recorder/SDRTrunk |
-| 31 | [GPS satellites and their signal's time of flight](#gps-tof) `gps-tof` | 4 | 3 | 3 | 11 | Airspy R2 or HackRF, active GPS antenna (bias tee) |
-| 32 | [Faraday rotation: ionospheric electron content from satellite fades](#faraday) `faraday` | 5 | 2 | 3 | 11 | Airspy R2 or HackRF, linear 2 m antenna |
-| 33 | [TETRA network monitor: networks, cells, load and encryption flags](#tetra) `tetra` | 3 | 4 | 3 | 11 | Any radio over a TETRA band, 400 MHz antenna |
-| 34 | [DMR network monitor: repeaters, slot use and encryption flags](#dmr) `dmr` | 3 | 4 | 3 | 11 | Any radio over a DMR band, 70 cm antenna |
-| 35 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
-| 36 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
-| 37 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
-| 38 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
-| 39 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
-| 40 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
-| 41 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
+| 1 | [Known senders: beacons, VOR, DAB+ transmitters, time signals, satellites](#known-senders) `known-senders` | 4 | 5 | 1 | 17 | Any receiver and the antenna to be judged |
+| 2 | [Winds and temperature aloft from airliners](#aircraft-weather) `aircraft-weather` | 5 | 4 | 2 | 16 | ADS-B antenna + RTL (readsb, already running) |
+| 3 | [Drone Remote ID decoder](#remote-id) `remote-id` | 4 | 5 | 2 | 16 | BLE sniffer or Pi Bluetooth, monitor-mode WiFi |
+| 4 | [Speed of light and coax velocity factor](#coax-light) `coax-light` | 4 | 4 | 1 | 15 | HackRF sweep, a T, a cable stub |
+| 5 | [Fuzzer for the box's own parsers and experiments](#fuzz) `fuzz` | 3 | 5 | 1 | 15 | None: the box's own software |
+| 6 | [FM station finder: names, countries and distant reception](#fm-stations) `fm-stations` | 4 | 4 | 1 | 15 | Any radio, FM antenna |
+| 7 | [ISM census of 315/433/868 MHz transmitters](#ism-census) `ism-census` | 3 | 5 | 2 | 14 | RTL sticks + rtl_433, Pi nodes for location |
+| 8 | [Meteor scatter counter (GRAVES radar)](#meteors) `meteors` | 4 | 4 | 2 | 14 | Any radio, 2 m Yagi or VHF vertical |
+| 9 | [WSPR propagation panel](#wspr) `wspr` | 3 | 5 | 2 | 14 | HF wire + Airspy/SpyVerter or bladeRF/XB-200 |
+| 10 | [Johnson noise thermometer: noise figure from a hot and cold resistor](#johnson-noise) `johnson-noise` | 4 | 4 | 2 | 14 | Airspy R2 or HackRF, 50 ohm terminator, ice and hot water |
+| 11 | [Weather balloons (RS41 radiosondes)](#radiosonde) `radiosonde` | 3 | 5 | 2 | 14 | Any radio, 400-406 MHz antenna with a view of the sky |
+| 12 | [APRS station, track and weather map](#aprs) `aprs` | 2 | 5 | 1 | 13 | RTL on 144.800 MHz (Dire Wolf) |
+| 13 | [Quartz crystal warm-up and temperature coefficient](#crystal-tempco) `crystal-tempco` | 3 | 4 | 1 | 13 | GPSDO, each radio, a thermometer |
+| 14 | [GPS interference watch: jamming seen through the aircraft overhead](#gps-watch) `gps-watch` | 3 | 4 | 1 | 13 | ADS-B antenna + RTL (readsb, already running) |
+| 15 | [Photon detector: 21 cm hydrogen line and Sun scans](#hydrogen) `hydrogen` | 5 | 3 | 3 | 13 | Airspy R2 + LNA + dish or horn; the satellite dish |
+| 16 | [Human presence and breathing detector](#presence) `presence` | 4 | 4 | 3 | 13 | Any radio on a steady carrier |
+| 17 | [PMR and trunked-radio signal identifier](#trunk-id) `trunk-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
+| 18 | [Digital-voice mode by its frame sync pattern](#sync-id) `sync-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
+| 19 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
+| 20 | [Atmospheric refraction: the k-factor from ADS-B range](#refraction) `refraction` | 4 | 3 | 2 | 12 | ADS-B antenna + RTL (readsb, already running) |
+| 21 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
+| 22 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
+| 23 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
+| 24 | [Time of flight of broadcast echoes (and of a cable)](#echo-tof) `echo-tof` | 4 | 3 | 2 | 12 | Airspy R2 or HackRF, VHF antenna (or a splitter and two cables) |
+| 25 | [Radio self-test: ppm, image rejection, phase noise, spurs](#radio-check) `radio-check` | 2 | 5 | 2 | 12 | Airspy R2 or HackRF, a clean carrier (GPSDO, generator) |
+| 26 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
+| 27 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
+| 28 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
+| 29 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
+| 30 | [PMR446 walkie-talkie channel census](#pmr446) `pmr446` | 2 | 4 | 1 | 11 | RTL stick, rtl_power or hackrf_sweep |
+| 31 | [Trunked-radio traffic: talkgroups, Erlangs and blocking](#trunk-stats) `trunk-stats` | 3 | 4 | 3 | 11 | Airspy or HackRF + trunk-recorder/SDRTrunk |
+| 32 | [GPS satellites and their signal's time of flight](#gps-tof) `gps-tof` | 4 | 3 | 3 | 11 | Airspy R2 or HackRF, active GPS antenna (bias tee) |
+| 33 | [Faraday rotation: ionospheric electron content from satellite fades](#faraday) `faraday` | 5 | 2 | 3 | 11 | Airspy R2 or HackRF, linear 2 m antenna |
+| 34 | [TETRA network monitor: networks, cells, load and encryption flags](#tetra) `tetra` | 3 | 4 | 3 | 11 | Any radio over a TETRA band, 400 MHz antenna |
+| 35 | [DMR network monitor: repeaters, slot use and encryption flags](#dmr) `dmr` | 3 | 4 | 3 | 11 | Any radio over a DMR band, 70 cm antenna |
+| 36 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
+| 37 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
+| 38 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
+| 39 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
+| 40 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
+| 41 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
+| 42 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
 
 The table and the references are checked against the code by the test
 suite (`tests/test_inventions.py`), so they cannot drift apart. Every
@@ -1362,6 +1363,62 @@ says so in its metadata, and the result then carries the same `overflows` and
 `lost_s`. They are those of the whole file, of which at most 10 seconds are read.
 
 **References.** [RDS, IEC 62106 (Radio Data System)](https://en.wikipedia.org/wiki/Radio_Data_System) · [redsea (RDS decoder)](https://github.com/windytan/redsea) · [FMLIST (stations and distant reception)](https://www.fmlist.org/)
+
+<a id="known-senders"></a>
+
+## Known senders: beacons, VOR, DAB+ transmitters, time signals, satellites
+
+**Idea.** Some senders are on day and night, and everybody may know where they stand: the VOR of
+an airport, a DAB+ transmitter, the beacon of a radio club, the clock signal from Mainflingen,
+a satellite above the equator. Each of them is a free test signal for an antenna. What is
+heard says how far the antenna reaches on that band, and what is missing says where it
+is deaf.
+
+**The frequency chooses the kind**, and with it how wide and how long one look is:
+
+| Kind | `--freq` | One look | How a sender is told |
+| --- | --- | --- | --- |
+| VOR and ILS | 108 to 118 MHz | 10 s of 2.4 MHz | by its tones, its name in Morse, and the direction it sends us |
+| DAB+ transmitters | the middle of a block, 174 to 240 MHz | 2 s | by its own code in the null symbol (TII), one for each transmitter of a network that shares the frequency |
+| Amateur beacons | 28.2 to 28.33, 50.0 to 50.52, 70.0 to 70.1, 144.25 to 144.5, 432.25 to 432.55, 1296 to 1297.1 MHz | a minute of 250 kHz | by its call in Morse, and its place from the locator it sends |
+| Amateur FM repeaters | 144.5 to 148 and 430 to 450 MHz | 2.5 s of 2.4 MHz | by its CTCSS tone and frequency; nobody's speech is decoded or kept |
+| Short-wave beacons (NCDXF) | 14.1, 18.11, 21.15, 24.93 and 28.2 MHz | the three minutes of a round | by the clock and its call; the four dashes say how much weaker than 100 W it is still heard |
+| Time senders | 77.5 kHz (DCF77), 60 kHz (MSF, WWVB, JJY), 40 kHz (JJY), 162 kHz (ALS162) | a minute | by the shape of its seconds |
+| Orbcomm | 137.5 MHz | 20 s | by its symbol rate; which satellite, by the Doppler shift |
+| Iridium | 1626.27 MHz | 20 s | by the bursts that every satellite sends to everybody |
+| Inmarsat | 1537.1, 1537.7 and 1541.45 MHz | 6 s | by the symbol rate of the channel that all ships listen to |
+
+In sdrbox every look goes into the 3D reception map: [**Fixed senders**](reception-3d.md#senders-that-never-move)
+for what stands on the ground, and [**Every band**](reception-3d.md#every-band) for all of it. The
+antenna survey can [take turns](antenna-survey.md#every-source-in-turn) with them.
+
+**What it needs.** The clock of the computer must be right within a second for the short-wave
+beacons and the satellites. The receiver's clock may be up to 7 ppm off for the
+short-wave beacons, 5 ppm for Iridium and 30 ppm for Orbcomm. Iridium, Inmarsat,
+short wave and long wave each need an antenna for their band.
+
+**Limits.** The carrier of an Orbcomm or Iridium satellite is measured, and nothing it
+carries is read. A beacon that sends its call in a digital mode only is not read. Of two
+beacons within 150 Hz of each other the weaker one can stay unread. DAB+ transmitters on one block whose
+codes have the same sub part cannot be told apart and stay unnamed.
+
+**Evidence.** Every reader finds made-up signals made after the published rules, and finds nothing
+in noise, in a plain carrier and in the signal of a neighbour. No reader has seen a real signal
+yet: [#577](https://github.com/fantuznet/SDR-revival/issues/577) has the list of what to try.
+
+```sh
+python3 -m sdrdsp invent demo known-senders
+python3 -m sdrdsp invent live known-senders rtlsdr --freq 113M -v      # VOR and ILS
+python3 -m sdrdsp invent live known-senders rtlsdr --freq 227.36M -v   # DAB+ block 12C
+python3 -m sdrdsp invent live known-senders rtlsdr --freq 144.45M -v   # beacons on 2 m
+python3 -m sdrdsp invent live known-senders hackrf --freq 14.1M -v     # short-wave beacons
+python3 -m sdrdsp invent run known-senders /srv/sdr/vor.sigmf-meta
+```
+
+The list of 3,651 VOR comes from [OurAirports](https://ourairports.com/data/), which gives its data to
+the public domain.
+
+**References.** [DAB, ETSI EN 300 401 (transmitter identification)](https://www.etsi.org/deliver/etsi_en/300400_300499/300401/) · [welle.io (DAB+ receiver that reads TII)](https://github.com/AlbrechtL/welle.io) · [NCDXF/IARU beacons](https://www.ncdxf.org/beacon/) · [BIPM, time signals](https://www.bipm.org/en/time-ftp/annual-reports) · [OurAirports (places of the VOR)](https://ourairports.com/data/) · [ORBCOMM-receiver](https://github.com/fbieberly/ORBCOMM-receiver) · [gr-iridium](https://github.com/muccc/gr-iridium)
 
 <a id="gps-watch"></a>
 

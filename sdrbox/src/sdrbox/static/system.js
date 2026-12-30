@@ -294,8 +294,9 @@
     if (c.error) html = `<div class="err">The alerts: section is wrong: ${esc(c.error)}</div>`;
     else if (!c.configured) html = `<div class="empty">No alerts: section in the stations file. Add ntfy, a webhook or e-mail to be told about health problems (docs/maintenance.md).</div>`;
     else {
-      html = `<table><tr><th style="width:150px">Targets</th><td>${c.targets.map((t) => `<span class="tag">${esc(t)}</span>`).join(" ")}</td></tr>
-        <tr><th>Sent from</th><td>${esc(c.level)} <span class="muted small">(health results at this level or worse) · reminder every ${esc(c.repeat_hours)} h${c.ignore.length ? ` · never for ${esc(c.ignore.join(", "))}` : ""}</span></td></tr></table>`;
+      html = `<table><tr><th style="width:150px">Targets</th><td>${c.targets.map((t) => `<span class="tag">${esc(t)}</span>`).join(" ") || "none"}</td></tr>
+        <tr><th>Sent from</th><td>${esc(c.level)} <span class="muted small">(health results at this level or worse) · reminder every ${esc(c.repeat_hours)} h${c.ignore.length ? ` · never for ${esc(c.ignore.join(", "))}` : ""}</span></td></tr>
+        <tr><th>Sign of life</th><td>${c.heartbeat ? "after every health check, to the address of <code>heartbeat:</code>" : '<span class="muted">none: nobody hears when this box goes silent (docs/maintenance.md)</span>'}</td></tr></table>`;
       if (!live) html += `<div class="muted small" style="margin-top:6px">${c.simulate ? "Alerts are off with simulated radios." : "Alerts are not running on this server."}</div>`;
       else {
         html += `<h3>Open problems <span class="sub">${esc(live.open.length)}</span></h3>` + (live.open.length

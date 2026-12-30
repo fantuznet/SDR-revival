@@ -145,6 +145,19 @@
   #fl-sum { margin-bottom: 10px; }
   .fl-filter { margin: 0 0 6px; align-items: center; flex-wrap: wrap; }
   .fl-filter select { flex: 0 1 220px; }
+  /* The next day of every radio of the fleet: a line each, as on the Overview. */
+  .fl-lane-head { margin-top: 10px; overflow-wrap: anywhere; }
+  .fl-lane, .fl-ticks { position: relative; overflow: hidden; }
+  .fl-lane { height: 18px; margin-top: 3px; border-radius: 4px; background: var(--bg); }
+  .fl-lane i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+  .fl-ticks { height: 16px; margin-top: 3px; }
+  .fl-ticks span { position: absolute; translate: -50%; white-space: nowrap; }
+  .fl-seg { position: absolute; top: 3px; bottom: 3px; min-width: 4px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 60%, var(--card)); }
+  .fl-running { background: color-mix(in srgb, var(--ok) 60%, var(--card)); }
+  .fl-retrying { background: color-mix(in srgb, var(--warn) 60%, var(--card)); }
+  .fl-skipped { top: auto; height: 6px; bottom: 0; background: var(--card); box-shadow: inset 0 0 0 1.5px var(--warn); }
+  .fl-booked { background-image: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--card) 55%, transparent) 4px 8px); }
+  #fl-plan-more { margin-top: 8px; }
   /* Guide: goals as cards, the steps of one goal as a numbered line. */
   #gu-goals, #gu-steps { list-style: none; margin: 12px 0 0; padding: 0; }
   #gu-goals { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
@@ -529,7 +542,8 @@ function loadPanels(urls) {
     // and their destinations don't move around between visits.
     const el = document.createElement("script"); el.async = false; el.src = u;
     // A new panel (e.g. the feature menus) changes what the cards show: draw everything once more.
-    el.onload = () => { if (lastStatus) apply(lastStatus, undefined, null); };
+    // A newer status may wait for the next frame: that one, not the last one drawn.
+    el.onload = () => { if (lastStatus) apply(pending ? pending.status : lastStatus, undefined, null); };
     document.body.appendChild(el);
   }
 }

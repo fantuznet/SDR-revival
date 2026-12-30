@@ -176,9 +176,8 @@ sdrdsp calls switch on
 - The file lies in your own data folder, so everybody who can write there can set the switch,
   not only an administrator of the computer. Another place can be named in the environment
   variable `SDRDSP_CLEAR_TRAFFIC`.
-- **There is no voice decoder for Windows yet.** Calls are recorded and their quality is
-  measured, but they cannot be heard there. Text messages can be read
-  ([#466](https://github.com/fantuznet/SDR-revival/issues/466)).
+- To hear calls, build the voice decoders with `sdrdsp calls codecs dmr` and
+  `sdrdsp calls codecs tetra` in the same window ([sound](#sound)).
 
 ## Recording
 
@@ -385,14 +384,28 @@ sudo scripts/13-voice-codecs.sh remove   # both
 ```
 
 On a box installed from packages or from an image the script is
-`/usr/lib/sdr-box/scripts/13-voice-codecs.sh`. It does not run on Windows, and there is no
-other voice decoder for Windows yet.
+`/usr/lib/sdr-box/scripts/13-voice-codecs.sh`. On Windows, `sdrdsp` does the same in the
+**SDR box command prompt**:
+
+```bat
+sdrdsp calls codecs dmr
+sdrdsp calls codecs tetra
+sdrdsp calls codecs check
+sdrdsp calls codecs remove
+```
+
+It shows the same notes, asks the same question and builds the same sources. Windows has no
+compiler, so it downloads one for the build ([Zig](https://ziglang.org), 102 MB, with a fixed
+checksum) and deletes it again. `check` turns a made-up call into sound and compares every
+sample with what the decoder of a Linux box makes of it.
 
 For DMR it builds [mbelib](https://github.com/szechyjs/mbelib) from one fixed commit, for TETRA
 the speech decoder of EN 300 395-2 from ETSI's file, whose checksum it compares. On a box
 without internet, name that file with `--zip`. Both go where only `sdrdsp` finds them. They
 read what came over the air, so they run in a process of their own, with limits on time and
-memory. Without them calls are recorded and measured all the same, and `sdrdsp calls sound`
+memory (a job object on Windows). The same recorded call has the same samples on Linux and on
+Windows. A DMR decoder that was built with version 0.28.0 or older differs by one step in one of some
+thousand samples: `remove` and build it again if that matters. Without them calls are recorded and measured all the same, and `sdrdsp calls sound`
 makes the sound later.
 
 ## How far it is proven
@@ -408,7 +421,8 @@ makes the sound later.
 
 No text message from the air has been read yet: both issues ask for one. CI repeats
 everything on made-up signals, the comparisons and the DMR sample, on Debian and Ubuntu
-(`scripts/ci/voice-codecs.sh`, `scripts/ci/tetra-reference.sh`).
+(`scripts/ci/voice-codecs.sh`, `scripts/ci/tetra-reference.sh`). On Windows it builds both
+decoders and compares their samples (`packaging/windows/smoke.ps1`).
 
 ## Reference decoder checks
 
