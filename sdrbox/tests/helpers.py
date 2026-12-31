@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 
 PY = sys.executable
@@ -58,3 +59,13 @@ def amateur_sky(path, epoch):
     ]
     path.write_text(json.dumps(rows))
     return path
+
+
+def readers_gone(timeout=10.0):
+    """Whether the threads that read a program's output have ended.
+
+    processio waits for them for a limited time only, so on a computer that stood still
+    for a moment they can end a little later than the call (#618). None may stay."""
+    return wait_for(
+        lambda: not [t for t in threading.enumerate() if t.name.startswith("child-")], timeout
+    )

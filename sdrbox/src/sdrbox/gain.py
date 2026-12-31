@@ -124,6 +124,8 @@ def station_freq(st: Station, config: Any = None) -> float | None:
         if cmd == "netwatch":  # tuned for the slice it visits first
             slices = netplan.station_slices(st.extra)
             return slices[0].hz if slices else None
+        if cmd == "occupancy":
+            return sum(sdrdsp_jobs.occupancy_span(st.extra)) / 2
         if cmd == "calls":
             channels = callchannels.frequencies(st.extra.get("channels"))
             return sum(channels) / len(channels)

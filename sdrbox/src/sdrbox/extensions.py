@@ -25,6 +25,9 @@ FEATURES: list[str] = [
     "sdrbox.decoders_overview",
     "sdrbox.store",
     "sdrbox.spectrum",
+    # after spectrum: a second look at the same streams
+    "sdrbox.sidebyside",
+    "sdrbox.occupancy",
     "sdrbox.workbench",
     "sdrbox.scheduler",
     # after scheduler: hands it the radios that people book
@@ -120,6 +123,8 @@ FEATURES: list[str] = [
     "sdrbox.online",
     # after survey and adsb: names the directions that they found empty
     "sdrbox.checkup",
+    # after store and metrics: keeps what they count, beside the messages
+    "sdrbox.radiohistory",
     # reads what the others have kept, so that it can say what was done already
     "sdrbox.guide",
     "sdrbox.fieldtests",
@@ -208,7 +213,7 @@ PAGES = {
 # Panels that stand in another order than their features: what you look at
 # comes before what you set up. Any other panel stays behind the one it follows.
 PANEL_ORDER = (
-    "spectrum.js", "rfmap.js", "survey.js", "gain.js", "calibration.js", "clockref.js",
+    "spectrum.js", "occupancy.js", "rfmap.js", "survey.js", "gain.js", "calibration.js", "clockref.js",
 )  # fmt: skip
 
 

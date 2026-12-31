@@ -1739,6 +1739,82 @@ class Store:
             for r in rows
         ]
 
+    def named(self, q: str, kind: str | None = None, limit: int = 100) -> list[tuple[str, str]]:
+        """(kind, ident) of senders whose ident begins with `q`, then of those that the
+        newest messages with that word come from (a flight number, a ship's name).
+        `kind`: one or several with commas, and NO_CALLS, as for search()."""
+        kinds = [k for k in kind.split(",") if k != NO_CALLS] if kind else list(KINDS)
+        marks = ",".join("?" * len(kinds))
+        found: dict[tuple[str, str], None] = {}
+        with self._reading() as db:
+            for form in dict.fromkeys((q, q.upper(), q.lower())):
+                # A range, not LIKE: it goes through the index of the idents.
+                rows = db.execute(
+                    "SELECT DISTINCT ident, kind FROM messages WHERE ident >= ? AND ident < ?"
+                    f" AND +kind IN ({marks}) LIMIT ?",
+                    (form, form + "\U0010ffff", *kinds, limit),
+                )
+                found.update({(r["kind"], r["ident"]): None for r in rows})
+        for m in self.search(q=q, kind=kind, limit=MAX_LIMIT)["items"]:
+            if m["ident"]:
+                found[(m["kind"], m["ident"])] = None
+        return list(found)[:limit]
+
+    def sender(self, kind: str, ident: str) -> dict | None:
+        """One sender in the whole log: how often, first, last, stations, latest message."""
+        with self._reading() as db:
+            r = db.execute(
+                "SELECT count(*) n, min(ts) first, max(ts) last, max(id) latest,"
+                " group_concat(DISTINCT station) stations FROM messages"
+                f" WHERE ident = ? AND +kind = ? AND {self._HEARD}",
+                (ident, kind),
+            ).fetchone()
+            if not r["n"]:
+                return None
+            m = db.execute(
+                "SELECT label, data FROM messages WHERE id = ?", (r["latest"],)
+            ).fetchone()
+        return {
+            "count": r["n"],
+            "first": r["first"],
+            "last": r["last"],
+            "stations": sorted(r["stations"].split(",")),
+            "label": m["label"],
+            "data": m["data"],
+        }
+
+    def of_sender(self, kind: str, ident: str, limit: int, page: int = 5000) -> Iterator[tuple]:
+        """(ts, station, label, data JSON) of one sender, the message stored last first."""
+        before = 2**62
+        while limit > 0:
+            with self._reading() as db:
+                # By id: the index of the idents has them in that order, nothing is sorted.
+                rows = db.execute(
+                    "SELECT id, ts, station, label, data FROM messages"
+                    f" WHERE ident = ? AND id < ? AND +kind = ? AND {self._HEARD}"
+                    " ORDER BY id DESC LIMIT ?",
+                    (ident, before, kind, min(page, limit)),
+                ).fetchall()
+            yield from (tuple(r)[1:] for r in rows)
+            if len(rows) < page:
+                return
+            limit -= len(rows)
+            before = rows[-1]["id"]
+
+    def hours_of(self, kind: str, since: float) -> list[int]:
+        """The hours (since 1970) in which anything of a kind was stored."""
+        out: list[int] = []
+        at = since
+        with self._reading() as db:
+            while True:  # from hour to hour through the index, not over every message
+                r = db.execute(
+                    "SELECT min(ts) FROM messages WHERE kind = ? AND ts >= ?", (kind, at)
+                ).fetchone()
+                if r[0] is None:
+                    return out
+                out.append(int(r[0] // 3600))
+                at = (out[-1] + 1) * 3600
+
     def heard(self, station: str, since: float, until: float) -> bool:
         """Whether a message of this station came in from `since` until just before `until`."""
         with self._reading() as db:

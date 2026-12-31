@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from helpers import wait_for
+from helpers import readers_gone, wait_for
 from sdrbox.cli import main
 from sdrbox.commands import Settings
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
@@ -556,7 +556,7 @@ def test_waterfall_worker_kills_output_overflow(monkeypatch):
     )
     assert code == 1 and len(out.encode()) <= 1024
     assert "waterfall child stdout exceeded 1024 bytes" in err
-    assert not [t for t in threading.enumerate() if t.name.startswith("child-")]
+    assert readers_gone()
 
 
 def test_waterfall_request_budget():

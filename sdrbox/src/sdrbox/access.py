@@ -112,6 +112,7 @@ _LISTS = {
         GET /api/moving
         GET /api/netwatch
         GET /api/netwatch/history
+        GET /api/occupancy
         GET /api/online
         GET /api/openwebrx/continuity.json
         GET /api/perf
@@ -123,6 +124,7 @@ _LISTS = {
         GET /api/point/passes
         GET /api/point/sweep/{sid}
         GET /api/point/sweep/{sid}.csv
+        GET /api/radiohistory
         GET /api/radiolog
         GET /api/radioplan
         GET /api/reception
@@ -186,6 +188,8 @@ _LISTS = {
         GET /api/tetra
         GET /api/tetra/files
         GET /api/tracks
+        GET /api/tracks/find
+        GET /api/tracks/history
         GET /api/tracks/one
         GET /api/tx
         GET /api/tx/console
@@ -271,6 +275,7 @@ _LISTS = {
         POST /api/netwatch/plan
         POST /api/netwatch/start
         POST /api/netwatch/stop
+        POST /api/occupancy/start
         POST /api/pagers/cancel
         POST /api/pagers/decode
         POST /api/pagers/demo

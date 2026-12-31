@@ -35,6 +35,7 @@
     python3 -m sdrdsp tetra   scan rec.sigmf-meta        # TETRA networks, cells, load, encryption flags
     python3 -m sdrdsp tetrapol scan rec.sigmf-meta       # TETRAPOL (Polycom, INPT): cells, load
     python3 -m sdrdsp netwatch hackrf --slice tetra+dmr:460M  # both, on several slices in turn
+    python3 -m sdrdsp occupancy rtlsdr --span 144M:146M  # how much each channel is in use
     python3 -m sdrdsp calls   live rtlsdr --freq 438.5125M    # record clear DMR, TETRA calls
     python3 -m sdrdsp hub     fetch swpc-xray            # public data in, your data out (opt-in)
 
@@ -999,6 +1000,7 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
     part("tetrapol", ".tetrapol.cli")
     part("calls", ".calls.cli")
     part("netwatch", ".netwatch")
+    part("occupancy", ".occupancy")
     part("spacewx", ".spacewx")
     part("adsb", ".adsb")
     part("beacons", ".beacons")

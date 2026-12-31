@@ -198,6 +198,8 @@ def automatic_items() -> list[backup.Item]:
         backup.Item("messages", Path("/var/lib/sdrbox/messages.db"), "sqlite"),
         backup.Item("reception", Path("/var/lib/sdrbox/reception.db"), "sqlite"),
         backup.Item("networks", Path("/var/lib/sdrbox/networks.db"), "sqlite"),
+        backup.Item("occupancy", Path("/var/lib/sdrbox/occupancy.db"), "sqlite"),
+        backup.Item("radio-history", Path("/var/lib/sdrbox/radiohistory.db"), "sqlite"),
         backup.Item("calibration", Path("/var/lib/sdrbox/calibration"), "dir"),
         backup.Item("tdoa-fixes", Path("/var/lib/sdrbox/tdoa"), "dir"),
         backup.Item("tx-audit", Path("/var/lib/sdrbox/tx-audit.jsonl"), "file"),
