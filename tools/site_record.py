@@ -115,6 +115,7 @@ ONCE = [
     # explicit made-up town: replay.js otherwise falls back by path and would
     # answer the demo request with the recorded no-data response.
     "/api/spectrum/sources",
+    "/api/occupancy?days=7",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
     f"/api/rfmap/data?radius=15k&{HERE}",

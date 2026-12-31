@@ -27,6 +27,7 @@ FEATURES: list[str] = [
     "sdrbox.spectrum",
     # after spectrum: a second look at the same streams
     "sdrbox.sidebyside",
+    "sdrbox.occupancy",
     "sdrbox.workbench",
     "sdrbox.scheduler",
     # after scheduler: hands it the radios that people book
@@ -208,7 +209,7 @@ PAGES = {
 # Panels that stand in another order than their features: what you look at
 # comes before what you set up. Any other panel stays behind the one it follows.
 PANEL_ORDER = (
-    "spectrum.js", "rfmap.js", "survey.js", "gain.js", "calibration.js", "clockref.js",
+    "spectrum.js", "occupancy.js", "rfmap.js", "survey.js", "gain.js", "calibration.js", "clockref.js",
 )  # fmt: skip
 
 

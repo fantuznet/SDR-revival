@@ -54,6 +54,8 @@ class Manager:
         self.supervisor.on_line = self._on_line
         self.supervisor.on_lost = self._on_lost
         self.feed: deque = deque(maxlen=1000)
+        # Lines with this "event" go to one feature only: no feed, no message log.
+        self.takers: dict[str, Callable[[str, dict], None]] = {}
         # Functions (station, received, data) -> dict that describe a decode
         # for the live feed (tracks.py: kind, sender, level, n-th time heard).
         self.annotators: list[Callable[[str, float, dict], dict]] = []
@@ -731,6 +733,9 @@ class Manager:
 
     # -- views -----------------------------------------------------------
     def _on_message(self, job: Job, msg: dict) -> None:
+        if (take := self.takers.get(str(msg.get("event")))) is not None:
+            take(job.name, msg)
+            return
         self.publish(job.name, msg)
 
     def publish(self, station: str, data: dict, received: float | None = None) -> None:

@@ -19,6 +19,9 @@
              slices: [tetra:420M, dmr:438.8M], search: [tetra:427M], dwell: 10}
             (`sdrdsp netwatch`: DMR and TETRA networks on several band slices;
             the dashboard's "Networks across radios" panel plans them)
+    occupancy: {device: rtl, run: sdrdsp, command: occupancy, span: 144M:146M, channel: 12.5k}
+            (`sdrdsp occupancy`: how much of the time each channel of a band is in use, kept
+            by the hour for the "Band occupancy" panel; docs/band-occupancy.md)
     calls: {device: rtl, run: sdrdsp, command: calls, channels: [438.5125M, 438.7M]}
             (`sdrdsp calls live`: keeps the clear DMR and TETRA calls and texts of up to 16
             channels in <data dir>/calls, where the box may; docs/clear-traffic.md)
@@ -50,7 +53,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from .config import DeviceSpec, Station
     from .inventory import Device
 
-COMMANDS = ("rx", "record", "multi", "hunt", "invent", "netwatch", "calls", "edge-iq")
+COMMANDS = ("rx", "record", "multi", "hunt", "invent", "netwatch", "occupancy", "calls",
+            "edge-iq")  # fmt: skip
 # Inventions that run on live IQ from a radio, with their default frequency
 # (None: the station gives freq), analysis rate and block length. The same
 # table as sdrdsp/inventions/live.py LIVE (kind "iq"); a test keeps them equal.
@@ -191,6 +195,12 @@ def validate(raw: dict[str, Any]) -> None:
             raise ValueError("sdrdsp netwatch needs a radio: a recording has one slice only")
         if raw.get("freq") is not None:
             raise ValueError("sdrdsp netwatch takes slices: [tetra:420M], not freq")
+    if command == "occupancy":
+        occupancy_options(raw)
+        if source is not None:
+            raise ValueError("sdrdsp occupancy needs a radio: a recording is too short")
+        if raw.get("freq") is not None:
+            raise ValueError("sdrdsp occupancy takes span: 144M:146M, not freq")
     if command == "calls":
         callchannels.parse_channels(raw.get("channels"))
         callchannels.recording_options(raw)
@@ -222,6 +232,41 @@ def validate(raw: dict[str, Any]) -> None:
     for key in ("center", "channel"):
         if key in raw:
             parse_hz(raw[key])
+
+
+def occupancy_span(raw: dict[str, Any]) -> tuple[int, int]:
+    """Lowest and highest frequency of a `command: occupancy` station, Hz."""
+    low, sep, high = str(raw.get("span", "")).partition(":")
+    try:
+        lo, hi = parse_hz(low), parse_hz(high)
+    except ValueError:
+        sep, lo, hi = "", 0, 0
+    if not sep or not 0 < lo < hi <= 6e9:
+        raise ValueError("sdrdsp occupancy needs span: LOW:HIGH, e.g. 144M:146M")
+    return lo, hi
+
+
+# As in sdrdsp/occupancy.py; a test keeps them equal.
+OCCUPANCY_NUMBERS = {"every": (5.0, 600.0), "threshold": (3.0, 40.0)}
+OCCUPANCY_CHANNEL = (1e3, 10e6)
+
+
+def occupancy_options(raw: dict[str, Any]) -> list[str]:
+    """The command line of a `command: occupancy` station, without its radio."""
+    lo, hi = occupancy_span(raw)
+    out = ["--span", f"{lo}:{hi}"]
+    if raw.get("channel") is not None:
+        width = parse_hz(raw["channel"])
+        if not OCCUPANCY_CHANNEL[0] <= width <= OCCUPANCY_CHANNEL[1]:
+            raise ValueError("sdrdsp occupancy: channel is 1k to 10M wide")
+        out += ["--channel", str(width)]
+    for key, (least, most) in OCCUPANCY_NUMBERS.items():
+        if raw.get(key) is not None:
+            value = float(raw[key])
+            if not least <= value <= most:
+                raise ValueError(f"sdrdsp occupancy: {key} is {least:g} to {most:g}")
+            out += [f"--{key}", f"{value:g}"]
+    return out
 
 
 def restarts(st: Station) -> bool:
@@ -367,6 +412,9 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
         return assert_receive_only(_invent_argv(prefix, target, st, spec, s.country))
     if command == "netwatch":
         return assert_receive_only(_netwatch_argv(prefix, target, st, spec, dev.driver))
+    if command == "occupancy":
+        argv = [*prefix, "occupancy", target, "--leased", *occupancy_options(x)]
+        return assert_receive_only([*argv, *hardware_flags(st, spec, dev.driver)])
     if command == "calls":
         argv = [*prefix, "calls", "live", target, "--leased", "--folder"]
         argv += [str(callchannels.folder(s.data_dir)), *hardware_flags(st, spec, dev.driver)]
@@ -513,6 +561,9 @@ def demo_code(st: Station, s: Settings) -> str:
     if x.get("command") == "netwatch":
         given = {**{k: x.get(k) for k in ("slices", "search", "dwell")}, "rate": st.rate}
         return f"from sdrbox import netdemo; netdemo.run({st.device!r}, {given!r})"
+    if x.get("command") == "occupancy":
+        given = {k: x[k] for k in ("span", "channel", "threshold") if x.get(k) is not None}
+        return f"from sdrbox import occupancydemo; occupancydemo.run({st.device!r}, {given!r})"
     if x.get("command") == "calls":
         return (
             f"from sdrbox import callsdemo; callsdemo.run({x['channels']!r}, {x.get('seconds')!r})"

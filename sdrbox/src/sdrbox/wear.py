@@ -216,8 +216,8 @@ def attach(
             notes.append(f"offload: decoded messages copied to {new_db}")
         except (OSError, sqlite3.Error) as exc:
             notes.append(f"offload: could not copy {db} ({exc}); a new database starts")
-    # The long-term summaries (reception.py, nethistory.py) live beside the messages.
-    for name in ("reception.db", "networks.db"):
+    # The long-term summaries (reception.py, nethistory.py, occupancy.py) live beside the messages.
+    for name in ("reception.db", "networks.db", "occupancy.db"):
         kept, new_kept = db.with_name(name), new_db.with_name(name)
         if kept.is_file() and not new_kept.exists():
             try:
