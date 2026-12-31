@@ -63,6 +63,7 @@ ROLES = {
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 MAX_PEOPLE = 200
 MAX_FILE_BYTES = 1 << 20
+LOCK_WAIT_S = 10.0  # for another program that changes the accounts just now
 MAX_LOG = 200  # changes of accounts that are kept
 MIN_PASSWORD, MAX_PASSWORD = 10, 200
 SESSION_MAX_AGE = 30 * 86400
@@ -228,7 +229,35 @@ def _stamp(path: Path) -> tuple | None:
 def _read_regular(path: Path) -> bytes:
     from .tdoa import _read_regular_file
 
-    return _read_regular_file(path, MAX_FILE_BYTES)
+    # Windows does not open a file at the moment another program replaces it.
+    return fileio.patiently(lambda: _read_regular_file(path, MAX_FILE_BYTES))
+
+
+@contextlib.contextmanager
+def _alone(fd: int) -> Iterator[None]:
+    """Hold an open file for this program alone. OSError when it stays taken on Windows."""
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+
+        end = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:  # one byte is enough; it may lie past the end of the file
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(fd, fcntl.LOCK_EX)  # until the file is closed
+        yield
 
 
 def _whole(raw: bytes) -> dict:
@@ -417,11 +446,8 @@ class Accounts:
             fd = os.open(self.path.with_suffix(".lock"), flags, 0o600)
             try:
                 self._to_the_folders_owner(fd)
-                with contextlib.suppress(ImportError):  # Windows: only the lock above
-                    import fcntl
-
-                    fcntl.flock(fd, fcntl.LOCK_EX)
-                yield
+                with _alone(fd):
+                    yield
             finally:
                 os.close(fd)
 

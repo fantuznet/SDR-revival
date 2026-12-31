@@ -5,6 +5,7 @@ import json
 import re
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -32,6 +33,14 @@ FIXED = ("/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc", "/static")
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
     monkeypatch.setattr(accounts, "SCRYPT_LOG_N", 4)
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    """Every address is asked here, also those that ask other computers. None is reached."""
+    for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")  # for the programs it starts, too
+    monkeypatch.setattr(urllib.request, "_opener", None)  # it keeps the proxies it began with
 
 
 @pytest.fixture

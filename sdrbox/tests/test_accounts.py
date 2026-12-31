@@ -4,8 +4,10 @@ import io
 import json
 import os
 import stat
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 from sdrbox.accounts import (
@@ -193,6 +195,26 @@ def test_two_programs_change_the_file(box):
     assert {r["name"] for r in box.rows()} == {f"p{i}" for i in range(16)}
     assert box.rows() == other.rows()
     assert not [p for p in box.path.parent.iterdir() if p.name.startswith(".")]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has the real one")
+def test_two_programs_change_the_file_on_windows(box, monkeypatch):
+    import fcntl
+
+    def locking(fd, mode, _bytes):
+        fcntl.flock(fd, fcntl.LOCK_UN if mode == "off" else fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    windows = SimpleNamespace(LK_NBLCK="on", LK_UNLCK="off", locking=locking)
+    monkeypatch.setitem(sys.modules, "msvcrt", windows)
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    test_two_programs_change_the_file(box)
+
+    monkeypatch.setattr(mod, "LOCK_WAIT_S", 0.1)
+    with open(box.path.with_suffix(".lock"), "rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(AccountError, match="cannot write"):
+            box.add("late", "viewer")
+    box.add("late", "viewer")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="file modes")
