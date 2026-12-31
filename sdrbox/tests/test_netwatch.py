@@ -329,8 +329,11 @@ def test_a_radio_comes_back_from_a_scheduled_run(box, radios):
 def test_a_watch_waits_for_the_radio_of_a_run_in_progress(box, radios):
     """A pass that is being recorded is not cut short: its radio joins afterwards."""
     m = box.manager
-    now = datetime.now().astimezone()
-    sch = Scheduler(m.config, m, clock=lambda: now)
+    # Reproduce the weekday handoff at 18:08. Only the pass below should
+    # reserve the NESDR, even when the example airband schedule overlaps.
+    now = datetime(2026, 12, 31, 17, 58).astimezone()
+    config = dataclasses.replace(m.config, sections={**m.config.sections, "schedules": {}})
+    sch = Scheduler(config, m, clock=lambda: now)
     SchedulerExtension(sch).attach(m)
     run = Run("pass", "watch-2m", "nesdr", now, now + timedelta(minutes=10))
     sch._begin(run, now)
