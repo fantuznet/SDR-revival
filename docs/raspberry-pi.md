@@ -78,7 +78,7 @@ Both images contain the same software, installed by `scripts/01-install.sh
 
 Easiest: download `sdr-box-<version>-pi-raspios-….img.xz` or
 `…-pi-ubuntu-….img.xz` from a [release](https://github.com/fantuznet/sdr-revival/releases),
-with its `.sha256`. Release images carry **no password and no SSH key**,
+with its `.sha256` ([how to check it](release-integrity.md#verify-a-download)). Release images carry **no password and no SSH key**,
 because the repository is public: you set the login on the card before the
 first boot (step 2 below).
 

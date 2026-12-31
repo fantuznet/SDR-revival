@@ -79,7 +79,7 @@ Then look at each band in **Live spectrum**, on the same page:
   bad antenna ([Troubleshooting](troubleshooting.md#a-hackrf-hears-less-with-its-amplifier-on)).
 - **A line that never moves or stops**: **Station check-up** on the System page says whether
   it comes in through the antenna or from the radio itself, and whether a 10 MHz clock leaks
-  ([checkup.md](checkup.md)). It is new in 0.25.0 and was not tried on a real radio yet.
+  ([checkup.md](checkup.md)). It was not tried on a real radio yet.
 
 Then press **Tune now** in **Gain & sensitivity** for the bands you will use
 ([gain.md](gain.md)).
