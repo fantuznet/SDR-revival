@@ -124,6 +124,7 @@ class RefWatch(Extension):
         self.now, self.ask, self.reset = now, ask, reset
         self.settle = settle
         self.seen: dict[str, Seen] = {}
+        self.ports: dict[str, str] = {}  # where each radio was seen last, such as 1-4.2
         self._lock = threading.RLock()  # one look or reset at a time
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -156,6 +157,7 @@ class RefWatch(Extension):
             resolved = dict(self.manager.resolved)
             for name in [n for n in self.seen if n not in resolved]:
                 del self.seen[name]
+                self.ports = {n: p for n, p in self.ports.items() if n != name}
                 self.manager.silent.pop(name, None)
                 self.manager.holders.pop(name, None)
             for name, r in sorted(resolved.items()):
@@ -198,6 +200,9 @@ class RefWatch(Extension):
         if entry is None:
             self._left(name, seen, r)
             return
+        if self.ports.get(name) != entry["port"]:
+            others = {n: p for n, p in self.ports.items() if p != entry["port"]}
+            self.ports = {**others, name: entry["port"]}
         ms = entry["connected_ms"]
         plugged = now - int(ms) / 1000 if ms.isascii() and ms.isdigit() else None
         again = seen.here is False or (

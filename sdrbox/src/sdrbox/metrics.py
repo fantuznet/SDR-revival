@@ -47,6 +47,7 @@ USB_ERROR_RE = re.compile(
     re.IGNORECASE,
 )
 RESET_RE = re.compile(r"usb (\d+-[\d.]+): reset ")
+PORT_RE = re.compile(r"usb (\d+-[\d.]+): (reset |USB disconnect)?")
 KERNEL_CMD = ("journalctl", "-k", "-f", "-n", "0", "-o", "cat", "--no-pager")
 RUNNING = ("starting", "running", "restarting", "held")
 
@@ -143,6 +144,8 @@ class MetricsExtension(Extension):
         self.messages: dict[str, int] = {}
         self.usb_errors = 0
         self.usb_recent: deque = deque(maxlen=20)
+        # (radio, what) -> how often, for the radio history; "" is no radio of this box.
+        self._by_radio: dict[tuple[str, str], int] = {}
         self._seen_overflows: dict[str, int] = {}
         # sdrdsp names its overflows since the start; the marks it follows are
         # counted already. Per station: the last number, and the marks since.
@@ -174,11 +177,37 @@ class MetricsExtension(Extension):
         manager.subscribe("message", self._on_message)
         manager.health_checks.append(self.health)
 
-    def lost(self, owner: str, count: int) -> None:
-        """The radio of `owner`, a station or a view, reported so many overflows."""
+    def lost(self, owner: str, count: int, radio: str | None = None) -> None:
+        """The radio of `owner`, a station or a view, reported so many overflows.
+        `radio` names it where `owner` is no station."""
         if count > 0:
+            if radio is None:
+                find = getattr(self.manager, "station", None)
+                station = find(owner) if find is not None else None
+                radio = station.device if station is not None else None
             with self._lock:
                 self.overflows[owner] = self.overflows.get(owner, 0) + count
+                if radio:
+                    self._add(radio, "lost", count)
+
+    def _add(self, radio: str, what: str, count: int = 1) -> None:
+        self._by_radio[radio, what] = self._by_radio.get((radio, what), 0) + count
+
+    def by_radio(self) -> dict[tuple[str, str], int]:
+        """What was counted since the start: (radio, what) -> how often."""
+        with self._lock:
+            return dict(self._by_radio)
+
+    def _usb_of(self, line: str) -> tuple[list[str], str]:
+        """The radios on the port that a line of the kernel names, also behind a hub there,
+        and what happened."""
+        m = PORT_RE.search(line)
+        if m is None:
+            return [""], "usb-error"
+        what = {"reset ": "usb-reset", "USB disconnect": "usb-gone"}.get(m[2], "usb-error")
+        ports = getattr(getattr(self.manager, "radio_watch", None), "ports", {})
+        found = [n for n, p in dict(ports).items() if p == m[1] or p.startswith(f"{m[1]}.")]
+        return found or [""], what
 
     def _on_lost(self, station: str, count: int) -> None:
         with self._lock:
@@ -232,8 +261,11 @@ class MetricsExtension(Extension):
     def kernel_line(self, line: str) -> bool:
         if not USB_ERROR_RE.search(line) or self._opened_bladerf(line):
             return False
+        radios, what = self._usb_of(line)
         with self._lock:
             self.usb_errors += 1
+            for radio in radios:
+                self._add(radio, what)
             self.usb_recent.append({"time": time.time(), "line": line.strip()[:300]})
         return True
 

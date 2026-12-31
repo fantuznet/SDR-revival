@@ -201,6 +201,8 @@ def default_items(config_path: Path) -> list[Item]:
     items.append(Item("reception", db.with_name("reception.db"), "sqlite"))
     # DMR and TETRA networks per hour (sdrbox/nethistory.py)
     items.append(Item("networks", db.with_name("networks.db"), "sqlite"))
+    # lost samples, USB errors and absences of each radio (sdrbox/radiohistory.py)
+    items.append(Item("radio-history", db.with_name("radiohistory.db"), "sqlite"))
     items.append(Item("calibration", native("/var/lib/sdrbox/calibration"), "dir"))
     items.append(Item("tdoa-fixes", native("/var/lib/sdrbox/tdoa"), "dir"))
     items.append(Item("tx-audit", native("/var/lib/sdrbox/tx-audit.jsonl"), "file"))

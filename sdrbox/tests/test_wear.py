@@ -132,7 +132,7 @@ def test_attach_copies_the_database_and_moves_the_journal(tmp_path):
         assert db.execute("SELECT count(*) FROM m").fetchone() == (1,)
 
 
-@pytest.mark.parametrize("kept", ["reception.db", "networks.db"])
+@pytest.mark.parametrize("kept", ["reception.db", "networks.db", "radiohistory.db"])
 def test_attach_takes_the_histories_along_once(tmp_path, kept):
     target, conf, proc = disk(tmp_path)
     for name in ("messages.db", kept):
@@ -151,7 +151,7 @@ def test_attach_takes_the_histories_along_once(tmp_path, kept):
     new.unlink()
     (tmp_path / kept).write_text("not a database")
     notes = wear.attach(target, "ext4", recorder(), proc, old, conf, link, run_dir)
-    assert any(kept in n and "read again" in n for n in notes)
+    assert any(kept in n and ("read again" in n or "begins anew" in n) for n in notes)
     assert any("decoded messages kept" in n for n in notes)
 
 

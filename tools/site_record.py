@@ -168,6 +168,10 @@ ONCE = [
     "/api/system/alerts",
     "/api/system/host",
     "/api/checkup",
+    "/api/radiohistory?days=1",
+    "/api/radiohistory?days=7",
+    "/api/radiohistory?days=30",
+    "/api/radiohistory?days=90",
     # Transmit: switched off, as on every box until its owner turns it on.
     "/api/tx",
     "/api/tx/console",

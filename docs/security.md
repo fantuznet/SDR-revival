@@ -189,7 +189,8 @@ the stations file and the rest of `/etc/sdrbox` (dashboard token and TLS
 private key included, so the archive is readable by its owner only),
 `/etc/sdr-box.conf`, the TX band
 list, OpenWebRX+'s settings and users, your [field test](field-tests.md) results, and
-consistent copies of the databases with messages, reception and networks. Recordings are left
+consistent copies of the databases with messages, reception, networks and the
+radio history. Recordings are left
 out; they have their own retention.
 
 ```bash
