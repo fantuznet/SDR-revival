@@ -37,7 +37,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the same design at other frequencies. Simulated, not built yet.
 - A [holder for that antenna from a 3D printer](docs/helix-holder/README.md): print files for 9 to 11
   turns and wire of 1.8, 2.5 and 3 mm, with a drill template and the steps. The website's front
-  page and the README show it. Checked on the computer, not printed yet.
+  page and the README show it. Checked on the computer, not printed yet: what is still to be tried is on
+  the list of [field tests](docs/field-tests.md).
 - **Logins and roles for people who share a box** ([accounts.md](docs/accounts.md)):
   viewer, operator and admin, with a People panel on the System page and
   `sudo sdrbox user`. Viewers do not get pager texts and recorded calls.
