@@ -431,8 +431,13 @@ def test_an_open_page_ends_when_its_reader_may_not_read_it_any_more(box, monkeyp
         assert wait_for(lambda: budget.active == 1)
         assert reader.is_alive()
         change(f"p{i}")
-        box.m.publish("ism-433", {"id": i})  # else the next sign of life comes in 15 s
-        reader.join(5)
+        # Something new to send again and again: the stream looks when it has something to send,
+        # and not twice within STILL_EVERY. The next sign of life comes in 15 s only.
+        for k in range(100):
+            box.m.publish("ism-433", {"id": f"{i}-{k}"})
+            reader.join(0.05)
+            if not reader.is_alive():
+                break
         assert not reader.is_alive() and got == [200], i
         assert wait_for(lambda: budget.active == 0)
 
