@@ -132,7 +132,7 @@ def test_attach_copies_the_database_and_moves_the_journal(tmp_path):
         assert db.execute("SELECT count(*) FROM m").fetchone() == (1,)
 
 
-@pytest.mark.parametrize("kept", ["reception.db", "networks.db"])
+@pytest.mark.parametrize("kept", ["reception.db", "networks.db", "occupancy.db"])
 def test_attach_takes_the_histories_along_once(tmp_path, kept):
     target, conf, proc = disk(tmp_path)
     for name in ("messages.db", kept):

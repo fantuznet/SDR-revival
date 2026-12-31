@@ -115,6 +115,12 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
         half = int(st.rate or max(netplan.RATES.values())) // 2
         slices = netplan.station_slices(st.extra)
         return [(int(s.hz) - half, int(s.hz) + half) for s in slices]
+    if st.run == "sdrdsp" and st.extra.get("command") == "occupancy":
+        from .sdrdsp_jobs import occupancy_span
+
+        half = int(st.rate or DEFAULT_RATE) // 2
+        low, high = occupancy_span(st.extra)
+        return [(low - half, high + half)]
     if st.run == "sdrdsp" and st.extra.get("command") == "calls":
         from . import callchannels, netplan
 
