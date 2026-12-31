@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-31: 54 of 411 points proven.
+Compared with the issues on 2026-12-31: 57 of 411 points proven.
 
 ### The computer and its radios
 
@@ -93,19 +93,19 @@ It takes a PC with Debian 13 or Ubuntu 26.04.
 
 #### First run of the RTL-SDR sticks
 
-[Issue 9](https://github.com/fantuznet/sdr-revival/issues/9) · 1 of 4 proven · RTL-SDR · [how it works](bringup.md)
+[Issue 9](https://github.com/fantuznet/sdr-revival/issues/9) · 2 of 4 proven · RTL-SDR · [how it works](bringup.md)
 
 - [ ] Every stick is found, each with a serial number of its own.
-- [ ] “02-check-devices.sh rtlsdr” passes.
+- [x] “02-check-devices.sh rtlsdr” passes. *2026-12-31, RTL-SDR: 2.4 MS/s for 60 seconds without a lost sample, with the repaired script*
 - [x] The aircraft station shows aircraft in the dashboard and in the message log. *2026-12-31, RTL-SDR: 6 aircraft in the message log in 20 minutes of a quiet night, and the one in the air in the panel*
 - [ ] The 433 MHz station decodes sensors.
 
 #### First run of the Airspy R2 and the SpyVerter
 
-[Issue 10](https://github.com/fantuznet/sdr-revival/issues/10) · 2 of 4 proven · Airspy R2 / Mini · [how it works](bringup.md)
+[Issue 10](https://github.com/fantuznet/sdr-revival/issues/10) · 3 of 4 proven · Airspy R2 / Mini · [how it works](bringup.md)
 
 - [x] “airspy_info” answers, and the firmware version is written down. *2026-12-20, Airspy R2: firmware v1.0.0-rc10-6*
-- [ ] “02-check-devices.sh airspy” passes.
+- [x] “02-check-devices.sh airspy” passes. *2026-12-31, Airspy R2: 10 MS/s for 60 seconds, 600 million samples in 60.0 s*
 - [ ] Short wave through a SpyVerter works in OpenWebRX+, with its power from the bias tee.
 - [x] The schedule for the Meteor satellites records a real pass. *2026-12-26, Airspy R2: Meteor-M2-3 at 45°, the full 15 minutes, and the radio given back*
 
@@ -553,14 +553,14 @@ It takes a patch or helix antenna for 1525 to 1660 MHz with an amplifier, and a 
 
 #### Weather balloon, FM station names and GPS interference
 
-[Issue 294](https://github.com/fantuznet/sdr-revival/issues/294) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#radiosonde)
+[Issue 294](https://github.com/fantuznet/sdr-revival/issues/294) · 1 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#radiosonde)
 
 It takes an antenna for 403 MHz, one for FM, and some hours of aircraft.
 
 - [ ] The experiment “radiosonde” hears a balloon at 403 MHz.
 - [ ] The balloon rises on the Map, where SondeHub shows it too.
 - [ ] Its temperature appears after about a minute.
-- [ ] “Find stations” at 98 MHz names the local FM stations within a minute.
+- [x] “Find stations” at 98 MHz names the local FM stations within a minute. *2026-12-31, RTL-SDR: four stations within a minute, the two strong ones with their names*
 - [ ] With the register on the RF map, distances and transmitters look right.
 - [ ] The time of the last scan moves on every few seconds, also on a Raspberry Pi.
 - [ ] GPS interference stays green on a normal day.

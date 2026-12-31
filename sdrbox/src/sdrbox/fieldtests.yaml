@@ -61,7 +61,10 @@ tests:
     doc: bringup.md
     checks:
       - {id: serials, line: "Both detected", text: "Every stick is found, each with a serial number of its own."}
-      - {id: device, line: "./scripts/02-check-devices.sh rtlsdr", text: "“02-check-devices.sh rtlsdr” passes."}
+      - id: device
+        line: "./scripts/02-check-devices.sh rtlsdr"
+        text: "“02-check-devices.sh rtlsdr” passes."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "2.4 MS/s for 60 seconds without a lost sample, with the repaired script"}
       - id: aircraft
         line: "adsb station"
         text: "The aircraft station shows aircraft in the dashboard and in the message log."
@@ -78,7 +81,10 @@ tests:
         line: "airspy_info"
         text: "“airspy_info” answers, and the firmware version is written down."
         proven: {date: 2026-12-20, with: Airspy R2, said: "firmware v1.0.0-rc10-6"}
-      - {id: device, line: "./scripts/02-check-devices.sh airspy", text: "“02-check-devices.sh airspy” passes."}
+      - id: device
+        line: "./scripts/02-check-devices.sh airspy"
+        text: "“02-check-devices.sh airspy” passes."
+        proven: {date: 2026-12-31, with: Airspy R2, said: "10 MS/s for 60 seconds, 600 million samples in 60.0 s"}
       - {id: spyverter, line: "HF via SpyVerter", text: "Short wave through a SpyVerter works in OpenWebRX+, with its power from the bias tee."}
       - id: meteor
         line: "Meteor recorder"
@@ -740,7 +746,10 @@ tests:
       - {id: balloon, line: "Start the experiment radiosonde", text: "The experiment “radiosonde” hears a balloon at 403 MHz."}
       - {id: balloon-map, line: "The balloon is on the Map", text: "The balloon rises on the Map, where SondeHub shows it too."}
       - {id: balloon-temp, line: "The temperature appears", text: "Its temperature appears after about a minute."}
-      - {id: fm, line: "Press Find stations", text: "“Find stations” at 98 MHz names the local FM stations within a minute."}
+      - id: fm
+        line: "Press Find stations"
+        text: "“Find stations” at 98 MHz names the local FM stations within a minute."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "four stations within a minute, the two strong ones with their names"}
       - {id: fm-register, line: "With the Swiss register", text: "With the register on the RF map, distances and transmitters look right."}
       - {id: fm-speed, line: "The last scan time", text: "The time of the last scan moves on every few seconds, also on a Raspberry Pi."}
       - {id: gps, line: "The dot is green", text: "GPS interference stays green on a normal day."}
