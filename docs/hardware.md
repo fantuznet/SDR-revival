@@ -17,7 +17,7 @@ and [full-duplex RX/TX wiring](bladerf.md#full-duplex-rxtx-cabling).
 | RTL-SDR Blog V3 | 24 MHz–1.766 GHz; 0.5–28.8 MHz direct sampling | 8-bit, 2.4 MS/s stable | no | SMA, USB-A | [RTL-SDR Blog V3 user guide](https://www.rtl-sdr.com/v3) |
 | NooElec NESDR | 25 MHz–1.75 GHz | 8-bit, 2.4 MS/s stable | no | SMA or MCX (by model), USB-A | [nooelec.com](https://www.nooelec.com/store/) (pick your model) |
 | Airspy R2 | 24 MHz–1.8 GHz | 12-bit, 10 or 2.5 MS/s | no | SMA, MCX 10 MHz clock input, micro-USB | [airspy.com: Airspy R2](https://airspy.com/airspy-r2/) |
-| [Airspy HF+ Dual Port, Discovery](airspy-hf.md) (not in the box yet) | 9 kHz–31 MHz and 64–260 MHz | up to 18-bit after decimation, 768 kS/s | no | SMA (Dual Port: one for HF, one for VHF), micro-USB | [airspy.com: Dual Port](https://airspy.com/airspy-hf-plus/), [Discovery](https://airspy.com/airspy-hf-discovery/) |
+| [Airspy HF+ Dual Port, Discovery](airspy-hf.md) (not in the box) | 9 kHz–31 MHz and 64–260 MHz | up to 18-bit after decimation, 768 kS/s | no | SMA (Dual Port: one for HF, one for VHF), micro-USB | [airspy.com: Dual Port](https://airspy.com/airspy-hf-plus/), [Discovery](https://airspy.com/airspy-hf-discovery/) |
 | [RTL-SDR Blog V4](more-radios.md) (not in the box) | 500 kHz–1.766 GHz | 8-bit, 2.4 MS/s stable | no | SMA, USB-A | [RTL-SDR Blog V4](https://www.rtl-sdr.com/v4/) |
 | [SDRplay RSP](sdrplay.md) (not in the box) | 1 kHz–2 GHz | 14-bit up to 6 MS/s, 10 MS/s at most | no | SMA, by model also BNC or a terminal | [sdrplay.com](https://www.sdrplay.com/) |
 | SpyVerter R2 | HF up to 60 MHz, shifted up 120 MHz | passive upconverter | no | SMA in/out, bias-T powered, u.FL 10 MHz reference input inside | [airspy.com: SpyVerter R2](https://airspy.com/spyverter-r2/) |

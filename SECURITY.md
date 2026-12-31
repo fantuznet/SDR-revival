@@ -91,7 +91,8 @@ downloaded asset with:
 gh attestation verify PATH --repo fantuznet/SDR-revival
 ```
 
-Follow the checksum procedure in [Releasing](docs/releasing.md). A manifest,
+[Security and release integrity](docs/release-integrity.md) has the whole procedure, what is
+signed on each platform, and which checks run before a release. A manifest,
 SBOM or attestation describes provenance and contents; it does not prove that
 the software is vulnerability-free.
 

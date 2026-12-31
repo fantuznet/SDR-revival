@@ -67,15 +67,16 @@ qualification records: antenna, gain and firmware were not noted.
 | Digital radio networks | `tetra`, `dmr` | bladeRF x115 | see [TETRA](tetra.md) and [DMR](dmr.md) |
 | TETRAPOL networks | `sdrdsp tetrapol` | Airspy R2 | four of five carriers read in short recordings, and an hour of the network watch without lost samples ([tetrapol.md](tetrapol.md#how-far-it-is-proven)) |
 | Weather satellite pictures (Meteor-M2-4) | SatDump | Airspy R2 | 1,680 frames from a pass up to 29°, decoded by hand, and 2,483 from one up to 88°, decoded by itself; 19 pictures each ([satellite-pictures.md](satellite-pictures.md)) |
-| Doppler curves of amateur satellites at 437 MHz | `sdrdsp doppler`, sdrbox | Airspy R2 | four satellites in three recordings, 0.1 to 0.3 ppm from their listed frequencies ([amateur-satellites.md](amateur-satellites.md#the-doppler-shift)) |
+| Doppler curves of amateur satellites at 437 MHz | `sdrdsp doppler`, sdrbox | Airspy R2 | ten satellites named, eight of them within 0.7 ppm of their listed frequencies ([amateur-satellites.md](amateur-satellites.md#the-doppler-shift)) |
 
 The [known senders](inventions.md#known-senders) have not been tried on a radio
 ([#577](https://github.com/fantuznet/SDR-revival/issues/577)).
 
 These experiments ran on the radios and found nothing yet: `gps-tof`,
-`faraday` and `meteors`. Ships (AIS), WSPR, weather balloons and
-the [decoders for amateur satellites](amateur-satellites.md#how-well-the-decoders-work)
-have no real reception on record.
+`faraday` and `meteors`. Ships (AIS), WSPR and weather balloons
+have no real reception on record. Of the
+[decoders for amateur satellites](amateur-satellites.md#limits) only the one for Morse has:
+the names of two satellites and a line of a third, with letters missing. Packets and pictures have none.
 
 ## Hardware snapshot
 

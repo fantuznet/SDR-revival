@@ -14,6 +14,11 @@ synthetic recordings. Hardware checks are a separate, manual step
 | Every night, 02:41 UTC | [nightly.yml](../.github/workflows/nightly.yml) | the heavy suites below; a failed night opens an issue labelled `nightly` |
 | Mondays | [firmware-pins.yml](../.github/workflows/firmware-pins.yml), [base-images.yml](../.github/workflows/base-images.yml) | pinned firmware still matches the vendors' files; a newer Raspberry Pi OS, Ubuntu or Debian base image opens an issue labelled `base-image` |
 | Mondays and pushes to main | [perf.yml](../.github/workflows/perf.yml) | full benchmarks ([benchmarks.md](benchmarks.md)) |
+| Every pull request, pushes to main, Saturdays | [security.yml](../.github/workflows/security.yml) | CodeQL for Python, JavaScript, C and C++ and the workflows; on pull requests also the dependency review ([what it stops](release-integrity.md#checks-that-run)) |
+| Pushes to main | [pages.yml](../.github/workflows/pages.yml) | builds and publishes the [demo website](demo-site.md) |
+| Mondays, and changes to the inventions or the data hub on main | [inventions-soak.yml](../.github/workflows/inventions-soak.yml) | each experiment on 300 made-up scenes, at least 97 % must be right; real data from the platforms |
+| Mondays, and pull requests that touch what fetches data | [live-data.yml](../.github/workflows/live-data.yml) | the online services still answer in the form that the box reads |
+| Changes to the Airspy R2 lab | [airspy-r2.yml](../.github/workflows/airspy-r2.yml) | build and simulations of the [experimental firmware](../firmware/airspy-r2/README.md) |
 | Weekly | [links.yml](../.github/workflows/links.yml) | external links in the docs |
 | Weekly | [field-tests.yml](../.github/workflows/field-tests.yml) | the list of [field tests](field-tests.md#how-the-list-stays-true) still says what the GitHub issues say |
 
@@ -172,7 +177,8 @@ mutmut show sdrbox.units.x_parse_hz__mutmut_4           # what a survivor change
 
 CI pulls from services it does not control: Debian and Ubuntu mirrors,
 container registries and release downloads. Their outages are not test
-failures, so every Linux job starts with the
+failures, so the Linux jobs that build, test or release (CI, nightly, benchmarks, images,
+release) start with the
 [harden action](../.github/actions/harden/action.yml), which runs
 [`scripts/ci/harden.sh`](../scripts/ci/harden.sh) (CI only, never on a box):
 
