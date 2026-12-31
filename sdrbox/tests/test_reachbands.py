@@ -857,3 +857,18 @@ def test_vor_and_transmitters_of_dab_are_in_the_list():
     assert (vor["due"], vor["heard"], vor["who"], vor["counts"]) == (
         2, 1, 1, "looks that found one")  # fmt: skip
     assert row(out, "air")["seconds"] == 10
+
+
+def test_a_silent_source_does_not_make_each_reading_longer():
+    now = [NOW]
+    eng = engine([], clock=lambda: now[0], supervisor=SimpleNamespace(jobs=dict))
+    eng.catch_up(HOME)
+    eng.parts_tick()
+    asked, rows = [], eng.store().rows
+    eng.store().rows = lambda *a, **k: asked.append(a[1]) or rows(*a, **k)
+    for _day in range(5):
+        now[0] += 86400
+        asked.clear()
+        part(eng).read_logs(now[0])
+    assert now[0] - asked[0] <= 2 * 86400 + 900
+    eng.close()

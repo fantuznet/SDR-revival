@@ -652,7 +652,8 @@ class Bands(Part):
                     setup = self.engine._setup_at(setups, home, s["time"])
                     if setup is not None:
                         self.spot(setup["id"], source, s, home)
-                since[name] = max([since[name], *(s["time"] for s in new)])
+                # A silent source moves on too, or each reading would go back further.
+                since[name] = max([since[name], now - 86400.0, *(s["time"] for s in new)])
         hist.save(self.write, bands_logs=since)
 
     def spot(self, setup: int, source: str, s: dict, home: tuple[float, float]) -> None:
