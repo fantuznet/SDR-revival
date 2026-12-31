@@ -36,6 +36,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `sdrdsp rx` and `sdrdsp iq` on a HackRF, a bladeRF or an SDRplay tune beside the channel when
+  no `--center` is given. They tuned exactly to it, where these radios have a constant of
+  their own, and a strong FM station was only hiss. The detectors of the radio menu that wait
+  for a signal on 145.5, 433.5 and 121.5 MHz used the same way (#625).
 - `sdrbox schedule list` shows the satellite passes that the box records. It rated them by
   height alone, and left out the passes chosen by hand. Of two passes that promise the same,
   the box takes the higher one, not the later one (#621).
