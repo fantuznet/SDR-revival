@@ -543,6 +543,7 @@ def make_extension(args, config: Config, manager) -> TxGuard:
         allow_tx=bool(getattr(args, "allow_tx", False)),
         token_set=bool(getattr(args, "token_set", False)),
         off=off,
+        accounts=getattr(args, "accounts", None),
     )
     return guard
 

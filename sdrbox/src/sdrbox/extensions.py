@@ -119,6 +119,7 @@ FEATURES: list[str] = [
     "sdrbox.capabilities",
     "sdrbox.components",
     "sdrbox.system",
+    "sdrbox.accounts",
     "sdrbox.online",
     # after survey and adsb: names the directions that they found empty
     "sdrbox.checkup",
@@ -188,6 +189,7 @@ COMMANDS = {
     "tune": "sdrbox.tune",
     "tx": "sdrbox.txguard",
     "usb-reset": "sdrbox.refwatch",
+    "user": "sdrbox.accounts",
     "weathersats": "sdrbox.weathersats",
 }
 

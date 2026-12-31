@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aprsparse, clocks, logroom, places, safejson, silence, storecare
+from . import access, aprsparse, clocks, logroom, places, safejson, silence, storecare
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object, read_only_uri
 from .paths import native
@@ -44,6 +44,7 @@ from .positions import adsc_frame, adsc_sender, heard_direct
 
 DEFAULT_DB = native("/var/lib/sdrbox/messages.db")
 KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "ham", "other")
+NO_CALLS = "no-calls"  # among the kinds asked for: leave recorded calls out (access.py)
 DECODER_KIND = {
     "readsb": "adsb",
     "dump1090": "adsb",
@@ -1044,6 +1045,9 @@ class Store:
             clauses.append("m.box = ?")
             params.append(box)
         kinds = [k for k in str(kind or "").split(",") if k]
+        if NO_CALLS in kinds:  # who called whom, without what was said (calls.py)
+            kinds.remove(NO_CALLS)
+            clauses.append("NOT (m.kind = 'other' AND instr(m.data, '\"event\": \"call\"'))")
         if area:  # with the kinds: it knows them without reading the messages
             clause, values = places.among(area, "box_messages" if box else "messages", kinds)
             clauses.append(clause)
@@ -1130,7 +1134,7 @@ class Store:
         q, kind, station, since, until, area = filters
         if not area or station or self._tokens(q) or (box and box != ALL_BOXES):
             return None
-        kinds = [k for k in str(kind or "").split(",") if k]
+        kinds = [k for k in str(kind or "").split(",") if k and k != NO_CALLS]
         return places.count(db, area, table, kinds, since, until)
 
     @staticmethod
@@ -1737,15 +1741,18 @@ class Store:
 
     def named(self, q: str, kind: str | None = None, limit: int = 100) -> list[tuple[str, str]]:
         """(kind, ident) of senders whose ident begins with `q`, then of those that the
-        newest messages with that word come from (a flight number, a ship's name)."""
+        newest messages with that word come from (a flight number, a ship's name).
+        `kind`: one or several with commas, and NO_CALLS, as for search()."""
+        kinds = [k for k in kind.split(",") if k != NO_CALLS] if kind else list(KINDS)
+        marks = ",".join("?" * len(kinds))
         found: dict[tuple[str, str], None] = {}
         with self._reading() as db:
             for form in dict.fromkeys((q, q.upper(), q.lower())):
                 # A range, not LIKE: it goes through the index of the idents.
                 rows = db.execute(
                     "SELECT DISTINCT ident, kind FROM messages WHERE ident >= ? AND ident < ?"
-                    " AND (? IS NULL OR kind = ?) LIMIT ?",
-                    (form, form + "\U0010ffff", kind, kind, limit),
+                    f" AND +kind IN ({marks}) LIMIT ?",
+                    (form, form + "\U0010ffff", *kinds, limit),
                 )
                 found.update({(r["kind"], r["ident"]): None for r in rows})
         for m in self.search(q=q, kind=kind, limit=MAX_LIMIT)["items"]:
@@ -2350,6 +2357,9 @@ class StoreExtension(Extension):
         def filters(q, kind, station, since, until, box, near, km, area) -> dict:
             if kind and any(k not in KINDS for k in kind.split(",")):
                 raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
+            if not access.sees_private():
+                asked = kind.split(",") if kind else KINDS
+                kind = ",".join([*(k for k in asked if k != "pager"), NO_CALLS])
             try:
                 return {
                     "q": q,

@@ -13,7 +13,7 @@ from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
-from sdrbox import cli, components, oscompat, regions
+from sdrbox import accounts, cli, components, oscompat, regions
 from sdrbox import config as cfg
 
 # Property tests: fixed examples in pull requests (a red build is never luck),
@@ -56,6 +56,9 @@ def _not_this_computers_box():
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(cfg, "DEFAULT_PATH", Path("/nonexistent/sdrbox-tests/stations.yaml"))
         mp.setattr(cli, "DEFAULT_TOKEN_FILE", Path("/nonexistent/sdrbox-tests/token"))
+        there = Path("/nonexistent/sdrbox-tests")
+        mp.setattr(accounts, "default_file", lambda: there / "accounts.json")
+        mp.setattr(accounts, "TRANSMITTERS", there / "transmitters.json")
         # sdrdsp.site.saved() gives these overrides priority over both files.
         mp.delenv("SDRBOX_LAT", raising=False)
         mp.delenv("SDRBOX_LON", raising=False)

@@ -152,7 +152,7 @@
     const r = await api("/api/tracks/history?" + new URLSearchParams({kind, ident: rest.join(":")}));
     if (picked !== key || !$("tk-past")) return; // another one was picked meanwhile
     if (!r.ok) {
-      $("tk-past").innerHTML = `<div class="empty">${r.status === 404 ? "It is not in the message log." : `Could not read the log (${r.status}).`}</div>`;
+      $("tk-past").innerHTML = `<div class="empty">${r.status === 404 ? "It is not in the message log." : r.status === 403 ? "Your role does not see pagers." : `Could not read the log (${r.status}).`}</div>`;
       return;
     }
     past = {key, html: drawPast(await r.json())};

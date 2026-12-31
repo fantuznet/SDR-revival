@@ -1525,6 +1525,9 @@ or stalled clients. Tune them with `--http-concurrency N`, `--http-backlog N`
 and `--event-clients N`; packaged services can place those options in
 `SDRBOX_ARGS` in `/etc/default/sdrbox`. Excess active requests receive HTTP 503.
 
+When several people share the box, they can log in by name instead, each with
+a role: [accounts.md](accounts.md).
+
 **Log out** in the header ends the browser's login. A new token (run
 `sudo sdrbox token` again and restart) logs every browser out. Every request
 that changes something also needs the header `X-Sdrbox: 1`, so other web
@@ -1538,6 +1541,9 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 
 | Request | What it does |
 | --- | --- |
+| `GET /api/auth` | whether a login is needed and there; on a box with [accounts](accounts.md) also `you`: `name`, `role`, `may` (`look`, `operate`, `manage`, `transmit`), `callsign` |
+| `POST /api/login` | `{token}`, or `{name, password}` on a box with accounts; `fresh` in the answer: this person first chooses a password with `POST /api/account/password` `{old, new}` |
+| `GET` / `POST /api/people`, `POST /api/people/{name}/role`, `/password`, `/off`, `/on`, `DELETE /api/people/{name}` | the People panel, for admins |
 | `GET /api/status` | devices, stations, health, extension data, `editable`. `features` holds `id`, `ok` and `why` per radio, `feature_names` each feature's `label`, `group` and `run` once |
 | `GET /api/events` | server-sent events: `status` with `{status, feed}` when either changes; with `?delta=1`, `status` once and then `delta` with `{status: changed keys, gone, feed_new or feed}` |
 | `GET /api/feed?station=&limit=` | newest decodes first |

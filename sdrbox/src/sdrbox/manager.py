@@ -201,9 +201,10 @@ class Manager:
         if asked.kind == "box":
             if boot is None or boot.name != runs.name:
                 raise RadioKept(f"{device} runs {runs.name} since {since}", radio=device)
-        elif who is not None and who.kind in origin.ASKS and who.where != asked.where:
+        elif who is not None and who.kind in origin.ASKS and who.who != asked.who:
+            started = f"by {who.name}" if who.account else f"from {who.where or who.text()}"
             raise RadioKept(
-                f"{device} runs {runs.name} since {since}, started from {who.where or who.text()}",
+                f"{device} runs {runs.name} since {since}, started {started}",
                 radio=device,
             )
 

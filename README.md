@@ -46,6 +46,7 @@ There are also [digital radio networks](docs/network-watch.md),
 [weather satellites](docs/satellite-pictures.md),
 [amateur satellites](docs/amateur-satellites.md), a [GPS receiver](docs/gps.md),
 [several boxes on one page](docs/fleet.md),
+[logins and roles for people who share a box](docs/accounts.md),
 [your sensors in Home Assistant](docs/home-assistant.md), a [weekly report](docs/station-report.md), a [touch screen](docs/kiosk.md),
 a [wall screen](docs/kiosk.md#wall-view), [which channels are busy at which hours](docs/band-occupancy.md),
 [two antennas compared](docs/side-by-side.md) and

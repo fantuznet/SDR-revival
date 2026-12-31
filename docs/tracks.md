@@ -106,6 +106,7 @@ not count.
   newest 100,000 messages, 300 visits and 92 days, and says when there was more.
 - Tyre-pressure sensors are other people's cars. Their visits would say when somebody comes and
   goes, so they are not listed here at all.
+- On a box with [accounts](accounts.md), viewers find no pagers here.
 - Networks (DMR, TETRA, TETRAPOL) have [a history of their own](network-watch.md#history-over-days).
 
 `GET /api/tracks/find?q=swr` (and `&kind=adsb`) finds senders;

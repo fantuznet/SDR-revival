@@ -67,7 +67,11 @@ from .processio import run_admin as _run
 
 FORMAT = 1
 PROFILE_MEMBER = "profile.yaml"
-SECRET_NAMES = ("token", "*token*", "*.key", "*.pem", "*secret*", "*password*", "*.psk")
+SECRET_NAMES = (
+    *("token", "*token*", "*.key", "*.pem", "*secret*", "*password*", "*.psk"),
+    "transmitters.json*",  # people of one box (accounts.py)
+)
+SECRET_MEMBERS = {("items", "accounts")}  # files that an archive names after the item
 HOST_LOCAL_PROFILE_MEMBERS = {("items", "sdrbox-etc", "tx-enabled")}
 # Boot-time profiles are unprompted inputs, so they have a much smaller budget
 # than an explicitly restored backup (which may legitimately hold a large
@@ -201,6 +205,7 @@ def automatic_items() -> list[backup.Item]:
         backup.Item("tx-audit", Path("/var/lib/sdrbox/tx-audit.jsonl"), "file"),
         backup.Item("gain", Path("/var/lib/sdrbox/gain/tuning.json"), "file"),
         backup.Item("field-tests", Path("/var/lib/sdrbox/fieldtests.json"), "file"),
+        backup.Item("accounts", Path("/var/lib/sdrbox/accounts.json"), "file"),
         backup.Item("openwebrx", Path("/var/lib/openwebrx"), "dir"),
     ]
     if user := login_user():
@@ -215,6 +220,8 @@ def secret_filter(with_secrets: bool):
         if with_secrets:
             return info
         base = info.name.rsplit("/", 1)[-1]
+        if PurePosixPath(info.name).parts in SECRET_MEMBERS:
+            return None
         if any(fnmatch.fnmatch(base, pat) for pat in SECRET_NAMES):
             return None
         return info

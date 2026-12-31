@@ -29,6 +29,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   it was. Tyre sensors are left out ([tracks.md](docs/tracks.md#every-visit-of-a-sender)).
 - A wall view for a spare screen, `/kiosk?mode=wall`: map, radios, problems and newest decodes at
   once, with nothing to press. It opens no radio ([kiosk.md](docs/kiosk.md#wall-view)).
+- **Logins and roles for people who share a box** ([accounts.md](docs/accounts.md)):
+  viewer, operator and admin, with a People panel on the System page and
+  `sudo sdrbox user`. Viewers do not get pager texts and recorded calls.
+  Transmitting is a right of one person, given on the box with their callsign,
+  and the audit log names them. A box without accounts works as before. With
+  the first account the shared token no longer transmits; it still opens
+  everything else. Tested with simulated radios only.
 
 ### Changed
 
