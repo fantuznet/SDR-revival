@@ -1,0 +1,7 @@
+# Released packages of the SDR box: https://github.com/fantuznet/SDR-revival/blob/main/docs/apt-repository.md
+# Off: delete this file, then `sudo apt update`.
+Types: deb
+URIs: https://fantuznet.github.io/SDR-revival/apt
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/sdr-box-archive-keyring.asc

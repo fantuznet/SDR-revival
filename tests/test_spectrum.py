@@ -176,6 +176,25 @@ def test_recording_loops_and_rejects_short_files(tmp_path):
         next(sp.recording(tiny, 1024, fps=10))
 
 
+def test_made_up_radios_differ_on_the_same_band():
+    """What the Side by side panel shows with --simulate: one hears more, one is off."""
+    rate, bins = 2.4e6, 2048
+    win = np.hanning(bins).astype(np.float32)
+
+    def heard(vary):
+        _, iq = next(sp.simulated(433.92e6, rate, bins * 8, fps=10, vary=vary))
+        db = sp.power_db(iq, bins, 8, win)
+        floor = float(np.median(db))
+        low = slice(0, bins // 3)
+        weak = slice(round(0.86 * bins), round(0.9 * bins))
+        return db[low].max() - floor, int(np.argmax(db[low])), db[weak].max() - floor
+
+    first, second, third = heard(0), heard(1), heard(2)
+    assert second[0] < first[0] - 3 < third[0] - 5
+    assert second[1] == first[1] + 1  # 1.2 kHz higher
+    assert first[2] > 20 and third[2] > 20 and second[2] < 6
+
+
 def test_simulated_band_has_its_signals():
     rate, bins = 2.4e6, 1024
     src = sp.simulated(433.92e6, rate, bins * 4, fps=10)

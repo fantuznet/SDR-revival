@@ -49,7 +49,7 @@ A Git checkout has no such list. Its commit must be the one in the release's
 | File | Signature | What the workflow tried before publishing |
 | --- | --- | --- |
 | Windows setup program and zip | **Not signed.** SmartScreen warns about it ([#352](https://github.com/fantuznet/SDR-revival/issues/352)) | zip unpacked and its programs run; setup program installed, updated and removed, on a Windows Server runner |
-| Debian packages (`.deb`) | Not signed, and there is no signed package archive | installed, upgraded and purged on Debian 13 and Ubuntu 26.04 |
+| Debian packages (`.deb`) | The files are not signed. The [apt repository](apt-repository.md#what-the-signature-covers) is, and `apt` checks each package against its signed list | installed, upgraded and purged on Debian 13 and Ubuntu 26.04 |
 | Wheel and source archive | Not signed, not on PyPI | the controller's tests run on the same commit |
 | Live images (`.iso`) | The image is not signed. Its boot loader is the distribution's own signed one, so Secure Boot can stay on | amd64: started in a virtual machine from DVD and stick, installed to a disk; arm64: menu and live session only, and a failed arm64 start does not hold back a release |
 | Raspberry Pi images (`.img.xz`) | Not signed | contents inspected, first start on an emulated Pi 3 |
@@ -69,8 +69,12 @@ their licences and sources.
 | [CodeQL](../.github/workflows/security.yml): Python, JavaScript, C and C++, workflows | every pull request, `main`, Saturdays | a merge with a new alert of high severity. C and C++ are read without building them |
 | [Dependency review](../.github/workflows/security.yml) | every pull request | that check turns red from low severity on. It is not part of the CI gate |
 | Dependabot updates: Actions, Python, containers | Mondays | nothing: it opens a pull request |
+| Dependabot alerts and security updates | when a hole in a dependency becomes known | nothing: it warns the maintainer and opens a pull request if there is a fixed version |
+| GitHub's secret scanning | every push, and the whole history | nothing: it warns the maintainer about known kinds of keys and tokens |
+| GitHub's push protection | every push | a push that holds a known kind of key or token, unless the person who pushes overrides it |
 | [Firmware pins](../.github/workflows/firmware-pins.yml), [base images](../.github/workflows/base-images.yml) | Mondays | nothing: a changed file of a vendor turns it red, a newer image opens an issue |
 | [Nightly tests](../.github/workflows/nightly.yml): random order, thousands of made-up inputs, half an hour under load | every night | nothing: a failed night opens an issue |
+| [Demo website](../.github/workflows/pages.yml) with the apt repository | every push to `main`, and after a release | its deployment: a package without the right checksum and attestation is not signed |
 | [Release](../.github/workflows/release.yml) | a version tag | publication, until every expected file is there with its checksum and attestation |
 
 The result of each run is under [Actions](https://github.com/fantuznet/SDR-revival/actions).
@@ -88,9 +92,6 @@ What the earlier reviews found is in [Security hardening review](security-review
 ## Not in place
 
 - A signature for the Windows programs ([#352](https://github.com/fantuznet/SDR-revival/issues/352)).
-- GitHub's secret scanning with push protection, and Dependabot's own security updates
-  ([#606](https://github.com/fantuznet/SDR-revival/issues/606)).
-- A signed package archive for `apt`.
 - A malware scan of the finished files.
 - A review by an outside security firm, or any certificate.
 
@@ -116,6 +117,7 @@ After publication, with the new tag:
 
 - [ ] The three `gh` commands above pass for `SHA256SUMS` and the Windows setup program.
 - [ ] The release page says **Immutable**.
+- [ ] `apt-cache policy sdrbox` on a box with the apt repository shows the new version after `sudo apt update`.
 - [ ] The links on this page, in [SECURITY.md](../SECURITY.md) and in the README open.
 
 A change to these pages alone needs no new release and no new build.

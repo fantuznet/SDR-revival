@@ -35,6 +35,12 @@ For a [station that moves](gps.md#a-station-that-moves) the weather is asked for
 rounded to about 50 km, so that the questions of a day show no track. No track is written on the
 box either.
 
+apt is not part of this. Where it looks for updates by itself, as on the Raspberry Pi images and a
+system installed from the live stick, it asks the archives of the distribution once a day, and in
+images made after release 0.30.0 also the [apt repository of SDR box](apt-repository.md) on GitHub's
+web server. They learn which package lists are fetched. The switch above does not change that;
+[turning the repository off](apt-repository.md#go-back-a-version-or-turn-it-off) does for SDR box.
+
 ## Only if you switch it on
 
 | What | Who is asked | What they learn | When | Off again |

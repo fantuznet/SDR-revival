@@ -29,6 +29,8 @@
       #p-gadgets [data-fox]
       #fx-go, #fx-stop, #fx-mark, #fx-take, #fx-auto, #fx-drop, #p-fox-hunt [data-forget]
       #sp-go, #sp-stop
+      #sb-go, #sb-stop
+      #oc-start, #oc-running button
       #rm-find, #rm-fetch, #rm-wifi-go, #rm-wigle-go, #rm-m-refresh, #rm-m-go, #rm-m-walk, #rm-terrain-fetch, #rm-terrain-stop, #p-rf-map [data-register]
       #sv-start, #sv-finish, #sv-abandon
       #fm-start, #fm-stop

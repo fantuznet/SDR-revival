@@ -45,6 +45,7 @@ WAY_DEG = 360 // WAYS
 RISE = (-90.0, 5.0, 15.0, 45.0, 90.0)  # elevation: near the horizon to overhead
 TICK_S = 240.0  # the longest time one look at the running stations stands for
 LOGS_S = 600.0  # between two readings of the WSPR and FT8 logs
+ONE_SPOT_S = 900.0  # a station that two programs heard on one band in this time counts once
 MAX_ROWS = 60_000  # of each table
 MOST_LOOKS = 500  # at satellites, waiting for their orbits
 AGAIN_S = 1800.0  # until the orbits are asked for again
@@ -179,12 +180,15 @@ SOURCES = {
     "sensors": Source("Sensors that send their place", "positions", 433.92e6,
                       "ISM sensors 433 MHz", "", "senders"),
     "wspr": Source("WSPR stations", "reports", 14.0956e6,
-                   "a receiver for short wave with wsprd or WSJT-X", "dB as if sent with 1 W",
+                   "a receiver for short wave with wsprd, WSJT-X or OpenWebRX+",
+                   "dB as if sent with 1 W",
                    "stations"),
     "ft8": Source("FT8 and FT4 stations", "reports", 14.074e6,
-                  "a receiver for short wave with WSJT-X or JTDX", "dB", "stations"),
+                  "a receiver for short wave with WSJT-X, JTDX or OpenWebRX+", "dB", "stations"),
 }  # fmt: skip
-LOGS = {"wspr": "WSPR log", "ft8": "FT8 log"}  # the radio of these is not written down
+# From the log files of WSJT-X, JTDX and wsprd, and from OpenWebRX+ by the message log. The
+# radio of these is not written down.
+LOGS = {"wspr": "WSPR spots", "ft8": "FT8 spots"}
 # What the cells of the map are here.
 OF_KIND = {"adsb": "aircraft", "ground": "ground", "ais": "ships", "aprs": "aprs",
            "ism": "sensors", "acars": "acars", "other": "sonde"}  # fmt: skip
@@ -573,7 +577,7 @@ class Bands(Part):
             del self._counted[name]
         if self._sky:
             self.look_up(now)
-        if self.logs and now - self._read_logs >= LOGS_S:
+        if now - self._read_logs >= LOGS_S:
             self._read_logs = now
             self.read_logs(now)
 
@@ -612,30 +616,48 @@ class Bands(Part):
                 v[1], v[2] = min(v[1], since), max(v[2], now)
 
     def read_logs(self, now: float) -> None:
-        """The stations of the WSPR and FT8 logs since the last reading."""
-        from .trafficmap import ft8_log_spots, wspr_log_spots
+        """The stations of the WSPR and FT8 logs, and of OpenWebRX+ in the message log (kind
+        `ham`), since the last reading. One that both have counts once."""
+        from .trafficmap import ft8_log_spots, ham_spots, wspr_log_spots
 
-        assert self.logs is not None
         hist, home = self.engine.history(), self.engine.home()
-        setups = hist.setups()
-        if home is None or not setups:
+        setups, store = hist.setups(), self.engine.store()
+        if home is None or not setups or (self.logs is None and store is None):
             return
         kept = hist.fact("bands_logs") or {}
-        since = {s: float(kept.get(s, now - 86400.0)) for s in LOGS}
-        spots = {
-            "wspr": wspr_log_spots(self.logs[0], since["wspr"] + 0.001, now),
-            "ft8": ft8_log_spots(self.logs[1], since["ft8"] + 0.001, now, []),
-        }
-        for source, found in spots.items():
-            for s in found:
-                setup = self.engine._setup_at(setups, home, s["time"])
-                if setup is not None:
-                    self.spot(setup["id"], source, s, home)
-            since[source] = max([since[source], *(s["time"] for s in found)])
+        since = {k: float(kept.get(k, now - 86400.0)) for s in LOGS for k in (s, f"{s}_messages")}
+        # What was counted before is read again as far as a spot of now can be the same one.
+        early = min(since.values()) - ONE_SPOT_S
+        rows = store.rows("ham", early, until=now, newest=True)[::-1] if store else []
+        for source in LOGS:
+            from_log: list[dict] = []
+            if self.logs is not None:
+                from_log = (
+                    wspr_log_spots(self.logs[0], early, now)
+                    if source == "wspr"
+                    else ft8_log_spots(self.logs[1], early, now, [])
+                )
+            heard = ham_spots(rows, source == "wspr")
+            for name, found, others in (
+                (source, from_log, [s for s in heard if s["time"] <= since[f"{source}_messages"]]),
+                (f"{source}_messages", heard, from_log),
+            ):
+                new = [s for s in found if s["time"] > since[name]]
+                also = defaultdict(list)
+                for s in others:
+                    also[s["call"], s["band"]].append(s["time"])
+                for s in new:
+                    if any(abs(t - s["time"]) < ONE_SPOT_S for t in also[s["call"], s["band"]]):
+                        continue
+                    setup = self.engine._setup_at(setups, home, s["time"])
+                    if setup is not None:
+                        self.spot(setup["id"], source, s, home)
+                # A silent source moves on too, or each reading would go back further.
+                since[name] = max([since[name], now - 86400.0, *(s["time"] for s in new)])
         hist.save(self.write, bands_logs=since)
 
     def spot(self, setup: int, source: str, s: dict, home: tuple[float, float]) -> None:
-        """One station of a log. WSPR says its power: its level as if it had sent with 1 W."""
+        """One station heard. WSPR says its power: its level as if it had sent with 1 W."""
         band = band_of((s.get("mhz") or 0.0) * 1e6)
         if band is None:
             return

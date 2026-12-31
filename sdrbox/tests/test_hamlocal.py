@@ -267,6 +267,26 @@ def test_national_list_before_the_world_list(station, tmp_path):
     assert "ÖVSV" in hamlocal.nearby(*station)["note"]
 
 
+def test_openstreetmap_adds_what_no_directory_lists(station, tmp_path):
+    (tmp_path / "areas").mkdir()
+    snapshot(tmp_path, [dict(SITE, name="HB9LST", tone="77.0")], "hearham")
+    listed = dict(SITE, name="HB9LST", lat=46.15, source="osm")  # 6 km off
+    extra = dict(SITE, name="HB9NEW", input=145025000, source="osm")
+    del extra["mode"]
+    snapshot(tmp_path, [listed, extra], "areas/a.repeaters")
+    snapshot(tmp_path, [extra], "areas/b.repeaters")  # areas overlap
+    result = hamlocal.nearby(*station)
+    assert [(s["name"], s["source"]) for s in result["sites"]] == [
+        ("HB9LST", "hearham"),
+        ("HB9NEW", "osm"),
+    ]
+    assert result["sites"][1]["shift"] == -600000 and result["note"] == ""
+    assert "OpenStreetMap" in hamlocal.chirp_csv(result["sites"])
+    (tmp_path / "hearham.json").unlink()
+    result = hamlocal.nearby(*station)
+    assert result["total"] == 2 and "HearHam" in result["note"]
+
+
 def test_hf_beacons_need_sdrdsp_but_no_position(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
     assert len(hamlocal.hf_beacons(None, NOW)["beacons"]) == 18

@@ -17,7 +17,7 @@
 #   proven  only when the issue says so: {date, with, said}
 # `python3 scripts/ci/field_tests.py compare` compares this file with the issues.
 # An id is stored with the results on a box, so it never changes and is never reused.
-checked: 2026-12-30
+checked: 2026-12-31
 
 areas:
   radios: The computer and its radios
@@ -660,7 +660,7 @@ tests:
         line: "A pass by itself"
         text: "The radio goes to the satellite's frequency for a pass, and back to its station after it."
         proven: {date: 2026-12-27, with: Airspy R2, said: "a night of passes, recorded and decoded without a click, and back to the network watch after each"}
-      - {id: iss, line: "ISS pictures, 31 December", text: "A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027."}
+      - {id: iss, line: "ISS pictures, 31 December", text: "A picture of the ISS on 437.550 MHz, 31 December 2026 to 8 January 2027."}
       - {id: rs40s, line: "RS40S (UmKA-1)", text: "A picture of RS40S on 437.625 MHz."}
       - {id: packets, line: "LASARsat", text: "Packets at 9600 baud of LASARsat or GRBBeta."}
       - {id: morse, line: "RS-44", text: "The Morse beacon of RS-44 on 435.605 MHz."}
@@ -1236,3 +1236,66 @@ tests:
       - {id: ends, line: "Ctrl-C, a closed terminal", text: "Ctrl-C, a closed terminal and “kill” each end the signal."}
       - {id: crystal, line: "sdrbox siggen calibrate with", with: [hackrf], text: "“sdrbox siggen calibrate hackrf --attenuator 60”, on the GPS clock, gives less than 50 ppm, and twice the same within 1 ppm."}
       - {id: strength, line: "The strength at 2 and 8 mA", text: "Its strength at 2 and 8 mA, measured, is not above 14 dBm."}
+  - id: occupancy
+    issue: 611
+    area: radios
+    title: A band watched for a day
+    needs: an antenna for 144 MHz, and a repeater or beacon you know
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    doc: band-occupancy.md
+    page: spectrum
+    panel: p-band-occupancy
+    checks:
+      - {id: known, line: "An RTL-SDR on 144 to 146 MHz", with: [rtlsdr], text: "After an hour on 144 to 146 MHz, a repeater or beacon you know stands on its channel."}
+      - {id: slices, line: "A band wider than the radio's", text: "On a band wider than the radio's sample rate, nothing of one part shows up in the next one."}
+      - {id: own, line: "With the antenna off", text: "With the antenna off, few channels count as in use: those that do are the radio's own carriers."}
+      - {id: strong, line: "A strong station nearby", text: "A strong station nearby does not mark the channels around it at the usual gain."}
+      - {id: night, line: "A night on a schedule", text: "After a night on a schedule the radio goes back to its other station, and the day is hatched."}
+      - {id: load, line: "Processor load and lost samples", text: "Processor load and lost samples stay low while other stations run."}
+  - id: side-by-side
+    issue: 612
+    area: antennas
+    title: Two radios side by side
+    needs: two radios that are free, two antennas, and a splitter for the first check
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    doc: side-by-side.md
+    page: spectrum
+    panel: p-side-by-side
+    checks:
+      - {id: equal, line: "Two equal RTL-SDRs on one antenna", with: [rtlsdr], text: "Two equal RTL-SDRs on one antenna through a splitter differ by less than 1 dB."}
+      - {id: antennas, line: "Two antennas at a fixed gain", text: "With two antennas at a fixed gain on FM or DAB+, the sentence agrees with what you hear."}
+      - {id: swapped, line: "After changing the antenna cables over", text: "After changing the antenna cables over with the panel stopped, the antennas' share changes sides and the radios' share stays."}
+      - {id: shifted, line: "An Airspy R2 beside an RTL-SDR", with: [airspy], text: "An Airspy R2 beside an RTL-SDR: the signals line up, and the shift agrees with Calibration."}
+      - {id: taken, line: "Starting a station on one", text: "Starting a station on one of the two takes that radio back, and the panel names it."}
+      - {id: ten, line: "Ten minutes with both", text: "Ten minutes with both on the box's own computer: no lost samples."}
+  - id: radio-history
+    issue: 613
+    area: radios
+    title: The history of each radio
+    needs: a box that runs for a week
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    doc: monitoring.md#radio-history
+    page: system
+    panel: p-radio-history
+    checks:
+      - {id: use, line: "After a day of normal use", text: "After a day of normal use, the row In use agrees with the stations that ran."}
+      - {id: lost, line: "A real overflow", with: [rtlsdr], text: "A real overflow, such as an RTL-SDR at 3.2 MS/s on a busy computer, stands at the right radio."}
+      - {id: unplug, line: "An RTL-SDR unplugged for ten", with: [rtlsdr], text: "An RTL-SDR unplugged for ten minutes shows a USB disconnect and an absence, at that radio only."}
+      - {id: hub, line: "The same for an RTL-SDR behind", with: [rtlsdr], text: "The same for an RTL-SDR behind a hub."}
+      - {id: bladerf, line: "Opening a bladeRF does not", with: [bladerf], text: "Opening a bladeRF does not show up as a USB reset."}
+      - {id: clock, line: "Calibrations on a warm", with: [rtlsdr], text: "Calibrations on a warm and a cool day show how the clock error of an RTL-SDR moves."}
+  - id: wall-visits
+    issue: 614
+    area: boxes
+    title: The wall view, and the visits of a sender
+    needs: a spare screen, and a message log of some weeks
+    with: []
+    doc: kiosk.md#wall-view
+    page: track
+    panel: p-tracks
+    checks:
+      - {id: day, line: "The wall view on a television", text: "The wall view on a television or monitor for a day: readable from across the room, and still up to date in the evening."}
+      - {id: tablet, line: "The wall view on an old tablet", text: "On an old tablet or a Raspberry Pi with the kiosk, the map moves without stutter."}
+      - {id: back, line: "The computer of the box goes", text: "The computer of the box goes off and on again: the wall says so, and goes on by itself."}
+      - {id: daily, line: "An aircraft that comes every day", text: "An aircraft that comes every day: its visits in Tracks agree with its timetable."}
+      - {id: quick, line: "On a log of 30 days", text: "On a log of 30 days the visits of a busy sender appear within a few seconds."}

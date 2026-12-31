@@ -262,7 +262,9 @@ time for five runs with Python 3.12 and NumPy FFT on a Linux VM.
 The [test fixtures](../tests/test_adsb.py) use known frame contents and
 arrival times. The option costs CPU even on a clean signal. Real-station
 and Raspberry Pi results are still needed
-([#533](https://github.com/fantuznet/SDR-revival/issues/533)).
+([#448](https://github.com/fantuznet/SDR-revival/issues/448)). A
+[filter with the same aim for dump1090](https://github.com/fantuznet/SDR-revival/issues/533)
+did not help at the one real station that tried it.
 
 ## Several receivers on one map
 

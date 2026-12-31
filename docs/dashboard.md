@@ -25,11 +25,11 @@ the demo website is this page fed a recording of
 | **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps; [Field tests](field-tests.md): what was tried on real radios and what was not |
 | **Decoders** | `/decode` | Digital decoders overview (networks, channels heard and watched stations at a glance), Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Station watch](station-watch.md), [Decoder test](decoder-test.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Weather satellites](#weather-satellites-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
-| **Spectrum & RF** | `/spectrum` | Live spectrum, [Direction finding](bearing.md#compare-setups-before-recording), RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
+| **Spectrum & RF** | `/spectrum` | Live spectrum, [Side by side](side-by-side.md), [Band occupancy](band-occupancy.md), [Direction finding](bearing.md#compare-setups-before-recording), RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), [Rules where you stand](#rules-where-you-stand), HF listening (the frequency to tune for FT8, WSPR, time signals or broadcasts, also behind a converter), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
-| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [What goes online](privacy.md), [Station check-up](checkup.md), MQTT and Home Assistant ([when it is set up](home-assistant.md)) |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [What goes online](privacy.md), [Station check-up](checkup.md), [Radio history](monitoring.md#radio-history), MQTT and Home Assistant ([when it is set up](home-assistant.md)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Point** | `/point` | [Point a directional antenna by hand](pointing.md): meter with a tone, compass rose, bearings, antenna pattern, satellite passes; made for a phone |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
@@ -720,7 +720,8 @@ the heading says whether a hunter station runs now. The same data is at
 **Tracks** follows every sender (aircraft, ship, APRS station, pager,
 sensor) over time and across radios and decoders, and links what belongs
 together: an aircraft and its ACARS, one sender heard by several radios,
-hunter bursts a decoder understood, senders always heard together.
+hunter bursts a decoder understood, senders always heard together. With **whole log** it
+finds a sender in all messages kept and lists [every visit](tracks.md#every-visit-of-a-sender).
 **Fox hunt** is a live level meter with a beep for a hidden transmitter,
 with readings, bearings and where they cross. The
 [Point page](pointing.md) is the same for a phone in the field, with a compass. A
@@ -1562,6 +1563,9 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations and bands) and recordings for the live spectrum |
 | `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=&near=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `near=FREQ:SPAN` (Hz, a span of 10 kHz to 1 MHz) asks for the levels around one signal instead of a picture, from all samples up to 3 million a second: a `row` then has `near: {hz, step, mean, peak}` in 1/100 dB (`peak`: the strongest 8 ms), `noise`, `noise_peak`, `full_scale` (the share of overdriven samples) and `at`, the time in the middle of its samples. `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average`. A radio's `row` carries `overflows` and what was [lost](#lost-samples) |
 | `GET /api/spectrum` | the views running now, their pages and rows, and for a radio `overflows`, `lost_s`, `lost_since` and `lost_last` ([lost samples](monitoring.md#lost-samples)) |
+| `GET /api/occupancy?days=&band=`, `POST /api/occupancy/start` | which channels were in use at which hours; start watching a band ([band occupancy](band-occupancy.md#by-hand-and-by-address)) |
+| `GET /api/radiohistory?days=` | each radio over 1, 7, 30 or 90 days ([radio history](monitoring.md#radio-history)) |
+| `GET /api/tracks/find?q=&kind=`, `GET /api/tracks/history?kind=&ident=` | senders in the whole message log, and every visit of one ([tracks.md](tracks.md#every-visit-of-a-sender)) |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `POST /api/gain/calibrate`, `POST /api/gain/amp` | remove a bladeRF x40 or x115's DC offset on the band of `freq`; check whether a HackRF's receive amplifier still works: `{"device", "freq", "pause"}`, and `pause` lets it stop the radio's station meanwhile |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |

@@ -205,6 +205,19 @@ def downlink(sat: Satellite, freq: float | None = None, at: datetime | None = No
     return links[0] if links else None
 
 
+def elsewhere(name: str, pipeline: str, freq: float) -> str:
+    """What to try when a recording of `freq` held nothing: some satellites change over to
+    a second frequency, and nobody tells the box."""
+    sat = find(name)
+    links = [d for d in sat.downlinks if d.service.pipeline == pipeline] if sat else []
+    for d in links:
+        if d.other and d.distance(freq) <= NEAR * d.freq:
+            here = min((d.freq, *d.other), key=lambda f: abs(f - freq))
+            there = " or ".join(f"{f / 1e6:g}" for f in (d.freq, *d.other) if f != here)
+            return f"If the next passes are empty too: {sat.name} sends on {there} MHz at times"
+    return ""
+
+
 def _since(d: Downlink, at: datetime) -> float:
     """Minutes from the last time this broadcast began."""
     at = at.astimezone(UTC)

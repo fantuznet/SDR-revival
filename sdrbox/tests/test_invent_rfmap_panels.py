@@ -279,11 +279,21 @@ def test_sdrdsp_json_kills_bounded_output_overflow(tmp_path, monkeypatch):
     monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(tmp_path))
     monkeypatch.setattr(invent, "PANEL_STDOUT_MAX", 1024)
     monkeypatch.setattr(invent, "PANEL_STDERR_MAX", 1024)
+    started, start = [], invent.Slot.start
+
+    def kept(self, *args, **kwargs):
+        started.append(start(self, *args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(invent.Slot, "start", kept)
     with pytest.raises(invent.PanelError, match="panel child stdout exceeded 1024 bytes"):
         invent.sdrdsp_json(["stdout"], timeout=10)
     with pytest.raises(invent.PanelError, match="panel child stderr exceeded 1024 bytes"):
         invent.sdrdsp_json(["stderr"], timeout=10)
-    assert not [t for t in threading.enumerate() if t.name.startswith("child-")]
+    # Of these two alone: an app of an earlier test may still ask something in the background.
+    mine = tuple(f"-{proc.pid}" for proc in started)
+    assert len(mine) == 2 and all(proc.poll() is not None for proc in started)
+    assert not [t for t in threading.enumerate() if t.name.endswith(mine)]
 
 
 def test_panel_budget_released_after_busy_slot_and_spawn_failure(tmp_path, monkeypatch):

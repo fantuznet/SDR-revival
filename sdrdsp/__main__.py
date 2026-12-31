@@ -35,6 +35,7 @@
     python3 -m sdrdsp tetra   scan rec.sigmf-meta        # TETRA networks, cells, load, encryption flags
     python3 -m sdrdsp tetrapol scan rec.sigmf-meta       # TETRAPOL (Polycom, INPT): cells, load
     python3 -m sdrdsp netwatch hackrf --slice tetra+dmr:460M  # both, on several slices in turn
+    python3 -m sdrdsp occupancy rtlsdr --span 144M:146M  # how much each channel is in use
     python3 -m sdrdsp calls   live rtlsdr --freq 438.5125M    # record clear DMR, TETRA calls
     python3 -m sdrdsp hub     fetch swpc-xray            # public data in, your data out (opt-in)
 
@@ -86,6 +87,8 @@ def _run(tb, seconds=None, meter=None, watches=()):
 
     import threading
 
+    from . import closing
+
     def wait():  # here alone: two threads waiting may hang on Windows (#421)
         tb.wait()
         done["flag"] = True
@@ -108,8 +111,9 @@ def _run(tb, seconds=None, meter=None, watches=()):
     for watch in watches:
         watch.tick(last=True)
     by_itself = done["flag"]
-    tb.stop()
-    waiter.join()
+    with closing.limited():
+        tb.stop()
+        waiter.join()
     return by_itself
 
 
@@ -996,6 +1000,7 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
     part("tetrapol", ".tetrapol.cli")
     part("calls", ".calls.cli")
     part("netwatch", ".netwatch")
+    part("occupancy", ".occupancy")
     part("spacewx", ".spacewx")
     part("adsb", ".adsb")
     part("beacons", ".beacons")

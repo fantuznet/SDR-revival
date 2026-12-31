@@ -106,3 +106,19 @@ def test_pytest_markers_are_documented():
     markers = [m.split(":")[0] for m in conf["tool"]["pytest"]["ini_options"]["markers"]]
     testing = (ROOT / "docs/testing.md").read_text(encoding="utf-8")
     assert [m for m in markers if f"`{m}`" not in testing] == []
+
+
+def test_every_data_file_is_in_the_package():
+    """A file that the list leaves out is missing after `pip install`, not in a checkout (#603)."""
+    here = Path(__file__).resolve().parents[1]
+    listed = tomllib.loads((here / "pyproject.toml").read_text(encoding="utf-8"))
+    patterns = listed["tool"]["setuptools"]["package-data"]["sdrbox"]
+    package = here / "src" / "sdrbox"
+    data = {
+        p.relative_to(package).as_posix()
+        for p in package.rglob("*")
+        if p.is_file() and p.suffix != ".py" and "__pycache__" not in p.parts
+    }
+    packed = {p.relative_to(package).as_posix() for g in patterns for p in package.glob(g)}
+    assert data - packed == set()
+    assert all(any(package.glob(g)) for g in patterns), "a pattern that matches nothing"

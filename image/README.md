@@ -447,7 +447,8 @@ What the script does:
    images), then removes the compiler and headers that only the build needed
    ([purge-build-tools.sh](purge-build-tools.sh)). It also enables the
    first-boot wizard, automatic security updates
-   ([common/security-updates.sh](common/security-updates.sh)) and the firewall, installs SoapyRemote disabled until an
+   ([common/security-updates.sh](common/security-updates.sh)), the
+   [apt repository](../docs/apt-repository.md) for new releases and the firewall, installs SoapyRemote disabled until an
    exact management/VPN peer is configured, and removes the SSH host keys (the
    Pi makes its own at first boot).
 3. Writes `user-data`, `network-config` and `meta-data` for cloud-init to the

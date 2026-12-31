@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 411 points proven.
+Compared with the issues on 2026-12-31: 49 of 434 points proven.
 
 ### The computer and its radios
 
@@ -374,6 +374,32 @@ It takes the generator board, its USB adapter, an SMA cable and attenuators of 6
 - [ ] “sdrbox siggen calibrate hackrf --attenuator 60”, on the GPS clock, gives less than 50 ppm, and twice the same within 1 ppm.
 - [ ] Its strength at 2 and 8 mA, measured, is not above 14 dBm.
 
+#### A band watched for a day
+
+[Issue 611](https://github.com/fantuznet/sdr-revival/issues/611) · 0 of 6 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](band-occupancy.md)
+
+It takes an antenna for 144 MHz, and a repeater or beacon you know.
+
+- [ ] After an hour on 144 to 146 MHz, a repeater or beacon you know stands on its channel.
+- [ ] On a band wider than the radio's sample rate, nothing of one part shows up in the next one.
+- [ ] With the antenna off, few channels count as in use: those that do are the radio's own carriers.
+- [ ] A strong station nearby does not mark the channels around it at the usual gain.
+- [ ] After a night on a schedule the radio goes back to its other station, and the day is hatched.
+- [ ] Processor load and lost samples stay low while other stations run.
+
+#### The history of each radio
+
+[Issue 613](https://github.com/fantuznet/sdr-revival/issues/613) · 0 of 6 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](monitoring.md#radio-history)
+
+It takes a box that runs for a week.
+
+- [ ] After a day of normal use, the row In use agrees with the stations that ran.
+- [ ] A real overflow, such as an RTL-SDR at 3.2 MS/s on a busy computer, stands at the right radio.
+- [ ] An RTL-SDR unplugged for ten minutes shows a USB disconnect and an absence, at that radio only.
+- [ ] The same for an RTL-SDR behind a hub.
+- [ ] Opening a bladeRF does not show up as a USB reset.
+- [ ] Calibrations on a warm and a cool day show how the clock error of an RTL-SDR moves.
+
 ### DMR, TETRA and TETRAPOL networks
 
 #### TETRA networks on the air
@@ -512,7 +538,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 - [x] “Satellites worth recording” lists tonight's passes with reasons. *2026-12-27, Airspy R2: 89 passes of 33 satellites with their reasons, and four AMSAT reports*
 - [x] The radio goes to the satellite's frequency for a pass, and back to its station after it. *2026-12-27, Airspy R2: a night of passes, recorded and decoded without a click, and back to the network watch after each*
-- [ ] A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027.
+- [ ] A picture of the ISS on 437.550 MHz, 31 December 2026 to 8 January 2027.
 - [ ] A picture of RS40S on 437.625 MHz.
 - [ ] Packets at 9600 baud of LASARsat or GRBBeta.
 - [ ] The Morse beacon of RS-44 on 435.605 MHz.
@@ -808,6 +834,19 @@ It takes a phone, on the box's https address.
 
 - [ ] “My position” in the Fox hunt works on a phone, after the box's certificate was accepted.
 
+#### Two radios side by side
+
+[Issue 612](https://github.com/fantuznet/sdr-revival/issues/612) · 0 of 6 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](side-by-side.md)
+
+It takes two radios that are free, two antennas, and a splitter for the first check.
+
+- [ ] Two equal RTL-SDRs on one antenna through a splitter differ by less than 1 dB.
+- [ ] With two antennas at a fixed gain on FM or DAB+, the sentence agrees with what you hear.
+- [ ] After changing the antenna cables over with the panel stopped, the antennas' share changes sides and the radios' share stays.
+- [ ] An Airspy R2 beside an RTL-SDR: the signals line up, and the shift agrees with Calibration.
+- [ ] Starting a station on one of the two takes that radio back, and the panel names it.
+- [ ] Ten minutes with both on the box's own computer: no lost samples.
+
 ### Transmit
 
 #### First transmission, into a dummy load
@@ -954,5 +993,17 @@ It takes a home with an MQTT broker, a weather sensor in reach, and OpenWebRX+ o
 - [ ] After a restart of the broker, of Home Assistant and of the box, everything comes back by itself.
 - [ ] FT8 that OpenWebRX+ decodes on a real band is in the message log and in the callsign log.
 - [ ] APRS stations or ships that OpenWebRX+ decodes are on the Map at the right place.
+
+#### The wall view, and the visits of a sender
+
+[Issue 614](https://github.com/fantuznet/sdr-revival/issues/614) · 0 of 5 proven · [how it works](kiosk.md#wall-view)
+
+It takes a spare screen, and a message log of some weeks.
+
+- [ ] The wall view on a television or monitor for a day: readable from across the room, and still up to date in the evening.
+- [ ] On an old tablet or a Raspberry Pi with the kiosk, the map moves without stutter.
+- [ ] The computer of the box goes off and on again: the wall says so, and goes on by itself.
+- [ ] An aircraft that comes every day: its visits in Tracks agree with its timetable.
+- [ ] On a log of 30 days the visits of a busy sender appear within a few seconds.
 
 <!-- field tests: end -->

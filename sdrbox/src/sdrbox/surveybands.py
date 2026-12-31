@@ -61,6 +61,16 @@ class Slice:
             return inside, min(max(upto, start + 1), s.high), newest
         return [], newest, newest
 
+    def rows(self, kind: str, since: float, until: float, newest: bool = False) -> list[tuple]:
+        """As Store.rows, with nothing from outside the surveys."""
+        out: list[tuple] = []
+        for s in self.spans:
+            if kind not in s.without:
+                low, high = max(since, s.since), min(until, s.until)
+                if low < high:
+                    out += self.store.rows(kind, low, until=high, newest=True)
+        return sorted(out, key=lambda r: r[0], reverse=newest)
+
 
 class Window(Reception):
     """The reception map of one survey: its radios and antennas, its time, its place."""
@@ -143,9 +153,9 @@ class Window(Reception):
         part.look_up(self.until)
         hist.save(part.write)
         part.logs = self._logs()
-        if part.logs:
-            hist.set_facts(bands_logs=dict.fromkeys(reachbands.LOGS, self.run["started"]))
-            part.read_logs(self.until)
+        read = [k for s in reachbands.LOGS for k in (s, f"{s}_messages")]
+        hist.set_facts(bands_logs=dict.fromkeys(read, self.run["started"]))
+        part.read_logs(self.until)
         out = part.answer(0, number)
         if self.earlier:
             # A different filter, feed or amplifier can move every level.

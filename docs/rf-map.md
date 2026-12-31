@@ -582,9 +582,18 @@ These columns are optional, and an empty cell means unknown:
 
 The CLI equivalent is `sdrdsp rfmap import repeaters sites.csv`.
 The limit is 2 MiB per file and 10,000 listings after merging. A bad
-row rejects the import before replacing the existing list. Records match
-on callsign, output frequency and coordinates rounded to five decimal
-places. **Kept areas → Forget** removes the imported directory.
+row rejects the import before replacing the existing list. A row without
+any position is left out, and the import says how many were.
+
+The CSV that you download yourself from
+[ukrepeater.net](https://www.ukrepeater.net/) goes in as it is: `txMHz` is the
+output, `rxMHz` the input, and the columns `ANALOG`, `DMR`, `DSTAR` and
+`FUSION` make the mode. An unclear row in it is left out too, not refused.
+Its columns are known from other programs that read it. The real file has not
+been tried here.
+
+Records match on callsign, output frequency and coordinates rounded to
+five decimal places. **Kept areas → Forget** removes the imported directory.
 OpenStreetMap data stays with the downloaded area. When the callsign,
 output and rounded coordinates match, your CSV takes precedence, then
 OpenStreetMap, then the ÖVSV, then HearHam. Different outputs at a shared site stay separate.

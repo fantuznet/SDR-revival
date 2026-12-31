@@ -7,7 +7,7 @@ dashboard, next to the ADS-B receivers, GPS, TDOA and Gadgets panels.
 | Panel | What it does | Data |
 | --- | --- | --- |
 | **Decoded** (live feed, Overview page) | every decode with what it is, its sender, signal level, radio and frequency, how often heard, which other stations heard it | `meta` of `/api/feed` and `/api/events` |
-| **Tracks** | every sender in a time window, its timeline and levels per station, and the links between senders | `GET /api/tracks`, `GET /api/tracks/one` |
+| **Tracks** | every sender in a time window, its timeline and levels per station, the links between senders, and [every visit](#every-visit-of-a-sender) of one | `GET /api/tracks`, `/api/tracks/one`, `/api/tracks/find`, `/api/tracks/history` |
 | **Fox hunt** | a live level meter with a beep, measured levels by place, bearing lines and their crossing, and what else the box saw on that frequency | `GET /api/fox`, `POST /api/fox/reading`, `POST /api/fox/bearing` |
 | **Gadgets** | the sensor bestiary and the signal hunter (with what a decoder made of each burst) | `GET /api/gadgets` |
 
@@ -84,6 +84,35 @@ off the reporting station's path.
 
 To get an alert when a watched sender returns, set `ident`, `back_after`
 (at least 30 minutes) and `alert` in a [rule](maintenance.md#rules-react-to-what-the-box-hears).
+
+### Every visit of a sender
+
+The windows end at 7 days. To see how often one aircraft, ship, callsign or sensor came in all the
+time that the message log covers, choose **whole log** and type the start of its call, name or
+number, then click it. **Every visit in the message log** under a sender's timeline does the same.
+
+| Part | What it says |
+| --- | --- |
+| Sentence | messages, visits and days, the first and the last time, the hour of the day it was heard on most days, and the strongest message |
+| Calendar | a row for each day, a column for each hour. Filled: heard. Dot: not heard, though others of its kind were. Blank: nothing of its kind was received, so the box cannot tell |
+| Strongest level over time | per station, when the decoder reports levels |
+| Table | each visit: when, how long, how many messages, which stations heard it, and how far away it was |
+
+A visit ends when nothing was heard for more than half an hour. Recordings that you played again do
+not count.
+
+- The log goes back 30 days unless `store:` in the stations file says otherwise
+  ([how large it may get](../sdrbox/README.md#how-large-it-may-get)). The answer has at most the
+  newest 100,000 messages, 300 visits and 92 days, and says when there was more.
+- Tyre-pressure sensors are other people's cars. Their visits would say when somebody comes and
+  goes, so they are not listed here at all.
+- On a box with [accounts](accounts.md), viewers find no pagers here.
+- Networks (DMR, TETRA, TETRAPOL) have [a history of their own](network-watch.md#history-over-days).
+
+`GET /api/tracks/find?q=swr` (and `&kind=adsb`) finds senders;
+`GET /api/tracks/history?kind=adsb&ident=4b1805` gives `visits`, `hours` and `listened` (numbers of
+hours since 1970, UTC) and `levels`. Measured on a log of 1,000,000 made-up messages: 0.07 to 0.37 s
+for a search, 0.004 s for an aircraft, 0.55 s for a sensor with 83,000 messages.
 
 ### Links
 

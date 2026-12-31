@@ -33,6 +33,7 @@ stores, like `sdrdsp invent` and `sdrdsp rfmap` do.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -235,6 +236,8 @@ def rfmap(
         bounds = {"south": s_, "west": w_, "north": n_, "east": e_}
         data = rstore.coverage(folder, bounds)
         scene = cli.load_scene(folder, bounds)
+        with contextlib.suppress(OSError):  # a folder that this user can only read
+            rstore.list_repeaters(folder)
         near = rstore.points(folder, bounds)
         pts = [p for p in near if measured.same_band(p["freq"], freq)]
         other_band = len(near) - len(pts)

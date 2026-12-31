@@ -12,8 +12,10 @@ from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import SESSION_MAX_AGE, create_app, session_value, valid_session
+from starlette.datastructures import URL
 
 from sdrbox import config as cfg
+from sdrbox import web
 
 
 def test_status_after_autostart(client):
@@ -90,6 +92,35 @@ def test_dashboard_file_etag_takes_precedence_over_date(token_client):
     assert updated.status_code == 200 and updated.content == first.content
     headers["If-None-Match"] += ", W/" + first.headers["etag"]
     assert token_client.get(path, headers=headers).status_code == 304
+
+
+def test_a_range_of_very_many_parts_gets_the_whole_file(token_client):
+    path = "/static/theme.js"
+    whole = token_client.get(path).content
+    part = token_client.get(path, headers={"Range": "bytes=0-9"})
+    if part.status_code == 206:  # Starlette before 0.39 knows no ranges
+        assert part.content == whole[:10]
+    many = "bytes=" + ",".join(f"{i}-{i}" for i in range(0, 2 * web.MAX_RANGES + 2, 2))
+    answer = token_client.get(path, headers={"Range": many})
+    assert answer.status_code == 200 and answer.content == whole
+
+
+@pytest.mark.parametrize("name", ["%5C%5Cbox.invalid%5Cshare", "vendor%5Cx.js", "C:/x.js"])
+def test_static_files_are_never_looked_for_elsewhere(token_client, monkeypatch, name):
+    looked = []
+    monkeypatch.setattr(
+        web.DashboardFiles, "lookup_path", lambda self, path: looked.append(path) or ("", None)
+    )
+    assert token_client.get(f"/static/{name}").status_code == 404
+    assert not looked
+    assert token_client.get("/static/nothing.js").status_code == 404 and looked
+
+
+def test_the_login_check_reads_the_path_of_the_router(token_client, monkeypatch):
+    url = URL("http://testserver/static/theme.js")
+    monkeypatch.setattr(web.Request, "url", property(lambda self: url))
+    assert token_client.get("/api/status").status_code == 401
+    assert token_client.post("/api/refresh").status_code == 401
 
 
 def test_browser_boundary_headers_hosts_and_api_cache(client):

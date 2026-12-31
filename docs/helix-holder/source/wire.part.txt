@@ -1,0 +1,15 @@
+partdown 3
+part "Copper wire" {
+  material "Copper" (density: 8960 kg/m3)
+  color "#c4733b"
+  bought
+  designation "Bare copper wire, 2 m"
+  param turns: count = 10 in 9..11 "Turns"
+  param wire = 2.5 mm in 1.5..3.5 mm "Wire thickness"
+  param inner_d = 55 mm in 50..60 mm "Inner diameter"
+  param pitch = 28 mm in 25..30 mm "From turn to turn"
+  param low = 3.5 mm in 2..8 mm "Middle of the wire above the plate"
+  // The first quarter turn is flat, the rest climbs as a right-handed screw.
+  coil = tube(along: helix(d: inner_d + wire, pitch: [0.01 mm, 0.01 mm, pitch, pitch], turns: [0.245, 0.01, turns - 0.255], about: place(origin: [0, 0, low], z: [0, 0, 1], x: [1, 0, 0])), d: wire)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

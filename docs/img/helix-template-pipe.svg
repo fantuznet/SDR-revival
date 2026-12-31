@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 297" width="210mm" height="297mm" role="img"><title>Template in real size for the drain pipe, level 1</title><style>text{font-family:Inter,Helvetica,Arial,sans-serif;font-size:3.4px;fill:#1d2330}.s{font-size:2.8px;fill:#5b6472}.h{font-weight:bold;font-size:5px}.b{font-weight:bold}</style>
+<rect width="210" height="297" fill="#fff"/>
+<text x="20" y="13" class="h" text-anchor="start">Level 1: wrap this around the DN50 pipe</text>
+<text x="20" y="19" class="s" text-anchor="start">Cut out along the grey line, printed side out, lower edge on the plate. The brown lines meet at the seam.</text>
+<text x="20" y="23" class="s" text-anchor="start">The wire lies on the brown line, 9 turns. Cut the small notch at S out of the pipe: there the cable comes through.</text>
+<rect x="20.0" y="28.0" width="157.1" height="253.0" fill="none" stroke="#9aa3b2" stroke-width="0.3"/>
+<rect x="177.1" y="28.0" width="10.0" height="253.0" fill="#eef1f6" />
+<text transform="translate(183.1,171.0) rotate(-90)" class="s">glue the other edge over this strip</text>
+<line x1="59.3" y1="279.0" x2="88.7" y2="279.0" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="88.7" y1="279.0" x2="177.1" y2="263.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="263.2" x2="177.1" y2="235.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="235.2" x2="177.1" y2="207.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="207.2" x2="177.1" y2="179.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="179.2" x2="177.1" y2="151.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="151.2" x2="177.1" y2="123.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="123.2" x2="177.1" y2="95.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="95.2" x2="177.1" y2="67.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="67.2" x2="177.1" y2="39.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<line x1="20.0" y1="39.2" x2="59.3" y2="32.2" stroke="#b8651b" stroke-width="0.8" stroke-linecap="round"/>
+<rect x="55.3" y="276.0" width="8.0" height="5.0" fill="none" stroke="#1f5fd0" stroke-width="0.4"/>
+<text x="59.2699" y="274" class="b" text-anchor="middle">S, start</text>
+<text x="62.2699" y="38.25" class="b" text-anchor="start">end</text>
+<text x="94.7223" y="264" class="s" text-anchor="start">up to here it lies low, then it climbs</text>
+<line x1="88.7" y1="278.0" x2="93.7" y2="265.0" stroke="#5b6472" stroke-width="0.2"/>
+<line x1="20.0" y1="288.0" x2="120.0" y2="288.0" stroke="#000" stroke-width="0.4"/><line x1="20.0" y1="286.0" x2="20.0" y2="290.0" stroke="#000" stroke-width="0.4"/><line x1="120.0" y1="286.0" x2="120.0" y2="290.0" stroke="#000" stroke-width="0.4"/><text x="123" y="289" class="s" text-anchor="start">100 mm long. If it is not: print at 100 %, do not fit.</text>
+</svg>

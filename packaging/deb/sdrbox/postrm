@@ -63,6 +63,17 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
   systemctl --system daemon-reload >/dev/null || true
 fi
 
+# The key of the apt repository goes with this package (docs/apt-repository.md).
+# A source that names a missing key makes every later `apt update` fail.
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  source_file=$root/etc/apt/sources.list.d/sdr-box.sources
+  key=/usr/share/keyrings/sdr-box-archive-keyring.asc
+  if [ ! -e "$root$key" ] && grep -qsx "Signed-By: $key" "$source_file"; then
+    rm -f -- "$source_file"
+    echo "sdrbox: removed $source_file, its key is gone with the package" >&2
+  fi
+fi
+
 if [ "$1" = purge ]; then
   if command -v deb-systemd-helper >/dev/null 2>&1; then
     deb-systemd-helper purge 'sdrbox.service' 'sdrbox-firstboot.service' 'sdrbox-profile.service' 'sdrbox-profile-packages.service' 'sdrbox-gpu.service' 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-find-radios.path' 'sdrbox-clean.timer' 'sdrbox-clean.service' 'sdr-box-firewall.service' 'sdrbox-archive.socket' 'sdrbox-backup.timer' >/dev/null || true

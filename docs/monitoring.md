@@ -216,6 +216,64 @@ the seconds that were not recorded.
 All of this was tested with made-up drivers that lose a known number of samples,
 with and without a report. No radio took part.
 
+## Radio history
+
+The counters above begin at zero with each start of sdrbox. The panel **Radio
+history** on the System page keeps them, and shows each radio over the last day,
+7, 30 or 90 days on one time axis:
+
+| Row | What it shows | From |
+| --- | --- | --- |
+| In use | the station that ran, or a line while the radio was idle. Blank: sdrbox did not run | each start and stop, and the health check |
+| Out of use | how much of the time the radio was not on USB, did not answer, or its station had given up | the health check, every 5 minutes |
+| Lost samples | how often [samples were lost](#lost-samples), in stations and in the live spectrum | the counters |
+| USB errors | resets, disconnects and other errors in the kernel log | the counters |
+| Restarts | sdrbox started a station again after it stopped by itself | the counters |
+| Clock, ppm | what each [calibration](calibration.md) and GPS check measured | the calibration log |
+
+Rows with nothing in them are left out. Point at a moment, tap it, or use the
+arrow keys, and every radio says what it did then. **What went wrong, as a list**
+has the same as text.
+
+How to read it:
+
+- **Lost samples and USB errors at the same time**: a cable, a hub or its power.
+  Try another cable and a port on the computer itself.
+- **Lost samples alone**: the computer was busy or the sample rate is high. See
+  which stations ran on the other radios at that moment.
+- **Several radios with USB errors at the same moment**: what they share, so the
+  hub, its power supply or the computer's USB controller.
+- **A clock error that goes up and down with the day**: temperature. RTL-SDR
+  sticks do this most. A radio on an external clock should stay flat, and a step
+  there means that it lost its reference.
+- **Out of use without USB errors**: the station's program or its settings, not
+  the cable. The station's log says more.
+
+What it cannot tell:
+
+- An absence shorter than the health check's 5 minutes can go unseen. Its USB
+  disconnect is counted all the same.
+- A USB error counts for a radio when the kernel names the port that the radio is
+  on, or a hub before it. The others are named above the chart, as errors that
+  belong to none of the radios.
+- Without the kernel log, or with `--no-metrics`, the panel says that USB errors
+  or lost samples are not counted. An empty row is then not good news.
+- It asks nothing of a radio, so a clock error appears only when something
+  measured it.
+
+The history is in `radiohistory.db` beside the messages, for 90 days, and is part
+of the [backup](security.md#backups). Measured with 5 made-up radios it takes about 0.1 MB
+a month, and 0.4 MB when each radio changes its station 40 times a day and loses
+samples in 5 % of the time, plus up to 4 MB for SQLite's own log. A power cut
+loses at most the last 15 minutes of what a radio did. Simulated radios keep
+their history only in memory, and the demo shows a made-up one that says so.
+
+`GET /api/radiohistory?days=1|7|30|90` gives the same as JSON. `radios` has for
+each one `columns` (what it did, in seconds per `step_s`), `counts` (`lost`,
+`usb-reset`, `usb-gone`, `usb-error`, `restarts` as `[column, number]`), `clock`
+(`[time, ppm, …]`), and `known_s`, `away_s` and `failed_s`. `events` is the list,
+newest first.
+
 ## Prometheus and Grafana
 
 `GET /metrics` serves the Prometheus text format. It needs the same login as

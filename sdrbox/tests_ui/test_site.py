@@ -150,8 +150,8 @@ def test_front_page_stays_short_on_a_phone(open_page):
     assert pg.evaluate("document.documentElement.scrollWidth") <= 390
     assert pg.evaluate("document.documentElement.scrollHeight") < 8000
     rows = pg.locator(".row")
-    assert rows.count() == 5
-    for i in range(5):
+    assert rows.count() == 6
+    for i in range(6):
         wide, inside, card = rows.nth(i).evaluate(
             "e => [e.scrollWidth, e.clientWidth, e.querySelector('img').clientWidth]"
         )

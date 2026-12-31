@@ -138,7 +138,7 @@ The OpenWebRX+ image is pinned to a release and digest in
 `openwebrx/docker-compose.yml` instead of `:latest` (the map in
 `adsb/docker-compose.yml` by digest), so an upstream change
 never arrives unannounced. Dependabot proposes the update as a pull request
-every Monday; to update by hand, change the tag and run `docker compose pull
+on a Monday, once the new version is a week old; to update by hand, change the tag and run `docker compose pull
 && docker compose up -d`.
 
 For the OS, `unattended-upgrades` installs security updates by itself:
@@ -156,7 +156,8 @@ The images take updates only from the distribution's security archive
 and never restart the box. A service can restart, which interrupts a recording
 that uses it. Restart the box yourself when `/var/run/reboot-required` exists.
 SDR box, the decoders built from source and the containers are not part of
-these updates.
+these updates. New releases of SDR box come with `apt upgrade`, when you run it, from its
+[signed apt repository](apt-repository.md#what-the-signature-covers).
 
 ## Verify release downloads
 
@@ -192,8 +193,8 @@ the stations file and the rest of `/etc/sdrbox` (dashboard token and TLS
 private key included, so the archive is readable by its owner only),
 `/etc/sdr-box.conf`, the TX band
 list, OpenWebRX+'s settings and users, your [field test](field-tests.md) results, and
-consistent copies of the databases with messages, reception and networks. Recordings are left
-out; they have their own retention.
+consistent copies of the databases with messages, reception, networks, band occupancy
+and radio history. Recordings are left out; they have their own retention.
 
 ```bash
 sudo sdrbox backup                                  # into the current folder

@@ -192,7 +192,8 @@ def test_a_weak_pass_says_so(box):
     box.mode("weak")
     got = box.decoder.decode(box.decoder.add(recording(box.data), METEOR, "METEOR-M2-4"))
     assert (got["state"], got["frames"], got["pictures"]) == ("empty", 0, [])
-    assert satpictures.summary(got) == "no picture, 0 frames"
+    said = satpictures.summary(got)
+    assert said.startswith("no picture, 0 frames. If the next passes") and "137.1 MHz" in said
 
 
 def test_failures_keep_the_recording_and_older_pictures(box):

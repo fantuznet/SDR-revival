@@ -387,6 +387,27 @@ def test_viewers_get_no_pager_texts_and_calls(box):
     assert panels["v"]["editable"] is False
 
 
+def test_the_whole_log_shows_viewers_no_pagers_and_calls(box):
+    """Not even which pager address got a message with a certain word (#617)."""
+    viewer, operator = person(box, "anna", "viewer"), person(box, "bert", "operator")
+    heard(box)
+
+    def found(who, q, **more):
+        r = who.get("/api/tracks/find", params={"q": q, **more})
+        assert r.status_code == 200, r.text
+        return {(s["kind"], s["ident"]) for s in r.json()["senders"]}
+
+    for q, more in (("TREFFPUNKT", {}), ("1234", {}), ("1234", {"kind": "pager"})):
+        assert found(operator, q, **more) == {("pager", "1234")}
+        assert found(viewer, q, **more) == set(), (q, more)
+    assert found(viewer, "ANRUF") == set()
+    assert found(viewer, "OFFEN") == found(viewer, "Acurite") == {("ism", "5")}
+    path = "/api/tracks/history?kind=pager&ident=1234"
+    assert operator.get(path).json()["count"] > 0
+    assert viewer.get(path).status_code == 403
+    assert viewer.get("/api/tracks/history?kind=ism&ident=5").json()["count"] > 0
+
+
 def test_an_open_page_ends_when_its_reader_may_not_read_it_any_more(box, monkeypatch):
     from sdrbox import web
 
@@ -410,8 +431,13 @@ def test_an_open_page_ends_when_its_reader_may_not_read_it_any_more(box, monkeyp
         assert wait_for(lambda: budget.active == 1)
         assert reader.is_alive()
         change(f"p{i}")
-        box.m.publish("ism-433", {"id": i})  # else the next sign of life comes in 15 s
-        reader.join(5)
+        # Something new to send again and again: the stream looks when it has something to send,
+        # and not twice within STILL_EVERY. The next sign of life comes in 15 s only.
+        for k in range(100):
+            box.m.publish("ism-433", {"id": f"{i}-{k}"})
+            reader.join(0.05)
+            if not reader.is_alive():
+                break
         assert not reader.is_alive() and got == [200], i
         assert wait_for(lambda: budget.active == 0)
 

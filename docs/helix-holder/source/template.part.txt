@@ -1,0 +1,29 @@
+partdown 3
+part "Drill template" {
+  material "PETG"
+  color "#d9a441"
+  made by print(walls: 3, infill: 40)
+  or made by print(walls: 3, infill: 40), material "PLA"
+  or made by laser, material "Acrylic"
+
+  param socket_r = 27.5 mm in 25..32 mm "Socket hole from the middle of the plate"
+
+  sketch plan on xy {
+    disc = circle(d: 36 mm)
+    ear_a = slot(from: [0, 0], to: [19.5 mm * cos(135 deg), 19.5 mm * sin(135 deg)], width: 10 mm)
+    ear_b = slot(from: [0, 0], to: [19.5 mm * cos(195 deg), 19.5 mm * sin(195 deg)], width: 10 mm)
+    ear_c = slot(from: [0, 0], to: [19.5 mm * cos(315 deg), 19.5 mm * sin(315 deg)], width: 10 mm)
+    arm = slot(from: [0, 0], to: [socket_r, 0], width: 12 mm)
+    outline = disc + ear_a + ear_b + ear_c + arm
+  }
+  body = extrude(plan, 2 mm)
+  // Pilot holes for a 2 mm drill or a scriber.
+  pilots = hole(body.top, at: [[0, 0], [socket_r, 0], [19.5 mm * cos(135 deg), 19.5 mm * sin(135 deg)], [19.5 mm * cos(195 deg), 19.5 mm * sin(195 deg)], [19.5 mm * cos(315 deg), 19.5 mm * sin(315 deg)]], d: 2.2 mm)
+  sketch words on body.top {
+    front = text("FRONT", height: 5.5 mm, stroke: 1 mm, at: [0, 5 mm], align: center)
+    socket = text("SMA", height: 4.5 mm, stroke: 0.9 mm, at: [16.5 mm, -2.3 mm], align: center)
+  }
+  lettering = cut(words, depth: 0.6 mm)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1])
+  frame print_bed = place(origin: [0, 0, 0], z: [0, 0, -1])
+}

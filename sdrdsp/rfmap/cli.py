@@ -240,8 +240,10 @@ def cmd_rfmap(args) -> int:
         except (OSError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
+        n = res.get("left_out")
         print(
-            f"{res['added']} {kind} records added, {res['total']} in {folder / res['file']}",
+            f"{res['added']} {kind} records added, {res['total']} in {folder / res['file']}"
+            + (f", {n} rows without a position or a clear frequency left out" if n else ""),
             file=sys.stderr,
         )
         return 0

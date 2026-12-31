@@ -85,9 +85,19 @@
       const v = left && right ? "both" : left ? "left" : right ? "right" : "";
       if (v) strip.dataset.more = v; else delete strip.dataset.more;
     };
-    strip.addEventListener("scroll", more, {passive: true});
+    // Another width brings the current link back only when it was in view before. A strip
+    // that somebody moved to reach another link stays: going back between the aim and the
+    // end of a press, it took the link away from under the finger, and the press was lost.
+    const shown = () => {
+      const link = strip.querySelector("a[aria-current]");
+      if (!link) return true;
+      const {left, right} = link.getBoundingClientRect(), box = strip.getBoundingClientRect();
+      return left >= box.left - 1 && right <= box.right + 1;
+    };
+    let atCurrent = true;
+    strip.addEventListener("scroll", () => { atCurrent = shown(); more(); }, {passive: true});
     onResize(strip, () => {
-      reveal(strip.querySelector("a[aria-current]"));
+      if (atCurrent) reveal(strip.querySelector("a[aria-current]"));
       more();
     });
     new MutationObserver(more).observe(strip, {childList: true});  // links of panels that load later

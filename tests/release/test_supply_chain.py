@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
-from pathlib import Path, PurePath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[2]
 BASH = shutil.which("bash")
@@ -236,6 +236,25 @@ class WorkflowConcurrency(unittest.TestCase):
 
 
 class SecurityWorkflow(unittest.TestCase):
+    def test_dependabot_watches_every_pinned_python_package(self):
+        config = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+        pip = config.split("package-ecosystem: pip", 1)[1].split("package-ecosystem", 1)[0]
+        tracked = subprocess.run(
+            ["git", "ls-files", "*requirements*.txt", "*pyproject.toml"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if tracked.returncode:
+            self.skipTest("not a Git checkout")
+        folders = {PurePosixPath("/", name).parent for name in tracked.stdout.split()}
+        self.assertIn(PurePosixPath("/.github"), folders)
+        for folder in folders:
+            self.assertIn(f"      - {folder}\n", pip)
+        # A new version waits before it is proposed.
+        self.assertEqual(config.count("package-ecosystem:"), config.count("default-days: 7"))
+
     def test_codeql_and_dependency_review_are_sha_pinned(self):
         workflow = (ROOT / ".github/workflows/security.yml").read_text(encoding="utf-8")
         self.assertIn("language: [python, javascript-typescript, c-cpp, actions]", workflow)
