@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from helpers import readers_gone
 
 from sdrbox import invent, rfmap
 
@@ -283,7 +284,7 @@ def test_sdrdsp_json_kills_bounded_output_overflow(tmp_path, monkeypatch):
         invent.sdrdsp_json(["stdout"], timeout=10)
     with pytest.raises(invent.PanelError, match="panel child stderr exceeded 1024 bytes"):
         invent.sdrdsp_json(["stderr"], timeout=10)
-    assert not [t for t in threading.enumerate() if t.name.startswith("child-")]
+    assert readers_gone()
 
 
 def test_panel_budget_released_after_busy_slot_and_spawn_failure(tmp_path, monkeypatch):
