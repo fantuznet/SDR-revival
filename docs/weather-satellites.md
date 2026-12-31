@@ -93,8 +93,8 @@ carrier of Elektro-L3 was 10 dB over the noise, its LRIT only just enough
 ([how it was built](https://blog.metislair.com/docs/Radio/Improving%20the%20direct%20reception%20helix.html),
 and [the first version](https://blog.metislair.com/docs/Radio/Creating%20a%20helix%20for%20direct%20satrx.html)).
 
-- Diameter, spacing, wire, socket and tuning are those of the feed below. Nine turns take 1.7 m
-  of wire and are some 25 cm long.
+- The drawings have all sizes. Diameter and wire are those of the feed below, with 28 mm from turn to turn. Nine turns
+  take 1.7 m of wire and are some 25 cm long.
 - **It is wound to the right**, as a normal screw: no dish mirrors the wave here.
 - The plate is 17 by 17 cm or larger. Edges bent up by a few centimetres gave 1.5 dB more.
 - The height over the ground matters: move it up and down by half a metre and stay where it is

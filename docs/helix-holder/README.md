@@ -62,7 +62,8 @@ notches. The masts have 0.6. If the wire doesn't slide through the hole with two
 4. Fit the socket from behind, metal on metal. The pin must not touch the plate.
 5. Wind the wire around the 50 mm pipe as a normal screw and pull it to 28 mm from turn to turn. Mind the end: it springs back.
 6. From the tip, screw the coil in clockwise through all holes, until a quarter turn sticks out below the lowest one.
-7. Bend that quarter turn flat, parallel to the plate, with the middle of the wire about 3.5 mm above it. Solder its end to the pin. Work quickly, the plastic
+7. Bend that quarter turn flat, so that a gap of 1 to 1.5 mm stays between wire and plate from the socket on, and let it rise just
+   before the first hole. The screws of the socket must not touch it. Solder its end to the pin. Work quickly, the plastic
    beside it softens.
 8. Put the stick in and fasten it with the two wood screws.
 9. Tune with the flat quarter turn, as the guide says, and put the filtered amplifier right behind the plate.
@@ -70,8 +71,9 @@ notches. The masts have 0.6. If the wire doesn't slide through the hole with two
 ## Where the sizes come from
 
 From the [guide](../weather-satellites.md#the-feed-of-a-dish-a-short-helix): inside of the helix 55 mm, right-handed, 9 to 11 turns, first quarter turn flat, plate from 17 x 17 cm, socket
-27.5 mm from the middle, wire 2.5 mm. It allows 25 to 30 mm from turn to turn. The 28 mm, the 3.5 mm above
-the plate and the stick are those of the [three drawings](../helix-antenna.md).
+27.5 mm from the middle, wire 2.5 mm. It allows 25 to 30 mm from turn to turn. The 28 mm from turn to turn
+and the stick are those of the [three drawings](../helix-antenna.md). The gap of 1 to 1.5 mm comes from the simulation without a
+copper strip: it loses less than 0.5 dB there, and more when the wire is higher.
 
 One thing to know when you solder: 27.5 mm is the inner edge of the wire, not its middle, which is at 28.75 mm. The pin
 therefore meets the wire at its inner side.

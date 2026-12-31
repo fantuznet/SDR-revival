@@ -16,7 +16,9 @@ OUT = Path(__file__).resolve().parent.parent / "docs" / "img"
 C = 299792.458  # mm times MHz
 PITCH = 28.0  # from turn to turn
 FLAT = 3 / 16  # of the first turn stays low above the plate and matches the cable
-LOW = 3.5  # middle of the wire there, levels 2 and 3: a strip under it is 2 mm above the plate
+BASE = 3.5  # the climb of levels 2 and 3 starts here: it gives the holes in the boards
+STRIP = 5.0  # under side of the copper strip above the plate, levels 2 and 3
+LOW = STRIP + 1.75  # so the middle of the wire there is held this high
 PIPE = 50.0  # outside of a DN50 drain pipe
 MID = 57.0  # diameter in the middle of the wire, levels 2 and 3
 BOARD = (70.0, 6.0)
@@ -35,7 +37,7 @@ ARROW = (
 )
 
 
-def height(turn: float, low: float = LOW, pitch: float = PITCH) -> float:
+def height(turn: float, low: float = BASE, pitch: float = PITCH) -> float:
     """Of the middle of the wire above the plate, `turn` turns after its start."""
     return low if turn <= FLAT else low + pitch * (turn - FLAT)
 
@@ -75,11 +77,12 @@ def page(name, title, w, h, body):
         f'height="{h}" role="img"><title>{title}</title><style>{STYLE}</style>\n{ARROW}'
         f'<rect width="{w}" height="{h}" rx="12" fill="#f6f7f9"/>\n'
         + "\n".join(body)
-        + "\n</svg>\n"
+        + "\n</svg>\n",
+        encoding="utf-8",
     )
 
 
-def strands(x0, y0, k, turns, across, thick, front, low=LOW, pitch=PITCH):
+def strands(x0, y0, k, turns, across, thick, front, low=BASE, pitch=PITCH, least=0.0):
     """The half turns towards the viewer (front) or away from them, as polylines."""
     out = []
     steps = 24
@@ -90,7 +93,7 @@ def strands(x0, y0, k, turns, across, thick, front, low=LOW, pitch=PITCH):
         for i in range(steps + 1):
             t = half / 2 + i / steps / 2
             y = y0 - k * across / 2 * math.cos(2 * math.pi * t)
-            pts.append(f"{x0 + k * height(t, low, pitch):.1f},{y:.1f}")
+            pts.append(f"{x0 + k * max(least, height(t, low, pitch)):.1f},{y:.1f}")
         out.append(
             f'<polyline points="{" ".join(pts)}" fill="none" stroke="{WIRE if front else BACK}" '
             f'stroke-width="{max(1.5, thick * k):.1f}" stroke-linecap="round"/>'
@@ -175,7 +178,7 @@ def feed(x, y, kind, low):
     out.append(size(x - 60, edge, x - 60, y, "", 0, 0))
     out.append(line(x - 74, edge, x - 8, edge, 'class="d" stroke-dasharray="3 3"'))
     out.append(text(x - 70, (edge + y) / 2 + 2, f"{low:g} mm", "b", "end"))
-    out.append(size(x, top - 24, x + 190, top - 24, "first 35 mm stay low"))
+    out.append(size(x, top - 24, x + 190, top - 24, f"first {35 if strip else 30} mm stay low"))
     return "".join(out)
 
 
@@ -249,7 +252,7 @@ def level1():
     page("helix-level-1.svg", "Helix, level 1: on a drain pipe with a tin lid", 1000, 745, body)
 
 
-def holes(turns, low=LOW):
+def holes(turns, low=BASE):
     """Middle of each hole above the plate: the row of the socket, and the row opposite."""
     return (
         [height(t, low) for t in range(1, turns + 1)],
@@ -257,7 +260,7 @@ def holes(turns, low=LOW):
     )
 
 
-def board(x0, y0, k, turns, long):
+def board(x0, y0, k, turns, long, drill):
     near, far = holes(turns)
     w = BOARD[0]
     notch = f"M{x0},{y0 + k * w / 2:.1f} V{y0 - k * 15:.1f} h{14 * k:.1f} V{y0 - k * w / 2:.1f} "
@@ -268,39 +271,44 @@ def board(x0, y0, k, turns, long):
     for row, sign in ((near, -1), (far, 1)):
         for z in row:
             out += (
-                f'<circle cx="{x0 + k * z:.1f}" cy="{y0 + sign * k * MID / 2:.1f}" r="{1.7 * k:.1f}" '
+                f'<circle cx="{x0 + k * z:.1f}" cy="{y0 + sign * k * MID / 2:.1f}" r="{drill / 2 * k:.1f}" '
                 'fill="#fff" stroke="#5b6472"/>'
             )
     return out
 
 
 def level2():
-    turns, low, long = 10, 2.0, 290
+    turns, long = 10, 290
     k, x0, y0 = 1.9, 190, 245
-    dims = side(turns, MID, LOW, k, x0, y0)
+    dims = side(turns, MID, BASE, k, x0, y0)
     end = x0 + long * k
     body = [
         text(30, 34, "Level 2: open wire on a kitchen cutting board, one afternoon", "h"),
         handle(x0 - 6, y0, k, 25),
         rimmed(x0, y0, k, 200, 30),
-        strands(x0, y0, k, turns, MID, 2.5, False),
-        board(x0, y0, k, turns, long),
-        rect(x0, y0 - 9 * k, 20 * k, 18 * k, WOOD, 'stroke="#8a6d3b"'),
-        strands(x0, y0, k, turns, MID, 2.5, True),
+        strands(x0, y0, k, turns, MID, 2.5, False, least=LOW),
+        board(x0, y0, k, turns, long, 4),
+        rect(x0, y0 - 12.5 * k, 15 * k, 25 * k, WOOD, 'stroke="#8a6d3b"'),
+        strands(x0, y0, k, turns, MID, 2.5, True, least=LOW),
         *dims,
         size(end + 14, y0 - k * 35, end + 14, y0 + k * 35, "70 mm", 7, -14, "start"),
         text(
             x0 + 66,
             y0 + k * 35 + 20,
-            "plastic board 70 x 290 mm, 5 to 6 mm thick, a hole of 3 mm every half turn",
+            "plastic board 70 x 290 mm, 5 to 6 mm thick, a hole of 4 mm every half turn",
             "s",
         ),
-        text(x0 + 66, y0 + k * 35 + 37, "a wooden cube on each side holds it to the plate", "s"),
+        text(
+            x0 + 66,
+            y0 + k * 35 + 37,
+            "a small wooden block on each side holds it to the plate",
+            "s",
+        ),
         text(x0 + 66, y0 - 100 * k + 12, "metal plate or cake tin, 20 cm, rim 3 cm high", "s"),
         text(30, 494, "From behind", "h"),
         behind(125, 612, 0.95, MID, 200, True),
         text(330, 494, "The start of the wire, enlarged", "h"),
-        feed(450, 600, "SMA", low),
+        feed(450, 600, "SMA", STRIP),
         text(330, 710, "Copper strip, 10 mm wide and 35 mm long, soldered", "s"),
         text(330, 727, "under the wire. Bend it up or down to tune.", "s"),
         text(730, 494, "You need", "h"),
@@ -314,8 +322,8 @@ def level2():
                 "metal plate, 20 x 20 cm",
                 "SMA socket with flange, long pin",
                 "copper strip, 10 x 35 mm",
-                "2 wooden cubes of 20 mm, 4 screws",
-                "25 cm of broomstick",
+                "2 wooden blocks 15 x 15 x 25 mm",
+                "25 cm of broomstick, 6 screws",
                 "50 ohm cable with SMA plugs",
             ],
         ),
@@ -325,9 +333,9 @@ def level2():
 
 
 def level3():
-    turns, low, long = 11, 2.5, 320
+    turns, long = 11, 320
     k, x0, y0 = 1.9, 190, 245
-    dims = side(turns, MID, LOW, k, x0, y0)
+    dims = side(turns, MID, BASE, k, x0, y0)
     tube = 335 * k
     body = [
         text(30, 34, "Level 3: for outdoors, with cross, cover and amplifier", "h"),
@@ -341,15 +349,15 @@ def level3():
         rimmed(x0, y0, k, 200, 30),
         rect(x0, y0 - k * 37.5, tube, k * 75, "#ffffff", 'stroke="#5b6472" stroke-dasharray="6 4"'),
         rect(x0 + tube - 6, y0 - k * 40, 10, k * 80, "#9aa3b2"),
-        strands(x0, y0, k, turns, MID, 3, False),
-        board(x0, y0, k, turns, long),
+        strands(x0, y0, k, turns, MID, 3, False, least=LOW),
+        board(x0, y0, k, turns, long, 4.5),
         rect(x0, y0 - 3 * k, long * k, 6 * k, "#c5cedb", 'stroke="#9aa3b2"'),
-        strands(x0, y0, k, turns, MID, 3, True),
+        strands(x0, y0, k, turns, MID, 3, True, least=LOW),
         *dims,
         text(
             x0 + 66,
             y0 + k * 37.5 + 19,
-            "cover: drain pipe DN75, 335 mm, with its plug, sealed at the plate",
+            "cover: drain pipe DN75, 335 mm and its socket for the plug, sealed at the plate",
             "s",
         ),
         text(
@@ -362,7 +370,7 @@ def level3():
         text(30, 494, "From behind", "h"),
         behind(125, 612, 0.95, MID, 200, False),
         text(330, 494, "The start of the wire, enlarged", "h"),
-        feed(450, 600, "N", low),
+        feed(450, 600, "N", STRIP),
         text(330, 710, "Strip as in level 2. Tune it with the cover on,", "s"),
         text(330, 727, "on a network analyser, 1690 to 1710 MHz.", "s"),
         text(730, 494, "You need", "h"),
@@ -370,14 +378,14 @@ def level3():
             730,
             520,
             [
-                "2.2 m of copper wire, 3 mm,",
-                "   bare or silver-plated",
+                "2.2 m of copper wire, 3 mm",
                 "2 boards of PE or PTFE, 6 mm",
+                "4 wooden cubes of 12 mm, screws",
                 "round plate with rim, 20 cm",
-                "N socket with flange",
+                "N socket, copper strip 10 x 35 mm",
                 "filter and amplifier for 1.69 GHz",
-                "drain pipe DN75 with plug",
-                "nut 1/4 inch for a tripod",
+                "drain pipe DN75, plug, silicone",
+                "bracket with a 1/4 inch nut (tripod)",
                 "Ultraflex 10 or similar cable",
             ],
         ),
@@ -399,7 +407,7 @@ def sizes():
         (2395, 10, 700, 515, 2, 140, "2395 MHz: television from the ISS"),
     )
     for freq, turns, x, y, thick, plate, what in rows:
-        across, pitch, low = (v * 1700 / freq for v in (MID, PITCH, LOW))
+        across, pitch, low = (v * 1700 / freq for v in (MID, PITCH, BASE))
         long = height(turns, low, pitch)
         top = y - plate * k / 2
         shape = (
@@ -433,7 +441,8 @@ def a4(name, title, body):
     (OUT / name).write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 297" width="210mm" '
         f'height="297mm" role="img"><title>{title}</title><style>{style}</style>\n'
-        '<rect width="210" height="297" fill="#fff"/>\n' + "\n".join([*body, bar]) + "\n</svg>\n"
+        '<rect width="210" height="297" fill="#fff"/>\n' + "\n".join([*body, bar]) + "\n</svg>\n",
+        encoding="utf-8",
     )
 
 
@@ -499,7 +508,7 @@ def template_board():
         text(
             20,
             19,
-            "Two parts of one board: glue the upper part on the line A of the lower one. Drill 3 mm (level 3: 3.5 mm).",
+            "Two parts of one board: glue the upper part on the line A of the lower one. Drill 4 mm (level 3: 4.5 mm).",
             "s",
         ),
         text(
@@ -514,6 +523,12 @@ def template_board():
         text(
             20,
             31,
+            "Seen from the handle, the free corner of the second board is a quarter turn clockwise from the socket.",
+            "s",
+        ),
+        text(
+            20,
+            35,
             "Level 3: slots as wide as the board is thick, half its length: in one from the far end, in the other from the plate.",
             "s",
         ),
@@ -562,7 +577,7 @@ def template_board():
                     continue
                 y = foot - (z - base)
                 body += [
-                    f'<circle cx="{x}" cy="{y:.2f}" r="1.5" fill="none" stroke="{WIRE}" stroke-width="0.3"/>',
+                    f'<circle cx="{x}" cy="{y:.2f}" r="2" fill="none" stroke="{WIRE}" stroke-width="0.3"/>',
                     line(x - 2.5, y, x + 2.5, y, 'stroke="#1d2330" stroke-width="0.15"'),
                     line(x, y - 2.5, x, y + 2.5, 'stroke="#1d2330" stroke-width="0.15"'),
                     text(x + side_ * 4, y + 1, f"{z:.1f}", "s", "end" if side_ < 0 else "start"),
