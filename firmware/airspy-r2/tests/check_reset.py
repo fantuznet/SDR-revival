@@ -11,6 +11,7 @@ import check_profile
 from check_ram import (
     ADC,
     BLOCK,
+    LLI,
     M0,
     M4,
     MASK,
@@ -38,8 +39,16 @@ def words(*values):
     return struct.pack(f"<{len(values)}I", *values)
 
 
-def cpu(base, image, shared, check_owner):
-    core = Core(base, image, shared, 4, check_owner=check_owner)
+def cpu(base, image, trial, preinstall):
+    core = Core(
+        base,
+        image,
+        trial.shared,
+        4,
+        check_owner=trial.require_live,
+        preinstall=preinstall,
+        on_create=trial._cores.append,
+    )
     u, names = core.u, core.names
     # Unicorn maps whole pages. Restrict guest writes within those pages too.
     allowed = [
@@ -50,6 +59,7 @@ def cpu(base, image, shared, check_owner):
     if base == M4:
         allowed.extend(
             [
+                (LLI, LLI + 32),  # Two simulated 16-byte DMA descriptors.
                 (PIPE, PIPE + 96),  # M4 clears the entire mailbox on cold start.
                 (PIPE + 128, PIPE + 152),
                 (STAGE, STAGE + 4 * BLOCK),
@@ -111,31 +121,49 @@ def execute(core, base, until="park"):
     assert advance(core, base, until, 160000), "startup stalled or took an unexpected branch"
 
 
+class PendingDetach(RuntimeError):
+    """Even a partly constructed guest must be detached before a return."""
+
+    def __init__(self, retry_detach):
+        super().__init__("incomplete detach after emulator setup failure")
+        self.retry_detach = retry_detach
+
+
 class Trial:
-    def __init__(self, images, bench, run):
+    def __init__(self, images, bench, run, *, preinstall=True):
         self.bench, self.run = bench, run
         self.ticket = (run % MASK) + 1
         self.stopping = False
         self.detached = False
         self.preload = False
+        self._cores = []
         bench.begin(run, simulated_return(run)[0], unloaded=self.unloaded)
         self.baseline = bench.checkpoint
-        self.shared = (ctypes.create_string_buffer(4096), ctypes.create_string_buffer(4 * BLOCK))
-        for bank in self.shared:
-            ctypes.memset(ctypes.addressof(bank), 0x55, len(bank))
-        self.m4, self.m0 = (
-            cpu(base, images[base], self.shared, self.require_live) for base in (M4, M0)
-        )
-        self.u = self.m4.u
-        self.u.mem_write(check_profile.ADDRESS, check_profile.profile(run))
-        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3) + bytes(48))
+        try:
+            self.shared = (
+                ctypes.create_string_buffer(4096),
+                ctypes.create_string_buffer(4 * BLOCK),
+            )
+            for bank in self.shared:
+                ctypes.memset(ctypes.addressof(bank), 0x55, len(bank))
+            self.m4, self.m0 = (cpu(base, images[base], self, preinstall) for base in (M4, M0))
+            self.u = self.m4.u
+            if preinstall:
+                self.u.mem_write(check_profile.ADDRESS, check_profile.profile(run))
+                self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3) + bytes(48))
+        except BaseException:
+            try:
+                self.unload()
+            except BaseException as err:
+                raise PendingDetach(self.unload) from err
+            raise
 
     def require_live(self):
         if self.stopping or self.bench.checkpoint is not self.baseline:
             raise ValueError("guest stopped or observer superseded")
 
     def unloaded(self):
-        return self.detached and all(not list(core.u.mem_regions()) for core in (self.m4, self.m0))
+        return self.detached and all(not list(core.u.mem_regions()) for core in self._cores)
 
     @staticmethod
     def fence(core):
@@ -163,14 +191,17 @@ class Trial:
             return
         self.stopping = True
         self.detached = False
+        # Only the registered guests exist if construction stopped early.
         try:
-            self.fence(self.m4)
+            if self._cores:
+                self.fence(self._cores[0])
         finally:
-            self.fence(self.m0)
-        for core in (self.m4, self.m0):
+            if len(self._cores) == 2:
+                self.fence(self._cores[1])
+        for core in self._cores:
             for start, end, _ in list(core.u.mem_regions()):
                 core.u.mem_unmap(start, end - start + 1)
-        if any(list(core.u.mem_regions()) for core in (self.m4, self.m0)):
+        if any(list(core.u.mem_regions()) for core in self._cores):
             raise ValueError("incomplete emulator detach")
         self.detached = True
 

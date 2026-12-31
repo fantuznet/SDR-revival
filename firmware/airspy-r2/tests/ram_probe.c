@@ -82,7 +82,35 @@ static volatile struct {
     uint32_t C0DESTADDR, C0LLI, INTTCSTAT, INTERRSTAT, ENBLDCHNS;
 } dma;
 #define LPC_GPDMA (&dma)
-_Alignas(16) static uint32_t adchs_dma_lli[2][4];
+// Synthetic DMA controller. A zero source token stands for the test
+// samples supplied by the coordinator. No peripheral register is mapped.
+struct capture_lli { uint32_t source, destination, next, words; };
+_Static_assert(sizeof(struct capture_lli) == 16, "unexpected descriptor stride");
+#if R2_SRAM_LAB != 2
+__attribute__((section(".adchs")))
+#endif
+_Alignas(16) static volatile struct capture_lli adchs_dma_lli[2];
+
+static struct capture_lli descriptor(unsigned half)
+{
+    return (struct capture_lli){
+        0, (uint32_t)(uintptr_t)&r2_adc_base[half * R2_WORDS],
+        (uint32_t)(uintptr_t)&adchs_dma_lli[1u - half], R2_WORDS
+    };
+}
+
+static bool ring_valid(void)
+{
+    for (unsigned i = 0; i < 2; i++) {
+        const struct capture_lli expected = descriptor(i);
+        const volatile struct capture_lli *p = &adchs_dma_lli[i];
+        if (p->source != expected.source || p->destination != expected.destination ||
+            p->next != expected.next || p->words != expected.words)
+            return false;
+    }
+    return true;
+}
+
 volatile int use_packing;
 static inline void r2_ack_tc(void) { dma.INTTCSTAT = 0; }
 static inline void r2_ack_error(void) { dma.INTERRSTAT = 0; }
@@ -101,6 +129,11 @@ uint32_t lab_init(uint32_t run)
     if (!settled())
         return 0;
 #endif
+    // When USB uses local SRAM, the descriptor page is outside BSS.
+    for (unsigned i = 0; i < 2; i++)
+        adchs_dma_lli[i] = descriptor(i);
+    if (!ring_valid())
+        return 0;
     lab_offer.run = lab_offer.accepted = lab_offer.drained = 0;
     volatile uint8_t *pipe = (volatile uint8_t *)&cm4_data_share;
     for (unsigned i = 0; i < sizeof(cm4_data_share); i++)
@@ -132,7 +165,7 @@ uint32_t lab_arm(uint32_t run)
     if (lab_offer.accepted != run || lab_offer.drained)
         return 0;
     r2_barrier();
-    if (!matches(run) || !cold_mailbox())
+    if (!matches(run) || !cold_mailbox() || !ring_valid())
         return 0;
 #ifdef LAB_RESET
     extern int lab_permit(uint32_t), lab_live(uint32_t);
@@ -198,7 +231,8 @@ uint32_t lab_resume(uint32_t run, uint32_t epoch)
         stream_record.request != epoch || stream_record.confirmed != epoch)
         return 0;
     r2_barrier();
-    if (!current() || !settled() || !warmed(epoch) || cm4_data_share.ready_epoch != epoch + 1u ||
+    if (!current() || !settled() || !warmed(epoch) || !ring_valid() ||
+        cm4_data_share.ready_epoch != epoch + 1u ||
         dma.ENBLDCHNS || dma.INTTCSTAT || dma.INTERRSTAT ||
         cm4_data_share.dma_fault || !cm4_data_share.running ||
         cm4_data_share.published != cm4_data_share.retired || !lab_receipt() ||
@@ -236,9 +270,19 @@ uint32_t lab_capture(unsigned half, unsigned packed)
         return 0;
     format_epoch = last + 1u;
 #endif
+    if (!ring_valid()) {
+        cm4_data_share.dma_fault = 1;
+#ifdef LAB_RESET
+        lab_fail();
+#else
+        r2_stop();
+#endif
+        return 0;
+    }
     use_packing = (int)packed;
-    dma.C0DESTADDR = (uint32_t)(uintptr_t)&r2_adc_base[(1u - half) * R2_WORDS];
-    dma.C0LLI = (uint32_t)(uintptr_t)&adchs_dma_lli[half];
+    const volatile struct capture_lli *active = &adchs_dma_lli[1u - half];
+    dma.C0DESTADDR = active->destination;
+    dma.C0LLI = active->next;
     dma.INTTCSTAT = 1;
 #ifdef LAB_RESET
     return 1; // The coordinator dispatches the mapped DMA vector separately.

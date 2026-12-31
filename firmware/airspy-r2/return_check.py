@@ -164,8 +164,8 @@ class Rehearsal:
     def __init__(self):
         self._latest = None
         self._retired = False
-        self._unloaded = None
-        self._hold = None
+        self._inventory = None
+        self._lease = None
         self._floor = 0
 
     def __reduce_ex__(self, protocol):
@@ -173,9 +173,20 @@ class Rehearsal:
 
     @property
     def checkpoint(self):
-        if self._retired:
-            raise ValueError("operator superseded")
+        self._require_current()
         return self._latest
+
+    def _require_current(self):
+        if self._retired or (self._inventory and self._inventory._lease is not self._lease):
+            raise ValueError("operator superseded")
+
+    @property
+    def inventory(self):
+        """The separate authority retained before the first guest starts."""
+        self._require_current()
+        if self._inventory is None:
+            raise ValueError("no pending guest trial")
+        return self._inventory
 
     def begin(self, run_id, before, *, unloaded=None):
         _check_id(run_id)
@@ -186,42 +197,59 @@ class Rehearsal:
         # A replay without guests needs only the observations. A live
         # emulation must also prove both CPUs have been detached, even
         # when the operator is replaced during shutdown.
-        self._unloaded = unloaded
+        if unloaded is not None:
+            self._inventory = _GuestInventory(run_id, before, unloaded)
+            self._lease = self._inventory._lease
         self._floor = run_id
         self._latest = Checkpoint(run_id, (before,))
 
     def _require_unloaded(self):
-        if self._unloaded is not None and self._unloaded() is not True:
-            raise ValueError("emulated receiver still attached")
+        self._require_current()
+        if self._inventory is not None:
+            detached = self._inventory._detached()
+            self._require_current()
+            if detached is not True:
+                raise ValueError("emulated receiver still attached")
+
+    def _release(self):
+        if self._inventory is not None:
+            self._inventory._retire()
+            self._inventory = self._lease = None
 
     def _check_event(self, last, event, phase):
-        if self._hold is not None:
-            raise ValueError("conflicting evidence requires a new independent check")
+        if self._inventory and self._inventory._recheck:
+            raise ValueError("a fresh independent check is required")
         # A late event belongs to a different attempt. A current receipt
         # contradicting the pre-load baseline cannot be replaced in place.
         _check_envelope(last.run_id, event, phase)
         try:
             _check_contents(last.run_id, event, phase)
         except ValueError:
-            if self._unloaded is not None:
-                self._hold = RecoveryHold(
-                    last.run_id, trusted_before=last.events[0], trusted_high_water=self._floor
-                )
+            if self._inventory is not None:
+                self._inventory._recheck = True
             raise
 
     def reserve_recheck(self):
-        if self._hold is None:
-            raise ValueError("no conflicting guest recovery")
+        inventory = self.inventory
+        if not inventory._recheck:
+            raise ValueError("no independent check requested")
         self._require_unloaded()
-        return self._hold.reserve()
+        return inventory._hold.reserve()
 
     def finish_recheck(self, epoch, after):
-        if self._hold is None:
-            raise ValueError("no conflicting guest recovery")
-        self._require_unloaded()
-        self._hold.finish(epoch, after)
+        inventory = self.inventory
+        if not inventory._recheck:
+            raise ValueError("no independent check requested")
+        try:
+            self._require_unloaded()
+        except BaseException:
+            if inventory._lease is self._lease:
+                inventory._hold.interrupt()
+            raise
+        inventory._hold.finish(epoch, after)
         self._floor = epoch
-        self._hold = self._latest = self._unloaded = None
+        self._latest = None
+        self._release()
 
     def observe(self, event):
         """Record one return phase. An interrupted collector cannot skip a phase."""
@@ -231,6 +259,8 @@ class Rehearsal:
         self._require_unloaded()
         self._check_event(last, event, PHASES[len(last.events)])
         self._latest = Checkpoint(last.run_id, (*last.events, event))
+        if len(self._latest.events) == len(PHASES):
+            self._release()
 
     def complete(self, after):
         """Atomic alternative to observing each of the four phases separately."""
@@ -243,6 +273,7 @@ class Rehearsal:
         for phase, event in zip(PHASES[1:], after, strict=True):
             self._check_event(last, event, phase)
         self._latest = Checkpoint(last.run_id, events)
+        self._release()
 
     def reopen(self, record):
         """Replace an interrupted operator only while its independent witness survives."""
@@ -264,10 +295,10 @@ class Rehearsal:
             raise ValueError("checkpoint disagrees with the independent witness")
         other = Rehearsal()
         other._floor = self._floor
-        other._hold, self._hold = self._hold, None
-        if other._hold is not None:
-            other._hold.interrupt()
-        other._unloaded, self._unloaded = self._unloaded, None
+        if self._inventory is not None:
+            self._inventory._hold.interrupt()
+            other._inventory, self._inventory = self._inventory, None
+            other._lease = other._inventory._lease = object()
         other._latest = Checkpoint(last.run_id, last.events)
         self._retired = True
         self._latest = None
@@ -327,3 +358,40 @@ class RecoveryHold:
             # and carry the fresh ID through the reader and sample markers.
             _validate(epoch, event, phase)
         self._run = None
+
+
+class _GuestInventory:
+    """One independent, in-memory witness per simulated pair of cores.
+
+    Retain only the initial stock observation, a monotonically advancing
+    recovery counter and the emulator's detach check. No checkpoint from
+    a lost observer, guest memory or old recovery batch can replace them.
+    """
+
+    def __init__(self, run, before, detached):
+        if not callable(detached):
+            raise ValueError("missing detach witness")
+        self._hold = RecoveryHold(run, trusted_before=before, trusted_high_water=run)
+        self._detached = detached
+        self._lease = object()
+        self._recheck = False
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("the independent guest inventory cannot be copied or saved")
+
+    def takeover(self):
+        """Retire an observer without consulting it, even during a recheck."""
+        if self._lease is None or not self._hold.pending:
+            raise ValueError("guest inventory already retired")
+        self._lease = object()
+        self._hold.interrupt()
+        self._recheck = True
+        replacement = Rehearsal()
+        replacement._lease = self._lease
+        replacement._inventory = self
+        replacement._floor = self._hold._highest
+        replacement._latest = Checkpoint(self._hold._run, (self._hold._before,))
+        return replacement
+
+    def _retire(self):
+        self._lease = self._detached = None

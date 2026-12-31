@@ -43,17 +43,19 @@ The [R2 lab](../firmware/airspy-r2/README.md) runs in an emulator only. The patc
 things that an emulator cannot:
 
 - **Memory banks.** A layout with the converter's DMA descriptors in the memory bank that USB
-  reads lost samples on a real radio. The lab's 32 KiB candidate has the same layout
-  ([issue 583](https://github.com/fantuznet/SDR-revival/issues/583)).
+  reads lost samples on a real radio. The 32 and 48 KiB [lab candidates](../firmware/airspy-r2/README.md)
+  now keep their simulated descriptors in a separate bank. The emulator checks placement and
+  corruption. Hardware timing remains open in [issue 583](https://github.com/fantuznet/SDR-revival/issues/583).
 - **Reset flags.** After a watchdog reset the chip's own flags say nothing. The reason has to
   be kept in RAM.
 - **Overload.** The tuner reaches its limit before the converter does, so the converter's
   overload flags stay off.
 
 A watchdog could also free a radio that stands still
-[because its 10 MHz went away](clock-reference.md#when-the-10-mhz-goes-away). Neither author
-claims that, and it is an idea only
-([issue 584](https://github.com/fantuznet/SDR-revival/issues/584)).
+[because its 10 MHz went away](clock-reference.md#when-the-10-mhz-goes-away).
+The [simulation](../firmware/airspy-r2/NO_FLASH.md#when-both-cores-stop)
+tests a single recovery attempt. Physical reset and recovery after clock
+loss remain unverified in [issue 584](https://github.com/fantuznet/SDR-revival/issues/584).
 
 ## Before anybody installs one
 
