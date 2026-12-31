@@ -130,13 +130,14 @@ class PendingDetach(RuntimeError):
 
 
 class Trial:
-    def __init__(self, images, bench, run, *, preinstall=True):
+    def __init__(self, images, bench, run, *, preinstall=True, internal_fallback=False):
         self.bench, self.run = bench, run
         self.ticket = (run % MASK) + 1
         self.stopping = False
         self.detached = False
         self.preload = False
         self.watched = False
+        self.internal_fallback = internal_fallback
         self._cores = []
         bench.begin(run, simulated_return(run)[0], unloaded=self.unloaded)
         self.baseline = bench.checkpoint

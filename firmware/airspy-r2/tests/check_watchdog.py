@@ -13,6 +13,7 @@ from check_ram import M4, MASK, PIPE, Core
 from check_reset import ANSWERED, ARMED, FAILED, READY, RECORD, Trial, execute, reset_images, words
 from check_stream import complete
 from return_check import Rehearsal, simulated_after
+from unicorn import UC_ERR_READ_PROT, UC_ERR_READ_UNMAPPED, UcError
 
 # Synthetic observer ticks, unrelated to CPU cycles or seconds.
 LIMIT = 4
@@ -30,20 +31,36 @@ class Watch:
         trial.watched = True
         self.age = self.delivered = 0
         self.replacement = self.reason = None
-        self.spent = False
+        # A supervisor for the internal-only restart may stop it but cannot
+        # grant another restart, even if a new clock failure is reported.
+        self.spent = trial.internal_fallback
         self.streaming = False
 
     def __reduce_ex__(self, protocol):
         raise TypeError("a fallback permit cannot be copied")
 
-    def tick(self):
-        if self.replacement is not None:
-            raise ValueError("trial expired")
-        self.trial.require_live()
+    def read(self, address, size):
+        """Count an unavailable or incomplete guest observation as a missed tick."""
+        try:
+            data = self.trial.u.mem_read(address, size)
+        except (TimeoutError, InterruptedError):
+            return None
+        except UcError as exc:
+            if exc.errno not in (UC_ERR_READ_UNMAPPED, UC_ERR_READ_PROT):
+                raise
+            return None
+        if type(data) not in (bytearray, bytes) or len(data) != size:
+            return None
+        return data
+
+    def retirement(self):
         # Read only at event boundaries. Just staging a block, a duplicate
         # receipt or an IRQ awaiting service cannot refresh the deadline.
-        u, run = self.trial.u, self.trial.run
-        published, count, running, epoch, ready, armed, primed = unpack("<7I", u.mem_read(PIPE, 28))
+        run = self.trial.run
+        header = self.read(PIPE, 28)
+        if header is None:
+            return None
+        published, count, running, epoch, ready, armed, primed = unpack("<7I", header)
         # Several transfers may retire between ticks. Reject duplicates,
         # backwards jumps and ambiguous half-range movement across wrap.
         advance = (count - self.delivered) & MASK
@@ -53,18 +70,30 @@ class Watch:
             and ((published - count) & MASK) <= 4
             and running == 1
             and epoch == ready == armed == primed != 0
-            and u.mem_read(PIPE + 92, 4) == words(0)
-            and u.mem_read(RECORD, 48)
+            and self.read(PIPE + 92, 4) == words(0)
+            and self.read(RECORD, 48)
             == words(
                 run, run ^ MASK, 31, 25000000, 3, ARMED, ANSWERED, run, ticket, ticket, run, count
             )
         ):
+            return count
+        return None
+
+    def tick(self):
+        self.trial.require_live()
+        count = self.retirement()
+        self.trial.require_live()
+        if count is not None:
             self.streaming = True
             self.delivered = count
             self.age = 0
             return
         self.age += 1
-        if self.age == LIMIT:
+        if self.age >= LIMIT:
+            # Fence both guests before changing observers. A lost takeover
+            # acknowledgement on either side requires independent recovery.
+            self.trial.stopping = True
+            self.trial.bench.require_recheck()
             # Retained outside the guests. A timeout alone cannot diagnose
             # external clock loss or tell whether hardware reset occurred.
             self.reason = self.record()
@@ -84,7 +113,13 @@ class Watch:
         # Exercise a new load from empty banks on recovery. The negative
         # control below isolates a failed clock *after* staging using the
         # reset fixture's preinstalled image and readiness inputs.
-        fresh = Trial(images, self.replacement, epoch + 1, preinstall=ready is not True)
+        fresh = Trial(
+            images,
+            self.replacement,
+            epoch + 1,
+            preinstall=ready is not True,
+            internal_fallback=True,
+        )
         try:
             return self.start_internal(fresh, ready)
         except BaseException:
@@ -173,7 +208,8 @@ def progress_checks(images):
     assert trial.m0.call("poll")
     complete(trial, 5)
     # Corrupt each observation separately with a real fresh receipt present.
-    for address in (RECORD, RECORD + 4, READY, PIPE + 8, PIPE + 20, PIPE + 92):
+    handshake = (RECORD, RECORD + 4, READY, RECORD + 32, RECORD + 44)
+    for address in (*handshake, PIPE + 8, PIPE + 20, PIPE + 92):
         saved = trial.u.mem_read(address, 4)
         trial.u.mem_write(address, words(1 if address == PIPE + 92 else 0))
         watch.age = 0
@@ -195,6 +231,88 @@ def progress_checks(images):
     watch.tick()
     assert watch.age == watch.delivered == 0 and watch.record() == b"DATA" + words(run, 0)
     trial.cold_return()
+
+
+def observation_failures(images):
+    trial = Trial(images, Rehearsal(), 8500, preinstall=False)
+    watch = Watch(trial)
+    Entry(trial, evidence(trial.run)).load()
+    trial.stage_frame(0)
+    complete(trial, 0)
+    # A fresh completion may arrive just as the observation path fails.
+    read = trial.u.mem_read
+    for age, fault in enumerate((TimeoutError(), UcError(UC_ERR_READ_UNMAPPED), b""), 1):
+        with patch.object(trial.u, "mem_read", side_effect=[fault]):
+            watch.tick()
+        assert watch.age == age and not watch.streaming
+    watch.tick()
+    assert watch.age == 0 and watch.delivered == 1
+    trial.capture(3, 0, 2)
+    assert trial.m0.call("poll")
+    complete(trial, 1)
+    for age, fault in enumerate((None, "x" * 28, InterruptedError()), 1):
+        with patch.object(trial.u, "mem_read", side_effect=[fault]):
+            watch.tick()
+        assert watch.age == age and watch.delivered == 1
+    watch.tick()
+    assert watch.age == 0 and watch.delivered == 2
+    trial.capture(4, 0, 3)
+    assert trial.m0.call("poll")
+    complete(trial, 2)
+    with patch.object(trial.u, "mem_read", side_effect=RuntimeError("unexpected fault")):
+        try:
+            watch.tick()
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("unexpected fault hidden")
+
+    def lost_receipt(address, size):
+        if address == RECORD:
+            raise UcError(UC_ERR_READ_PROT)
+        return read(address, size)
+
+    with patch.object(trial.u, "mem_read", side_effect=lost_receipt):
+        for _ in range(LIMIT):
+            watch.tick()
+    assert watch.reason == b"DATA" + words(trial.run, 2)
+    reject(watch.tick)
+    trial.unload()
+    assert watch.replacement.collect_recheck(simulated_after) == trial.run + 1
+
+
+def interrupted_expiry(images, *, after):
+    trial = Trial(images, Rehearsal(), 8600 + 4 * after, preinstall=False)
+    watch = Watch(trial)
+    Entry(trial, evidence(trial.run)).load()
+    trial.stage_frame(1)
+    takeover = watch.inventory.takeover
+
+    def interrupt():
+        if after:
+            takeover()
+        raise InterruptedError("takeover acknowledgement lost")
+
+    for _ in range(LIMIT - 1):
+        watch.tick()
+    with patch.object(watch.inventory, "takeover", interrupt):
+        try:
+            watch.tick()
+        except InterruptedError:
+            pass
+        else:
+            raise AssertionError("missing takeover failure")
+    assert watch.reason == b"BOOT" + words(trial.run, 0)
+    # The failed handoff cannot renew the deadline or allow a late delivery.
+    reject(watch.tick)
+    reject(trial.m0.call, "finish", 0, 0)
+    reject(trial.m4.call, "progress")
+    trial.unload()
+    reject(trial.bench.complete, simulated_after(trial.run))
+    reject_retry(watch, images)
+    manual = watch.inventory.takeover()
+    assert manual.collect_recheck(simulated_after) == trial.run + 1
+    reject_retry(watch, images)
 
 
 def interrupted_fallback(images):
@@ -246,6 +364,9 @@ def interrupted_fallback(images):
 
 def exercise(images):
     progress_checks(images)
+    observation_failures(images)
+    interrupted_expiry(images, after=False)
+    interrupted_expiry(images, after=True)
     interrupted_fallback(images)
     for i, packed in enumerate((None, 0, 1)):
         watch = expire(images, 8000 + 4 * i, packed)
@@ -254,7 +375,29 @@ def exercise(images):
         fresh.stage_frame(packed or 0)
         complete(fresh, 0)
         assert fresh.u.mem_read(RECORD + 40, 8) == words(fresh.run, 1)
-        fresh.cold_return()
+        if packed is None:
+            fresh.cold_return()
+        else:
+            # A new supervisor can still stop the internal-only fallback.
+            # Lose readiness alongside an otherwise valid fresh receipt.
+            follow = Watch(fresh)
+            expected = b"BOOT" + words(fresh.run, 0)
+            if packed:
+                follow.tick()
+                assert follow.delivered == 1
+                expected = b"DATA" + words(fresh.run, 1)
+                fresh.capture(3, packed, 2)
+                assert fresh.m0.call("poll")
+                complete(fresh, 1)
+            fresh.u.mem_write(READY, words(2))
+            for _ in range(LIMIT):
+                follow.tick()
+            assert follow.reason == expected
+            fresh.u.mem_write(READY, words(3))
+            reject(follow.tick)
+            fresh.unload()
+            reject_retry(follow, images)
+            assert follow.replacement.collect_recheck(simulated_after) == fresh.run + 1
         reject_retry(watch, images)
 
     for i, fault in enumerate(("missing", "stale", "unknown", "readback", "internal")):
@@ -277,7 +420,9 @@ def exercise(images):
             else:
                 raise AssertionError("unjustified fallback")
         reject_retry(watch, images)
-    print("32 KiB: three single recoveries, five holds and two interrupted fallbacks passed.")
+    print(
+        "32 KiB: three single recoveries, five holds, read failures and four interruptions passed."
+    )
 
 
 def reject_retry(watch, images):

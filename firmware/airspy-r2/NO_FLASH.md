@@ -221,13 +221,19 @@ may complete between observations. The check accepts forward movement
 across counter rollover and rejects backwards or ambiguous jumps of half
 the counter range. It also checks readiness, queue depth, DMA status and
 the original handshake. No guest instruction or cleanup is required for
-expiry. The scheduler retains a 12-byte
-record of phase, run and delivery count outside the guests.
+expiry. Missing, short or inaccessible guest reads count as missed ticks.
+The scheduler stops both guests and requires fresh evidence before
+attempting to transfer control to a replacement observer. Losing that
+handoff requires manual recovery in the model, even if the previous
+observer remains reachable. The scheduler retains a 12-byte record of
+phase, run and delivery count outside the guests.
 
 A timeout alone cannot identify clock loss. Given a separate simulated
 observation of that cause, the supervisor permits at most one internal
 reference attempt after full detach and a fresh independent stock check.
-The new run starts from blank instruction banks. A missing or stale
+The new run starts from blank instruction banks. A second stall stops
+that run. A new supervisor cannot grant it another automatic restart.
+A missing or stale
 record, unexplained timeout, stale readback or unavailable internal
 reference prevents further attempts. A lost reader spends its observation
 ID. An interrupted clock check detaches the new guests before returning
