@@ -951,7 +951,10 @@ tests:
       - {id: orbcomm, line: "Orbcomm: after an hour", text: "After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land."}
       - {id: iridium, line: "Iridium on 1626.27 MHz", text: "With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon."}
       - {id: inmarsat, line: "Inmarsat on 1537.1", text: "The Inmarsat satellite in the south is heard."}
-      - {id: turns, line: "An antenna survey", text: "An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right."}
+      - id: turns
+        line: "An antenna survey"
+        text: "An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "12 sources, each for the planned seconds"}
   - id: every-band
     issue: 520
     area: antennas
@@ -962,7 +965,10 @@ tests:
     panel: p-antenna-survey
     doc: antenna-survey.md#every-source-in-turn
     checks:
-      - {id: round, line: "A survey with every source", text: "“Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end."}
+      - id: round
+        line: "A survey with every source"
+        text: "“Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "12 sources in 15 minutes, and the aircraft station came back by itself after a second survey"}
       - {id: time, line: "The time of a round", text: "The seconds under each band agree with the plan, and a change takes a few seconds."}
       - {id: two, line: "Two surveys", text: "Two surveys with a known change between them: the sentence about the steady senders fits."}
       - {id: house, line: "Antenna or house", text: "A side behind a wall is named for several bands, a side that one antenna misses for one."}

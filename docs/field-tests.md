@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-31: 58 of 411 points proven.
+Compared with the issues on 2026-12-31: 60 of 411 points proven.
 
 ### The computer and its radios
 
@@ -728,7 +728,7 @@ It takes some days of aircraft from the box's own antenna; a second radio, a bal
 
 #### Known senders judge the antenna
 
-[Issue 577](https://github.com/fantuznet/sdr-revival/issues/577) · 0 of 10 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#known-senders)
+[Issue 577](https://github.com/fantuznet/sdr-revival/issues/577) · 1 of 10 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#known-senders)
 
 It takes one radio, and for each check an antenna for that band.
 
@@ -741,15 +741,15 @@ It takes one radio, and for each check an antenna for that band.
 - [ ] After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land.
 - [ ] With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon.
 - [ ] The Inmarsat satellite in the south is heard.
-- [ ] An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right.
+- [x] An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right. *2026-12-31, RTL-SDR: 12 sources, each for the planned seconds*
 
 #### Every band, and one radio for every source in turn
 
-[Issue 520](https://github.com/fantuznet/sdr-revival/issues/520) · 0 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](antenna-survey.md#every-source-in-turn)
+[Issue 520](https://github.com/fantuznet/sdr-revival/issues/520) · 1 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](antenna-survey.md#every-source-in-turn)
 
 It takes a wideband antenna and a radio for a quarter of an hour; for some checks a second survey after a change.
 
-- [ ] “Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end.
+- [x] “Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end. *2026-12-31, RTL-SDR: 12 sources in 15 minutes, and the aircraft station came back by itself after a second survey*
 - [ ] The seconds under each band agree with the plan, and a change takes a few seconds.
 - [ ] Two surveys with a known change between them: the sentence about the steady senders fits.
 - [ ] A side behind a wall is named for several bands, a side that one antenna misses for one.
