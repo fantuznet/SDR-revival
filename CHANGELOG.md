@@ -42,6 +42,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Closing the dashboard ends a space weather question of the Ham page that
+  still waits for its answer. Before, closing took 5 seconds longer and the
+  question could run on for up to 150 seconds.
 - The Airspy R2 simulator stops on descriptor damage during capture,
   rejects contradictory recovery evidence and prevents repeated automatic
   restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)

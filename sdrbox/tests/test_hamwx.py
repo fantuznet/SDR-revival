@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sdrbox.config import Station
 from sdrbox.store import Store
 
-from sdrbox import hamwx
+from sdrbox import hamwx, invent
 
 ROOT = Path(__file__).resolve().parents[2]
 FX = ROOT / "tests" / "fixtures" / "spacewx"
@@ -160,6 +160,37 @@ def test_background_thread_starts_with_the_cache_and_stops(tmp_path):
     finally:
         ext2.stop()
     assert not ext2._thread.is_alive()
+
+
+def test_stop_ends_a_question_that_is_still_waiting_for_its_answer(tmp_path, monkeypatch):
+    script = tmp_path / "slow" / "sdrdsp" / "panel.py"
+    script.parent.mkdir(parents=True)
+    (script.parent / "__init__.py").write_text("")
+    script.write_text("import time\ntime.sleep(60)\n")
+    monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(script.parents[1]))
+    started, popen = [], invent.subprocess.Popen
+
+    def kept(*args, **kwargs):
+        started.append(popen(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(invent.subprocess, "Popen", kept)
+    ext, _c = _ext(tmp_path)
+    ext.start()
+    try:
+        for _ in range(200):
+            if started:
+                break
+            time.sleep(0.05)
+        assert started
+    finally:
+        t0 = time.monotonic()
+        ext.stop()
+        took = time.monotonic() - t0
+        for proc in started:
+            if proc.poll() is None:
+                proc.kill()
+    assert took < 4.5 and not ext._thread.is_alive() and len(started) == 1
 
 
 def test_box_stats_by_kind_band_and_hour(tmp_path):

@@ -48,7 +48,7 @@ from typing import Any
 
 from . import callprefixes, faults, hamdownlinks, hamlocal, moving, online, regions
 from .coverage import distance_km
-from .invent import PanelError, sdrdsp_json
+from .invent import PanelError, Slot, sdrdsp_json
 from .paths import native
 
 SPACEWX_DIR = native("/var/lib/sdrbox/spacewx")
@@ -287,6 +287,7 @@ def make_extension(args, config, manager):
             self._force = threading.Event()
             self._moved = threading.Event()
             self._stop = threading.Event()
+            self._asking = Slot()  # so that stop() can end a question that still waits
             self._thread: threading.Thread | None = None
             self.busy = False
             self._asked_for: tuple[float, float] | None = None  # where a moving station was
@@ -333,7 +334,7 @@ def make_extension(args, config, manager):
                 argv += ["--from-dir", str(from_dir)]
             self.busy = True
             try:
-                res = sdrdsp_json(argv, timeout=150)
+                res = sdrdsp_json(argv, timeout=150, slot=self._asking, owner=self._stop)
                 with self.lock:
                     self.spacewx, self.spacewx_error = res, None
                     self.spacewx_at = time.time()
@@ -427,6 +428,7 @@ def make_extension(args, config, manager):
         def stop(self) -> None:
             self._stop.set()
             self._force.set()
+            self._asking.cancel()
             if self._thread:
                 self._thread.join(5)
 
