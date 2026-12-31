@@ -37,6 +37,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and require fresh independent checks after losing the recovery observer.
   A simulated clock stall allows at most one fallback attempt. No device
   loader or physical watchdog is enabled.
+- [Security and release integrity](docs/release-integrity.md): how to verify a download, what
+  is signed on each platform, which checks run and which are missing. Linked from the README.
 
 ### Fixed
 
@@ -57,6 +59,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The note about HF beacons that are off the air ends by itself half a year after it was read.
 - An import of a repeater list leaves out a row without a position and says so. One such row used to
   refuse the whole file.
+- Docs: the list of guides names all of them. What real radios showed for satellites and
+  DMR is up to date, and Vulkan is no longer described as working on real graphics cards.
 
 ## [0.30.0] - 2026-12-31
 

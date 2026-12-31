@@ -4,8 +4,8 @@ Runs every SDR in the box from one place. Each receiver gets a job from
 `stations.yaml` (a decoder, an OpenWebRX+ band, a recording, or "free" for
 SDR++ and GNU Radio); sdrbox starts the job, restarts it if it dies, checks
 health, and shows it all in one packaged dashboard at `https://<box>:8080`, with
-a tab per theme (Overview, Decoders, Tracking, Spectrum & RF, Ham radio,
-Lab, Map, Transmit).
+a tab per theme (Overview, Guide, Decoders, Tracking, Spectrum & RF, Ham radio,
+Lab, Fleet, System, Map, Point, Transmit).
 
 sdrbox does no signal processing, and ordinary station jobs cannot transmit.
 The optional, explicitly enabled TX page can supervise a separate guarded

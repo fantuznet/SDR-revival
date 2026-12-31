@@ -199,7 +199,8 @@ On the first evening with the Airspy, which runs from a GPS clock:
 | HC1PX | HC1PX at 437.0500 MHz | −0.1 ppm | 34 s |
 | RS95S | RS95S at 436.9499 MHz | −0.3 ppm | 30 s |
 
-The decoder had found a signal in the first of the three recordings only. What is still to
+The decoder had found a signal in the first of the three recordings only. By 27 December the
+curves had named ten satellites, eight of them within 0.7 ppm of their listed frequencies. What is still to
 be tried is in [issue 454](https://github.com/fantuznet/SDR-revival/issues/454).
 
 **What several passes tell.**

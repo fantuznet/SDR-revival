@@ -1,6 +1,6 @@
 # Inventions: fun and useful things to do with the box
 
-Forty-one experiments for the radios on the desk (three RTL sticks,
+Forty-two experiments for the radios on the desk (three RTL sticks,
 Airspy R2, bladeRF x115 with XB-200, HackRF with PortaPack), the 10 MHz
 GPSDO, the antennas, the dish and the Raspberry Pi nodes, chosen for a
 house near a busy airport. Each one comes with the physics behind it, what

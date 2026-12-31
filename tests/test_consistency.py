@@ -4,12 +4,14 @@ and every --help renders. (sdrbox's side: sdrbox/tests/test_consistency.py.)
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from sdrdsp import inventions
 from sdrdsp.__main__ import build_parser, main
 
 pytestmark = pytest.mark.consistency
@@ -67,3 +69,23 @@ def test_a_mistake_in_sdrdsp_still_names_all_commands(capsys):
         assert end.value.code == 2
         told = capsys.readouterr().err
         assert not argv or ("netwatch" in told and "tx-bands" in told)
+
+
+def test_the_list_of_guides_names_every_page():
+    """Nine guides were missing from it on 2026-12-31: nobody finds a page that no list names."""
+    index = (ROOT / "docs/README.md").read_text(encoding="utf-8")
+    pages = sorted(p.name for p in (ROOT / "docs").glob("*.md") if p.name != "README.md")
+    missing = [name for name in pages if f"]({name}" not in index]
+    assert missing == [], f"add a row to docs/README.md for: {', '.join(missing)}"
+
+
+@pytest.mark.parametrize(
+    ("page", "pattern"),
+    [
+        ("docs/README.md", r"(\d+) receive-only experiments"),
+        ("site/index.html", r'id="experiments">(\d+)<'),
+    ],
+)
+def test_the_number_of_experiments_is_right(page, pattern):
+    found = re.findall(pattern, (ROOT / page).read_text(encoding="utf-8"))
+    assert found == [str(len(inventions.MODULES))]
