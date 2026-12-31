@@ -17,6 +17,39 @@ cut one: [docs/releasing.md](docs/releasing.md).
   lid to one for outdoors, with templates in real size, three wires and three cables to compare, and
   the same design at other frequencies. Simulated, not built yet.
 
+### Changed
+
+- In the [Airspy R2 firmware lab](firmware/airspy-r2/README.md),
+  the M4 batches raw and packed
+  ADC copies. Startup checks I²C replies and the selected clock input
+  and PLLs. The 32 KiB simulation exercises pauses during capture,
+  ordered draining and restart with fresh host and receiver confirmations.
+  It also checks that isolated copy faults leave the next block intact.
+  The [reload tests](firmware/airspy-r2/NO_FLASH.md#unloading-a-stopped-or-inconsistent-guest)
+  cover interrupted loads, retained samples and conflicting recovery
+  evidence. An [upstream comparison](docs/airspy-r2-upstream.md) checks
+  the newer clock plans and tuner arithmetic against the published R2 release.
+- The [Airspy R2 RAM tests](firmware/airspy-r2/NO_FLASH.md) now start from
+  empty image banks, isolate simulated DMA descriptors from the USB bank
+  and require fresh independent checks after losing the recovery observer.
+  A simulated clock stall allows at most one fallback attempt. No device
+  loader or physical watchdog is enabled.
+- [Security and release integrity](docs/release-integrity.md): how to verify a download, what
+  is signed on each platform, which checks run and which are missing. Linked from the README.
+
+### Fixed
+
+- The Airspy R2 simulator stops on descriptor damage during capture,
+  rejects contradictory recovery evidence and prevents repeated automatic
+  restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)
+  distinguishes startup faults and loss of the selected internal clock.
+- Keep the Doppler curve and frequencies in pass details when the orbital
+  elements give a satellite a different name, such as ISS (ZARYA) for ISS.
+- Keep the satellite planner and network history charts within their
+  columns when the Decoders page shrinks to a phone viewport.
+- Docs: the list of guides names all of them. What real radios showed for satellites and
+  DMR is up to date, and Vulkan is no longer described as working on real graphics cards.
+
 ## [0.30.0] - 2026-12-31
 
 [SDR box v0.30.0](docs/releases/v0.30.0.md) tells Home Assistant what the box hears, takes the

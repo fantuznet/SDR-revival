@@ -13,7 +13,7 @@ Windows, or trying sdrbox before setting up the Linux box.
 ## Install
 
 Each [release](https://github.com/fantuznet/SDR-revival/releases/latest) has
-both, each with a `.sha256` file:
+both, each with a `.sha256` file ([how to check a download](release-integrity.md#verify-a-download)):
 
 | File | For |
 | --- | --- |

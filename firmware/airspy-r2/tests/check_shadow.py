@@ -19,20 +19,25 @@ class Shadow:
     """A test coordinator observes which SRAM bank backs the zero page."""
 
     def __init__(self, core, run):
+        self.core = core
         self.u, self.base, self.run = core.u, core.base, run
         self.direct = core.vector
         self.table = core.code[: 4 * VECTORS[core.base][0]]
         self.vtor = 0
         # Keep the original absolute Thumb addresses. Both views refer to
-        # one page, with execute permission only at the absolute address.
+        # one page. Preserve a parked bank's non-executable permissions.
+        flags = next(flags for start, _, flags in self.u.mem_regions() if start == core.base)
+        assert flags in (UC_PROT_READ, RX)
         self.page = ctypes.create_string_buffer(bytes(self.u.mem_read(core.base, PAGE)), PAGE)
         self.u.mem_unmap(core.base, PAGE)
-        self.u.mem_map_ptr(core.base, PAGE, RX, ctypes.addressof(self.page))
+        self.u.mem_map_ptr(core.base, PAGE, flags, ctypes.addressof(self.page))
         self.source = None
         self.select(run, core.base, self.page)
         core.vector = self.vector
 
     def select(self, run, source, page):
+        # A retained alias must not recreate mappings after unload.
+        self.core.require_live()
         # The source label is a simulated observation. Bind the actual bank
         # as well, retaining its owner for the lifetime of the alias.
         assert ctypes.sizeof(page) == PAGE

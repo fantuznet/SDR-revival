@@ -16,6 +16,7 @@ from unicorn import (
     UC_PROT_READ,
     UC_PROT_WRITE,
     Uc,
+    arm_const,
 )
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
@@ -36,6 +37,7 @@ PUBLISHED, RETIRED, RUNNING, EPOCH, READY, ARMED, PRIMING = range(7)
 OBSERVED, FULL, UNSTABLE, WARMUP, FAULT = range(13, 18)
 BLOCK = 8192
 RETURN = 0xFF00
+CALLEE_SAVED = tuple(getattr(arm_const, f"UC_ARM_REG_R{i}") for i in range(4, 12))
 # At 140 MHz and 20 million real samples/s a block arrives every 28,672 core
 # clocks. Exceeding even this many instructions calls for immediate review.
 # Staying below this ceiling cannot establish cycle or bus timing.
@@ -83,6 +85,7 @@ class Capture:
         u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=self.usb, end=self.usb + BLOCK * 2 - 1)
         u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=self.pipe, end=self.pipe + 7)
         self.inject = None
+        self.calls = 0
 
     def word(self, address, value):
         if DMA <= address < DMA + 0x1000:
@@ -105,14 +108,14 @@ class Capture:
         self.instructions += 1
 
     def read_adc(self, _cpu, _access, address, size, *_):
-        assert self.source <= address and address + size <= self.source + BLOCK
+        assert address == self.source + self.read and self.read + size <= BLOCK
         self.read += size
 
     def write(self, cpu, _access, address, size, value, _user):
         if address == self.pipe:
             assert self.written == self.length and size == 4
             return
-        assert self.target <= address and address + size <= self.target + self.length
+        assert address == self.target + self.written and self.written + size <= self.length
         assert self.field(PUBLISHED) == self.ticket
         self.written += size
         if self.inject and self.written >= self.length // 2:
@@ -128,12 +131,20 @@ class Capture:
         self.word(DEST, self.adc + (1 - half) * BLOCK)
         self.word(NEXT, self.symbols["adchs_dma_lli"] + half * 16)
         self.word(TC, 1)
+        # Hardware exception entry leaves r4-r11 to the handler. Distinct
+        # values per register and call catch swaps and stale restores.
+        self.calls += 1
+        saved = {reg: 0xA5000000 | (i << 16) | self.calls for i, reg in enumerate(CALLEE_SAVED, 4)}
+        for reg, value in saved.items():
+            self.cpu.reg_write(reg, value)
         self.cpu.reg_write(UC_ARM_REG_SP, self.sp)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
         self.cpu.emu_start(self.symbols["dma_isr"] | 1, RETURN, timeout=2_000_000, count=LIMIT)
         assert self.cpu.reg_read(UC_ARM_REG_PC) == RETURN, "M4 handler exceeded test budget"
         assert self.cpu.reg_read(UC_ARM_REG_SP) == self.sp
         assert self.cpu.reg_read(UC_ARM_REG_PRIMASK) == 0
+        for i, reg in enumerate(CALLEE_SAVED, 4):
+            assert self.cpu.reg_read(reg) == saved[reg], f"DMA handler clobbered r{i}"
         assert not self.inject
         return self.instructions
 
@@ -162,6 +173,9 @@ class Capture:
             slot = 7 + half * 3
             assert [self.field(slot + i) for i in range(3)] == [1, self.length, half + 1]
             assert self.cpu.mem_read(self.target, self.length) == reference(data, packed)
+        # Compare successful interrupts against the earlier GCC 14.2.1
+        # scalar loops. These ceilings catch gross instruction regressions.
+        assert max(samples) < (13954 if packed else 6263), samples
         before = self.cpu.mem_read(self.usb, BLOCK * 2)
         self.interrupt(0)
         assert self.field(FULL) == 1 and self.read == self.written == 0
@@ -179,6 +193,23 @@ class Capture:
             f"for alternating halves, {BLOCK} bytes read, {self.length} bytes staged per block."
         )
 
+    def packing_lanes(self):
+        # Exercise the actual Thumb path. Each lane sees every 12-bit sample
+        # with all 16 possible flag nibbles. Retire only after comparison.
+        self.reset(True)
+        for batch in range(128):
+            half = batch & 1
+            data = bytearray(BLOCK)
+            for i in range(BLOCK // 2):
+                sample = batch * 512 + i // 8 + (i % 8) * 137
+                struct.pack_into("<H", data, i * 2, sample & 0xFFFF)
+            self.cpu.mem_write(self.adc + half * BLOCK, bytes(data))
+            self.interrupt(half)
+            assert self.field(PUBLISHED) == batch + 1
+            assert self.read == BLOCK and self.written == self.length
+            assert self.cpu.mem_read(self.target, self.length) == reference(data, True)
+            self.word(self.pipe + RETIRED * 4, batch + 1)
+
 
 if __name__ == "__main__":
     if not __debug__:
@@ -187,4 +218,5 @@ if __name__ == "__main__":
     capture = Capture(symbols, segments)
     for packed in (False, True):
         capture.exercise(packed)
+    capture.packing_lanes()
     print("Linked M4 handler passed. Instruction counts do not measure cycles or throughput.")

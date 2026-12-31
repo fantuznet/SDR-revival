@@ -51,11 +51,13 @@ cannot measure exact sample loss. Neither structure is exposed over USB.
   [Linked startup tests](NO_FLASH.md#linked-preview-startup) also check
   clock programming, bounded PLL waits and the flash serial-number fallback.
 - The M4 retains four existing Si5351 status observations in
-  `si5351c_read`. The second read records only the CLKIN loss bit.
-  As in stock firmware, that bit selects either the crystal with any valid
-  stored correction or the external reference without that correction.
-  Later status changes leave the choice in place. These readings cannot
-  prove that the input is 10 MHz, that the PLL locked or that the GPSDO
+  `si5351c_read`. The CLKIN loss bit in the second read selects either
+  the crystal with any valid stored correction or the external reference
+  without that correction, as in stock firmware.
+  Startup stops on an initialisation flag, loss of the selected clock
+  input or a final unlock indication from a required PLL. It never switches
+  sources to hide a fault. These readings cannot prove that the input
+  is 10 MHz, that the PLL stays locked or that the GPSDO
   is disciplined. The clock tables and sampling rates remain unchanged.
 - The preview removes flash erase and programming routines and limits
   USB requests. It drops the vendor reset, raw register writes, GPIO,
@@ -143,8 +145,14 @@ python3 -m pip install --no-deps --only-binary=:all: --require-hashes \
 PYTHONPATH="$work/emulator" python3 -B tests/check_startup.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_ram.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_reset.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_stream.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_shadow.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_handoff.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_entry.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_banks.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_watchdog.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_reload.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/count_pll.py --stock-only "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m4.py "$work/arm/source"
 ```
@@ -156,7 +164,35 @@ It checks every output byte, both buffer halves, startup, a full queue,
 an interrupt, a DMA error and a stop partway through copying. The instruction
 ceiling rejects a path longer than the 10 MS/s clock budget even at one
 instruction per cycle. Passing it cannot establish deadline compliance.
-The emulator does not model bus arbitration or execute the receiver boot path.
+The handler test excludes bus arbitration and the receiver boot path.
+
+The M4 now copies eight raw words at a time or packs eight 12-bit samples
+into three words. The [handler test](tests/check_m4.py) exercises every
+16-bit input value in each packed lane, including the upper flag bits.
+It checks access order, exact bytes and preservation of registers r4–r11.
+With Arm GCC 14.2.1 and Unicorn 2.1.4, the linked 16 KiB preview gave these
+instruction counts for each successful 4,096-sample interrupt on either half.
+
+| Format | Before (6f1ca091) | Batched copy | Reduction |
+| --- | ---: | ---: | ---: |
+| Raw, 8,192 bytes | 6,263 | 1,148 | 81.7% |
+| Packed, 6,144 bytes | 13,954 | 8,313 | 40.4% |
+
+Multiple-register instructions still transfer each word. ADC and USB
+byte counts are unchanged. The reduction cannot be converted directly to
+cycles, throughput or RF quality. The scheduling studies below keep their
+original assumed delays.
+
+These reductions compare **two lab revisions**. For the separate stock
+comparison, the published rc10-6 image and the preview have the same
+620-byte R2 configuration. The startup test checks its SHA-256 against
+bytes `[0x50dc, 0x5348)` of the official `airspy_rom_to_ram.bin`.
+The stock raw interrupt hands off a buffer without copying samples.
+Stock packing runs in the foreground. With the same compiler and emulator,
+the packed interrupt plus productive foreground pass took 9,764–9,765
+instructions in a rebuild of the tagged source. The preview took 8,313
+inside its interrupt. The change reduces total packed work in this test
+but puts more work in the interrupt handler.
 
 The GitHub Actions **Airspy R2 source preview** workflow packages the reviewed
 paths first and tests that archive. Its `airspy-r2-lab-source` artifact
@@ -172,7 +208,7 @@ not authenticate the archive.
 | Sample integrity | Split USB reads across 1,024 more ADC completions in each format, pending interrupt at startup, mid-copy changes, reset while busy and exhaustive 12-bit packing lanes |
 | Mixed traffic | 1,000,000 deterministic events with a separate host queue, raw and packed sample comparison, delayed completions and stream restarts |
 | ARM cross-link | Two clean builds from one download with matching loadable segments, vector addresses, reset handlers, image size budgets, required and forbidden symbols, labelled M0 embedded in M4. The separate M0s links but stays halted by upstream design |
-| Linked preview startup | 24 runs to USB controller start and 40 firmware stops on synthetic peripherals, including boundary cases for 22 waits |
+| Linked preview startup | 36 runs to USB controller start and 67 guarded stops on synthetic peripherals, including clock bus faults and delayed replies |
 | M4 clock replay | 4,096 combinations of status, reference changes and calibration validity using the staged selection code with simulated reads |
 | M0 control replay | All 65,536 bias index values and all receiver-mode values across five hardware IDs, plus 128 USB interrupt snapshots using the staged handlers |
 
@@ -210,6 +246,18 @@ maps the first page of each simulated SRAM bank at zero for reset vector
 reads. The [handoff test](tests/check_handoff.py) interrupts the simulated
 preload while identical bytes from an older run remain in both banks.
 Both CPUs must stay parked until the current transfer is complete.
+The [cold entry test](tests/check_entry.py) begins with empty,
+non-executable image banks. It stages both images and startup records
+before entering through the shadow vectors with deliberately stale
+registers. Partial construction also requires a complete detach.
+The [reload test](tests/check_reload.py) interrupts removal of each
+mapping, rejects stale callbacks and checks a fresh start in the other
+sample format with retained data from a full queue. A changed stock
+sector or calibration requires a new independent recovery check.
+The [clock-loss drill](tests/check_watchdog.py) suspends both guests and
+models an independent observer. A fresh start from empty banks on an
+internal reference requires separate evidence of the cause, a confirmed
+detach and a fresh stock check. See the [limits of this model](NO_FLASH.md#when-both-cores-stop).
 All tests exclude physical USB enumeration and device loading.
 The [trial criteria](NO_FLASH.md)
 describe how to interpret a successful run.
@@ -249,6 +297,20 @@ instruction bank. The distance to the initial M4 stack pointer is
 against the ordinary preview. The 24-byte lab handshake follows the
 mailbox. Stack usage, bus contention and actual USB service still need
 measurement. Neither candidate adds a copy or changes the USB rate.
+
+The 32 and 48 KiB [bank tests](tests/check_banks.py) place two simulated
+16-byte ADC DMA descriptors on the M4-only, non-executable ADCHS page at
+`0x20002000`. They check the linked address and the ring used during
+capture. Both descriptors must stay outside the local bank used for USB
+staging. Both layouts reject a damaged ring before arming. The 32 KiB
+reset model checks again after the peer handshake, after DMA enable,
+at interrupt entry and before publication. Tests inject faults at the
+first, middle and last copy writes in raw and packed modes. The affected
+block stays unpublished and the outstanding USB payload remains intact.
+These are checks at specific events. A real DMA controller might already
+have used a damaged descriptor between checks.
+The original 16 KiB linked preview is unchanged. Only a physical
+measurement can establish the effect on bus contention or FIFO loss.
 
 The emulated M4 also exercises the
 [original correction](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L342-L347)
@@ -428,9 +490,18 @@ and waits for all 16 callbacks before reusing host slots. It tries every
 device block offset in a 32-block raw or 24-block packed host buffer.
 Of 168 scenarios, 56 with a natural completion permit a new request.
 The 112 short or missing completions keep the device transfer quarantined.
+Each submission has its own 64-bit ID. Late replies cannot release a
+reused host slot. Missing replies exhaust a separate eight-observation
+budget for the entire callback set. ID exhaustion prevents further reuse.
 A client requiring the unsupported GPIO bias command must stop. The
 test simulates that refusal and callback ordering. It does not run
 libusb or change the host library.
+
+The [32 KiB stream exercise](NO_FLASH.md#coordinated-pause-under-load)
+combines the two emulated ARM cores with synthetic host confirmations.
+It checks a controlled drain and re-arm while a transfer is active,
+including a change between packed and raw at the stream boundary.
+Hard faults still require an independent simulated return to stock.
 
 A permanently active transfer can prevent progress. Some stock reset,
 flush and control paths still wait. Even an ordinary stop with a transfer

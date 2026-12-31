@@ -507,7 +507,10 @@ class Planner:
         if not near:
             raise PlanError("no such pass")
         p = min(near, key=lambda p: abs(p.aos - at))
-        _, links = self.links(p)
+        # The orbit may use a different name (ISS (ZARYA) for ISS). Keep the
+        # catalogue entry already matched to these elements by NORAD number.
+        tuned = satcatalog.tuning(sat, p.aos)
+        links = tuned.downlinks if tuned else ()
         length = (p.los - p.aos).total_seconds()
         step = max(5.0, math.ceil(length / MAX_STEPS))
         rows, seen = [], []

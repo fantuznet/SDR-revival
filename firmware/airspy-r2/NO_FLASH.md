@@ -15,6 +15,21 @@ store against permitted ranges and keeps address zero, ROM, flash and
 peripheral registers unmapped. It uses a synthetic internal 25 MHz profile.
 M0SUB stays parked by assumption. There is no clock or bias control.
 
+The [cold entry test](tests/check_entry.py) omits the emulator's usual
+preinstalled image, initial data and startup records. Both instruction
+banks start empty with execution disabled. The coordinator checks the
+profile and run record through both cores' views, then loads the linked
+images. Each core enters at its own reset vector with a deliberately
+wrong previous stack pointer and poisoned registers. The first instruction
+must see the stack pointer and Thumb target from the vector table. Both
+sample formats must deliver a fresh marked block.
+
+Each CPU is registered before its first mapping. If setup fails on
+either CPU, the coordinator removes every mapping it acquired. Losing
+an unmap acknowledgement still requires a successful detach retry.
+This tests the lab's entry assumptions. The boot ROM, physical SRAM
+remapping and the initial state of the real peripherals remain untested.
+
 Both cores read an [83-byte fixture](tests/check_profile.py) from shared
 SRAM at `0x20001d00`. It carries the run ID, internal reference, disabled
 external clock and bias settings, and the simulated spare's identity and
@@ -74,7 +89,12 @@ of each mapped image with the linked bytes.
 The coordinator splits the two cores' code and initial data into pieces
 of up to 256 bytes, at most 92 pieces altogether. It cuts the sequence
 before each piece and tries short, stale, reordered, duplicate, missing
-and extra reports. A rejected transfer cannot resume. Both simulated
+and extra reports. It also checks the run, profile and empty handshake
+before staging. In the emulator alone, each piece is first replaced with
+its bitwise complement and read back. Every byte must then change during
+the final copy. The [reload test](tests/check_reload.py) silently truncates
+both writes in separate runs on each core, for both code and initial data.
+A rejected transfer cannot resume. Both simulated
 CPUs stay parked, with no executable mapping and no change to the mailbox
 or sample buffers. A new trial requires a simulated return to stock.
 
@@ -94,6 +114,31 @@ retry may start capture. A replacement can only complete recovery.
 The chunk size, completion reports and execute permissions belong to the
 test harness. They do not describe the LPC4370 ROM protocol or establish
 which memory regions it reserves. No program is sent to a device.
+
+### Unloading a stopped or inconsistent guest
+
+The coordinator stops dispatching events to both cores before removing
+execution permissions, cached translations and all mappings, including
+the vector aliases. It runs no cleanup code from the failed guest. If a
+permission change fails it tries to unmap the executable pages directly.
+Even if all mappings have disappeared, losing the last acknowledgement
+leaves the attempt unresolved. Only completing the detach can move recovery
+forward. A late IRQ, saved CPU reference or replacement observer cannot
+restart the old run.
+
+The [reload test](tests/check_reload.py) fills the four slots, leaves
+both IRQs pending and interrupts each unmap in raw and packed mode. It
+also interrupts temporary and final execution grants and fails permission
+revocation on either core. The backing sample bytes must remain unchanged
+through detach. Two further trials retain volatile bytes from the previous
+run, including stack interiors, DMA buffers, descriptor and queue state.
+After a simulated cold return, new CPU contexts start in the opposite
+format with those bytes present. The first completion must belong to the
+new run. The test never carries boot evidence or CPU contexts forward.
+
+These checks apply between events in a controlled emulator. They cannot
+force a stalled CPU to stop, drain a physical USB controller or establish
+that the ROM can reclaim a device whose clock has failed.
 
 ### Repeated transfers and fault handling
 
@@ -134,6 +179,73 @@ after eight scheduled observations without progress. This budget has no
 wall-clock interpretation and cannot prove that physical DMA would stop
 when a processor stalls.
 
+### Coordinated pause under load
+
+The [stream test](tests/check_stream.py) uses the reset guests, their
+mapped DMA and USB interrupt handlers and four staging slots. It separates
+three outcomes.
+
+- **One unstable copy.** The coordinator changes the DMA cursor at four
+  points in the copy while USB owns the preceding block. In 16 trials
+  the affected draft stays unpublished. The next valid block has the
+  expected sequence gap and exact sample bytes. No restart is needed.
+- **Controlled pause.** M0APP requests a pause with a transfer in flight,
+  sometimes during the next copy. M4 finishes pending work and freezes
+  capture. M0APP drains all published blocks in order. Restart requires
+  matching USB receipts, all 16 host returns and two idle observations.
+  M4 advances the stream number while DMA stays disabled. M0APP checks
+  the queue again and confirms readiness. M4 then enables capture and
+  discards two warm-up halves. Across 16 restarts the test checks 42
+  delivered blocks, alternating format and varying the backlog from
+  one to four slots. A pause introduces a sampling gap.
+- **Uncertain ownership or lost readiness.** In 62 cases both guests
+  stop without reclaiming an ambiguous transfer. Cases include a stale
+  queued sequence, a short transfer, a reactivated descriptor, a missing
+  host callback, clock loss and peer failure during DMA enable. Seven
+  polls without progress still allow a valid handoff. The eighth fails
+  the observing core. Late events cannot revive the trial.
+
+The coordinator schedules the polls and supplies clock state and one
+final return per host slot per stream. Actual host resubmission is a
+separate [serialized model](tests/test_host.c). The guest code cannot
+observe physical clock loss, prove controller quiescence or run a USB
+flush. The linked preview has no automatic restart.
+
+### When both cores stop
+
+The [watchdog drill](tests/check_watchdog.py) suspends both emulated
+cores during startup or with a USB completion pending in raw or packed
+mode. An independent scheduler waits four synthetic ticks. Only a new
+retirement count for the current run counts as progress. Several blocks
+may complete between observations. The check accepts forward movement
+across counter rollover and rejects backwards or ambiguous jumps of half
+the counter range. It also checks readiness, queue depth, DMA status and
+the original handshake. No guest instruction or cleanup is required for
+expiry. Missing, short or inaccessible guest reads count as missed ticks.
+The scheduler stops both guests and requires fresh evidence before
+attempting to transfer control to a replacement observer. Losing that
+handoff requires manual recovery in the model, even if the previous
+observer remains reachable. The scheduler retains a 12-byte record of
+phase, run and delivery count outside the guests.
+
+A timeout alone cannot identify clock loss. Given a separate simulated
+observation of that cause, the supervisor permits at most one internal
+reference attempt after full detach and a fresh independent stock check.
+The new run starts from blank instruction banks. A second stall stops
+that run. A new supervisor cannot grant it another automatic restart.
+A missing or stale
+record, unexplained timeout, stale readback or unavailable internal
+reference prevents further attempts. A lost reader spends its observation
+ID. An interrupted clock check detaches the new guests before returning
+the error. The negative clock control starts
+with staged code to exercise the M4 readiness timeout.
+
+The test exercises clock choice separately through the extracted M4
+helper. The guest profile remains internal-only. No actual watchdog
+is configured. The ticks have no duration in seconds. The model
+cannot establish that the oscillator would keep running, that a reset
+would retain the reason, or that USB could recover on a physical R2.
+
 ### Returning to stock in simulation
 
 The [return check](return_check.py) retains a simulated stock baseline
@@ -155,6 +267,20 @@ separate in-memory observer. The observer retains at most five events,
 including the baseline. Resuming retires the previous collector. A missing
 checkpoint or a checkpoint from another trial cannot advance recovery.
 
+For a trial with emulated CPUs, the observer requires confirmed detachment
+before accepting any return phase. If a current receipt contradicts the
+baseline, submitting clean data under the same ID cannot clear the hold.
+This includes a duplicate or early receipt and a contradiction later in
+a batch of up to four observations, even after a stale first row. A clean
+duplicate cannot advance the sequence. The detach witness cannot run
+a second completion inside the first one.
+
+An independent check must repeat all four phases under a fresh ID. A
+failed or abandoned check consumes that ID. A late answer for an expired
+ID cannot consume the active check. Changing the observer preserves
+the hold and cancels any incomplete check. This procedure verifies simulated
+evidence only. It never attempts to repair a sector or rewrite calibration.
+
 The [Linux process test](tests/test_return_process.py) interrupts a child
 collector at four points in each of the five phases. It stops before the
 report, halfway through it, after the parent accepts it or after the
@@ -162,6 +288,18 @@ collector receives confirmation. Only one child runs at a time, with one
 bounded report and a five-second deadline. The parent keeps the checkpoint.
 
 ### If the observer itself stops
+
+For emulated guests, the supervisor retains an independent in-memory
+inventory before loading. This binds the original stock baseline and
+highest issued ID to the detach check for that pair of CPUs. A takeover
+revokes the previous observer, cancels its outstanding collection and
+discards all partial evidence. It checks detachment before issuing a
+fresh collection ID and again before accepting all four observations.
+Successful recovery retires that inventory. It cannot take over another
+run. The [unload test](tests/check_reload.py) interrupts every unmap in
+both formats, with either a preserved checkpoint or a lost observer.
+The last unmap can succeed while its acknowledgement is missing.
+That case remains unresolved until detach is confirmed.
 
 A separate Linux drill terminates the process holding the checkpoint
 after each of the five phases. The test parent models a separate inventory
@@ -248,12 +386,27 @@ use iteration limits. Board-specific deadlines still require measurement.
 | [Flash identification](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/w25q80bv.c#L89-L100) | 3 attempts | 1 |
 | Serial flash transmit, busy and receive flags | 4,096 polls per flag per byte | 3 |
 
-Four bad probe replies, a stalled I²C probe returning stale data and
-thirteen separate changes to the pinned NOS configuration add 18 failure
-cases. The CRC covers the object before pointer fixups. It cannot establish
-board identity. Later I²C transfers assume a response.
+Four bad probe replies and thirteen changes to the pinned NOS configuration
+add 17 failure cases. The CRC covers the object before pointer fixups.
+It cannot establish board identity.
 
-Across all 64 cases, 24 reach controller start and 40 park the affected
+At eight I²C0 transaction boundaries the emulator delays the interrupt
+flag to the last of 10,000 polls, withholds it, or supplies the wrong
+LPC master state. The last two cases request a controller disable and
+stop before using stale data. The tuner uses a separate bus.
+
+The four existing Si5351 status reads reject SYS_INIT. At the second
+read, CLKIN loss selects the internal 25 MHz TCXO. A missing XTAL input
+then stops startup. The two later reads check for loss of the selected
+source. After settling, the crystal path checks PLL B and the external
+path checks both A and B. Twelve failure cases and four controls exercise
+these decisions. See register 0 in [AN619](https://www.skyworksinc.com/-/media/SkyWorks/SL/documents/public/application-notes/AN619.pdf)
+and section 6.6 of the [Si5351 data sheet](https://www.skyworksinc.com/-/media/Skyworks/SL/documents/public/data-sheets/Si5351-B.pdf).
+The register 9 probe and initial writes precede the first status read.
+There is no extra bus traffic or continuous monitoring. The simulation
+cannot verify the external signal frequency or the state before that read.
+
+Across all 103 cases, 36 reach controller start and 67 park the affected
 core with interrupts masked and a reason in its own `r2_boot_fault`.
 The tests check that a failed DMA enable is cleared, a failed M0APP release
 is withdrawn and flash chip select is released even if the last byte

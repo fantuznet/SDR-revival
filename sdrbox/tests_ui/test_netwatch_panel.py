@@ -5,6 +5,7 @@ import time
 
 from sdrbox.store import Store
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
+from test_dashboard_polish import chart_fits_before_redraw
 
 from sdrbox import netdemo
 
@@ -162,6 +163,12 @@ def test_networks_over_days(page, server):  # noqa: F811
     silent = rows.locator(".nw-days > div", has_text="cell 429.9875")
     expect(silent).to_contain_text("silent")
     expect(rows.locator(".nw-days > div", has_text="site 6")).to_contain_text("new")
+    # The last date can be wider than 44 px with other locales or fonts.
+    wide = page.add_style_tag(content=".nw-days > .muted { letter-spacing: 4px }")
+    try:
+        chart_fits_before_redraw(rows.locator(".nw-days > svg").first)
+    finally:
+        wide.evaluate("el => el.remove()")
 
     # Pointing at a column reads it, and so do the arrow keys.
     pic, tip = (

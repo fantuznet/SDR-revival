@@ -31,6 +31,7 @@ extern volatile struct {
     uint32_t run, inverse, idle, profile, ready, m4, m0, reply, request, response;
     uint32_t completed, usb_count;
 } boot_record;
+_Static_assert(sizeof(boot_record) == 48, "stream handshake follows boot record");
 
 __attribute__((noreturn, noinline)) void lab_trap(void)
 {
@@ -92,10 +93,22 @@ int lab_active(void)
     const uint32_t run = boot_record.run;
     // Read the volatile peer state after scanning the profile. The peer
     // can fail while this processor is still checking the identity bytes.
-    if (valid(run) && boot_record.reply == run && boot_record.request == ticket(run) &&
+    if (!valid(run))
+        goto fail;
+#ifdef LAB_M4
+    // M4 checks the ring after enabling DMA, at IRQ entry and after the
+    // copy, before publishing. The cursor alone can survive ring damage.
+    extern int lab_ring_valid(void);
+    if (!lab_ring_valid()) {
+        cm4_data_share.dma_fault = 1;
+        goto fail;
+    }
+#endif
+    if (boot_record.reply == run && boot_record.request == ticket(run) &&
         boot_record.response == ticket(run) && boot_record.ready == BOTH &&
         boot_record.m4 == ARMED && boot_record.m0 == ANSWERED)
         return 1;
+fail:
     lab_fail();
     return 0;
 }
@@ -114,21 +127,37 @@ void lab_completed(uint32_t count)
 }
 #endif
 
+static unsigned polls;
+static uint32_t seen;
+
+int lab_receipt(void)
+{
+    const uint32_t count = boot_record.usb_count;
+    r2_barrier();
+    return boot_record.completed == boot_record.run && count == cm4_data_share.retired;
+}
+
+// An explicit re-arm starts a fresh deadline, never a new USB receipt.
+void lab_baseline(void)
+{
+    seen = cm4_data_share.retired;
+    polls = 0;
+}
+
 // Both guests observe the USB receipt independently. An already retired
 // slot can be reused before the next poll, so its metadata no longer
 // identifies the delivered block. Count scheduled observations, not cycles.
 uint32_t lab_progress(void)
 {
     enum { STALL_POLLS = 8 };
-    static unsigned polls;
-    static uint32_t seen;
+    extern int lab_epoch_valid(void);
     if (!lab_active())
         return 0;
     const uint32_t count = boot_record.usb_count;
     r2_barrier();
     const uint32_t retired = cm4_data_share.retired;
     if (!cm4_data_share.running || cm4_data_share.dma_fault ||
-        cm4_data_share.epoch != 1 || cm4_data_share.published - retired > R2_STAGES) {
+        !lab_epoch_valid() || cm4_data_share.published - retired > R2_STAGES) {
         lab_fail();
         return 0;
     }

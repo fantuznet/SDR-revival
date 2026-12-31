@@ -1,10 +1,10 @@
 # Gain and sensitivity
 
 Every radio in the box has several gain stages, each with its own range
-and step. Until now a station had one `gain:` number, which meant
+and step. One `gain:` number means
 something different on every radio (tuner dB on an RTL-SDR, a linearity
-step on an Airspy, the LNA alone on a HackRF), and most stations left it
-out, so the programs' own defaults or AGC decided. sdrbox now knows the
+step on an Airspy, the LNA alone on a HackRF), and without it
+the programs' own defaults or AGC decide. sdrbox knows the
 real stages, tunes them per radio and per band, remembers the best setting
 per radio serial number, and learns from what the decoders receive.
 

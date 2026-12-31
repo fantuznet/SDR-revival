@@ -32,10 +32,12 @@ static void si5351c_init_pll_soft_reset(void)  { assert(stage++ == 5 && reads ==
 static void si5351c_enable_clock_outputs(void) { assert(stage++ == 6); }
 static void delay(unsigned ticks)              { assert(stage++ == 7 && ticks == 10000); }
 
-static uint8_t si5351c_read_single(unsigned reg)
+// Inject all possible observations to isolate the inherited selection and
+// calibration branch. check_startup.py exercises the linked read guards.
+static uint8_t r2_clock_read(unsigned index)
 {
     const unsigned phases[] = {4, 4, 5, 8};
-    assert(!reg && reads < 4 && stage == phases[reads]);
+    assert(index == reads && reads < 4 && stage == phases[reads]);
     return trace[reads++];
 }
 

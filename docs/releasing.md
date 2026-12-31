@@ -39,7 +39,8 @@ gh attestation verify ./SHA256SUMS --repo fantuznet/SDR-revival
 
 Repeat `gh attestation verify` for each downloaded asset. An attestation binds
 the digest to this repository's release workflow; it does not make unreviewed
-source or third-party dependencies intrinsically safe.
+source or third-party dependencies intrinsically safe. What each check proves, what is
+signed and what is not: [Security and release integrity](release-integrity.md).
 
 The notes start with the introduction of the CHANGELOG section, then a
 **Downloads** table linking each file, then the Added / Changed / Fixed lists,
@@ -89,12 +90,13 @@ by the next run. A complete file is never deleted by that, and nothing in a publ
 Before each try the job looks again whether the release is a draft and where the tag points.
 
 Pi and live images build in parallel.
-The Windows and Vulkan upload waits for the Pi upload and full CI so that
+The Windows and Vulkan upload waits for the Pi and live images and full CI so that
 no more than two jobs from one release compete for the publication lock.
 
 ## Cut a release
 
-1. Make sure `main` is green (the **CI gate** check).
+1. Make sure `main` is green (the **CI gate** check), and go through the first half of the
+   [list for a release](release-integrity.md#for-the-maintainer-before-and-after-a-release).
 2. On a branch, pick the version: patch for fixes only, minor for new
    features, major for changes that break existing configs (while the version
    is 0.x, minor may break).
@@ -142,7 +144,9 @@ no more than two jobs from one release compete for the publication lock.
    links every file. Test-install the `.deb` files on the box, or in a container:
    `sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`.
 
-8. The last job of that run prepares the files for winget. Submitting them is a
+8. Go through the second half of that list: it checks the published files.
+
+9. The last job of that run prepares the files for winget. Submitting them is a
    pull request from your own account: [windows.md](windows.md#winget).
 
 Pre-releases: a tag with a suffix, such as `v0.3.0-rc.1`, is published as a

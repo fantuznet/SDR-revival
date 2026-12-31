@@ -91,6 +91,8 @@ h2 .sub { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight:
 h3 .sub { font-size: 12px; font-weight: 400; color: var(--muted); }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+/* Keep the old viewBox inside its column until the next resize redraw. */
+#pl-sky > svg, .nw-days > svg { max-width: 100%; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
