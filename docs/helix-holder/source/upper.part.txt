@@ -1,0 +1,73 @@
+partdown 3
+part "Upper mast" {
+  material "PETG"
+  color "#e9e4d6"
+  made by print(walls: 4, infill: 40)
+  or made by print(walls: 4, infill: 40), material "ABS"
+  or made by print(process: "SLS"), material "PA12"
+
+  param turns: count = 10 in 9..11 "Turns of the whole helix"
+  param wire = 2.5 mm in 1.5..3.5 mm "Wire thickness"
+  param play = 0.6 mm in 0.3..1.2 mm "Play in each hole"
+  param inner_d = 55 mm in 50..60 mm "Inner diameter of the helix"
+  param pitch = 28 mm in 25..30 mm "From turn to turn"
+  param fin_t = 3 mm in 2.4..4 mm "Thickness of the fins"
+
+  // The bed face is the joint. It lies halfway between two holes, so the first holes follow from the pitch alone.
+  let a1 = 105 deg
+  let a2 = 225 deg
+  let a3 = 345 deg
+  let z2 = pitch / 6
+  let z3 = pitch / 2
+  let z1 = pitch * 5 / 6
+  let r_wire = inner_d / 2 + wire / 2
+  let bore = wire + play
+  let rim = r_wire + bore / 2 + 2.2 mm
+  let edge_z = bore / 2 + 2.6 mm
+  let last1 = z1 + (turns - 7) * pitch
+  let last2 = z2 + (turns - 6) * pitch
+  let last3 = z3 + (turns - 6) * pitch
+  let end_z = last3 + edge_z
+  let climb = fin_t * pitch / (2 * pi * r_wire) / 2
+  let wire_hole = formula(z, is: slot(from: [r_wire, z - climb], to: [r_wire, z + climb], width: bore))
+  let window = formula(z, is: polygon([[12 mm, z - 3 mm], [19 mm, z - 10 mm], [26 mm, z - 3 mm], [26 mm, z + 3 mm], [19 mm, z + 10 mm], [12 mm, z + 3 mm]], corner: 1.5 mm))
+
+  sketch core_plan on xy { outline = circle(d: 18 mm) }
+  core = extrude(core_plan, end_z)
+
+  // The fin tops step down with the wire's last turn.
+  frame fin_a = place(origin: [0, 0, 0], z: [sin(a1), -cos(a1), 0], x: [cos(a1), sin(a1), 0])
+  sketch fin_a_plan on fin_a {
+    side = polygon([[0, 0], [rim, 0], [rim, last1 + edge_z], [9 mm, end_z], [0, end_z]])
+    holes = repeat(wire_hole(z1), at: row(from: [0, 0], to: [0, (turns - 7) * pitch], count: turns - 6))
+    windows = repeat(window(z1 + pitch / 2), at: row(from: [0, 0], to: [0, (turns - 8) * pitch], count: turns - 7))
+    outline = side - holes - windows
+  }
+  fin_a_body = extrude(fin_a_plan, fin_t, both: true)
+
+  frame fin_b = place(origin: [0, 0, 0], z: [sin(a2), -cos(a2), 0], x: [cos(a2), sin(a2), 0])
+  sketch fin_b_plan on fin_b {
+    side = polygon([[0, 0], [rim, 0], [rim, last2 + edge_z], [9 mm, end_z], [0, end_z]])
+    holes = repeat(wire_hole(z2), at: row(from: [0, 0], to: [0, (turns - 6) * pitch], count: turns - 5))
+    windows = repeat(window(z2 + pitch / 2), at: row(from: [0, 0], to: [0, (turns - 7) * pitch], count: turns - 6))
+    outline = side - holes - windows
+  }
+  fin_b_body = extrude(fin_b_plan, fin_t, both: true)
+
+  frame fin_c = place(origin: [0, 0, 0], z: [sin(a3), -cos(a3), 0], x: [cos(a3), sin(a3), 0])
+  sketch fin_c_plan on fin_c {
+    side = polygon([[0, 0], [rim, 0], [rim, end_z], [0, end_z]])
+    holes = repeat(wire_hole(z3), at: row(from: [0, 0], to: [0, (turns - 6) * pitch], count: turns - 5))
+    windows = repeat(window(z3 + pitch / 2), at: row(from: [0, 0], to: [0, (turns - 7) * pitch], count: turns - 6))
+    outline = side - holes - windows
+  }
+  fin_c_body = extrude(fin_c_plan, fin_t, both: true)
+
+  // 0.2 of play all round, for the glue. The chamfer clears the first printed layers.
+  sketch socket_plan on core.bottom { outline = circle(d: 12.4 mm) & rect(12.4 mm, 14 mm, center: [-1.5 mm, 0]) }
+  socket = cut(socket_plan, depth: 15 mm)
+  socket_lead = chamfer(edges(socket.walls, core.bottom), 0.5 mm)
+
+  frame print_bed = place(origin: [0, 0, 0], z: [0, 0, -1])
+  frame joint_face = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

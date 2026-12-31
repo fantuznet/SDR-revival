@@ -1,0 +1,98 @@
+partdown 3
+part "Lower mast" {
+  material "PETG"
+  color "#e9e4d6"
+  made by print(walls: 4, infill: 40)
+  or made by print(walls: 4, infill: 40), material "ABS"
+  or made by print(process: "SLS"), material "PA12"
+
+  param wire = 2.5 mm in 1.5..3.5 mm "Wire thickness"
+  param play = 0.6 mm in 0.3..1.2 mm "Play in each hole"
+  param inner_d = 55 mm in 50..60 mm "Inner diameter of the helix"
+  param pitch = 28 mm in 25..30 mm "From turn to turn"
+  param low = 3.5 mm in 2..8 mm "Middle of the wire above the plate, first quarter turn"
+  param fin_t = 3 mm in 2.4..4 mm "Thickness of the fins"
+
+  // why: the wire turns counterclockwise as it climbs, seen from the front, which is a normal right-handed screw. The satellites need this sense.
+  let a1 = 105 deg
+  let a2 = 225 deg
+  let a3 = 345 deg
+  // The wire stays low for its first quarter turn, then rises.
+  let z1 = low + pitch * (105 / 360 - 0.25)
+  let z2 = low + pitch * (225 / 360 - 0.25)
+  let z3 = low + pitch * (345 / 360 - 0.25)
+  let top_z = (z1 + z2) / 2 + 5 * pitch
+  let r_wire = inner_d / 2 + wire / 2
+  let bore = wire + play
+  let rim = r_wire + bore / 2 + 2.2 mm
+  let foot_drop = bore / 2 + 2.6 mm
+  // The wire climbs while it crosses a fin, so each hole is a little taller than wide.
+  let climb = fin_t * pitch / (2 * pi * r_wire) / 2
+  let wire_hole = formula(z, is: slot(from: [r_wire, z - climb], to: [r_wire, z + climb], width: bore))
+  let window = formula(z, is: polygon([[12 mm, z - 3 mm], [19 mm, z - 10 mm], [26 mm, z - 3 mm], [26 mm, z + 3 mm], [19 mm, z + 10 mm], [12 mm, z + 3 mm]], corner: 1.5 mm))
+
+  // The foot stays small towards the socket, to keep plastic away from the first quarter turn.
+  sketch foot_plan on xy {
+    disc = circle(d: 32 mm)
+    ear_a = slot(from: [0, 0], to: [19.5 mm * cos(135 deg), 19.5 mm * sin(135 deg)], width: 10 mm)
+    ear_b = slot(from: [0, 0], to: [19.5 mm * cos(195 deg), 19.5 mm * sin(195 deg)], width: 10 mm)
+    ear_c = slot(from: [0, 0], to: [19.5 mm * cos(315 deg), 19.5 mm * sin(315 deg)], width: 10 mm)
+    outline = disc + ear_a + ear_b + ear_c
+  }
+  foot = extrude(foot_plan, 5 mm)
+
+  sketch core_plan on xy { outline = circle(d: 18 mm) }
+  core = extrude(core_plan, top_z)
+
+  // Three fins, 120 degrees apart. Their holes climb from fin to fin, so a coil wound the wrong way doesn't fit.
+  frame fin_a = place(origin: [0, 0, 0], z: [sin(a1), -cos(a1), 0], x: [cos(a1), sin(a1), 0])
+  sketch fin_a_plan on fin_a {
+    side = polygon([[0, 0], [rim, 0], [rim, top_z], [0, top_z]])
+    holes = repeat(wire_hole(z1), at: row(from: [0, 0], to: [0, 5 * pitch], count: 6))
+    windows = repeat(window(z1 + pitch / 2), at: row(from: [0, 0], to: [0, 4 * pitch], count: 5))
+    outline = side - holes - windows
+  }
+  fin_a_body = extrude(fin_a_plan, fin_t, both: true)
+
+  frame fin_b = place(origin: [0, 0, 0], z: [sin(a2), -cos(a2), 0], x: [cos(a2), sin(a2), 0])
+  sketch fin_b_plan on fin_b {
+    side = polygon([[0, 0], [rim - z2 + foot_drop, 0], [rim, z2 - foot_drop], [rim, top_z], [0, top_z]])
+    holes = repeat(wire_hole(z2), at: row(from: [0, 0], to: [0, 4 * pitch], count: 5))
+    windows = repeat(window(z2 + pitch / 2), at: row(from: [0, 0], to: [0, 3 * pitch], count: 4))
+    outline = side - holes - windows
+  }
+  fin_b_body = extrude(fin_b_plan, fin_t, both: true)
+
+  // The fin beside the socket is cut back at 45 degrees, clear of the solder joint, and prints without support.
+  frame fin_c = place(origin: [0, 0, 0], z: [sin(a3), -cos(a3), 0], x: [cos(a3), sin(a3), 0])
+  sketch fin_c_plan on fin_c {
+    side = polygon([[0, 0], [rim - z3 + foot_drop, 0], [rim, z3 - foot_drop], [rim, top_z], [0, top_z]])
+    holes = repeat(wire_hole(z3), at: row(from: [0, 0], to: [0, 4 * pitch], count: 5))
+    windows = repeat(window(z3 + pitch / 2), at: row(from: [0, 0], to: [0, 3 * pitch], count: 4))
+    outline = side - holes - windows
+  }
+  fin_c_body = extrude(fin_c_plan, fin_t, both: true)
+
+  // The peg has one flat side, so the upper mast goes on in one position only.
+  sketch peg_plan on xy(top_z) { outline = circle(d: 12 mm) & rect(12 mm, 14 mm, center: [-1.5 mm, 0]) }
+  peg = extrude(peg_plan, 14 mm)
+  peg_lead = chamfer(edges(peg.end), 0.8 mm)
+
+  // why: the uneven angles let the foot sit on the plate in one position only.
+  screw_holes = hole(foot.bottom, at: [[19.5 mm * cos(135 deg), 19.5 mm * sin(135 deg), 0], [19.5 mm * cos(195 deg), 19.5 mm * sin(195 deg), 0], [19.5 mm * cos(315 deg), 19.5 mm * sin(315 deg), 0]], d: 3.4 mm)
+
+  // The nuts drop in from the front and can't turn, so the screws are driven from behind, clear of the wire.
+  sketch nut_plan on xy(5 mm) {
+    nut_a = move(turn(ngon(6, across: 5.8 mm), 165 deg), by: [19.5 mm * cos(135 deg), 19.5 mm * sin(135 deg)])
+    nut_b = move(turn(ngon(6, across: 5.8 mm), 225 deg), by: [19.5 mm * cos(195 deg), 19.5 mm * sin(195 deg)])
+    nut_c = move(turn(ngon(6, across: 5.8 mm), 345 deg), by: [19.5 mm * cos(315 deg), 19.5 mm * sin(315 deg)])
+  }
+  nut_pockets = cut(nut_plan, depth: 2.8 mm)
+
+  frame print_bed = place(origin: [0, 0, 0], z: [0, 0, -1])
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1])
+  frame joint_face = place(origin: [0, 0, top_z], z: [0, 0, 1])
+  frame nut_seat_a = place(origin: [19.5 mm * cos(135 deg), 19.5 mm * sin(135 deg), 2.2 mm], z: [0, 0, 1])
+  frame nut_seat_b = place(origin: [19.5 mm * cos(195 deg), 19.5 mm * sin(195 deg), 2.2 mm], z: [0, 0, 1])
+  frame nut_seat_c = place(origin: [19.5 mm * cos(315 deg), 19.5 mm * sin(315 deg), 2.2 mm], z: [0, 0, 1])
+}

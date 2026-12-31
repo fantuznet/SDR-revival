@@ -85,7 +85,7 @@ a short helix in front hears more, and is the way to MetOp without gaps and to E
 ### A long helix, without a dish
 
 **[Drawings in three levels](helix-antenna.md)**, from a drain pipe with a tin lid to one for outdoors, with
-templates to print.
+templates to print, and [a holder for a 3D printer](helix-holder/README.md). None of them has been built yet.
 
 Nine to eleven turns on a metal plate, held in the hand. Somebody in Europe received Meteor-M N2-3 at
 1700 MHz with it at 10 to 13 dB, down to the horizon, and MetOp-B from some 10° up. The
@@ -123,7 +123,8 @@ waves. A dish mirrors them, so its feed must be **left-handed**.
 2. Pull it to its length. Look at it from the end where the socket will be: going away from
    you, the wire turns **to the left**, against a normal screw. Wound the other way it hears
    almost nothing through a dish.
-3. Hold the turns with a plastic rod or a printed holder with a hole for each turn. No metal.
+3. Hold the turns with a plastic rod or a printed holder with a hole for each turn. No metal. The
+   [holder in this repository](helix-holder/README.md) is for the long helix and turns the other way: it does not fit here.
 4. Drill the plate, screw in an N or SMA socket and solder the wire to its pin. The first
    quarter turn runs flat, some millimetres above the plate, and rises only then.
 5. Tune it with that first quarter turn: closer to the plate or farther from it. On a network

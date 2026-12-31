@@ -76,6 +76,19 @@ up to 0.9 dB. A rim of 7 cm takes away 2 dB, so a deep cake tin is worse than a 
    hole at the lowest point there too.
 6. Tune with the cover on, because the plastic shifts it a little.
 
+## A printed holder
+
+![The printed mast with the wire on its metal plate, from the front and from behind, where the stick and the socket are](img/helix-holder.png)
+
+With a 3D printer the mast can be printed instead of sawn: three thin fins with a hole for each turn, a foot for the plate,
+a socket for the broomstick and a template for drilling. The [print files and the steps](helix-holder/README.md) are ready for
+9, 10 and 11 turns and for wire of 1.8, 2.5 and 3 mm. Its holes climb to the right, so a coil wound the wrong
+way does not go in. About 140 g of light PETG or ABS, no supports.
+
+Nobody has printed it yet, and the simulation of the antenna left its plastic out. The sockets differ by a millimetre:
+its hole is 27.5 mm from the middle, as in the guide, and that of level 2 28.5 mm. Results belong in
+[issue 609](https://github.com/fantuznet/SDR-revival/issues/609).
+
 ## Material
 
 **Supports.** Plastic is better than wood near the wire: polyethylene (white cutting boards), polypropylene

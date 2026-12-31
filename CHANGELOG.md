@@ -16,6 +16,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Drawings for a [helix antenna in three levels](docs/helix-antenna.md), from a drain pipe with a tin
   lid to one for outdoors, with templates in real size, three wires and three cables to compare, and
   the same design at other frequencies. Simulated, not built yet.
+- A [holder for that antenna from a 3D printer](docs/helix-holder/README.md): print files for 9 to 11
+  turns and wire of 1.8, 2.5 and 3 mm, with a drill template and the steps. The website's front
+  page and the README show it. Checked on the computer, not printed yet.
 
 ### Changed
 
