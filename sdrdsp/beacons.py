@@ -50,8 +50,10 @@ BEACONS = (
     ("YV5B", "Caracas, Venezuela", "FK60nd"),
 )
 CYCLE_S = SLOT_S * len(BEACONS)
-# What NCDXF's schedule page said on STATUS_DATE. It changes: this only adds a note.
-STATUS_DATE = "2026-12-25"
+# What NCDXF's schedule page said on STATUS_DATE. It changes, so the note is not shown
+# after STATUS_DAYS.
+STATUS_DATE = "2026-12-30"
+STATUS_DAYS = 180
 OFF_AIR = frozenset({"4U1UN", "VE8AT", "VR2B", "5Z4B", "YV5B"})
 
 
@@ -72,12 +74,18 @@ def sending(now: float) -> list[int]:
     return [(slot - band) % len(BEACONS) for band in range(len(BANDS))]
 
 
+def _noted(now: float) -> bool:
+    """The note is recent enough to say something about this time."""
+    at = datetime.fromisoformat(STATUS_DATE).replace(tzinfo=UTC).timestamp()
+    return now - at < STATUS_DAYS * 86400
+
+
 def view(home: tuple[float, float] | None, now: float) -> dict:
     """All beacons with their way from home, and who sends now on each band."""
-    beacons = []
+    beacons, noted = [], _noted(now)
     for call, place, locator in BEACONS:
         at = maidenhead(locator)
-        row = dict(call=call, place=place, locator=locator, off=call in OFF_AIR)
+        row = dict(call=call, place=place, locator=locator, off=noted and call in OFF_AIR)
         if home:
             km, bearing = _path(home, at)
             row.update(km=round(km), bearing=round(bearing) % 360)
@@ -91,7 +99,7 @@ def view(home: tuple[float, float] | None, now: float) -> dict:
             {"freq": freq, "call": BEACONS[i][0], "left_s": left}
             for freq, i in zip(BANDS, sending(now), strict=True)
         ],
-        "status_date": STATUS_DATE,
+        "status_date": STATUS_DATE if noted else None,
     }
 
 
@@ -107,7 +115,8 @@ def text_report(v: dict, now: float, everything: bool = False, units: str = "km"
     rows = {r["call"]: r for r in v["beacons"]}
     order = list(rows)
     when = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%d %H:%M:%S")
-    lines = [f"NCDXF/IARU beacons at {when} UTC, status of {v['status_date']}"]
+    status = f", status of {v['status_date']}" if v["status_date"] else ""
+    lines = [f"NCDXF/IARU beacons at {when} UTC{status}"]
     for n in v["now"]:
         after = order[(order.index(n["call"]) + 1) % len(order)]
         lines.append(

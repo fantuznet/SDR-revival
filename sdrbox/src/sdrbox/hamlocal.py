@@ -24,6 +24,7 @@ MAX_SITES = 64
 COPY_KM = 20
 MAX_HZ = 6_000_000_000
 MAX_BEACON_HZ = 250_000_000_000
+SOURCES = {"HearHam": "hearham", "ÖVSV": "oevsv", "OpenStreetMap": "osm"}
 TONE = re.compile(r"[0-9]{2,3}\.[0-9]|1750|D[0-7]{3}[NI]")
 MAX_APRS = 512
 DAY = 86400
@@ -32,6 +33,7 @@ DAY = 86400
 MAX_DIRECTORY = 10_000
 MAX_HEARHAM = 50_000
 MAX_POINTS = 20_000
+MAX_AREAS = 50
 MAX_DIRECTORY_BYTES = 8 << 20
 MAX_POINT_BYTES = 16 << 20
 
@@ -78,12 +80,17 @@ def _valid(lat, lon):
 
 
 def _listings(folder, notes):
-    # In order of precedence.
+    # In order of precedence. OpenStreetMap adds what no directory lists.
     loaded = False
+    try:
+        areas = sorted(p.name for p in (folder / "areas").glob("*.repeaters.json"))[:MAX_AREAS]
+    except OSError:
+        areas = []
     for source, filename, limit in (
         ("CSV", "repeaters.json", MAX_DIRECTORY),
         ("ÖVSV", "oevsv.json", MAX_HEARHAM),
         ("HearHam", "hearham.json", MAX_HEARHAM),
+        *(("OpenStreetMap", f"areas/{name}", MAX_DIRECTORY) for name in areas),
     ):
         try:
             rows = _rows(folder, filename, MAX_DIRECTORY_BYTES, limit)
@@ -92,7 +99,7 @@ def _listings(folder, notes):
         except (OSError, ValueError, RecursionError):
             notes.append(f"Could not read the {source} directory.")
             continue
-        loaded = True
+        loaded = loaded or source != "OpenStreetMap"
         for row in rows:
             yield source, row
     if not loaded and not notes:
@@ -118,7 +125,7 @@ def _details(row):
 def _directory(folder, home, notes):
     """The nearest repeaters and the nearest beacons, each with how many there are."""
     found = {False: {}, True: {}}
-    national: dict[tuple, list] = {}
+    listed: dict[tuple, list] = {}
     for source, row in _listings(folder, notes):
         point = row.get("lat"), row.get("lon")
         name, freq, mode = row.get("name"), row.get("freq"), row.get("mode", "")
@@ -143,12 +150,13 @@ def _directory(folder, home, notes):
             continue
         name = name.strip()
         channel = name.casefold(), freq
-        if source == "ÖVSV":
-            national.setdefault(channel, []).append(point)
-        elif source == "HearHam" and any(
-            distance_km(point, p) < COPY_KM for p in national.get(channel, ())
+        if source in ("HearHam", "OpenStreetMap") and any(
+            distance_km(point, p) < COPY_KM
+            for before, p in listed.get(channel, ())
+            if before != source and (before, source) != ("CSV", "HearHam")
         ):
-            continue  # the same transmitter, from the world list
+            continue  # the same transmitter, from a list with less about it
+        listed.setdefault(channel, []).append((source, point))
         # Match RF Map's directory key. The manual entry comes first.
         key = *channel, round(point[0], 5), round(point[1], 5)
         found[beacon].setdefault(key, (km, name, freq, mode, point, source, _details(row)))
@@ -167,7 +175,7 @@ def _directory(folder, home, notes):
                 **details,
             )
             if source != "CSV":
-                site["source"] = {"HearHam": "hearham", "ÖVSV": "oevsv"}[source]
+                site["source"] = SOURCES[source]
             sites.append(site)
         out += [sites, len(matches)]
     return out
@@ -192,6 +200,9 @@ CHIRP_DCS = (
     " 432 445 446 452 454 455 462 464 465 466 503 506 516 523 526 532 546 565 606 612 624 627 631"
     " 632 654 662 664 703 712 723 731 732 734 743 754"
 )
+CREDITS = {
+    "hearham": "HearHam", "oevsv": "OeVSV CC BY 4.0", "osm": "OpenStreetMap contributors ODbL",
+}  # fmt: skip
 CHIRP_MODES = {
     "FM": "FM", "NFM": "NFM", "DMR": "DMR", "D-STAR": "DV", "DSTAR": "DV",
     "C4FM": "DN", "YSF": "DN", "FUSION": "DN", "P25": "P25",
@@ -231,7 +242,7 @@ def chirp_csv(sites: list[dict]) -> str:
             f"access {tone}" if tone and not dcs and tone not in CHIRP_TONES.split() else "",
             f"sends {site['tone_out']}" if "tone_out" in site else "",
             f"{site['km']:g} km {site['bearing']:g} deg",
-            {"hearham": "HearHam", "oevsv": "OeVSV CC BY 4.0"}.get(site.get("source"), "own list"),
+            CREDITS.get(site.get("source"), "own list"),
         ]
         table.writerow(
             {

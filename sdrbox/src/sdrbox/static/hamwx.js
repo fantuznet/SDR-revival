@@ -133,7 +133,8 @@
         <div class="small muted">Select an output to map its frequency around the box.
           <a href="https://hearham.com/repeaters" target="_blank" rel="noopener noreferrer">HearHam</a>
           positions are approximate. Austrian entries marked ÖVSV:
-          <a href="https://repeater.oevsv.at/" target="_blank" rel="noopener noreferrer">ÖVSV repeater database</a>, CC BY 4.0.
+          <a href="https://repeater.oevsv.at/" target="_blank" rel="noopener noreferrer">ÖVSV repeater database</a>, CC BY 4.0. Others from areas fetched in RF Map:
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>.
           Check shift and tone with the operator before you transmit. Callsign matches can be on any band.
           A survey measures the noise floor across 1 MHz. Neither confirms repeater activity.</div>
       </details>
@@ -300,7 +301,7 @@
   // to the map, never a callsign, transmitter position or capture command.
   const spectrum = window.SDRBOX_REPLAY ? "spectrum.html" : "/spectrum";
   $("hw-directory").href = spectrum + "#rm-ham";
-  const SOURCES = {hearham: "HearHam", oevsv: "ÖVSV"};
+  const SOURCES = {hearham: "HearHam", oevsv: "ÖVSV", osm: "OpenStreetMap"};
   const mapLink = (hz) => hz > 6e9 ? `${hz / 1e6} MHz`
     : `<a href="${spectrum}?rx_hz=${hz}#p-rf-map" title="View frequency in RF Map">${hz / 1e6} MHz</a>`;
   const toneName = (t) => t === "1750" ? "1750 Hz burst"

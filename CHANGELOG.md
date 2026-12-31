@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- The antenna survey and the band chapters of the 3D reception map count the FT8 and WSPR spots of
+  OpenWebRX+ from the message log, also without a log file. A spot in both counts once.
+- *Nearby repeaters* on the Ham radio page also lists the repeaters that OpenStreetMap knows, from
+  each area fetched in RF Map, and RF Map imports the CSV that you download from ukrepeater.net
+  ([ham-info.md](docs/ham-info.md#nearby-repeaters)). The import was tried on made-up files only.
+
 ### Changed
 
 - In the [Airspy R2 firmware lab](firmware/airspy-r2/README.md),
@@ -39,6 +47,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   elements give a satellite a different name, such as ISS (ZARYA) for ISS.
 - Keep the satellite planner and network history charts within their
   columns when the Decoders page shrinks to a phone viewport.
+- A press on a page tab counts when the row of tabs changes its size at that moment. It could move
+  the tab away from under the finger or pointer, so that no page opened.
+- The planner names the ISS picture event until 8 January 2027, 16:30 UTC, as last announced.
+- `pip install` brings the list of weather satellites at 1.7 GHz, which was missing in the package.
+- The note about HF beacons that are off the air ends by itself half a year after it was read.
+- An import of a repeater list leaves out a row without a position and says so. One such row used to
+  refuse the whole file.
 
 ## [0.30.0] - 2026-12-31
 

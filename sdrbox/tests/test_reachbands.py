@@ -386,7 +386,7 @@ def test_the_spots_of_openwebrx_count_without_a_log(tmp_path):
         ham(NOW - 1800, "G4ABC", "IO91", 14.0971, "WSPR", -18, dbm=37),
         ham(NOW - 200_000, "G4OLD", "IO91"),  # before the last day
     ], supervisor=SimpleNamespace(jobs=dict))  # fmt: skip
-    for step in range(3):
+    for _step in range(3):
         part(eng)._read_logs = -1e9
         eng.catch_up(HOME)
         eng.parts_tick()

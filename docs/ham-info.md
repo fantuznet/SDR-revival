@@ -92,8 +92,10 @@ to start searching in AM. They make no assertion about a station's schedule.
    or download a directory once: HearHam for the whole world, the ÖVSV's
    for Austria. The box matches the listings to your location locally.
    You can also import a permitted CSV with output frequencies in MHz.
-   Manual entries take priority for duplicate listings. OpenStreetMap
-   sites appear on RF Map only.
+   Manual entries take priority for duplicate listings. OpenStreetMap adds
+   the repeaters that no other list has, from each area you
+   [fetched in RF Map](rf-map.md#openstreetmap-and-local-directories),
+   if a mapper wrote the output frequency.
 2. Give the box a minute to refresh its local statistics. The list uses the
    station position, even when RF Map is exploring another spot. Filter the
    nearest 64 listings within 100 km by name, mode, tone or MHz. Bearing is
@@ -167,10 +169,10 @@ you got yourself, if its terms allow you to.
 | --- | --- | --- | --- |
 | Worldwide, with the Americas | [HearHam](https://hearham.com/repeaters) | "Free to use and free to use in your application" | download |
 | Austria | [ÖVSV repeater database](https://repeater.oevsv.at/), with beacons | CC BY 4.0 (stated in the ÖVSV's printed list and by HearHam, not on the page itself) | download |
-| All | OpenStreetMap | ODbL | RF Map, with the area's open data |
+| All | OpenStreetMap | ODbL | with the area's open data, fetched in RF Map |
 | France | [REF](https://www.r-e-f.org/index.php?option=com_content&view=article&id=1279&Itemid=492), with beacons | none stated | link |
 | Germany | [DARC, by DL3EL](https://relaislisten.darc.de/) | © DL3EL, no licence stated | link |
-| Great Britain | [RSGB ETCC](https://www.ukrepeater.net/) | none stated | link |
+| Great Britain | [RSGB ETCC](https://www.ukrepeater.net/) | none stated | link; the CSV that you download there can be [imported](rf-map.md#openstreetmap-and-local-directories) |
 | Italy | [ARI's map](https://www.ari.it/buono-a-sapersi/4427-mappa-interattiva-dei-ripetitori-radioamatoriali.html), by IK2ANE and IZ8WNH | free to download, but all rights reserved on the map's own site | link |
 | Spain | [URE](https://www.ure.es/repetidores/), with beacons | no terms on reuse | link |
 | Switzerland | [USKA](https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/) | © USKA, no licence stated | link |
@@ -204,7 +206,8 @@ path is.
 This needs no download, but a right clock: the schedule runs on UTC, and the
 panel uses the box's clock, not the browser's. Beacons reported off the air
 are marked. That is a note from NCDXF's page on the date shown, kept in the
-code, so a beacon may have come back or gone since.
+code, so a beacon may have come back or gone since. Half a year after that
+date the box stops showing it, and all eighteen count as on the air.
 
 **VHF and up.** Beacons within 500 km come from the ÖVSV's directory or from a
 CSV with `beacon` in its [`kind` column](rf-map.md#openstreetmap-and-local-directories).
