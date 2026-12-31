@@ -29,6 +29,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   it was. Tyre sensors are left out ([tracks.md](docs/tracks.md#every-visit-of-a-sender)).
 - A wall view for a spare screen, `/kiosk?mode=wall`: map, radios, problems and newest decodes at
   once, with nothing to press. It opens no radio ([kiosk.md](docs/kiosk.md#wall-view)).
+- A [signed apt repository](docs/apt-repository.md) with the packages of the last five releases, on the
+  project's website: Debian and Ubuntu boxes get new versions with `apt upgrade`. The Raspberry Pi
+  and live images have it on, other boxes turn it on with two files.
 - **Logins and roles for people who share a box** ([accounts.md](docs/accounts.md)):
   viewer, operator and admin, with a People panel on the System page and
   `sudo sdrbox user`. Viewers do not get pager texts and recorded calls.
@@ -68,6 +71,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Closing the dashboard ends a space weather question of the Ham page that
   still waits for its answer. Before, closing took 5 seconds longer and the
   question could run on for up to 150 seconds.
+- The packages give the same installed size wherever they are built. It used to depend on the file
+  system, and apt would have replaced a package built on the box with the released one of the same version.
 - The Airspy R2 simulator stops on descriptor damage during capture,
   rejects contradictory recovery evidence and prevents repeated automatic
   restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)

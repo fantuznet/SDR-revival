@@ -473,6 +473,25 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: echo "[Release $RELEASE_TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG)" >> "$GITHUB_STEP_SUMMARY"
 
+  apt-repository:
+    # The website carries the apt repository. A release published with GITHUB_TOKEN
+    # starts no other workflow, so ask for it.
+    name: Start the apt repository update
+    needs: publish
+    # As for winget: a re-run skips jobs before publish.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Build and publish the website again, with this release in it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+          echo "[Demo website](https://github.com/$GITHUB_REPOSITORY/actions/workflows/pages.yml) publishes the packages to apt." >> "$GITHUB_STEP_SUMMARY"
+
   winget:
     # Three files for microsoft/winget-pkgs (docs/windows.md). It only reads: the
     # release is public by now, and the maintainer opens the pull request there.

@@ -174,10 +174,33 @@ case "$MODE" in
     "$REPO/scripts/build-debs.sh" --out "$REPO/dist" --version-suffix "+ci"
     VERSION=$(dpkg-deb -f "$REPO"/dist/sdrbox_*_all.deb Version)
     check "new version $VERSION sorts after $PREV_VERSION" dpkg --compare-versions "$VERSION" gt "$PREV_VERSION"
-    # shellcheck disable=SC2046
-    apt-get install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-      "$REPO"/dist/sdr-box_*.deb "$REPO"/dist/sdrbox_*.deb "$REPO"/dist/sdrdsp_*.deb \
-      $(no_downloaders) >/tmp/apt.log 2>&1 || { tail -n 60 /tmp/apt.log; die "upgrade failed"; }
+    # As on a box that was set up by hand and then follows docs/apt-repository.md:
+    # both files from the repository, `apt upgrade` for the rest. The key is made here.
+    apt-get install -y -qq --no-install-recommends gnupg >/dev/null
+    export GNUPGHOME; GNUPGHOME=$(mktemp -d)
+    gpg --batch --quiet --passphrase "" --quick-gen-key "CI" ed25519 sign never
+    gpg --armor --export > /tmp/ci-key.asc
+    install -D -t "/tmp/released/v${VERSION%%[~+]*}" "$REPO"/dist/*.deb
+    APT_SIGNING_KEY=$(gpg --armor --export-secret-keys) python3 "$REPO/scripts/ci/apt_repo.py" build \
+      --debs /tmp/released --public-key /tmp/ci-key.asc --out /tmp/website/apt
+    python3 -m http.server --bind 127.0.0.1 --directory /tmp/website 18099 >/tmp/website.log 2>&1 &
+    WEBSITE=$!
+    SOURCE=/etc/apt/sources.list.d/sdr-box.sources
+    KEYRING=/usr/share/keyrings/sdr-box-archive-keyring.asc
+    curl -fsS --retry 10 --retry-connrefused -o "$KEYRING" http://127.0.0.1:18099/apt/sdr-box-archive-keyring.asc
+    curl -fsS http://127.0.0.1:18099/apt/sdr-box.sources |
+      sed 's|^URIs: .*|URIs: http://127.0.0.1:18099/apt|' > "$SOURCE"
+    apt-get update -qq --error-on=any
+    check "apt offers $VERSION from the repository" bash -c \
+      "apt-cache policy sdrbox | grep -qx '  Candidate: $VERSION'"
+    apt-get upgrade -y -q --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+      >/tmp/apt.log 2>&1 || { tail -n 60 /tmp/apt.log; die "upgrade failed"; }
+    kill "$WEBSITE"
+    check "all three came along" bash -c \
+      "[[ \$(dpkg-query -W -f='\${Version}\n' sdr-box sdrbox sdrdsp | sort -u) == '$VERSION' ]]"
+    check "the package brings the project's key" cmp "$KEYRING" "$REPO/packaging/apt/sdr-box-archive-keyring.asc"
+    check "the source of the package is the published one" cmp /usr/share/sdrbox/sdr-box.sources /tmp/website/apt/sdr-box.sources
+    rm -f "$SOURCE"
     check "upgrade ran (dpkg: Unpacking over the old version)" grep -q "over (${PREV_VERSION})" /tmp/apt.log
     check "installed version is $VERSION" bash -c "[[ \$(dpkg-query -W -f='\${Version}' sdrbox) == '$VERSION' ]]"
     check "the admin's stations file survived" cmp /etc/sdrbox/stations.yaml /tmp/stations.before
@@ -473,6 +496,7 @@ if [[ "$MODE" == debs ]]; then
      install -d /etc/systemd/system/sockets.target.wants &&
      ln -sf /usr/lib/systemd/system/sdrbox-archive.socket /etc/systemd/system/sockets.target.wants/ &&
      ln -sf /usr/lib/systemd/system/sdrbox-backup.timer /etc/systemd/system/timers.target.wants/'
+  install -m 0644 /usr/share/sdrbox/sdr-box.sources /etc/apt/sources.list.d/
   check "apt purge sdr-box sdrbox sdrdsp" apt-get purge -y -q sdr-box sdrbox sdrdsp
   for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/lib/python3/dist-packages/sdrbox \
            /usr/lib/python3/dist-packages/sdrdsp /usr/lib/sdr-box /etc/sdrbox /var/lib/sdrbox /var/lib/sdrbox-profile \
@@ -481,7 +505,7 @@ if [[ "$MODE" == debs ]]; then
            /etc/systemd/system/multi-user.target.wants/sdr-box-firewall.service \
            /etc/systemd/system/sockets.target.wants/sdrbox-archive.socket \
            /etc/systemd/system/timers.target.wants/sdrbox-backup.timer \
-           /etc/logrotate.d/sdr-box; do
+           /etc/logrotate.d/sdr-box /etc/apt/sources.list.d/sdr-box.sources; do
     check "gone: $f" absent "$f"
   done
   check "dpkg knows none of the three" bash -c '! dpkg -l sdr-box sdrbox sdrdsp 2>/dev/null | grep -E "^(ii|rc)"'

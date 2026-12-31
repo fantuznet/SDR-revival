@@ -169,6 +169,8 @@ systemctl enable sdrbox-firstboot.service sdrbox-profile.service sdrbox-profile-
 # Security updates by themselves once `sdrbox-live install` put the system on a
 # PC; the live session masks them (files/sdr-box-live-generator).
 bash "$SRC/image/common/security-updates.sh"
+# New releases of the SDR box come with `apt upgrade` (docs/apt-repository.md).
+install -D -m 0644 /usr/share/sdrbox/sdr-box.sources /etc/apt/sources.list.d/sdr-box.sources
 # Every default component of the live platform is here (after the build tools went).
 skip_args=(); [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]] || skip_args=(--skip desktop)
 sdrbox extras check --platform live "${skip_args[@]}" || { echo "FAIL: a default component is missing"; exit 1; }

@@ -67,6 +67,8 @@ check "sdrbox-find-radios.path enabled (the dashboard's Find radios button)" \
 check "security updates install by themselves (unattended-upgrades and its timer)" bash -c \
   "chroot '$R' apt-config dump | grep -qx 'APT::Periodic::Unattended-Upgrade \"1\";' && test -x '$R/usr/bin/unattended-upgrade' &&
    test -L '$R/etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer'"
+check "new releases come with apt upgrade (docs/apt-repository.md)" \
+  test -s "$R/etc/apt/sources.list.d/sdr-box.sources" -a -s "$R/usr/share/keyrings/sdr-box-archive-keyring.asc"
 check "only security updates do (docs/security.md)" bash -c \
   "chroot '$R' apt-config dump | grep -E '^Unattended-Upgrade::(Origins-Pattern|Allowed-Origins)::' > /tmp/origins.txt; cat /tmp/origins.txt
    grep -qi security /tmp/origins.txt && ! grep -q 'label=Debian\"' /tmp/origins.txt"

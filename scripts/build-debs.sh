@@ -124,7 +124,10 @@ build() { # build <package> <root> [arch]
     (cd "$root" && find etc -type f | sort | sed 's|^|/|') > "$ctl/conffiles"
   fi
   (cd "$root" && find . -path ./DEBIAN -prune -o -type f -print0 | sort -z | xargs -0r md5sum | sed 's|  \./|  |') > "$ctl/md5sums"
-  size=$(du -sk --apparent-size --exclude=DEBIAN "$root" | cut -f1)
+  # Counted like dpkg-gencontrol: the same on every file system. apt takes one
+  # version with two sizes for two packages and would offer the released one again.
+  size=$(find "$root" -path "$ctl" -prune -o -printf '%y %s\n' |
+    awk '{ n += $1 ~ /[fl]/ ? int(($2 + 1023) / 1024) : 1 } END { print n }')
   sed -e "s|@VERSION@|$VERSION|g" -e "s|@MAINTAINER@|$MAINTAINER|g" -e "s|@HOMEPAGE@|$HOMEPAGE|g" \
       -e "s|@INSTALLED_SIZE@|$size|g" -e "s|@BASE_DEPENDS@|$BASE_DEPENDS|g" \
       -e "s|@RECOMMENDS@|$RECOMMENDS|g" -e "s|@SUGGESTS@|$SUGGESTS|g" -e "s|@ARCH@|$arch|g" \
@@ -228,6 +231,10 @@ install -D -m 0644 "$REPO/system/udev-60-sdr-box.rules" "$R/usr/lib/udev/rules.d
 install -D -m 0644 "$REPO/system/logrotate-sdr-box" "$R/etc/logrotate.d/sdr-box"
 install -D -m 0644 "$REPO/sdrbox/examples/stations.yaml" "$R/etc/sdrbox/stations.yaml"
 install -D -m 0644 "$REPO/sdrbox/examples/stations.yaml" "$R/usr/share/sdrbox/stations.example.yaml"
+# For updates with apt (docs/apt-repository.md). The source stays off until somebody
+# copies it to /etc/apt/sources.list.d; the images do. The key follows package updates.
+install -D -m 0644 "$REPO/packaging/apt/sdr-box-archive-keyring.asc" "$R/usr/share/keyrings/sdr-box-archive-keyring.asc"
+install -D -m 0644 "$REPO/packaging/apt/sdr-box.sources" "$R/usr/share/sdrbox/sdr-box.sources"
 stage_doc "$R" sdrbox
 install -m 0644 "$REPO/sdrbox/README.md" "$R/usr/share/doc/sdrbox/README.md"
 build sdrbox "$R"
