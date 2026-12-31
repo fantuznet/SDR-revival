@@ -11,6 +11,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Band occupancy: a radio can now watch a whole band for days (`sdrdsp occupancy`, panel on the
+  Spectrum & RF page). A heat map shows which channels are in use at which hours, with the busiest
+  in a table, and hours when nobody listened are hatched. Tested on made-up signals only
+  ([band-occupancy.md](docs/band-occupancy.md)).
+- Radio history on the System page: for each radio what it did, lost samples, USB errors, restarts,
+  absences and clock error over the last day, 7, 30 or 90 days on one time axis. It is kept in
+  `radiohistory.db` beside the messages and is part of the backup
+  ([monitoring.md](docs/monitoring.md#radio-history)).
+- Side by side: two free radios on one band at once, in dB over their own noise, with the signals
+  that each hears better and how much of that comes from the antenna. Tried with simulated radios
+  only ([side-by-side.md](docs/side-by-side.md)).
+- Every visit of a sender: **Tracks** can search the whole message log, and shows on which days and
+  at which hours an aircraft, ship, callsign or sensor was heard, how long it stayed and how strong
+  it was. Tyre sensors are left out ([tracks.md](docs/tracks.md#every-visit-of-a-sender)).
+- A wall view for a spare screen, `/kiosk?mode=wall`: map, radios, problems and newest decodes at
+  once, with nothing to press. It opens no radio ([kiosk.md](docs/kiosk.md#wall-view)).
+
 ### Changed
 
 - In the [Airspy R2 firmware lab](firmware/airspy-r2/README.md),

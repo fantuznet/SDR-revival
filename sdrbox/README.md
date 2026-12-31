@@ -480,6 +480,8 @@ listeners are connected. See
 `POST /api/devices/{name}/usb-reset`,
 `GET /api/checkup`, `POST /api/checkup/run|cancel` (station check-up),
 `GET /api/radiohistory?days=1|7|30|90` ([radio history](../docs/monitoring.md#radio-history)),
+`GET /api/occupancy`, `POST /api/occupancy/start` ([band occupancy](../docs/band-occupancy.md)),
+`GET /api/tracks/find|history` ([every visit of a sender](../docs/tracks.md#every-visit-of-a-sender)),
 `GET /api/tx`, `POST /api/tx/begin|end` (TX guard), `GET /api/regions`,
 `GET /api/spectrum/sources`, `GET /api/spectrum/stream` (live spectrum),
 `GET /api/pagers`, `POST /api/pagers/start|decode|demo` (Pagers panel).

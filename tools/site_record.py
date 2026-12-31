@@ -115,7 +115,7 @@ ONCE = [
     # explicit made-up town: replay.js otherwise falls back by path and would
     # answer the demo request with the recorded no-data response.
     "/api/spectrum/sources",
-    "/api/occupancy?days=7",
+    *(f"/api/occupancy?days={days}" for days in (7, 1, 2, 30, 90, 365)),
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
     f"/api/rfmap/data?radius=15k&{HERE}",
@@ -522,6 +522,8 @@ def _details(box: Box, once: dict, status: dict, surveys: list[str]) -> Iterator
         if t["links"] or t["kind"] in ("aprs", "ism", "other"):
             query = {"kind": t["kind"], "ident": t["ident"], "window": "6h"}
             yield "/api/tracks/one?" + urllib.parse.urlencode(query)
+            query.pop("window")
+            yield "/api/tracks/history?" + urllib.parse.urlencode(query)
 
 
 def record(seconds: float, tick: float) -> dict:

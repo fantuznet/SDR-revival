@@ -48,7 +48,7 @@ The hours by day are then hatched in the map: nobody listened.
 More keys of the station:
 
 | Key | Meaning | Without it |
-|---|---|---|
+| --- | --- | --- |
 | `span` | the band, `LOW:HIGH` | needed |
 | `channel` | width of a channel, 1 kHz to 10 MHz | the narrowest usual width that fits 800 channels: 6.25 kHz up to 500 kHz, 12.5 kHz up to about 10 MHz, then 25, 50, 100, 200 and 500 kHz |
 | `threshold` | dB over the noise that count as in use, 3 to 40 | 6 |
@@ -131,7 +131,7 @@ Every line is JSON: `first` and `step` say where the channels stand, `looked`, `
 measured (`bands`), and for one of them (the newest without `band`):
 
 | Field | Meaning |
-|---|---|
+| --- | --- |
 | `over_days`, `by_hour` | `rows`: a base64 string per row with one byte per channel, 0 to 200 in steps of half a per cent, 255: nobody listened; `listened_s` and `noise_dbfs_hz` per row |
 | `starts`, `step_h`, `until` | when the rows of `over_days` begin, how many hours each has, and where the last ends |
 | `busiest` | `hz`, `share`, `level_db`, busiest `hour` and its `hour_share`, `last` |
