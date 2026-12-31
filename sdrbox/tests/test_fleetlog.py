@@ -854,6 +854,10 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
         "csv": lambda: len(mixed.export_csv().splitlines()) - 1,
         "counts": lambda: sum(c["n"] for c in mixed.counts(0, NOW + 1e9)),
         "senders": lambda: sum(mixed.senders(k, 0, NOW + 1e9)["heard"] for k in store_mod.KINDS),
+        "named": lambda: len(mixed.named("")),
+        "named text": lambda: len(mixed.named("says")) + 3,
+        "sender": lambda: sum(mixed.sender(*who)["count"] for who in mixed.named("")),
+        "of_sender": lambda: sum(len([*mixed.of_sender(*w, 100)]) for w in mixed.named("")),
         "SQL of an older sdrbox or a script": lambda: mixed._db.execute(
             "SELECT count(*) FROM messages"
         ).fetchone()[0],
@@ -864,6 +868,8 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
     assert mixed.beginning() == NOW
     while any([mixed.index_places(t) for t in ("messages", "box_messages")]):
         pass
+    assert mixed.sender("ais", "garden-1") is None
+    assert [mixed.hours_of(k, 0) for k in ("ais", "aprs")] == [[], [int(NOW // 3600)]]
     here = (46.0, 8.0)  # the other boxes' aircraft are one degree north of it
     assert mixed.farthest("adsb", 0, NOW + 1e9, here, 700) is None
     assert mixed.farthest("aprs", 0, NOW + 1e9, here, 700)["ident"] == "N0CALL-9"
@@ -875,6 +881,7 @@ def test_every_reader_of_the_store_sees_the_own_messages_only(mixed):
         "drop_old_runs",  # own runs too (test_logroom.py)
         "add", "add_many", "add_from_box", "trim_boxes", "purge", "close", "writing",
         "counts", "beginning", "senders", "farthest",  # own messages, for the station report
+        "named", "sender", "of_sender", "hours_of",  # own messages (senderhistory.py)
         "heard",  # own messages: is this station of ours silent (silence.py)
         "index_places", "places_known_from",  # of each table apart (test_places.py)
         "open_file", "shut",  # the database as a whole (test_storecare.py)

@@ -1744,14 +1744,14 @@ class Store:
                 # A range, not LIKE: it goes through the index of the idents.
                 rows = db.execute(
                     "SELECT DISTINCT ident, kind FROM messages WHERE ident >= ? AND ident < ?"
-                    " LIMIT ?",
-                    (form, form + "\U0010ffff", limit),
+                    " AND (? IS NULL OR kind = ?) LIMIT ?",
+                    (form, form + "\U0010ffff", kind, kind, limit),
                 )
                 found.update({(r["kind"], r["ident"]): None for r in rows})
         for m in self.search(q=q, kind=kind, limit=MAX_LIMIT)["items"]:
             if m["ident"]:
                 found[(m["kind"], m["ident"])] = None
-        return [f for f in found if kind is None or f[0] == kind][:limit]
+        return list(found)[:limit]
 
     def sender(self, kind: str, ident: str) -> dict | None:
         """One sender in the whole log: how often, first, last, stations, latest message."""
