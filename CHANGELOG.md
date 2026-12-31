@@ -18,6 +18,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - *Nearby repeaters* on the Ham radio page also lists the repeaters that OpenStreetMap knows, from
   each area fetched in RF Map, and RF Map imports the CSV that you download from ukrepeater.net
   ([ham-info.md](docs/ham-info.md#nearby-repeaters)). The import was tried on made-up files only.
+- An empty pass of a Meteor-M or MetOp satellite names the second frequency on which it sends at times.
 
 ### Changed
 

@@ -20,7 +20,7 @@ it under **Weather satellites** with the radios of the box that fit.
 | --- | --- | --- | --- |
 | Meteor-M N2-4, N2-3 | LRPT, 137.9 MHz (at times 137.1) | simple, need not turn | any |
 | Meteor-M N2-4, N2-3 | HRPT, 1700 MHz (at times 1705) | dish of 60 cm, better 80, that follows | any that reaches 1.7 GHz, from 2.4 MS/s |
-| MetOp-B, MetOp-C | AHRPT, 1701.3 MHz | dish of 70 cm, better 80, that follows | from 4 MS/s: Airspy R2, HackRF, bladeRF |
+| MetOp-B, MetOp-C | AHRPT, 1701.3 MHz (at times 1707) | dish of 70 cm, better 80, that follows | from 4 MS/s: Airspy R2, HackRF, bladeRF |
 | Arctic Weather Satellite | 1707 MHz | dish of 60 cm, better 80, that follows | from 3 MS/s |
 | Elektro-L3 | LRIT, 1691 MHz, at 00:42 UTC and every 3 hours | dish of 80 cm, better 100, that stands still | any that reaches 1.7 GHz |
 | Elektro-L3 | HRIT, 1691 MHz, at 00:12 UTC and every 3 hours | dish of 100 cm, better 125, that stands still | from 2 MS/s |
@@ -242,6 +242,10 @@ chosen. A chosen pass then goes to the dish. One radio cannot do both at a time.
 Roughly, over the noise in the width of the signal: HRPT needs 0.5 to 1 dB, LRIT 2, HRIT 3 and MetOp 4 dB.
 A few dB more give a picture without lines. The meter can show less than there is while the
 dish is not yet in the beam, and phone masts can look like a satellite: a real one follows the page.
+
+A Meteor-M or MetOp satellite can change over to its second frequency for weeks. The box does not
+notice that by itself. After a pass without a single frame the result names the other frequency:
+set the `freq` of the station to it for the next pass.
 
 `sdrbox weathersats passes` lists the passes of the next 24 hours in a terminal.
 
