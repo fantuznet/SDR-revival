@@ -61,6 +61,33 @@ def startup(header):
     return "crystal" if trace[1] else "external"
 
 
+def clock_fault(status, external, *, settled=True):
+    """Match rx_boot.h on the selected input and the PLLs the R2 plan uses."""
+    if status & 0x80:
+        return "initializing"
+    if status & (0x10 if external else 0x08):
+        return "external_input_lost" if external else "crystal_input_lost"
+    if settled and status & (0x60 if external else 0x40):
+        return "pll_unlocked"
+    return None
+
+
+def boot_clock_status(header, selection):
+    if selection == "unknown":
+        return "unknown"
+    initial, _, before_reset, after_settle = header["si5351c_read"]
+    # No source was selected on the first read. The second retained only
+    # CLKIN loss, so it cannot establish the health of the selected XTAL.
+    if initial & 0x80:
+        return "initializing"
+    external = selection == "external"
+    return (
+        clock_fault(before_reset, external, settled=False)
+        or clock_fault(after_settle, external)
+        or "no_fault_observed"
+    )
+
+
 def snapshot(clock, now, last_time):
     # One matched observation. Use the oldest timestamp if probes are not simultaneous.
     if type(clock) is not dict or clock.keys() - {
@@ -81,10 +108,8 @@ def snapshot(clock, now, last_time):
         receiver = "initializing"
     elif inputs not in (0, 12):
         receiver = "mixed_inputs"
-    elif inputs and status & 0x10:
-        receiver = "external_input_lost"
-    elif status & (0x60 if inputs else 0x40):
-        receiver = "pll_unlocked"
+    elif fault := clock_fault(status, bool(inputs)):
+        receiver = fault
     elif inputs:
         receiver = "external"
     else:
@@ -187,6 +212,7 @@ def analyse(stream):
         "blocks": blocks,
         "nominal_block_ns": SAMPLES * 1_000_000_000 // (2 * header["iq_rate"]),
         "boot_selection": boot,
+        "boot_clock_status": boot_clock_status(header, boot),
         # These are startup register reads. They cannot stand in for a live observation.
         "boot_clkin_loss_after_selection": any(
             status & 0x10 for status in header["si5351c_read"][2:]

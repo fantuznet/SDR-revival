@@ -27,6 +27,11 @@ SECTIONS {
         lab_bss_end = .;
     } :state
     .forbidden : { *(.init*) *(.fini*) *(.vectors*) }
+    /* Hardware never reads this test image. Reserve the existing ADCHS
+       page for the two descriptors when USB stages move to local SRAM. */
+    .adchs 0x20002000 (NOLOAD) : { KEEP(*(.adchs)) } :NONE
+    ASSERT(SIZEOF(.adchs) == (lab_base == 0x10000000 && lab_stages != 2 ? 32 : 0),
+           "unexpected ADCHS descriptor reservation")
     ASSERT(code_begin == lab_base + (DEFINED(lab_reset) ? (lab_base == 0x10000000 ? 69 : 48) * 4 : 0),
            "unexpected vector table size")
     ASSERT(code_begin < code_end, "missing lab instructions")

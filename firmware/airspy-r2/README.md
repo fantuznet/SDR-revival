@@ -148,6 +148,9 @@ PYTHONPATH="$work/emulator" python3 -B tests/check_reset.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_stream.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_shadow.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_handoff.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_entry.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_banks.py "$work/arm/source"
+PYTHONPATH="$work/emulator" python3 -B tests/check_watchdog.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_reload.py "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/count_pll.py --stock-only "$work/arm/source"
 PYTHONPATH="$work/emulator" python3 -B tests/check_m0.py "$work/arm/source"
@@ -243,10 +246,18 @@ maps the first page of each simulated SRAM bank at zero for reset vector
 reads. The [handoff test](tests/check_handoff.py) interrupts the simulated
 preload while identical bytes from an older run remain in both banks.
 Both CPUs must stay parked until the current transfer is complete.
+The [cold entry test](tests/check_entry.py) begins with empty,
+non-executable image banks. It stages both images and startup records
+before entering through the shadow vectors with deliberately stale
+registers. Partial construction also requires a complete detach.
 The [reload test](tests/check_reload.py) interrupts removal of each
 mapping, rejects stale callbacks and checks a fresh start in the other
 sample format with retained data from a full queue. A changed stock
 sector or calibration requires a new independent recovery check.
+The [clock-loss drill](tests/check_watchdog.py) suspends both guests and
+models an independent observer. A fresh start from empty banks on an
+internal reference requires separate evidence of the cause, a confirmed
+detach and a fresh stock check. See the [limits of this model](NO_FLASH.md#when-both-cores-stop).
 All tests exclude physical USB enumeration and device loading.
 The [trial criteria](NO_FLASH.md)
 describe how to interpret a successful run.
@@ -286,6 +297,20 @@ instruction bank. The distance to the initial M4 stack pointer is
 against the ordinary preview. The 24-byte lab handshake follows the
 mailbox. Stack usage, bus contention and actual USB service still need
 measurement. Neither candidate adds a copy or changes the USB rate.
+
+The 32 and 48 KiB [bank tests](tests/check_banks.py) place two simulated
+16-byte ADC DMA descriptors on the M4-only, non-executable ADCHS page at
+`0x20002000`. They check the linked address and the ring used during
+capture. Both descriptors must stay outside the local bank used for USB
+staging. Both layouts reject a damaged ring before arming. The 32 KiB
+reset model checks again after the peer handshake, after DMA enable,
+at interrupt entry and before publication. Tests inject faults at the
+first, middle and last copy writes in raw and packed modes. The affected
+block stays unpublished and the outstanding USB payload remains intact.
+These are checks at specific events. A real DMA controller might already
+have used a damaged descriptor between checks.
+The original 16 KiB linked preview is unchanged. Only a physical
+measurement can establish the effect on bus contention or FIFO loss.
 
 The emulated M4 also exercises the
 [original correction](https://github.com/airspy/airspyone_firmware/blob/400818502ffe782d81d561122f3e4b73390564d7/common/airspy_core.c#L342-L347)

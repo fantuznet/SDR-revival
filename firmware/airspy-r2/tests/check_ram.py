@@ -46,6 +46,7 @@ HERE = Path(__file__).resolve().parent
 M4, M0 = 0x10000000, 0x2000C000
 VECTORS = {M4: (69, 18), M0: (48, 24)}  # total entries, DMA / USB0 index
 ADC, PIPE = 0x20004000, 0x20001C00
+LLI = build.SHARED["adchs_data"]
 RW = UC_PROT_READ | UC_PROT_WRITE
 RX = UC_PROT_READ | UC_PROT_EXEC
 MASK = 0xFFFFFFFF
@@ -97,6 +98,13 @@ def validate(base, entry, segments, names, stages, reset=False):
         expected = [sp, entry] + [fault] * (count - 2)
         expected[irq] = handler
         assert text.data[: 4 * count] == struct.pack(f"<{count}I", *expected)
+    if base == M4:
+        lli = names["adchs_dma_lli"]
+        assert lli % 16 == 0
+        if stages == 2:
+            assert names["lab_bss"] <= lli <= names["lab_bss_end"] - 32
+        else:
+            assert lli == LLI == 0x20002000
     assert names["r2_usb_base"] == usb(stages)
     assert names["r2_adc_base"] == ADC and names["cm4_data_share"] == PIPE
     for name, address in names.items():
@@ -176,7 +184,9 @@ def link(work, root, base, stages, *, reset=False):
 
 
 class Core:
-    def __init__(self, base, image, shared, stages, *, check_owner=None):
+    def __init__(
+        self, base, image, shared, stages, *, check_owner=None, preinstall=True, on_create=None
+    ):
         self.check_owner = check_owner
         self.names, code, initial = image
         self.base, self.code, self.seed = base, code, initial
@@ -184,12 +194,17 @@ class Core:
         self.sp = build.STACKS["airspy_rom_to_ram" if base == M4 else "airspy_m0"]
         self.stop = base + 0x2FFE
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        # Register ownership before even the first mapping. Later setup
+        # can fail without returning this partially constructed guest.
+        if on_create is not None:
+            on_create(self)
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4 if base == M4 else UC_CPU_ARM_CORTEX_M0)
-        u.mem_map(base, 0x3000, RX)
-        u.mem_write(base, code)
+        u.mem_map(base, 0x3000, RX if preinstall else UC_PROT_READ)
         u.mem_map(state_base(base), 0x1000, RW)
         u.mem_write(state_base(base), b"\xa5" * 4096)
-        u.mem_write(self.names["data_seed"], initial)
+        if preinstall:
+            u.mem_write(base, code)
+            u.mem_write(self.names["data_seed"], initial)
         # The emulator maps pages. Keep vectors, constants, padding and the
         # SRAM initializer out of the executable range even on shared pages.
         begin, end = self.names["code_begin"], self.names["code_end"]
@@ -212,6 +227,9 @@ class Core:
         )
         if base == M4:
             u.mem_map(ADC, 2 * BLOCK, UC_PROT_READ)
+            if stages != 2:
+                u.mem_map(LLI, 4096, RW)
+                u.mem_write(LLI, b"\xa5" * 4096)
         # Check isolation in the actual mapped CPU. No boot aliases, ROM,
         # SPIFI, flash calibration sector or peripheral registers are mapped.
         for address in (0, 0x10400000, 0x40002000, 0x40006000, 0x80000000, 0x80020000):

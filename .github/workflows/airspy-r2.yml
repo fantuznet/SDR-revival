@@ -40,6 +40,7 @@ jobs:
             VERSION README.md QUALIFICATION.md NO_FLASH.md COPYING build.py overlay.py rx_queue.h rx_capture.h rx_shared.h \
             rx_boot.h tests/check_startup.py tests/check_m4.py tests/check_m0.py tests/arm-requirements.txt tests/test_service.c tests/test_restart.c tests/test_host.c \
             tests/check_reset.py tests/check_stream.py tests/check_shadow.py tests/check_handoff.py tests/check_reload.py \
+            tests/check_entry.py tests/check_banks.py tests/check_watchdog.py \
             tests/ram_reset.c tests/check_profile.py tests/ram_profile.h tests/compare_pll.py tests/count_pll.py \
             tests/check_ram.py tests/ram_probe.c tests/ram_probe.ld tests/usb_fixture.h tests/test_buffers.c tests/test_sram32.c \
             return_check.py tests/test_return_check.py tests/test_return_process.py tests/test_inventory.py \
@@ -99,6 +100,9 @@ jobs:
           python3 -B tests/check_stream.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_shadow.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_handoff.py "$RUNNER_TEMP/arm/source"
+          python3 -B tests/check_entry.py "$RUNNER_TEMP/arm/source"
+          python3 -B tests/check_banks.py "$RUNNER_TEMP/arm/source"
+          python3 -B tests/check_watchdog.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_reload.py "$RUNNER_TEMP/arm/source"
           python3 -B tests/count_pll.py --stock-only "$RUNNER_TEMP/arm/source"
           python3 -B tests/check_m0.py "$RUNNER_TEMP/arm/source"

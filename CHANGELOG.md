@@ -23,9 +23,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   cover interrupted loads, retained samples and conflicting recovery
   evidence. An [upstream comparison](docs/airspy-r2-upstream.md) checks
   the newer clock plans and tuner arithmetic against the published R2 release.
+- The [Airspy R2 RAM tests](firmware/airspy-r2/NO_FLASH.md) now start from
+  empty image banks, isolate simulated DMA descriptors from the USB bank
+  and require fresh independent checks after losing the recovery observer.
+  A simulated clock stall allows at most one fallback attempt. No device
+  loader or physical watchdog is enabled.
 
 ### Fixed
 
+- The Airspy R2 simulator stops on descriptor damage during capture,
+  rejects contradictory recovery evidence and prevents repeated automatic
+  restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)
+  distinguishes startup faults and loss of the selected internal clock.
 - Keep the Doppler curve and frequencies in pass details when the orbital
   elements give a satellite a different name, such as ISS (ZARYA) for ISS.
 - Keep the satellite planner and network history charts within their

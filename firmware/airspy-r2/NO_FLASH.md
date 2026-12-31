@@ -15,6 +15,21 @@ store against permitted ranges and keeps address zero, ROM, flash and
 peripheral registers unmapped. It uses a synthetic internal 25 MHz profile.
 M0SUB stays parked by assumption. There is no clock or bias control.
 
+The [cold entry test](tests/check_entry.py) omits the emulator's usual
+preinstalled image, initial data and startup records. Both instruction
+banks start empty with execution disabled. The coordinator checks the
+profile and run record through both cores' views, then loads the linked
+images. Each core enters at its own reset vector with a deliberately
+wrong previous stack pointer and poisoned registers. The first instruction
+must see the stack pointer and Thumb target from the vector table. Both
+sample formats must deliver a fresh marked block.
+
+Each CPU is registered before its first mapping. If setup fails on
+either CPU, the coordinator removes every mapping it acquired. Losing
+an unmap acknowledgement still requires a successful detach retry.
+This tests the lab's entry assumptions. The boot ROM, physical SRAM
+remapping and the initial state of the real peripherals remain untested.
+
 Both cores read an [83-byte fixture](tests/check_profile.py) from shared
 SRAM at `0x20001d00`. It carries the run ID, internal reference, disabled
 external clock and bias settings, and the simulated spare's identity and
@@ -196,6 +211,41 @@ separate [serialized model](tests/test_host.c). The guest code cannot
 observe physical clock loss, prove controller quiescence or run a USB
 flush. The linked preview has no automatic restart.
 
+### When both cores stop
+
+The [watchdog drill](tests/check_watchdog.py) suspends both emulated
+cores during startup or with a USB completion pending in raw or packed
+mode. An independent scheduler waits four synthetic ticks. Only a new
+retirement count for the current run counts as progress. Several blocks
+may complete between observations. The check accepts forward movement
+across counter rollover and rejects backwards or ambiguous jumps of half
+the counter range. It also checks readiness, queue depth, DMA status and
+the original handshake. No guest instruction or cleanup is required for
+expiry. Missing, short or inaccessible guest reads count as missed ticks.
+The scheduler stops both guests and requires fresh evidence before
+attempting to transfer control to a replacement observer. Losing that
+handoff requires manual recovery in the model, even if the previous
+observer remains reachable. The scheduler retains a 12-byte record of
+phase, run and delivery count outside the guests.
+
+A timeout alone cannot identify clock loss. Given a separate simulated
+observation of that cause, the supervisor permits at most one internal
+reference attempt after full detach and a fresh independent stock check.
+The new run starts from blank instruction banks. A second stall stops
+that run. A new supervisor cannot grant it another automatic restart.
+A missing or stale
+record, unexplained timeout, stale readback or unavailable internal
+reference prevents further attempts. A lost reader spends its observation
+ID. An interrupted clock check detaches the new guests before returning
+the error. The negative clock control starts
+with staged code to exercise the M4 readiness timeout.
+
+The test exercises clock choice separately through the extracted M4
+helper. The guest profile remains internal-only. No actual watchdog
+is configured. The ticks have no duration in seconds. The model
+cannot establish that the oscillator would keep running, that a reset
+would retain the reason, or that USB could recover on a physical R2.
+
 ### Returning to stock in simulation
 
 The [return check](return_check.py) retains a simulated stock baseline
@@ -220,8 +270,14 @@ checkpoint or a checkpoint from another trial cannot advance recovery.
 For a trial with emulated CPUs, the observer requires confirmed detachment
 before accepting any return phase. If a current receipt contradicts the
 baseline, submitting clean data under the same ID cannot clear the hold.
+This includes a duplicate or early receipt and a contradiction later in
+a batch of up to four observations, even after a stale first row. A clean
+duplicate cannot advance the sequence. The detach witness cannot run
+a second completion inside the first one.
+
 An independent check must repeat all four phases under a fresh ID. A
-failed or abandoned check consumes that ID. Changing the observer preserves
+failed or abandoned check consumes that ID. A late answer for an expired
+ID cannot consume the active check. Changing the observer preserves
 the hold and cancels any incomplete check. This procedure verifies simulated
 evidence only. It never attempts to repair a sector or rewrite calibration.
 
@@ -232,6 +288,18 @@ collector receives confirmation. Only one child runs at a time, with one
 bounded report and a five-second deadline. The parent keeps the checkpoint.
 
 ### If the observer itself stops
+
+For emulated guests, the supervisor retains an independent in-memory
+inventory before loading. This binds the original stock baseline and
+highest issued ID to the detach check for that pair of CPUs. A takeover
+revokes the previous observer, cancels its outstanding collection and
+discards all partial evidence. It checks detachment before issuing a
+fresh collection ID and again before accepting all four observations.
+Successful recovery retires that inventory. It cannot take over another
+run. The [unload test](tests/check_reload.py) interrupts every unmap in
+both formats, with either a preserved checkpoint or a lost observer.
+The last unmap can succeed while its acknowledgement is missing.
+That case remains unresolved until detach is confirmed.
 
 A separate Linux drill terminates the process holding the checkpoint
 after each of the five phases. The test parent models a separate inventory

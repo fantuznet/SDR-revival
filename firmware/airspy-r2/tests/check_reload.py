@@ -210,8 +210,9 @@ def failed_revoke(trial, index, *, streaming):
     trial.cold_return()
 
 
-def cut_detach(pair, cut, packed):
+def cut_detach(pair, cut, packed, *, lost_observer=False):
     trial = pair.trial
+    inventory = trial.bench.inventory
     dirty_capture(pair, packed)
     saved = trial.bench.checkpoint
     before = tuple(bank.raw for bank in trial.shared)
@@ -247,13 +248,27 @@ def cut_detach(pair, cut, packed):
         reject(core.call, "progress")
         reject(core.vector, 1)
     refuse_return(trial)
-    trial.bench = trial.bench.reopen(saved)
+    if lost_observer:
+        # The supervisor has no checkpoint from the missing observer.
+        old = trial.bench
+        trial.bench = inventory.takeover()
+        reject(old.reopen, saved)
+        reject(trial.bench.reserve_recheck)
+    else:
+        trial.bench = trial.bench.reopen(saved)
     refuse_return(trial)
     trial.unload()
     assert trial.unloaded()
     assert tuple(bank.raw for bank in trial.shared) == before
     retired(pair)
-    trial.cold_return()
+    if lost_observer:
+        refuse_return(trial)
+        epoch = trial.bench.reserve_recheck()
+        assert epoch == trial.run + 1
+        trial.bench.finish_recheck(epoch, simulated_after(epoch))
+        reject(inventory.takeover)
+    else:
+        trial.cold_return()
     return steps
 
 
@@ -308,11 +323,13 @@ def exercise(images):
     assert 1 < steps <= 32
     for cut in range(1, steps + 1):
         for packed in (0, 1):
-            pair = fresh()
-            cut_detach(pair, cut, packed)
-            bench = pair.trial.bench
+            for lost in (False, True):
+                pair = fresh()
+                cut_detach(pair, cut, packed, lost_observer=lost)
+                bench = pair.trial.bench
+                run += int(lost)  # The independent recheck consumed that ID.
     print(
-        f"R2 unload: {steps * 2} interrupted detaches, partial loads and dirty SRAM replay passed."
+        f"R2 unload: {steps * 4} interrupted detaches, partial loads and dirty SRAM replay passed."
     )
 
 

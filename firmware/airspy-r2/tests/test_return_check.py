@@ -7,6 +7,7 @@ import sys
 import unittest
 from dataclasses import fields, replace
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import maintenance as m
@@ -117,6 +118,155 @@ class ReturnCheck(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     bench.begin(fresh, simulated_return(fresh)[0])
                 bench.begin(fresh + 1, simulated_return(fresh + 1)[0])
+
+    def test_current_contradiction_cannot_hide_in_a_misordered_report(self):
+        before, independent, off, cold, receive = self.events
+
+        def damaged(event):
+            return replace(event, snapshot=replace(event.snapshot, calibration=bytes(12)))
+
+        stale = simulated_after(RUN + 1)[0]
+        for fault in ("duplicate", "early", "permuted", "stale first", "partial"):
+            with self.subTest(fault=fault):
+                bench = Rehearsal()
+                bench.begin(RUN, before, unloaded=lambda: True)
+                if fault == "duplicate":
+                    bench.observe(independent)
+                saved = bench.checkpoint
+                with self.assertRaises(ValueError):
+                    if fault == "duplicate":
+                        bench.observe(damaged(independent))
+                    elif fault == "early":
+                        bench.observe(damaged(cold))
+                    elif fault == "permuted":
+                        bench.complete((off, damaged(independent), cold, receive))
+                    elif fault == "stale first":
+                        bench.complete((stale, off, damaged(cold), receive))
+                    else:
+                        bench.complete((independent, off, damaged(cold)))
+                self.assertIs(bench.checkpoint, saved)
+                bench = bench.reopen(saved)
+                with self.assertRaisesRegex(ValueError, "fresh independent"):
+                    bench.observe(self.events[len(saved.events)])
+                self.assertEqual(bench.collect_recheck(simulated_after), RUN + 1)
+
+    def test_clean_duplicates_and_unrelated_reports_do_not_force_a_recheck(self):
+        bench = Rehearsal()
+        bench.begin(RUN, self.events[0], unloaded=lambda: True)
+        bench.observe(self.events[1])
+        stale = simulated_after(RUN + 1)[0]
+        for event in (self.events[1], self.events[3], replace(stale, snapshot=None)):
+            with self.assertRaises(ValueError):
+                bench.observe(event)
+        for event in self.events[2:]:
+            bench.observe(event)
+        self.assertEqual(bench.checkpoint.events, self.events)
+
+    def test_late_collector_cannot_consume_a_new_reservation(self):
+        witness = Mock(return_value=True)
+        bench = Rehearsal()
+        bench.begin(RUN, self.events[0], unloaded=witness)
+        bench = bench.inventory.takeover()
+        old = bench.reserve_recheck()
+        with self.assertRaises(ValueError):
+            bench.finish_recheck(old, None)
+        current = bench.reserve_recheck()
+        witness.reset_mock()
+        witness.return_value = False
+        with self.assertRaisesRegex(ValueError, "expired"):
+            bench.finish_recheck(old, simulated_after(old))
+        witness.assert_not_called()
+        witness.return_value = True
+        bench.finish_recheck(current, simulated_after(current))
+        witness.assert_called_once_with()
+
+    def test_detach_callback_cannot_complete_the_trial_recursively(self):
+        bench = Rehearsal()
+        nested = False
+
+        def witness():
+            nonlocal nested
+            if not nested:
+                nested = True
+                with self.assertRaisesRegex(ValueError, "in progress"):
+                    bench.complete(self.events[1:])
+            return True
+
+        bench.begin(RUN, self.events[0], unloaded=witness)
+        bench.observe(self.events[1])
+        self.assertEqual(bench.checkpoint.events, self.events[:2])
+        for event in self.events[2:]:
+            bench.observe(event)
+        self.assertEqual(bench.checkpoint.events, self.events)
+
+    def test_surviving_inventory_retires_every_lost_observer_and_receipt(self):
+        for phase in range(4):
+            bench = Rehearsal()
+            bench.begin(RUN, self.events[0], unloaded=lambda: True)
+            inventory = bench.inventory
+            for duplicate in (copy.copy, copy.deepcopy, pickle.dumps):
+                with self.assertRaises(TypeError):
+                    duplicate(inventory)
+            for event in self.events[1 : phase + 1]:
+                bench.observe(event)
+            saved = bench.checkpoint
+            second = inventory.takeover()
+            self.assertEqual(second.checkpoint.events, self.events[:1])
+            with self.assertRaises(ValueError):
+                bench.reopen(saved)
+            with self.assertRaises(ValueError):
+                bench.observe(self.events[phase + 1])
+            with self.assertRaises(ValueError):
+                second.complete(self.events[1:])
+            lost = second.reserve_recheck()
+            third = inventory.takeover()
+            for old in (bench, second, third):
+                with self.assertRaises(ValueError):
+                    old.finish_recheck(lost, simulated_after(lost))
+            with self.assertRaises(ValueError):
+                second.reserve_recheck()
+            fresh = third.reserve_recheck()
+            self.assertEqual(fresh, lost + 1)
+            third.finish_recheck(fresh, simulated_after(fresh))
+            with self.assertRaises(ValueError):
+                inventory.takeover()
+            with self.assertRaises(ValueError):
+                third.begin(fresh, simulated_return(fresh)[0])
+            third.begin(fresh + 1, simulated_return(fresh + 1)[0])
+
+    def test_detach_witness_is_checked_again_when_confirming_evidence(self):
+        bench = Rehearsal()
+        detached = False
+        bench.begin(RUN, self.events[0], unloaded=lambda: detached)
+        replacement = bench.inventory.takeover()
+        for status in (False, None, 1):
+            detached = status
+            with self.assertRaises(ValueError):
+                replacement.reserve_recheck()
+        detached = True
+        epoch = replacement.reserve_recheck()
+        detached = False
+        with self.assertRaises(ValueError):
+            replacement.finish_recheck(epoch, simulated_after(epoch))
+        detached = True
+        with self.assertRaises(ValueError):
+            replacement.finish_recheck(epoch, simulated_after(epoch))
+        new = replacement.reserve_recheck()
+        self.assertEqual(new, epoch + 1)
+        replacement.finish_recheck(new, simulated_after(new))
+
+    def test_completed_inventory_cannot_take_over_a_different_guest(self):
+        bench = Rehearsal()
+        with self.assertRaises(ValueError):
+            bench.begin(RUN, self.events[0], unloaded=True)
+        bench.begin(RUN, self.events[0], unloaded=lambda: True)
+        previous = bench.inventory
+        bench.complete(self.events[1:])
+        bench.begin(RUN + 1, simulated_return(RUN + 1)[0], unloaded=lambda: True)
+        with self.assertRaises(ValueError):
+            previous.takeover()
+        with self.assertRaises(ValueError):
+            bench.reserve_recheck()
 
     def test_observer_cannot_be_forked_or_serialized(self):
         bench = Rehearsal()

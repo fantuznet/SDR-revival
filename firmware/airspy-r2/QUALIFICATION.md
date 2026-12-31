@@ -4,6 +4,25 @@
 has no approved installation or recovery path. Its simulations cannot qualify
 a physical receiver. Keep serials, original sectors and raw recordings private.
 
+## Before a hardware session
+
+The 32 KiB candidate runs in an emulator. **Physical testing of the
+candidate is on hold.** Use the following checks to review existing
+evidence without touching the radio.
+
+| Check | Evidence needed before proceeding |
+| --- | --- |
+| Identify the unit | Confirm R2 model and board revision from existing records. A shared USB ID alone is inconclusive. |
+| Separate startup faults | Keep the kernel timeline from each boot with the known clock connection and USB path. If enumeration fails, mark missing receiver data as unknown. |
+| Establish normal reception | Keep stock version, host, driver, rate, format, duration and gaps for a known working run. |
+| Prove the return path | Require a matching spare, a vendor-confirmed recovery route without application USB and a verified return to stock on that spare. |
+| Review the candidate | Require the [RAM execution and persistence checks](NO_FLASH.md#evidence-required-before-considering-a-trial) and separate approval for the exact trial. |
+
+If stock enumeration failed with the external reference connected, keep
+that observation separate from any firmware comparison. A GPSDO lock
+alone cannot establish what the receiver saw at startup. Leave the
+clock, power and cables unchanged while reviewing the evidence.
+
 ## Establish the baseline
 
 Use existing [stock rc10-6](https://github.com/airspy/airspyone_firmware/releases/tag/v1.0.0-rc10-6)
@@ -63,6 +82,21 @@ invalid input. Exit 0 means the trace was parsed.
   The independent frequency check accepts 10 MHz ±2 Hz as the lab
   tolerance. An in-range reading cannot prove continuous phase lock.
   Keep measurement uncertainty alongside the trace.
+
+### Read the clock report
+
+- `boot_selection` describes the requested path. `boot_clock_status`
+  reports the first visible startup fault or `unknown` without startup
+  reads. `no_fault_observed` covers only the retained flags. The second
+  read discarded all bits except CLKIN loss. The third read precedes
+  PLL reset. Only the last read checks PLL lock.
+- `last_receiver` describes the current receiver snapshot.
+  `crystal_input_lost` means the XTAL loss bit was set with the internal
+  path selected. `external_input_lost` concerns CLKIN. The external path
+  needs both PLLs, the internal path only PLL B.
+- `reference_blocks` describes separate GPSDO evidence. A fresh lock
+  report can coexist with a receiver input fault. Neither a missing
+  snapshot nor an expired one establishes the state of the clock.
 
 A null loss total means insufficient or conflicting evidence. Zero covers
 only the intervals between supplied markers. It cannot exclude corruption
