@@ -300,6 +300,7 @@ def cmd_serve(args, out) -> int:
 
     import uvicorn
 
+    from . import accounts as people
     from .certificates import CertificateError, validate_server_pair
     from .commands import Settings, location_of
     from .manager import Manager
@@ -360,6 +361,11 @@ def cmd_serve(args, out) -> int:
     from .remotes import of as remotes_of
 
     args.token_set = token is not None
+    args.accounts = people.of_args(args)
+    if args.accounts is not None and args.accounts.active:
+        out.write(f"People log in by name (accounts from {args.accounts.path})\n")
+        if args.accounts.problem:
+            out.write(f"error: {args.accounts.problem}: nobody can, only the token works\n")
     if getattr(args, "allow_tx", False) and token is None:
         out.write(
             "warning: --allow-tx without a token: the TX page stays off. "
@@ -378,6 +384,7 @@ def cmd_serve(args, out) -> int:
         openwebrx_url=args.openwebrx_url,
         extensions=exts,
         token=token,
+        accounts=args.accounts,
         stations_file=stations_file,
         trusted_hosts=trusted_hosts(args.host, args.trusted_host),
         secure_cookie=args.secure_cookie or tls,

@@ -157,6 +157,17 @@ th { font-weight: 600; font-size: 12px; color: var(--muted); }
 #login .err { display: inline; }
 #login .err:not(:empty) { display: block; margin: 8px 0; }
 #login input { width: 100%; margin: 10px 0; }
+#login label { display: block; }
+#login-named:not([hidden]) ~ button[type=submit] { margin-left: 0; }
+#login-other { display: block; margin-top: 14px; }
+
+/* The account of whoever is logged in, on a box with accounts (static/whoami.js) */
+#who-form label { display: block; margin: 10px 0; }
+#who-form input:not([hidden]) { display: block; width: 100%; margin-top: 4px; }
+#who-dlg { width: min(420px, 92vw); }
+#who-note { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); z-index: 30; width: max-content; max-width: 92vw; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); box-shadow: 0 4px 18px rgb(0 0 0 / .3); opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; }
+#who-note.on { opacity: 1; transform: translate(-50%, 0); }
+@media (max-width: 680px) { #who-change, .who-named #logout { display: none; } }
 
 /* The strip of a guided path at the bottom of any page (static/guidebar.js).
    Sticky, not fixed: it takes its own room at the end of a long page, and

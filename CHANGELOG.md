@@ -16,6 +16,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - A [signed apt repository](docs/apt-repository.md) with the packages of the last five releases, on the
   project's website: Debian and Ubuntu boxes get new versions with `apt upgrade`. The Raspberry Pi
   and live images have it on, other boxes turn it on with two files.
+- **Logins and roles for people who share a box** ([accounts.md](docs/accounts.md)):
+  viewer, operator and admin, with a People panel on the System page and
+  `sudo sdrbox user`. Viewers do not get pager texts and recorded calls.
+  Transmitting is a right of one person, given on the box with their callsign,
+  and the audit log names them. A box without accounts works as before. With
+  the first account the shared token no longer transmits; it still opens
+  everything else. Tested with simulated radios only.
 
 ### Changed
 

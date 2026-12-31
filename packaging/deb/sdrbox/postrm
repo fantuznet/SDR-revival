@@ -91,8 +91,9 @@ if [ "$1" = purge ]; then
   remove_managed_tls "$root/etc/sdrbox"
   rm -f "$root"/etc/sdrbox/.configured "$root"/etc/sdrbox/stations.yaml.*.bak "$root"/etc/sdrbox/.stations.yaml.*
   # The dashboard's login token (sdrbox.service makes it) and the keys of paired
-  # boxes (sdrbox fleet share / join): secrets that nothing here uses any more.
-  rm -f "$root/etc/sdrbox/token" "$root/etc/sdrbox/fleet.key"
+  # boxes (sdrbox fleet share / join): secrets that nothing here uses any more. Who may
+  # transmit goes with the accounts in /var/lib/sdrbox.
+  rm -f "$root/etc/sdrbox/token" "$root/etc/sdrbox/fleet.key" "$root/etc/sdrbox/transmitters.json"
   if safe_root_directory "$root/etc/sdrbox/fleet"; then
     rm -f "$root"/etc/sdrbox/fleet/*.key
     rmdir --ignore-fail-on-non-empty "$root/etc/sdrbox/fleet" 2>/dev/null || true

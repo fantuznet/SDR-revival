@@ -31,16 +31,22 @@ CHOICES = ("take", "after")
 @dataclass
 class Origin:
     kind: str = ""  # person box program | schedule booking rule recovery boot tx guard back
-    name: str = ""  # which schedule, rule, booking ...
+    name: str = ""  # which schedule, rule, booking ... or the person, on a box with accounts
     where: str = ""  # address of the computer that asked
     radio: str = ""  # its answer about a radio in use: one of CHOICES
     kept: dict | None = field(default=None, compare=False)  # the question, if one came up
+    account: str = ""  # the number of a person's account (accounts.py)
+
+    @property
+    def who(self) -> str:
+        """The same for one asker: the person if they have a name here, else the computer."""
+        return self.account or self.where
 
     def text(self) -> str:
         """In a few words, for the hand-over log."""
         at = f" ({self.where})" if self.where else ""
         return {
-            "person": f"the dashboard{at}",
+            "person": f"{self.name}{at}" if self.name else f"the dashboard{at}",
             "box": f"another box{at}",
             "program": f"a program{at}",
             "schedule": f"schedule {self.name}",
@@ -62,8 +68,10 @@ def current() -> Origin:
 
 
 @contextlib.contextmanager
-def by(kind: str, name: str = "", *, where: str = "", radio: str = "") -> Iterator[Origin]:
-    who = Origin(kind, name, where, radio)
+def by(
+    kind: str, name: str = "", *, where: str = "", radio: str = "", account: str = ""
+) -> Iterator[Origin]:
+    who = Origin(kind, name, where, radio, account=account)
     token = _current.set(who)
     try:
         yield who

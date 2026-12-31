@@ -46,6 +46,7 @@ There are also [digital radio networks](docs/network-watch.md),
 [weather satellites](docs/satellite-pictures.md),
 [amateur satellites](docs/amateur-satellites.md), a [GPS receiver](docs/gps.md),
 [several boxes on one page](docs/fleet.md),
+[logins and roles for people who share a box](docs/accounts.md),
 [your sensors in Home Assistant](docs/home-assistant.md), a [weekly report](docs/station-report.md), a [touch screen](docs/kiosk.md) and
 [dozens of experiments](docs/inventions.md), from the winds aloft to the speed of light in a cable.
 

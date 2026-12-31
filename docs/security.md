@@ -113,7 +113,10 @@ rerun the edge installer to apply the new policy.
   verified. `sdrbox serve` refuses non-loopback token authentication over
   plain HTTP unless `--allow-plaintext-auth` explicitly accepts that risk.
   The TX page (`--allow-tx`, [transmit.md](transmit.md)) stays off without a
-  token, and so does dismissing a GPS position that stops transmitting. HSTS is deliberately not emitted for a self-signed/private service,
+  token, and so does dismissing a GPS position that stops transmitting.
+  With [accounts](accounts.md) people log in by name, with a role, and only a
+  person with the right to transmit can do either. The token then still opens
+  everything else, so keep it to those who look after the box. HSTS is deliberately not emitted for a self-signed/private service,
   so a mistaken trust decision does not pin an unusable origin in a browser.
 - Another box of yours: a [fleet key](fleet.md#who-trusts-whom), not the
   dashboard token. It opens a report and, if you allow it, start and stop of
@@ -261,7 +264,7 @@ box now and then: a backup on the same disk does not survive the disk.
 
 A profile (`sdrbox profile export`) carries no password or password hash;
 the dashboard token, other `*token*`/`*.key`/`*.pem`/`*secret*`/`*password*`/`*.psk`
-files under `/etc/sdrbox` and OpenWebRX+'s users file are left out unless you add
+files under `/etc/sdrbox`, the [accounts](accounts.md) and OpenWebRX+'s users file are left out unless you add
 `--with-secrets`. It does carry SSH public keys, which grant logins: only
 apply profiles you made. A profile is applied as root and can change
 stations (which start programs), so an installed box applies profiles from
