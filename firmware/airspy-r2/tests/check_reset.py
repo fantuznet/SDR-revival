@@ -24,10 +24,11 @@ from check_ram import (
     usb,
 )
 from return_check import Rehearsal, simulated_return
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_PROT_EXEC, UC_PROT_READ
 from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
 
 RECORD = PIPE + 160
+STREAM = RECORD + 48
 READY = RECORD + 16
 STAGE = usb(4)
 ENTERED, OFFERED, ACCEPTED, ARMED, ANSWERED, FAILED = 1, 2, 3, 4, 5, 255
@@ -37,8 +38,8 @@ def words(*values):
     return struct.pack(f"<{len(values)}I", *values)
 
 
-def cpu(base, image, shared):
-    core = Core(base, image, shared, 4)
+def cpu(base, image, shared, check_owner):
+    core = Core(base, image, shared, 4, check_owner=check_owner)
     u, names = core.u, core.names
     # Unicorn maps whole pages. Restrict guest writes within those pages too.
     allowed = [
@@ -54,6 +55,7 @@ def cpu(base, image, shared):
                 (STAGE, STAGE + 4 * BLOCK),
                 (RECORD + 20, RECORD + 24),
                 (RECORD + 32, RECORD + 36),
+                (STREAM + 4, STREAM + 8),  # producer frozen
             ]
         )
     else:
@@ -64,6 +66,8 @@ def cpu(base, image, shared):
                 (PIPE + 144, PIPE + 152),  # accepted and drained
                 (RECORD + 24, RECORD + 32),
                 (RECORD + 36, RECORD + 48),
+                (STREAM, STREAM + 4),  # pause request
+                (STREAM + 8, STREAM + 20),  # grant, complement and confirmation
             ]
         )
 
@@ -87,6 +91,7 @@ def cpu(base, image, shared):
 
 def advance(core, base, until, instructions):
     """Set SP only on reset. Subsequent slices keep both cores' CPU state."""
+    core.require_live()
     u = core.u
     if base is None:
         pc = u.reg_read(UC_ARM_REG_PC) | 1  # resume M4, preserving registers and stack
@@ -110,14 +115,64 @@ class Trial:
     def __init__(self, images, bench, run):
         self.bench, self.run = bench, run
         self.ticket = (run % MASK) + 1
-        bench.begin(run, simulated_return(run)[0])
+        self.stopping = False
+        self.detached = False
+        self.preload = False
+        bench.begin(run, simulated_return(run)[0], unloaded=self.unloaded)
+        self.baseline = bench.checkpoint
         self.shared = (ctypes.create_string_buffer(4096), ctypes.create_string_buffer(4 * BLOCK))
         for bank in self.shared:
             ctypes.memset(ctypes.addressof(bank), 0x55, len(bank))
-        self.m4, self.m0 = (cpu(base, images[base], self.shared) for base in (M4, M0))
+        self.m4, self.m0 = (
+            cpu(base, images[base], self.shared, self.require_live) for base in (M4, M0)
+        )
         self.u = self.m4.u
         self.u.mem_write(check_profile.ADDRESS, check_profile.profile(run))
-        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3) + bytes(28))
+        self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3) + bytes(48))
+
+    def require_live(self):
+        if self.stopping or self.bench.checkpoint is not self.baseline:
+            raise ValueError("guest stopped or observer superseded")
+
+    def unloaded(self):
+        return self.detached and all(not list(core.u.mem_regions()) for core in (self.m4, self.m0))
+
+    @staticmethod
+    def fence(core):
+        try:
+            for start, end, flags in list(core.u.mem_regions()):
+                if flags & UC_PROT_EXEC:
+                    core.u.mem_protect(start, end - start + 1, UC_PROT_READ)
+        except BaseException:
+            # A failed permission change may leave several executable
+            # fragments. Remove those pages and keep recovery unconfirmed.
+            for start, end, flags in list(core.u.mem_regions()):
+                if flags & UC_PROT_EXEC:
+                    core.u.mem_unmap(start, end - start + 1)
+            raise
+        finally:
+            core.u.ctl_remove_cache(core.base, core.base + 0x3000)
+
+    def unload(self):
+        """Detach the two emulators between events without executing guest cleanup.
+
+        Re-entry after a failed detach may only finish removing mappings.
+        Keep the backing bytes intact, including any unretired USB block.
+        """
+        if self.unloaded():
+            return
+        self.stopping = True
+        self.detached = False
+        try:
+            self.fence(self.m4)
+        finally:
+            self.fence(self.m0)
+        for core in (self.m4, self.m0):
+            for start, end, _ in list(core.u.mem_regions()):
+                core.u.mem_unmap(start, end - start + 1)
+        if any(list(core.u.mem_regions()) for core in (self.m4, self.m0)):
+            raise ValueError("incomplete emulator detach")
+        self.detached = True
 
     def expect(self, m4, m0, *, published=0):
         assert self.u.mem_read(RECORD + 20, 8) == words(m4, m0)
@@ -148,6 +203,7 @@ class Trial:
         self.check_frame(packed)
 
     def capture(self, i, packed, published):
+        self.require_live()
         # Unique even when the tone's phase repeats. Keep markers within
         # 12 bits per ADC sample so they survive packed and raw transfers.
         prefix = struct.pack("<5H", *self.run.to_bytes(4, "little"), i)
@@ -204,6 +260,7 @@ class Trial:
         assert self.m0.u.mem_read(self.m0.names["slot"] + 64, 32) == desc
 
     def interrupted_return(self):
+        self.unload()
         # The coordinator can lose its collector between any two events.
         # Preserve only the in-memory observer outside the two ARM guests.
         for event in simulated_return(self.run)[1:]:
@@ -212,6 +269,7 @@ class Trial:
         return self.bench
 
     def cold_return(self):
+        self.unload()
         # This is an independent synthetic recovery fixture, never a retry of
         # the interrupted code. A partial trace cannot clear a failed trial.
         events = simulated_return(self.run)[1:]
@@ -398,11 +456,11 @@ def interrupt_faults(images, bench):
                 if base == M4:
                     fault(trial.m4, slot)
                     trial.m0.invoke(trial.m0.vector(24))
-                    assert not trial.m0.call("poll") and not trial.m0.call("drain")
+                    assert not trial.m0.call("poll") and not trial.m0.call("drain", run, 1)
                 else:
                     fault(trial.m0, slot)
                     trial.m4.invoke(trial.m4.vector(18))
-                    assert not trial.m4.call("restart", run)
+                    assert not trial.m4.call("restart", run, 1)
                 trial.expect(FAILED, FAILED)
                 assert trial.u.mem_read(PIPE, 12) == words(1, 0, 0)
                 assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
@@ -478,7 +536,7 @@ def transfer_faults(images, bench):
             # Only M0 can observe the missing transfer. M4 notices on resume.
             for _ in range(8):
                 assert not m0.call("progress")
-            assert not m4.call("capture", 1)
+            assert not m4.call("capture", 1, i % 2)
         else:
             assert m0.call("finish", 0)
             if cause == "retired":
@@ -486,7 +544,7 @@ def transfer_faults(images, bench):
                 for _ in range(8):
                     assert not m4.call("progress")
             else:
-                assert m4.call("capture", 1)
+                assert m4.call("capture", 1, i % 2)
                 if cause == "status":
                     trial.u.mem_write(RECORD + 20, words(0))
                 else:
@@ -873,15 +931,17 @@ def exercise(images):
     trial.cold_return()
 
 
-def main():
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("usage: python3 tests/check_reset.py ARM_SOURCE (assertions required)")
-    root = Path(sys.argv[1]).resolve()
+def reset_images(root):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / "clock.inc").write_text(clock_source((root / "common/airspy_core.c").read_text()))
-        images = {base: link(work, root, base, 4, reset=True) for base in (M4, M0)}
-        exercise(images)
+        return {base: link(work, root, base, 4, reset=True) for base in (M4, M0)}
+
+
+def main():
+    if not __debug__ or len(sys.argv) != 2:
+        raise SystemExit("usage: python3 tests/check_reset.py ARM_SOURCE (assertions required)")
+    exercise(reset_images(Path(sys.argv[1]).resolve()))
     print(
         "32 KiB reset: interleaved raw and packed startup, mapped vectors, "
         "faults, sustained USB progress and interrupted simulated cold return passed."

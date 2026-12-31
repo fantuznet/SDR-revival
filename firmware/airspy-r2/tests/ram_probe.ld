@@ -45,3 +45,4 @@ ASSERT(r2_usb_base + lab_stages * 8192 <= (lab_stages == 2 ? 0x2000c000 : 0x1009
        "staging leaves reserved SRAM")
 initial_sp = (lab_base == 0x10000000 ? 0x10091fe0 : 0x20000fe0);
 boot_record = 0x20001ca0;
+stream_record = 0x20001cd0;

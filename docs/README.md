@@ -48,6 +48,7 @@ Start with the task at hand, or look for a topic in the [list of all pages](#all
 | [kiosk.md](kiosk.md) | **Touch kiosk**: the dashboard full screen on a Pi touch screen (official 7", HDMI or SPI panels) or any monitor, with an idle screensaver of live data; settings from the SD card |
 | [adsb.md](adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
 | [airspy-community-firmware.md](airspy-community-firmware.md) | **Community firmware for the Airspy R2**: what two others built, what it shows about lost samples, why SDR box does not install it |
+| [airspy-r2-upstream.md](airspy-r2-upstream.md) | **Airspy R2 upstream comparison** of packing modes, tuner precision and clock settings after rc10-6 |
 | [airspy-hf.md](airspy-hf.md) | **Airspy HF+** Dual Port and Discovery: what it can receive, its driver, rates and gain |
 | [sdrplay.md](sdrplay.md) | **SDRplay RSP**: the program of its maker that you install by hand, inputs, rates, gain and bias tee |
 | [more-radios.md](more-radios.md) | **More radio models**: which ones work, which could come next and what each needs, which one to buy |

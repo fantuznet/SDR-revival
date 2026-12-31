@@ -3,10 +3,52 @@
 // Only the reset test adds synthetic vectors. No peripheral addresses,
 // vendor startup or persistent storage.
 #include "../rx_shared.h"
+#include <stdbool.h>
 
 #ifdef LAB_RESET
 extern int lab_active(void);
 extern void lab_fail(void);
+extern int lab_receipt(void);
+extern void lab_baseline(void);
+
+// Reset lab only. The coordinator schedules both progress observers even
+// when waiting for a peer. No spinning here and no timeout-based reclaim.
+extern volatile struct {
+    uint32_t request, frozen, grant, inverse, confirmed;
+} stream_record;
+static uint32_t last;  // private to each CPU, last completed pause
+
+static int granted(uint32_t epoch)
+{
+    if (stream_record.grant != epoch)
+        return 0;
+    r2_barrier();
+    return stream_record.inverse == (epoch ? ~epoch : 0);
+}
+
+static int settled(void)
+{
+    return stream_record.request == last && stream_record.frozen == last &&
+           stream_record.confirmed == last && granted(last);
+}
+
+static int current(void) { return cm4_data_share.epoch == last + 1u; }
+
+static int warmed(uint32_t epoch)
+{
+    return cm4_data_share.priming_epoch == epoch && cm4_data_share.armed_epoch == epoch;
+}
+
+int lab_epoch_valid(void)
+{
+#ifndef LAB_M4
+    // M4 can publish the next stream before M0 observes the release.
+    extern int lab_released(void);
+    if (lab_released())
+        return 1;
+#endif
+    return current();
+}
 #else
 static inline int lab_active(void) { return 1; }
 #endif
@@ -55,6 +97,10 @@ uint32_t lab_init(uint32_t run)
         return 0;
     cold = 0;
     clear_state();
+#ifdef LAB_RESET
+    if (!settled())
+        return 0;
+#endif
     lab_offer.run = lab_offer.accepted = lab_offer.drained = 0;
     volatile uint8_t *pipe = (volatile uint8_t *)&cm4_data_share;
     for (unsigned i = 0; i < sizeof(cm4_data_share); i++)
@@ -93,7 +139,7 @@ uint32_t lab_arm(uint32_t run)
     // The peer can stall or restart during the second handshake. No
     // legitimate writer owns any of the receive slots before first arm.
     if (!lab_permit(run) || !cold_mailbox() || lab_offer.accepted != run ||
-        lab_offer.drained || !matches(run) || !lab_live(run))
+        lab_offer.drained || !matches(run) || !settled() || !lab_live(run))
         return 0;
 #endif
     lab_offer.accepted = 0;
@@ -102,6 +148,70 @@ uint32_t lab_arm(uint32_t run)
     return cm4_data_share.running;
 }
 
+#ifdef LAB_RESET
+// M4 foreground. Dispatch a pending terminal count before freezing. The
+// producer stays logically running until M0 drains every published block.
+static bool frozen;
+static uint32_t format_epoch;
+uint32_t lab_freeze(uint32_t run, uint32_t epoch)
+{
+    if (!lab_active() || !matches(run) || frozen || epoch != last + 1u ||
+        stream_record.request != epoch || stream_record.frozen != last || !granted(last))
+        return 0;
+    if (!current() || dma.ENBLDCHNS != 1 || dma.INTERRSTAT ||
+        cm4_data_share.dma_fault || !cm4_data_share.running) {
+        lab_fail();
+        return 0;
+    }
+    if (dma.INTTCSTAT)
+        return 0;
+    dma.ENBLDCHNS = 0;
+    frozen = true;
+    r2_barrier();
+    stream_record.frozen = epoch;
+    return 1;
+}
+
+uint32_t lab_restart(uint32_t run, uint32_t epoch)
+{
+    if (!lab_active() || !matches(run) || !frozen || epoch != last + 1u ||
+        !granted(epoch))
+        return 0;
+    if (stream_record.request != epoch || stream_record.frozen != epoch ||
+        stream_record.confirmed != last || !warmed(epoch) || cm4_data_share.ready_epoch != epoch ||
+        dma.ENBLDCHNS || dma.INTTCSTAT || dma.INTERRSTAT || !current() ||
+        cm4_data_share.dma_fault || !cm4_data_share.running ||
+        cm4_data_share.published != cm4_data_share.retired || !lab_receipt()) {
+        lab_fail();
+        return 0;
+    }
+    // The channel is already frozen. Keep the logical run live so that
+    // M0 can poll between the epoch change and its ready acknowledgement.
+    last = epoch;
+    r2_start();
+    return cm4_data_share.running;
+}
+
+uint32_t lab_resume(uint32_t run, uint32_t epoch)
+{
+    if (!lab_active() || !matches(run) || !frozen || !last || epoch != last ||
+        stream_record.request != epoch || stream_record.confirmed != epoch)
+        return 0;
+    r2_barrier();
+    if (!current() || !settled() || !warmed(epoch) || cm4_data_share.ready_epoch != epoch + 1u ||
+        dma.ENBLDCHNS || dma.INTTCSTAT || dma.INTERRSTAT ||
+        cm4_data_share.dma_fault || !cm4_data_share.running ||
+        cm4_data_share.published != cm4_data_share.retired || !lab_receipt() ||
+        !lab_active()) {
+        lab_fail();
+        return 0;
+    }
+    lab_baseline();
+    frozen = false;
+    dma.ENBLDCHNS = 1;
+    return lab_active();
+}
+#else
 uint32_t lab_restart(uint32_t run)
 {
     if (!lab_active() || !matches(run) || !cm4_data_share.running ||
@@ -112,14 +222,19 @@ uint32_t lab_restart(uint32_t run)
     r2_start();
     return cm4_data_share.running;
 }
+#endif
 
 uint32_t lab_capture(unsigned half, unsigned packed)
 {
     if (!lab_active() || half > 1 || packed > 1)
         return 0;
 #ifdef LAB_RESET
-    if (dma.INTTCSTAT)
+    if (dma.INTTCSTAT || !settled() || frozen || !current() ||
+        (last && cm4_data_share.ready_epoch != last + 1u))
         return 0;
+    if (format_epoch == last + 1u && use_packing != (int)packed)
+        return 0;
+    format_epoch = last + 1u;
 #endif
     use_packing = (int)packed;
     dma.C0DESTADDR = (uint32_t)(uintptr_t)&r2_adc_base[(1u - half) * R2_WORDS];
@@ -203,7 +318,7 @@ uint32_t lab_init(uint32_t run)
     slot.queue = q;
 #ifdef LAB_RESET
     extern int lab_pending(uint32_t);
-    if (!lab_pending(run))
+    if (!lab_pending(run) || !settled())
         return 0;
 #endif
     r2_barrier();
@@ -213,12 +328,17 @@ uint32_t lab_init(uint32_t run)
 
 uint32_t lab_ready(void)
 {
+#ifdef LAB_RESET
+    if (last || !settled() || !current() || cm4_data_share.ready_epoch)
+        return 0;
+#endif
     if (!lab_active() || !cm4_data_share.running || !r2_idle())
         return 0;
     r2_tuner_ready();
     return 1;
 }
 
+#ifndef LAB_RESET
 uint32_t lab_drain(void)
 {
     if (!lab_active() || !cm4_data_share.running || ready || !r2_idle() ||
@@ -228,11 +348,103 @@ uint32_t lab_drain(void)
     lab_offer.drained = cm4_data_share.epoch;
     return 1;
 }
+#endif
 
 uint32_t lab_descriptor(void) { return (uint32_t)(uintptr_t)&slot.td; }
 
 #ifdef LAB_RESET
 static uint32_t held_sequence;
+static bool pending, authorized, observed;
+static uint32_t returned;
+
+// Trigger only on a healthy, owned transfer. An error or ambiguous
+// completion requires an independent simulated cold return.
+uint32_t lab_pause(uint32_t run, uint32_t epoch)
+{
+    if (!lab_active() || !matches(run) || epoch != last + 1u || epoch > UINT32_MAX >> 4 ||
+        !current() || !settled() || !ready || q->active != &slot || r2_diag.fault ||
+        !cm4_data_share.running || cm4_data_share.dma_fault)
+        return 0;
+    stream_record.request = epoch;
+    return 1;
+}
+
+static int empty(void)
+{
+    const uint32_t bad = USB_TD_DTD_TOKEN_STATUS_ACTIVE | USB_TD_DTD_TOKEN_STATUS_HALTED |
+        USB_TD_DTD_TOKEN_STATUS_BUFFER_ERROR | USB_TD_DTD_TOKEN_STATUS_TRANSACTION_ERROR |
+        USB_TD_DTD_TOKEN_TOTAL_BYTES_MASK;
+    return !ready && !pending && r2_idle() && q->endpoint == &rx && rx.address == 0x81 &&
+           rx.transfer_complete == r2_complete && q->pool_size == 1 &&
+           q->free_transfers == &slot && slot.queue == q && !slot.next && !(slot.td.total_bytes & bad) &&
+           !USB0_ENDPTPRIME && !USB0_ENDPTFLUSH && !USB0_ENDPTCOMPLETE &&
+           cm4_data_share.running && cm4_data_share.published == cm4_data_share.retired &&
+           cm4_data_share.retired == r2_diag.completed && lab_receipt();
+}
+
+static int drained(uint32_t run, uint32_t epoch)
+{
+    if (!lab_active() || !matches(run) || authorized || epoch != last + 1u ||
+        stream_record.request != epoch || stream_record.frozen != epoch || !granted(last))
+        return 0;
+    r2_barrier();
+    if (current() && empty())
+        return 1;
+    if (returned)
+        lab_fail(); // ownership changed after the first host confirmation
+    return 0;
+}
+
+// Simulated coordinator evidence, never inferred from endpoint idleness.
+// One epoch-tagged confirmation per outstanding host buffer (test_host.c).
+uint32_t lab_returned(uint32_t run, uint32_t tag)
+{
+    const uint32_t bit = 1u << (tag & 15u);
+    if (!drained(run, tag >> 4) || (returned & bit))
+        return 0;
+    returned |= bit;
+    return 1;
+}
+
+uint32_t lab_drain(uint32_t run, uint32_t epoch)
+{
+    if (!drained(run, epoch) || returned != 0xffffu)
+        return 0;
+    if (!observed) {
+        observed = true;
+        return 0;
+    }
+    authorized = true;
+    stream_record.inverse = ~epoch;
+    r2_barrier();
+    stream_record.grant = epoch;
+    return 1;
+}
+
+int lab_released(void)
+{
+    return authorized && cm4_data_share.epoch == last + 2u && granted(last + 1u);
+}
+
+uint32_t lab_reopen(uint32_t run, uint32_t epoch)
+{
+    if (!lab_active() || !matches(run) || epoch != last + 1u || !lab_released())
+        return 0;
+    r2_barrier();
+    if (stream_record.request != epoch || stream_record.frozen != epoch || !empty() ||
+        stream_record.confirmed != last || !warmed(epoch) || cm4_data_share.ready_epoch != epoch) {
+        lab_fail();
+        return 0;
+    }
+    last = epoch;
+    returned = 0;
+    observed = authorized = false;
+    lab_baseline();
+    r2_tuner_ready();
+    r2_barrier();
+    stream_record.confirmed = epoch;
+    return 1;
+}
 #endif
 
 uint32_t lab_poll(void)
@@ -240,6 +452,23 @@ uint32_t lab_poll(void)
     if (!lab_active() || lab_offer.drained)
         return 0;
 #ifdef LAB_RESET
+    if (authorized || returned || !current() ||
+        (stream_record.request != last && stream_record.frozen == last))
+        return 0;
+    const uint32_t retired = cm4_data_share.retired;
+    const uint32_t queued = cm4_data_share.published - retired;
+    r2_barrier();
+    const volatile struct r2_slot *next = &cm4_data_share.slots[retired % R2_STAGES];
+    const uint32_t advance = queued ? next->sequence - held_sequence : 0;
+    // This exercise never discards a stale slot to unblock a new stream.
+    // Gaps are legal after an unstable copy. A new submission must still
+    // advance within the unsigned half-range, even across counter wrap.
+    if (queued > R2_STAGES || retired != r2_diag.completed ||
+        (queued && (next->epoch != last + 1u ||
+                    (!q->active && (!advance || advance >= 0x80000000u))))) {
+        lab_fail();
+        return 0;
+    }
     const uint32_t previous = r2_diag.submitted;
 #endif
     r2_service();
@@ -260,7 +489,6 @@ uint32_t lab_page(unsigned index)
 
 #ifdef LAB_RESET
 static uint32_t completion;
-static bool pending;
 
 // The simulated event source identifies which submission it observed.
 // This ticket is external to the dTD. Real USB hardware does not supply it.
@@ -286,7 +514,7 @@ void lab_irq(void)
     const uint32_t address = (uint32_t)(uintptr_t)&r2_usb_base[index * R2_WORDS];
     const uint32_t used = cm4_data_share.published - r2_diag.pending;
     if (!used || used > R2_STAGES || cm4_data_share.retired != r2_diag.pending ||
-        held->epoch != 1 || cm4_data_share.epoch != 1 || held->sequence != held_sequence ||
+        !current() || held->epoch != cm4_data_share.epoch || held->sequence != held_sequence ||
         (bytes != R2_BYTES && bytes != R2_PACKED) || bytes != slot.maximum_length ||
         slot.td.next_dtd_pointer != USB_TD_NEXT_DTD_POINTER_TERMINATE ||
         slot.td.total_bytes != (USB_TD_DTD_TOKEN_TOTAL_BYTES(bytes) |

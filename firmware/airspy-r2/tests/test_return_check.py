@@ -71,6 +71,53 @@ class ReturnCheck(unittest.TestCase):
         bench.begin(RUN + 1, other[0])
         bench.complete(other[1:])
 
+    def test_replacement_cannot_skip_guest_detach(self):
+        bench = Rehearsal()
+        detached = False
+        bench.begin(RUN, self.events[0], unloaded=lambda: detached)
+        for status in (False, None, 1):
+            detached = status
+            bench = bench.reopen(bench.checkpoint)
+            with self.assertRaisesRegex(ValueError, "still attached"):
+                bench.observe(self.events[1])
+            with self.assertRaisesRegex(ValueError, "still attached"):
+                bench.complete(self.events[1:])
+            self.assertEqual(bench.checkpoint.events, self.events[:1])
+        detached = True
+        bench.complete(self.events[1:])
+        self.assertEqual(bench.checkpoint.events, self.events)
+
+    def test_guest_conflict_survives_reopen_and_consumes_failed_recheck_ids(self):
+        for index in range(1, len(self.events)):
+            for atomic in (True, False):
+                bench = Rehearsal()
+                bench.begin(RUN, self.events[0], unloaded=lambda: True)
+                changed = replace(self.events[index], powered=not self.events[index].powered)
+                with self.assertRaises(ValueError):
+                    if atomic:
+                        after = (*self.events[1:index], changed, *self.events[index + 1 :])
+                        bench.complete(after)
+                    else:
+                        for event in self.events[1:index]:
+                            bench.observe(event)
+                        bench.observe(changed)
+                old = bench
+                epoch = old.reserve_recheck()
+                bench = old.reopen(old.checkpoint)
+                for operator in (old, bench):
+                    with self.assertRaises(ValueError):
+                        operator.finish_recheck(epoch, simulated_after(epoch))
+                    with self.assertRaises(ValueError):
+                        operator.complete(self.events[1:])
+                    with self.assertRaises(ValueError):
+                        operator.observe(self.events[len(bench.checkpoint.events)])
+                fresh = bench.reserve_recheck()
+                self.assertGreater(fresh, epoch)
+                bench.finish_recheck(fresh, simulated_after(fresh))
+                with self.assertRaises(ValueError):
+                    bench.begin(fresh, simulated_return(fresh)[0])
+                bench.begin(fresh + 1, simulated_return(fresh + 1)[0])
+
     def test_observer_cannot_be_forked_or_serialized(self):
         bench = Rehearsal()
         bench.begin(RUN, self.events[0])

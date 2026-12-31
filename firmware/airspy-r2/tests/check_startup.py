@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Replay the linked, flash-dependent preview. Separate from the SRAM-only probes."""
 
+import hashlib
 import re
 import struct
 import subprocess
@@ -42,8 +43,9 @@ I2C0, I2C1, SSP = 0x400A1000, 0x400E0000, 0x40083000
 DIR, SET, CLEAR, BIAS = 0x400F6004, 0x400F6204, 0x400F6284, 1 << 13
 RW, RX = UC_PROT_READ | UC_PROT_WRITE, UC_PROT_READ | UC_PROT_EXEC
 # Test limits, not device timing. A missing response cannot hang the runner.
-IO_LIMIT, PLL_LIMIT = 4096, 65536
+IO_LIMIT, PLL_LIMIT, I2C_LIMIT = 4096, 65536, 10000
 PLL_FAULTS = {"pll1": 3, "usb-unlock": 4, "usb-lock": 5}
+CLOCK_FAULTS = {"i2c": 21, "i2c-state": 22, "initializing": 23, "lost": 24, "unlocked": 25}
 M4_FAULTS = {
     **PLL_FAULTS,
     "dma": 6,
@@ -70,6 +72,7 @@ M0_FAULTS = {
 }
 PROBE = [0x55, 0x99, 0xAA, 0xFF]
 PROBE_TX = b"".join(bytes([0xC0, 9, value, 0xC0, 9, 0xC1]) for value in PROBE)
+STATUS_END = (46, 49, 156, 165)  # I2C bytes submitted at each register-0 read
 READ_ID = [0xAB] + [0xFF] * 4
 READ_SERIAL = [0x4B] + [0xFF] * 12
 READ_OTP = [0x4B, 0, 1, 2, 0xFF] + [0xFF] * 8
@@ -96,10 +99,18 @@ def image(root, name):
         # must be the only object after .text in this preview.
         assert symbols["_etext"] == symbols["airspy_nos_conf"] == len(payload) - 620
         assert zlib.crc32(payload[-620:]) == 0xF820B338
+        # Exact NOS bytes from the published rc10-6 airspy_rom_to_ram.bin
+        # at [0x50dc, 0x5348). The preview relocates this object. A change
+        # to clocks or rates would invalidate the stock comparison.
+        assert hashlib.sha256(payload[-620:]).hexdigest() == (
+            "f9642701d2a098ec8fb1d4de0986bf8e7137e6b60199ac95c11da1d3c58a620d"
+        )
     return symbols, payload, wait_address(elf, "main")
 
 
 def limit(name):
+    if name == "i2c":
+        return I2C_LIMIT
     if name == "flash-id":
         return 3
     return PLL_LIMIT if name in PLL_FAULTS else IO_LIMIT
@@ -107,17 +118,27 @@ def limit(name):
 
 class Board:
     def __init__(
-        self, fault=None, external=False, bad_probe=None, late=None, changed=None, flash_id=0x13
+        self,
+        fault=None,
+        bad_probe=None,
+        late=None,
+        changed=None,
+        flash_id=0x13,
+        trace=(16, 16, 16, 16),
+        bus_cut=None,
     ):
         self.fault = fault
         self.late = late
-        self.error = M4_FAULTS.get(fault, 0)
+        self.error = M4_FAULTS.get(fault, CLOCK_FAULTS.get(fault, 0))
         self.peer_error = M0_FAULTS.get(fault, 0)
         self.changed = changed
         if changed is not None:
             self.error = 2
-        if bad_probe is not None or fault == "i2c":
+        if bad_probe is not None:
             self.error = 1
+        self.bus_cut = bus_cut
+        self.bus_state = 0
+        self.waiting = False
         self.clock_tx = bytearray()
         self.polls = Counter()
         self.regs = {}
@@ -134,8 +155,8 @@ class Board:
         self.expected = READ_ID * attempts
         if fault != "flash-id":
             self.expected += READ_SERIAL if flash_id == 0x13 else READ_OTP
-        self.status = 0 if external else 16
-        self.clock = PROBE + [self.status] * 4
+        self.trace = trace
+        self.clock = PROBE + list(trace)
         if bad_probe is not None:
             self.clock[bad_probe] ^= 1
 
@@ -172,15 +193,22 @@ class Board:
             return 0
 
     def read_register(self, address):
-        if self.fault == "i2c":
-            if address == I2C0:
-                self.polls["i2c"] += 1
-                return 0  # SI never asserted
-            if address == I2C0 + 8:
-                return self.regs[address]  # stale DAT despite driver timeout
+        inject = self.waiting and self.bus_cut == (len(self.clock_tx), self.bus_state)
+        if address == I2C0 and inject and not self.ready("i2c", 1):
+            return 0  # no SI, even if a plausible DAT byte remains
         if address in (I2C0, I2C1):
             return 8  # SI, transaction complete
+        if address == I2C0 + 4:
+            assert self.waiting
+            self.waiting = False
+            if inject and self.fault == "i2c-state":
+                # Bus error, lost arbitration, NACKs and an unexpected RX ACK.
+                bad = {8: 0, 0x10: 0x38, 0x18: 0x20, 0x28: 0x30, 0x40: 0x48, 0x58: 0x50}
+                return bad[self.bus_state]
+            return self.bus_state
         if address == I2C0 + 8:
+            assert not self.waiting and self.bus_state == 0x58
+            assert not (self.fault == "i2c-state" and self.polls["i2c"])
             return self.clock.pop(0)
         if address == PLL1:
             return int(self.ready("pll1"))
@@ -258,9 +286,28 @@ class Board:
             assert self.selected and self.spi_phase == 1
             assert value == self.expected[len(self.serial)]
             self.serial.append(value)
-        if address == I2C0 + 8:
+        # Derive LPC43xx master states from the actual START, address,
+        # data and STOP writes. A register read uses a repeated START.
+        if address == I2C0 and value == 0x20:
+            self.bus_state = 0x10 if self.bus_state else 0x08
+            self.waiting = True
+        elif address == I2C0 and value == 0x10:
+            assert not self.waiting
+            self.bus_state = 0
+        elif address == I2C0 + 8:
+            assert not self.waiting
+            if self.bus_state in (0x08, 0x10):
+                assert value == (0xC0 if self.bus_state == 0x08 else 0xC1)
+                self.bus_state = 0x18 if value == 0xC0 else 0x40
+            else:
+                assert self.bus_state in (0x18, 0x28)
+                self.bus_state = 0x28
+            self.waiting = True
             assert len(self.clock_tx) < 165
             self.clock_tx.append(value)
+        elif address == I2C0 + 0x18 and value == 8 and self.bus_state == 0x40 and not self.waiting:
+            self.bus_state = 0x58
+            self.waiting = True
         assert len(self.regs) < 512 and len(self.remaps) <= 2 and len(self.serial) <= 28
         self.regs[address] = value
 
@@ -303,6 +350,26 @@ def run(board, u, base, wait):
     assert u.reg_read(UC_ARM_REG_PC) == wait, hex(u.reg_read(UC_ARM_REG_PC))
 
 
+def clock_program(config, trace):
+    # Registers 15..92 and 149..170 come from the table selected at read 1.
+    table = config[260:440] if trace[1] & 16 else config[440:620]
+    status_read = bytes.fromhex("c0 00 c1")
+    return (
+        PROBE_TX
+        + bytes.fromhex("c0 03 ff c0 bb c0 c0 10")
+        + b"\x80" * 8
+        + bytes.fromhex("c0 b7 92")
+        + status_read * 2
+        + b"\xc0\x0f"
+        + table[15:93]
+        + b"\xc0\x95"
+        + table[149:171]
+        + status_read
+        + bytes.fromhex("c0 b1 ac c0 03 7e")
+        + status_read
+    )
+
+
 def start(m4, m0, board):
     symbols, payload, wait = m4
     u = board.cpu(False)
@@ -340,6 +407,7 @@ def start(m4, m0, board):
     assert int.from_bytes(u.mem_read(symbols["r2_live_io"], 4), "little") == int(
         board.error in (0, 11, 12)
     )
+    program = clock_program(payload[-620:], board.trace)
     if board.error:
         assert u.reg_read(UC_ARM_REG_PRIMASK) == 1
         assert (PEER_MAP in board.regs) == (board.fault == "peer")
@@ -349,10 +417,27 @@ def start(m4, m0, board):
         if board.error == 1:
             assert not any(seen) and u.mem_read(CONFIG, PIPE - CONFIG) == b"\xa5" * (PIPE - CONFIG)
             assert board.clock_tx in (PROBE_TX[:6], PROBE_TX)
-            if board.fault == "i2c":
-                assert board.polls["i2c"] > 60_000
         elif board.error == 2:
             assert all(seen) and board.clock_tx == PROBE_TX and "pll1" not in board.polls
+        elif board.fault in CLOCK_FAULTS:
+            assert "pll1" not in board.polls
+            if board.bus_cut:
+                stop, _ = board.bus_cut
+                assert board.polls["i2c"] == (I2C_LIMIT if board.fault == "i2c" else 1)
+                assert board.regs[I2C0 + 0x18] == 0x68  # request controller disable
+            else:
+                # Stop at the offending read, without trying the other table.
+                if board.fault == "lost":
+                    mask = 0x08 if board.trace[1] & 0x10 else 0x10
+                    sample = next(i for i in range(1, 4) if board.trace[i] & mask)
+                elif board.fault == "initializing":
+                    sample = next(i for i, value in enumerate(board.trace) if value & 0x80)
+                else:
+                    assert board.fault == "unlocked"
+                    sample = 3
+                assert len(board.clock) == 3 - sample
+                stop = STATUS_END[sample]
+            assert board.clock_tx == program[:stop]
         else:
             assert board.polls[board.fault] == limit(board.fault)
         return
@@ -364,25 +449,10 @@ def start(m4, m0, board):
     for offset, target in ((120, 140), (128, 188), (136, 260)):
         struct.pack_into("<I", expected, offset, CONFIG + target)
     assert u.mem_read(CONFIG, len(seen)) == expected
-    # Check actual clock generator programming as well as the observations.
-    # Registers 15..92 and 149..170 come from the selected 180-byte table.
-    table = expected[260:440] if board.status else expected[440:620]
-    status_read = bytes.fromhex("c0 00 c1")
-    assert board.clock_tx == (
-        PROBE_TX
-        + bytes.fromhex("c0 03 ff c0 bb c0 c0 10")
-        + b"\x80" * 8
-        + bytes.fromhex("c0 b7 92")
-        + status_read * 2
-        + b"\xc0\x0f"
-        + table[15:93]
-        + b"\xc0\x95"
-        + table[149:171]
-        + status_read
-        + bytes.fromhex("c0 b1 ac c0 03 7e")
-        + status_read
-    )
-    assert u.mem_read(symbols["si5351c_read"], 4) == bytes([board.status] * 4)
+    assert board.clock_tx == program and not board.waiting and board.bus_state == 0
+    observed = bytearray(board.trace)
+    observed[1] &= 16
+    assert u.mem_read(symbols["si5351c_read"], 4) == observed
     assert u.mem_read(CONFIG + len(seen), PIPE - CONFIG - len(seen)) == bytes(
         PIPE - CONFIG - len(seen)
     )
@@ -433,15 +503,47 @@ if __name__ == "__main__":
     four = image(source, "airspy_rom_to_ram")
     zero = image(source, "airspy_m0")
     start(four, zero, Board())
-    start(four, zero, Board(external=True))
+    start(four, zero, Board(trace=(0, 0, 0, 0)))
     for index in range(len(PROBE)):
         start(four, zero, Board(bad_probe=index))
-    start(four, zero, Board(fault="i2c"))
+    # Stall or return the wrong master state at START, repeated START,
+    # address, data and RX boundaries, including late during programming.
+    for event in (
+        (0, 0x08),
+        (24, 0x08),
+        (25, 0x18),
+        (48, 0x10),
+        (49, 0x40),
+        (49, 0x58),
+        (64, 0x28),
+        (165, 0x58),
+    ):
+        start(four, zero, Board(bus_cut=event, fault="i2c"))
+        start(four, zero, Board(bus_cut=event, fault="i2c-state"))
+        start(four, zero, Board(bus_cut=event, late="i2c"))
+    for index in range(4):
+        trace = [0] * 4
+        trace[index] = 0xFF if index == 1 else 0x80
+        start(four, zero, Board(trace=trace, fault="initializing"))
+    for trace in ((0, 0, 16, 0), (0, 0, 0, 16)):
+        start(four, zero, Board(trace=trace, fault="lost"))
+    # LOS_XTAL matters only when the second read selects the R2 TCXO.
+    # Even a newly present external signal cannot replace a failed TCXO.
+    for trace in ((0x11, 0x19, 0x11, 0x11), (0x11, 0x11, 0x19, 0x11), (0x11, 0x11, 0x11, 0x09)):
+        start(four, zero, Board(trace=trace, fault="lost"))
+    start(four, zero, Board(trace=(0x19, 0x11, 0x11, 0x11)))
+    start(four, zero, Board(trace=(0x09, 0x09, 0x09, 0x09)))
+    for trace in ((0, 0, 0, 32), (0, 0, 0, 64), (16, 16, 16, 80)):
+        start(four, zero, Board(trace=trace, fault="unlocked"))
+    # PLLs may settle during programming. A newly arrived input cannot
+    # switch the crystal table, where PLL A is deliberately unused.
+    start(four, zero, Board(trace=(16, 0, 0x60, 0)))
+    start(four, zero, Board(trace=(0, 16, 0x70, 0x20)))
     for offset in (0, 4, 116, 118, 124, 126, 132, 134, 140, 188, 260, 440, 619):
         start(four, zero, Board(changed=offset))
     for name in (*M4_FAULTS, *M0_FAULTS):
         start(four, zero, Board(fault=name))
         start(four, zero, Board(late=name, flash_id=0x15 if name == "flash-id" else 0x13))
     print(
-        "Linked preview: 24 simulated starts, 40 firmware stops and no external stops. No physical boot."
+        "Linked preview: 36 simulated starts, 67 firmware stops and no external stops. No physical boot."
     )

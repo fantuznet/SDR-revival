@@ -37,6 +37,20 @@ def no_sideways_scroll(pg):
     assert width[0] <= width[1], f"page scrolls sideways: {width}"
 
 
+def chart_fits_before_redraw(chart):
+    """Measure synchronously, before ResizeObserver can redraw the desktop SVG."""
+    widths = chart.evaluate("""svg => {
+        const box = svg.parentElement, width = box.style.width;
+        try {
+            box.style.width = "340px";
+            return [box.scrollWidth, box.clientWidth, svg.getBoundingClientRect().width];
+        } finally {
+            box.style.width = width;
+        }
+    }""")
+    assert widths[0] <= widths[1] and 0 < widths[2] <= widths[1] <= 340, widths
+
+
 def right_edges(pg, selector):
     return pg.eval_on_selector_all(
         selector,

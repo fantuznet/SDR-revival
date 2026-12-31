@@ -8,7 +8,7 @@ from pathlib import Path
 
 import check_profile
 from check_ram import M0, M4, MASK, RX, clock_source, link
-from check_reset import ACCEPTED, OFFERED, RECORD, Trial, execute, words
+from check_reset import ACCEPTED, ANSWERED, ARMED, OFFERED, RECORD, Trial, execute, words
 from check_shadow import Shadow
 from return_check import Rehearsal, simulated_return
 from unicorn import UC_HOOK_MEM_WRITE, UC_PROT_EXEC, UC_PROT_READ
@@ -24,14 +24,24 @@ class Handoff:
     """One attempt across two emulated CPUs. Old SRAM may already look right."""
 
     def __init__(self, trial):
+        trial.require_live()
+        if trial.preload or trial.m4.initialized or trial.m0.initialized:
+            raise ValueError("a used trial cannot start another load")
+        trial.preload = True
         self.trial = trial
-        self.baseline = trial.bench.checkpoint
-        if not self.baseline or self.baseline.run_id != trial.run or len(self.baseline.events) != 1:
-            raise ValueError("expected a pending trial at its stock baseline")
         self.cores = (trial.m4, trial.m0)
+        try:
+            self._prepare()
+        except BaseException:
+            trial.unload()
+            raise
+
+    def _prepare(self):
+        trial = self.trial
+        trial.require_live()
+        self.shadows = tuple(Shadow(core, trial.run) for core in self.cores)
         parts = []
         for core in self.cores:
-            Shadow(core, trial.run)
             core.u.mem_protect(core.base, 0x3000, UC_PROT_READ)
             for start, span in ((core.base, core.code), (core.names["data_seed"], core.seed)):
                 for i in range(0, len(span), CHUNK):
@@ -45,19 +55,15 @@ class Handoff:
         previous, self.phase = self.phase, "closed"
         if previous != expected:
             raise ValueError("out-of-order or repeated handoff step")
-
-    def check_observer(self):
-        # Reopening the observer preserves the run and baseline bytes, but
-        # retires the old checkpoint. Only recovery may continue after that.
-        if self.trial.bench.checkpoint is not self.baseline:
-            raise ValueError("observer changed during preload")
+        self.trial.require_live()
 
     def stage(self, reports):
         self.begin("empty")
+        self.check_record(0, 0)
         # Only the expected, bounded addresses and bytes reach the emulator.
         # strict also rejects a missing suffix or an extra report.
         for expected, report in zip(self.parts, reports, strict=True):
-            self.check_observer()
+            self.trial.require_live()
             if (
                 type(report) is not tuple
                 or len(report) != 4
@@ -68,20 +74,32 @@ class Handoff:
                 raise ValueError("missing, stale or changed part")
             _, bank, address, data = report
             core = self.trial.m4 if bank == M4 else self.trial.m0
-            core.u.mem_write(address, data)
+            # Every byte must change even if a prior run left the exact
+            # expected image behind. Only the two private lab images are
+            # touched, never the mailbox, payload, stack or retained state.
+            for block in (bytes(value ^ 255 for value in data), data):
+                self.trial.require_live()
+                core.u.mem_write(address, block)
+                if core.u.mem_read(address, len(block)) != block:
+                    raise ValueError("incomplete SRAM copy")
+        self.trial.require_live()
         self.phase = "staged"
 
-    def verify(self):
-        self.check_observer()
+    def check_record(self, m4, m0):
+        self.trial.require_live()
         # A retained profile and boot record can agree with each other but
         # refer to a different run than the coordinator authorised.
         u, run = self.trial.u, self.trial.run
         profile = check_profile.profile(run)
         if (
-            u.mem_read(RECORD, 8) != words(run, run ^ MASK)
+            u.mem_read(RECORD, 68)
+            != words(run, run ^ MASK, 31, 25000000, 3, m4, m0, run if m0 else 0) + bytes(36)
             or u.mem_read(check_profile.ADDRESS, len(profile)) != profile
         ):
-            raise ValueError("wrong run or profile")
+            raise ValueError("wrong run, dirty handoff or stale profile")
+
+    def verify(self, m4=0, m0=0):
+        self.check_record(m4, m0)
         for core in self.cores:
             # Check both live aliases, images, initializers and stack guards
             # before either absolute SRAM mapping becomes executable.
@@ -92,27 +110,50 @@ class Handoff:
             ):
                 raise ValueError("stack guard changed")
 
+    def _step(self, core, action):
+        try:
+            core.u.mem_protect(core.base, 0x3000, RX)
+            action(0)
+        finally:
+            try:
+                core.u.mem_protect(core.base, 0x3000, UC_PROT_READ)
+            except BaseException:
+                self.trial.unload()
+                raise
+
     def offer(self):
         self.begin("staged")
         self.verify()
-        self.trial.m4.u.mem_protect(M4, 0x3000, RX)
-        try:
-            self.trial.offer(0)
-        finally:
-            self.trial.m4.u.mem_protect(M4, 0x3000, UC_PROT_READ)
+        self._step(self.trial.m4, self.trial.offer)
         self.phase = "offered"
 
     def accept(self):
         self.begin("offered")
-        self.verify()
-        self.trial.m0.u.mem_protect(M0, 0x3000, RX)
+        self.verify(OFFERED)
+        self._step(self.trial.m0, self.trial.accept)
+        self.verify(OFFERED, ACCEPTED)
         try:
-            self.trial.accept(0)
-        finally:
-            self.trial.m0.u.mem_protect(M0, 0x3000, UC_PROT_READ)
-        self.verify()
-        for core in self.cores:
-            core.u.mem_protect(core.base, 0x3000, RX)
+            for core in self.cores:
+                core.u.mem_protect(core.base, 0x3000, RX)
+            self.verify(OFFERED, ACCEPTED)
+        except BaseException:
+            # A failed second grant cannot leave the first guest runnable.
+            self.trial.unload()
+            raise
+
+    def load(self):
+        """One full simulated load, including the final live handshake."""
+        try:
+            self.stage(self.parts)
+            self.offer()
+            self.accept()
+            execute(self.trial.m4, None, "confirm")
+            execute(self.trial.m0, None)
+            execute(self.trial.m4, None)
+            self.trial.expect(ARMED, ANSWERED)
+        except BaseException:
+            self.trial.unload()
+            raise
 
 
 def reject(fn, *args):
@@ -304,20 +345,21 @@ def exercise(images):
         # Starting with deliberately wrong bytes proves the copies matter.
         for core in pair.cores:
             core.u.mem_write(core.base, b"\x55" * 0x3000)
-        pair.stage(pair.parts)
-        parked(pair)
-        pair.offer()
-        pair.accept()
+        pair.load()
+        reject(Handoff, pair.trial)
         reject(pair.accept)
         trial = pair.trial
-        execute(trial.m4, None, "confirm")
-        execute(trial.m0, None)
-        execute(trial.m4, None)
         trial.stage_frame(packed)
         assert trial.m0.call("finish", 0)
         trial.m0.invoke(trial.m0.vector(24))
         assert trial.m4.call("progress") and trial.m0.call("progress")
+        reject(bench.complete, simulated_return(trial.run)[1:])
         trial.cold_return()
+        assert trial.unloaded()
+        for core in pair.cores:
+            reject(core.call, "progress")
+            reject(core.vector, 1)
+            reject(execute, core, None)
     print(f"32 KiB handoff: {count} preload cuts, malformed reports, bank faults and RX passed.")
 
 

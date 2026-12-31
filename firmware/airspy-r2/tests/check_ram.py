@@ -90,6 +90,7 @@ def validate(base, entry, segments, names, stages, reset=False):
     assert begin < end <= base + text.memory and not end & 1
     if reset:
         assert stages == 4 and names["boot_record"] == PIPE + 160
+        assert names["stream_record"] == PIPE + 208
         sp = build.STACKS["airspy_rom_to_ram" if base == M4 else "airspy_m0"]
         fault, handler = names["lab_fault"] | 1, names["lab_irq"] | 1
         assert sp == names["initial_sp"] and len({entry, fault, handler}) == 3
@@ -175,7 +176,8 @@ def link(work, root, base, stages, *, reset=False):
 
 
 class Core:
-    def __init__(self, base, image, shared, stages):
+    def __init__(self, base, image, shared, stages, *, check_owner=None):
+        self.check_owner = check_owner
         self.names, code, initial = image
         self.base, self.code, self.seed = base, code, initial
         self.shared = shared  # keep both backing buffers alive until CPU destruction
@@ -219,8 +221,13 @@ class Core:
                 continue
             raise AssertionError("unexpected mapping")
 
+    def require_live(self):
+        if self.check_owner is not None:
+            self.check_owner()
+
     def vector(self, index):
         """Check the whole live reset image before any synthetic dispatch."""
+        self.require_live()
         if (
             "lab_reset" not in self.names
             or type(index) is not int
@@ -238,6 +245,7 @@ class Core:
         return self.invoke(self.names["lab_" + name] | 1, arg, second)
 
     def invoke(self, address, arg=0, second=0):
+        self.require_live()
         if (
             type(address) is not int
             or not address & 1

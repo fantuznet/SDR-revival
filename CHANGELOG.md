@@ -11,7 +11,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- In the [Airspy R2 firmware lab](firmware/airspy-r2/README.md),
+  the M4 batches raw and packed
+  ADC copies. Startup checks I²C replies and the selected clock input
+  and PLLs. The 32 KiB simulation exercises pauses during capture,
+  ordered draining and restart with fresh host and receiver confirmations.
+  It also checks that isolated copy faults leave the next block intact.
+  The [reload tests](firmware/airspy-r2/NO_FLASH.md#unloading-a-stopped-or-inconsistent-guest)
+  cover interrupted loads, retained samples and conflicting recovery
+  evidence. An [upstream comparison](docs/airspy-r2-upstream.md) checks
+  the newer clock plans and tuner arithmetic against the published R2 release.
+
+### Fixed
+
+- Keep the Doppler curve and frequencies in pass details when the orbital
+  elements give a satellite a different name, such as ISS (ZARYA) for ISS.
+- Keep the satellite planner and network history charts within their
+  columns when the Decoders page shrinks to a phone viewport.
 
 ## [0.30.0] - 2026-12-31
 

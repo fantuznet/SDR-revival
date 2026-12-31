@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
-from test_dashboard_polish import PHONE, browser_page, no_sideways_scroll
+from test_dashboard_polish import PHONE, browser_page, chart_fits_before_redraw, no_sideways_scroll
 from test_satpictures import png
 
 
@@ -105,6 +105,7 @@ def test_what_is_worth_recording_tonight(page, answers):  # noqa: F811
     expect(page.locator("#pl-sky polyline")).to_have_count(4)
     expect(page.locator("#pl-sky polyline[data-on='1']")).to_have_count(2)
     expect(page.locator("#pl-sky svg")).to_contain_text("RS40S")
+    chart_fits_before_redraw(page.locator("#pl-sky svg"))
     # All passes, and another choice.
     page.get_by_label("Show all 4 passes").check()
     expect(rows).to_have_count(5)
