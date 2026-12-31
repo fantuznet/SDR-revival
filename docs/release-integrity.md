@@ -88,7 +88,8 @@ What the earlier reviews found is in [Security hardening review](security-review
 ## Not in place
 
 - A signature for the Windows programs ([#352](https://github.com/fantuznet/SDR-revival/issues/352)).
-- GitHub's secret scanning with push protection, and Dependabot's own security updates.
+- GitHub's secret scanning with push protection, and Dependabot's own security updates
+  ([#606](https://github.com/fantuznet/SDR-revival/issues/606)).
 - A signed package archive for `apt`.
 - A malware scan of the finished files.
 - A review by an outside security firm, or any certificate.
