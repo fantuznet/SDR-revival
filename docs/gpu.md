@@ -1,9 +1,11 @@
 # GPU acceleration (Vulkan)
 
 sdrdsp can run its multi-channel channelizer and its waterfall FFTs on a
-GPU. It uses Vulkan compute, so an old card works: a GeForce GTX 750
-(Maxwell, 2014) with NVIDIA's driver, any recent Intel or AMD graphics
-through Mesa, and the Raspberry Pi 4 through Mesa's v3dv. Everything is
+GPU. It uses Vulkan compute, which the drivers of old cards offer too: a
+GeForce GTX 750 (Maxwell, 2014) with NVIDIA's driver, recent Intel or AMD
+graphics through Mesa, and the Raspberry Pi 4 through Mesa's v3dv. It was
+tested on Mesa's software driver only, not on a real card yet
+([#335](https://github.com/fantuznet/SDR-revival/issues/335)). Everything is
 optional. With no GPU, or when the GPU fails, sdrdsp works on the CPU as
 before. CPU SIMD, VOLK profiles, the optional CUDA backend and why OpenCL,
 Windows ML and DirectML are not used: [acceleration.md](acceleration.md).

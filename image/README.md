@@ -245,12 +245,13 @@ Plug it into a different USB controller from the radios where you can.
 ### Write it to a stick
 
 Any stick of 4 GB or more; 8 GB or more to keep changes. The stick is
-overwritten.
+overwritten. The first line below finds a damaged download;
+[more checks](../docs/release-integrity.md#verify-a-download) say who built the file.
 
 ```sh
 sha256sum --check sdr-box-*-live-debian-13-amd64.iso.sha256
 lsblk                                   # find the stick, e.g. /dev/sdX
-sudo dd if=sdr-box-0.6.0-live-debian-13-amd64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+sudo dd if=sdr-box-X.Y.Z-live-debian-13-amd64.iso of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
 On Windows or macOS use balenaEtcher or Rufus (DD mode). Afterwards the
