@@ -34,7 +34,7 @@ NEEDS = {
     MANAGE: "This needs the admin role.",
     TRANSMIT: (
         "This needs a person with the right to transmit: log in with your own name. "
-        "It is given on the box, with `sudo sdrbox user transmit <name> --callsign <call>`."
+        "It is given on the box: sudo sdrbox user transmit <name> --callsign <call>"
     ),
 }
 
@@ -238,6 +238,7 @@ _LISTS = {
         POST /api/devices/{device:path}/features/{feature}/start
         POST /api/devices/{name:path}/free
         POST /api/devices/{name:path}/power-cycle
+        POST /api/devices/{name:path}/usb-reset
         POST /api/dmr/demo
         POST /api/dmr/listen
         POST /api/dmr/networks

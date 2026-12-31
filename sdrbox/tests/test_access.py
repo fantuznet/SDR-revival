@@ -412,3 +412,40 @@ def test_rights_of_the_code_behind_an_address():
     with access.asks(accounts.Person("anna", "viewer", "1")):
         assert not access.sees_private()
     assert access.rights(accounts.Person("x", "nobody", "1")) == frozenset()
+
+
+# -- the pages ---------------------------------------------------------------------------------
+
+STATIC = Path(access.__file__).parent / "static"
+
+
+def test_every_control_that_is_greyed_out_exists():
+    """whoami.js names controls of other files: a renamed one would be forgotten silently."""
+    who = (STATIC / "whoami.js").read_text(encoding="utf-8")
+    table = who.split("const CONTROLS = {")[1].split("};")[0]
+    files = [f for f in STATIC.iterdir() if f.suffix in (".js", ".html") and f.name != "whoami.js"]
+    source = "\n".join(f.read_text(encoding="utf-8") for f in files)
+    slugs = {re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-") for h in
+             re.findall(r"<h2[^>]*>([^<`$]+)", source.replace("&amp;", "&"))}  # fmt: skip
+    ids = set(re.findall(r"#([a-z][a-z0-9-]*)", table))
+    assert len(ids) > 100
+    lost = {
+        i for i in ids
+        if f'"{i}"' not in source and f'\\"{i}\\"' not in source and i.removeprefix("p-") not in slugs
+    }  # fmt: skip
+    assert not lost
+    marks = set(re.findall(r"\[(data-[a-z-]+)", table))
+    assert marks and not {m for m in marks if not re.search(rf"{m}[ =>]", source)}
+
+
+def test_every_page_with_a_login_knows_who_is_there():
+    for page in STATIC.glob("*.html"):
+        source = page.read_text(encoding="utf-8")
+        if "/static/login.js" in source:
+            assert "/static/whoami.js" in source, page.name
+
+
+def test_the_pages_say_the_same_as_the_server():
+    who = (STATIC / "whoami.js").read_text(encoding="utf-8")
+    for right in (OPERATE, MANAGE):
+        assert f'{right}: "{NEEDS[right]}"' in who

@@ -322,6 +322,7 @@
   </form>
 </div>
 <script src="/static/login.js"></script>
+<script src="/static/whoami.js"></script>
 <script src="/static/dom.js"></script>
 <script src="/static/radioask.js"></script>
 <script src="/static/meter.js"></script>
@@ -841,6 +842,7 @@ function start() {
     const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
     if (live !== source) return;
     if (auth.required && !auth.ok) { showLogin(); return; }
+    if (auth.accounts) dashboardWho.refresh();  // a stream also ends when a role changes
     // An opened EventSource retries by itself. A stream rejected before its
     // first event (for example by the client budget) falls back to polling.
     if (!opened || source.readyState === EventSource.CLOSED) { stopLive(); poll(); }

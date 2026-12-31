@@ -74,9 +74,9 @@
 <main>
   <section>
     <div class="card notice" id="off" hidden>
-      <b>Transmitting is off.</b>
+      <b id="off-title">Transmitting is off.</b>
       <ul id="off-why"></ul>
-      <div class="muted small" style="margin-top:8px">An administrator turns it on with <code>sudo sdrbox tx on</code>; <code>sudo sdrbox tx status</code> shows what is missing (docs/transmit.md). Receiving is not affected.</div>
+      <div class="muted small" id="off-how" style="margin-top:8px">An administrator turns it on with <code>sudo sdrbox tx on</code>; <code>sudo sdrbox tx status</code> shows what is missing (docs/transmit.md). Receiving is not affected.</div>
     </div>
 
     <div class="card notice" id="gps-card" hidden>
@@ -200,6 +200,7 @@
   </form>
 </div>
 <script src="/static/login.js"></script>
+<script src="/static/whoami.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -475,6 +476,10 @@ function render(s) {
   $("who").textContent = s.callsign ? `ID ${air}${s.licence?.country ? " · licence " + s.licence.country : ""}${rules.visiting ? " · visiting " + rules.country : ""}` : "";
   renderGps(s.gps);
   const off = s.reasons.filter((r) => r !== s.gps?.refused);  // that one has its own card
+  // On a box with accounts: the switch may be on, and this person still may not.
+  $("off-how").hidden = !off.length;
+  $("off-title").textContent = off.length || !s.refused_you ? "Transmitting is off." : "You may not transmit on this box.";
+  if (s.refused_you) off.push(s.refused_you);
   $("off").hidden = !off.length;
   $("off-why").innerHTML = [...off, ...(s.bands_error ? [s.bands_error] : [])].map((r) => `<li>${esc(r)}</li>`).join("");
   if (s.bands_error && s.enabled) $("off").hidden = false;
@@ -505,7 +510,7 @@ function render(s) {
     // watchdog stops the transmitter by then (and kills it 3 s later).
     const total = a.until - a.started, left = Math.max(0, total - a.elapsed);
     const stopping = a.stop_reason ? ` · <b>stopping</b> (${esc(a.stop_reason)})` : ` · stops by itself within ${left.toFixed(0)} s`;
-    $("onair-text").innerHTML = `<span class="onair">ON AIR</span> · ${esc(a.device)} · ${mhz(a.freq)} (${esc(a.band)}) · ${esc(a.what)} · ${a.elapsed.toFixed(0)} s${stopping}`;
+    $("onair-text").innerHTML = `<span class="onair">ON AIR</span>${a.by ? ` · ${esc(a.by)}` : ""} · ${esc(a.device)} · ${mhz(a.freq)} (${esc(a.band)}) · ${esc(a.what)} · ${a.elapsed.toFixed(0)} s${stopping}`;
     $("onair-bar").style.width = Math.min(100, 100 * a.elapsed / total) + "%";
     $("onair-log").hidden = !a.lines.length; $("onair-log").textContent = a.lines.join("\n");
   } else if (ext) {
@@ -523,7 +528,7 @@ function render(s) {
   if (armed) {
     const p = armed.plan, r = armed.request;
     $("confirm-call").textContent = p.on_air || r.callsign;
-    $("armed-left").textContent = `expires in ${Math.ceil(armed.expires_in)} s`;
+    $("armed-left").textContent = `${armed.by ? `armed by ${armed.by}, only they can send it, ` : ""}expires in ${Math.ceil(armed.expires_in)} s`;
     if ($("plan").dataset.id !== armed.arm_id) {
       $("plan").dataset.id = armed.arm_id;
       $("t-confirm").value = ""; $("fire-err").textContent = $("look-err").textContent = "";
@@ -582,7 +587,7 @@ function renderAudit() {
     const row = body.insertRow();
     row.insertCell().textContent = e.time.slice(0, 19).replace("T", " ");
     row.insertCell().textContent = e.event;
-    row.insertCell().textContent = [e.driver, mhz(e.freq), e.mode,
+    row.insertCell().textContent = [e.person ? e.person + (e.person_callsign ? ` (${e.person_callsign})` : "") : "", e.driver, mhz(e.freq), e.mode,
       e.gain != null ? e.gain + " dB" : "", e.amp ? "amp" : "",
       e.seconds != null ? e.seconds + " s" : "", e.stopped ? "stopped" : "",
       e.every ? everyText(e.every) : "", e.exit_code != null ? "exit " + e.exit_code : ""].filter(Boolean).join(" · ") || "—";
@@ -622,7 +627,7 @@ $("audit-save").onclick = () => {
   if (!rows.length) return;
   const link = document.createElement("a");
   link.download = "tx-history.json";
-  const fields = ["time", "event", "driver", "mode", "freq", "gain", "amp", "seconds", "every", "stopped", "exit_code"];
+  const fields = ["time", "event", "person", "person_callsign", "driver", "mode", "freq", "gain", "amp", "seconds", "every", "stopped", "exit_code"];
   link.href = URL.createObjectURL(new Blob([JSON.stringify(rows, fields, 2)], {type: "application/json"}));
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
