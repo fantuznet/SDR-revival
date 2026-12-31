@@ -37,6 +37,8 @@ def box(tmp_path, monkeypatch):
     (etc / ".configured").write_text("")
     (etc / "token").write_text("secret-token\n")
     (etc / "node-a.token").write_text("other-secret\n")
+    (etc / "transmitters.json").write_text('{"0011": "HB9XYZ"}\n')
+    (src / "accounts.json").write_text('{"accounts": ["scrypt$15"]}\n')
     owrx = src / "owrx"
     owrx.mkdir()
     (owrx / "users.json").write_text('[{"password": "$6$hash"}]')
@@ -49,6 +51,7 @@ def box(tmp_path, monkeypatch):
         backup.Item("sdrbox-etc", etc, "dir"),
         backup.Item("openwebrx", owrx, "dir"),
         backup.Item("ssh-keys", ssh / "authorized_keys", "file"),
+        backup.Item("accounts", src / "accounts.json", "file"),
     ]
 
     def fake_items(config_path, with_data=False, with_secrets=False):
@@ -89,7 +92,9 @@ def test_export_leaves_secrets_out(box):
     assert "items/sdrbox-etc/tx-enabled" not in files
     assert not any(n.startswith("items/openwebrx") for n in files)
     assert not any(
-        s in data for data in files.values() for s in (b"secret-token", b"other-secret", b"$6$")
+        s in data
+        for data in files.values()
+        for s in (b"secret-token", b"other-secret", b"$6$", b"HB9XYZ", b"scrypt")
     )
     prof = yaml.safe_load(files["profile.yaml"])
     assert prof["name"] == "shack" and prof["packages"] == ["htop"]
@@ -104,6 +109,7 @@ def test_export_with_secrets_keeps_them(box):
     profile.export(Path("x"), out, with_secrets=True, run=fake_run())
     files = members(out)
     assert files["items/sdrbox-etc/token"] == b"secret-token\n"
+    assert "items/accounts" in files and "items/sdrbox-etc/transmitters.json" in files
     assert "items/openwebrx/users.json" in files
 
 

@@ -98,7 +98,8 @@ What a profile holds:
 
 What it never holds: passwords or password hashes. The dashboard login token
 (`/etc/sdrbox/token`, and any `*token*`, `*.key`, `*.pem`, `*secret*`,
-`*password*` or `*.psk` file under `/etc/sdrbox`) and OpenWebRX+'s users file (password hashes) are left out
+`*password*` or `*.psk` file under `/etc/sdrbox`) the [accounts](accounts.md) of people
+who log in by name, and OpenWebRX+'s users file (password hashes) are left out
 unless you ask with `--with-secrets`; keep such a file private. The
 decoded-message database comes only with `--with-data`.
 

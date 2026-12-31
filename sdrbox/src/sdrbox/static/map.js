@@ -1282,7 +1282,7 @@
     el.classList.toggle("on", cls === "on");
     el.classList.toggle("bad", cls === "bad");
   }
-  fetch("/api/auth").then((r) => r.json()).then((a) => { $("logout").hidden = !a.required; }).catch(() => {});
+  dashboardAuth().then((a) => { $("logout").hidden = !a.required; }).catch(() => {});
   $("logout").onclick = async () => {
     try { await api("/api/logout", {method: "POST"}); } catch { /* shown below */ }
     timers.forEach(clearInterval); timers = [];
