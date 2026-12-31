@@ -33,7 +33,8 @@ from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import NotModifiedResponse
 
-from . import capabilities, faults, health, origin, regions, safejson
+from . import access, capabilities, faults, health, origin, regions, safejson
+from .accounts import OPEN, TOKEN, AccountError, Accounts, Person, TooManyTries
 from .commands import DECODERS
 from .config import RUN_TYPES
 from .editor import EditError, StationsFile
@@ -74,6 +75,9 @@ MAX_RF_IMPORT_BODY = 64 * 1024 * 1024
 MAX_LOGIN_BODY = 4096
 MAX_EVENT_CLIENTS = 32
 MAX_LOGIN_FAILURES = 8
+# What somebody may do who has not chosen a password of their own yet.
+FIRST_PATHS = ("/api/account/password",)
+STILL_EVERY = 1.0  # seconds between two looks whether an open stream may go on
 SESSION_MAX_AGE = 30 * 86400
 SESSION_CLOCK_SKEW = 300
 DEFAULT_TRUSTED_HOSTS = ("testserver", "localhost", "127.0.0.1", "::1")
@@ -456,8 +460,10 @@ def create_app(
     secure_cookie: bool = False,
     max_request_body: int = MAX_REQUEST_BODY,
     max_event_clients: int = MAX_EVENT_CLIENTS,
+    accounts: Accounts | None = None,
 ) -> FastAPI:
     """token: require it (login cookie or `Authorization: Bearer`) for /api.
+    accounts: people who log in by name. While there are none, nothing changes.
     stations_file: allow station edits from the dashboard (`--allow-edit`).
     secure_cookie: force Secure cookies behind an HTTPS reverse proxy."""
     state: dict = {"health": []}
@@ -545,16 +551,46 @@ def create_app(
     app.state.login_budget = login_budget
     app.state.login_required = token is not None  # for what is not for everybody (calls.py)
 
-    def authorized(request: Request) -> bool:
+    def shared(request: Request) -> bool:
+        """Does the request come with the token, or with a login by it?"""
         if token is None:
-            return True
+            return False
         cookie = request.cookies.get(COOKIE, "")
         bearer = request.headers.get("authorization", "")
         if cookie and valid_session(token, cookie):
             return True
         if bearer.lower().startswith("bearer ") and token:
-            return hmac.compare_digest(bearer[7:].strip(), token)
+            given = bearer[7:].strip().encode("utf-8", "surrogatepass")
+            return hmac.compare_digest(given, token.encode())
         return False
+
+    def by_name() -> bool:
+        return accounts is not None and accounts.active
+
+    def asker(request: Request) -> Person | None:
+        """Who sent a request, as things are now. None: nobody who is logged in."""
+        named = by_name()
+        if token is None and not named:
+            return OPEN
+        if shared(request):
+            return TOKEN if named else OPEN
+        cookie = request.cookies.get(COOKIE, "")
+        return accounts.whose(cookie) if named and cookie else None
+
+    def may(person: Person) -> frozenset[str]:
+        transmits = accounts is not None and accounts.callsign(person.id) is not None
+        return access.rights(person, transmits)
+
+    async def while_allowed(request: Request, person: Person, needs: str, chunks):
+        """The answer of a stream, up to the moment when its reader may not read it any more."""
+        looked = time.monotonic()
+        async for chunk in chunks:
+            now = time.monotonic()
+            if now - looked >= STILL_EVERY:
+                looked, still = now, asker(request)
+                if still is None or still.role != person.role or needs not in may(still):
+                    return
+            yield chunk
 
     def granted(request: Request) -> bool:
         """A key of an extension's own, for the addresses that extension names."""
@@ -566,9 +602,12 @@ def create_app(
         request.state.by_key = any(ext.grants(*asked) for ext in extensions)
         return request.state.by_key
 
-    def whose(request: Request):
+    def whose(request: Request, person: Person | None):
         """Who sent a request that changes something (origin.py)."""
-        cookie = token is not None and valid_session(token, request.cookies.get(COOKIE, ""))
+        named = person is not None and person.account
+        cookie = named or (
+            token is not None and valid_session(token, request.cookies.get(COOKIE, ""))
+        )
         if getattr(request.state, "by_key", False):
             kind = "box"
         elif cookie or "sec-fetch-site" in request.headers or "origin" in request.headers:
@@ -578,8 +617,10 @@ def create_app(
         radio = request.headers.get(RADIO_HEADER, "")
         return origin.by(
             kind,
+            person.name if named else "",
             where=request.client.host if request.client else "",
             radio=radio if radio in origin.CHOICES else "",
+            account=person.id if named else "",
         )
 
     @app.middleware("http")
@@ -599,16 +640,28 @@ def create_app(
                 return JSONResponse({"detail": "cross-origin API request refused"}, status_code=403)
         if request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
             return JSONResponse({"detail": f"missing {CSRF_HEADER} header"}, status_code=403)
-        if not (
-            path in OPEN_PATHS
-            or path.startswith("/static/")
-            or authorized(request)
-            or granted(request)
-        ):
+        person = asker(request)
+        is_open = path in OPEN_PATHS or path.startswith("/static/")
+        if person is not None and person.fresh and not (is_open or path in FIRST_PATHS):
+            return JSONResponse({"detail": "choose a password of your own first"}, status_code=401)
+        if not (is_open or person is not None or granted(request)):
             return JSONResponse({"detail": "login required"}, status_code=401)
+        needs = access.LOOK
+        if person is not None and not person.everything and not is_open:
+            # request.scope is what the router looks at, too.
+            needs = access.needed(app.router.routes, request.scope) or access.LOOK
+            if needs not in may(person):
+                return JSONResponse({"detail": access.NEEDS[needs]}, status_code=403)
         if not path.startswith("/api/") or request.method in SAFE_METHODS:
-            return await call_next(request)
-        with whose(request) as asked:
+            with access.asks(person or OPEN):
+                response = await call_next(request)
+            kind = response.headers.get("content-type", "")
+            if person not in (None, OPEN) and kind.startswith("text/event-stream"):
+                response.body_iterator = while_allowed(
+                    request, person, needs, response.body_iterator
+                )
+            return response
+        with access.asks(person or OPEN), whose(request, person) as asked:
             response = await call_next(request)
         if response.status_code == 409 and asked.kept is not None:
             # A question, not a failure: the radio has work the asker may not know of.
@@ -655,7 +708,51 @@ def create_app(
 
     @app.get("/api/auth")
     def auth(request: Request):
-        return {"required": token is not None, "ok": authorized(request)}
+        person, named = asker(request), by_name()
+        out: dict = {
+            "required": token is not None or named,
+            "ok": person is not None and not person.fresh,
+        }
+        if named:
+            out.update(accounts=True, token=token is not None)
+        if named and person is not None:
+            out["you"] = {
+                "name": person.name,  # empty: logged in with the token
+                "role": person.role,
+                "may": sorted(may(person)),
+                "fresh": person.fresh,
+                "callsign": accounts.callsign(person.id),
+            }
+        return out
+
+    async def log_in_by_name(request: Request, name, password) -> Person:
+        """At most two at a time are looked at (accounts.CHECKS_AT_ONCE); few may wait."""
+        address = request.client.host if request.client else ""
+        if not await login_budget.acquire():
+            raise HTTPException(429, "too many login attempts", headers={"Retry-After": "1"})
+        try:
+            person = await run_in_threadpool(accounts.log_in, name, password, address)
+        except TooManyTries as exc:
+            wait = {"Retry-After": str(max(1, round(exc.wait + 0.5)))}
+            raise HTTPException(429, str(exc), headers=wait) from None
+        finally:
+            await login_budget.release()
+        if person is None:
+            raise HTTPException(401, "wrong name or password")
+        return person
+
+    def logged_in(request: Request, value: str, **answer) -> Response:
+        resp = JSONResponse({"ok": True, **answer})
+        resp.set_cookie(
+            COOKIE,
+            value,
+            max_age=SESSION_MAX_AGE,
+            httponly=True,
+            samesite="strict",
+            secure=secure_cookie or request.url.scheme == "https",
+            path="/",
+        )
+        return resp
 
     @app.post("/api/login")
     async def login(request: Request):
@@ -663,6 +760,9 @@ def create_app(
             body = await request.json()
         except ValueError:
             body = {}
+        if by_name() and isinstance(body, dict) and "name" in body:
+            person = await log_in_by_name(request, body["name"], body.get("password"))
+            return logged_in(request, accounts.session(person), fresh=person.fresh)
         given = body.get("token") if isinstance(body, dict) else None
         # Mirror read_token() on disk. Invalid input must follow the same delayed
         # rejection path as a mismatch, including pasted non-ASCII characters.
@@ -682,17 +782,34 @@ def create_app(
                 raise HTTPException(401, "wrong token")
         finally:
             await login_budget.release()
-        resp = JSONResponse({"ok": True})
-        resp.set_cookie(
-            COOKIE,
-            session_value(token),
-            max_age=SESSION_MAX_AGE,
-            httponly=True,
-            samesite="strict",
-            secure=secure_cookie or request.url.scheme == "https",
-            path="/",
-        )
-        return resp
+        return logged_in(request, session_value(token))
+
+    @app.post("/api/account/password")
+    async def choose_password(request: Request):
+        """A person's own password. Their logins in other browsers end with it."""
+        person = asker(request)
+        if person is None or not person.account:
+            raise HTTPException(409, "you are not logged in with an account")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        address = request.client.host if request.client else ""
+        if not await login_budget.acquire():
+            raise HTTPException(429, "too many login attempts", headers={"Retry-After": "1"})
+        try:
+            person = await run_in_threadpool(
+                accounts.choose_password, person, body.get("old"), body.get("new"), address
+            )
+        except TooManyTries as exc:
+            wait = {"Retry-After": str(max(1, round(exc.wait + 0.5)))}
+            raise HTTPException(429, str(exc), headers=wait) from None
+        except AccountError as exc:
+            raise HTTPException(422, str(exc)) from None
+        finally:
+            await login_budget.release()
+        return logged_in(request, accounts.session(person))
 
     @app.post("/api/logout")
     def logout(request: Request):
@@ -734,17 +851,45 @@ def create_app(
         snap["editable"] = stations_file is not None and stations_file.writable() is None
         return snap
 
-    def feed_items(limit: int = 100, station: str | None = None) -> list:
+    def status_for(person: Person) -> dict:
+        """The live status without what this person may not see or change."""
+        snap, rights = status_payload(), may(person)
+        if access.MANAGE not in rights:
+            snap["editable"] = False
+        if access.OPERATE not in rights:
+            hidden = {f"/static/{e.script}" for e in extensions if e.name in access.NOT_FOR_VIEWERS}
+            snap["panels"] = [p for p in snap["panels"] if p not in hidden]
+            snap["panel_pages"] = {k: v for k, v in snap["panel_pages"].items() if k not in hidden}
+            for name in access.NOT_FOR_VIEWERS:
+                snap.pop(name, None)
+            for st in snap["stations"]:  # the last lines of a decoder can be pages, too
+                if st.get("job"):
+                    st["job"].pop("log_tail", None)
+        return snap
+
+    def feed_items(
+        limit: int = 100, station: str | None = None, person: Person | None = None
+    ) -> list:
         items = [m for m in manager.feed if station is None or m["station"] == station]
+        if not access.sees_private(person):
+            items = [m for m in items if not access.private(m)]
         return list(reversed(items[-limit:]))
 
     @app.get("/api/status")
     def status():
-        return status_payload()
+        return status_for(access.asking())
 
-    live_snapshot = LiveSnapshot(
-        lambda: (status_payload(), feed_items(FEED_ON_PAGE)), event_interval
-    )
+    # One for each role that has a page open: they do not see the same.
+    snapshots: dict[str, LiveSnapshot] = {}
+
+    def live_snapshot(person: Person) -> LiveSnapshot:
+        return snapshots.setdefault(
+            person.role,
+            LiveSnapshot(
+                lambda: (status_for(person), feed_items(FEED_ON_PAGE, person=person)),
+                event_interval,
+            ),
+        )
 
     @app.get("/api/events")
     async def events(request: Request, once: bool = False, delta: bool = False, limit: int = 0):
@@ -757,6 +902,7 @@ def create_app(
         whole feed ("feed"). once=1 / limit=N: stop after 1 / N events.
         """
         limit = 1 if once else max(0, limit)
+        live = live_snapshot(access.asking())
         if not await event_budget.acquire():
             return JSONResponse(
                 {"detail": f"too many event streams (limit {event_budget.limit})"},
@@ -772,7 +918,7 @@ def create_app(
             quiet, count = 0.0, 0
             yield "retry: 3000\n\n"
             while True:
-                parts, feed, items = await live_snapshot.get()
+                parts, feed, items = await live.get()
                 sent = False
                 if not delta or last_parts is None:
                     body = '{"status":' + joined(parts) + ',"feed":' + feed + "}"
