@@ -691,7 +691,10 @@ class SpectrumExtension(Extension):
         params["gain"] = "auto" if gain is None else gain
         tune = ["--freq", f"{freq:.0f}", "--rate", f"{rate:.0f}"]
         if self.simulated:
-            return source, [*self._base(), "--simulate", *tune, *common], params
+            # Each made-up radio hears the band a little differently (the Side by side panel).
+            which = list(self.manager.resolved).index(ref)
+            vary = ["--vary", str(which)] if which else []
+            return source, [*self._base(), "--simulate", *tune, *common, *vary], params
         if driver not in DRIVERS:
             raise SpectrumError(f"sdrdsp has no source for {driver}", 409)
         try:

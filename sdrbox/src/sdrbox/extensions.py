@@ -25,6 +25,8 @@ FEATURES: list[str] = [
     "sdrbox.decoders_overview",
     "sdrbox.store",
     "sdrbox.spectrum",
+    # after spectrum: a second look at the same streams
+    "sdrbox.sidebyside",
     "sdrbox.workbench",
     "sdrbox.scheduler",
     # after scheduler: hands it the radios that people book

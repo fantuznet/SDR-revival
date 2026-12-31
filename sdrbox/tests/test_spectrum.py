@@ -120,6 +120,9 @@ def test_plan_for_radios_recordings_and_simulation(setup):
     ext._simulate = True
     _, argv, params = ext.plan("device:blade", {})
     assert "--simulate" in argv and "--source" not in argv and params["simulated"]
+    # Every made-up radio but the first hears the same band in its own way.
+    seen = [ext.plan(f"device:{name}", {})[1][-2:] for name, r in _m.resolved.items() if r.device]
+    assert "--vary" not in seen[0] and all(tail[0] == "--vary" for tail in seen[1:])
     assert argv[argv.index("--freq") + 1] == "433920000"
 
 

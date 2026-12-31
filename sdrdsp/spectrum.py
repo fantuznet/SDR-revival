@@ -101,13 +101,26 @@ def confirm_rate(dev, rx: int, rate: float) -> None:
 # -- sources: each yields (t, iq) with iq at least n complex samples long -------------
 
 
-def simulated(freq: float, rate: float, n: int, fps: float, seed: int = 1) -> Iterator:
+# Made-up radios that differ, as two on one band do: the strength of the signals (their
+# noise stays), all levels together, and how many Hz the crystal is off.
+VARY = ((1.0, 1.0, 0.0), (0.6, 0.5, 1200.0), (1.5, 1.6, -900.0), (0.8, 0.7, 2100.0))
+
+
+def simulated(
+    freq: float, rate: float, n: int, fps: float, seed: int = 1, vary: int = 0
+) -> Iterator:
     """A made-up but busy band around freq: steady carriers, an FM voice
     channel that drifts with its audio, short packet bursts (ISM sensors,
     APRS), a weak carrier sweeping across the span and a little DC spike,
     as a cheap stick shows. The same signals sit at the same offsets for any
-    centre frequency, so the demo works on every band."""
-    rng = np.random.default_rng(seed)
+    centre frequency, so the demo works on every band.
+
+    vary: which made-up radio listens (VARY). Every second one misses the weak carrier."""
+    hears, gain, off = VARY[vary % len(VARY)]
+    weak = 0.004 if vary % 2 else 6.0
+    # Radios with about the same rate (2.4 and 2.5 MS/s) have the signals at the same place.
+    span = 2.4e6 if 2.3e6 <= rate <= 3e6 else rate
+    rng = np.random.default_rng(seed + vary)
     k = np.arange(n, dtype=np.float64)
     row = 0
     while True:
@@ -116,23 +129,24 @@ def simulated(freq: float, rate: float, n: int, fps: float, seed: int = 1) -> It
         sig = np.zeros(n, dtype=np.complex128)
 
         def tone(f_off, amp, _sig=sig):
-            _sig += amp * np.exp(2j * np.pi * (f_off / rate) * k + 1j * rng.uniform(0, 2 * np.pi))
+            turn = 2j * np.pi * ((f_off + off) / rate) * k + 1j * rng.uniform(0, 2 * np.pi)
+            _sig += hears * amp * np.exp(turn)
 
-        tone(-0.31 * rate, 40.0)  # a strong carrier (a beacon or a birdie)
-        tone(0.38 * rate, 6.0)  # a weak steady one
+        tone(-0.31 * span, 40.0)  # a strong carrier (a beacon or a birdie)
+        tone(0.38 * span, weak)  # a weak steady one
         # FM voice: on 6 s, off 4 s; its carrier swings with the "audio".
         if (t % 10.0) < 6.0:
-            dev = 0.006 * rate * math.sin(2 * math.pi * 0.9 * t) * (0.5 + 0.5 * math.sin(t * 7.3))
-            tone(-0.08 * rate + dev, 25.0)
+            dev = 0.006 * span * math.sin(2 * math.pi * 0.9 * t) * (0.5 + 0.5 * math.sin(t * 7.3))
+            tone(-0.08 * span + dev, 25.0)
         # Bursts: 0.3 s every 2.5 s, a wide-ish FSK smear.
         if (t % 2.5) < 0.3:
             for d in (-0.002, 0.002):
-                tone(0.21 * rate + d * rate * (1 if row % 2 else -1), 14.0)
+                tone(0.21 * span + d * span * (1 if row % 2 else -1), 14.0)
         # A weak carrier sweeping the span every 20 s.
-        tone(((t % 20.0) / 20.0 - 0.5) * 0.9 * rate, 3.0)
+        tone(((t % 20.0) / 20.0 - 0.5) * 0.9 * span, 3.0)
         sig += 1.5  # DC
         # Scaled like a radio with sensible gain: noise floor near -60 dBFS.
-        yield t, ((sig + noise) * 0.002).astype(np.complex64)
+        yield t, ((sig + noise) * 0.002 * gain).astype(np.complex64)
         row += 1
 
 
@@ -592,7 +606,7 @@ def open_stream(args) -> tuple[Iterator, dict, streamloss.Loss | None]:
         freq = parse_freq(args.freq) if args.freq else 100e6
         rate = parse_freq(args.rate) if args.rate else 2.4e6
         n = samples(rate)
-        src = simulated(freq, rate, n, args.fps)
+        src = simulated(freq, rate, n, args.fps, vary=args.vary)
         kind = "simulated"
     elif args.source and args.source.startswith("file:"):
         base = args.source[len("file:") :]
@@ -695,6 +709,9 @@ def add_parser(sub) -> None:
         "--source",
         help="a radio (rtlsdr:serial=..), file:rec.sigmf-meta, or growing:rec.sigmf-meta "
         "for one that is still being written",
+    )
+    p.add_argument(
+        "--vary", type=int, default=0, help="--simulate: another made-up radio on the same band"
     )
     p.add_argument("--freq", help="centre frequency, e.g. 144.8M (radio, --simulate)")
     p.add_argument("--rate", help="sample rate, e.g. 2.4M (default: the radio's)")
