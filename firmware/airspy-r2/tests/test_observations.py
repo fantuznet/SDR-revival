@@ -121,6 +121,9 @@ class Observations(unittest.TestCase):
             (0, 12, "external"),
             (16, 12, "external_input_lost"),
             (0, 0, "crystal_with_input"),
+            (8, 0, "crystal_input_lost"),
+            (8 | 16 | 64, 0, "crystal_input_lost"),
+            (8, 12, "external"),
             (16 | 32, 0, "crystal"),
             (32, 12, "pll_unlocked"),
             (64, 0, "pll_unlocked"),
@@ -131,6 +134,33 @@ class Observations(unittest.TestCase):
             self.assertEqual(out["last_receiver"], result)
             self.assertEqual(out["reference_blocks"], {"incomplete": 1})
             self.assertIsNone(out["last_gpsdo_locked"])
+
+    def test_startup_and_live_clock_faults_are_independent(self):
+        # The second read only contains the CLKIN selection bit. The third
+        # precedes the PLL reset, so only the last read can establish unlock.
+        for reads, expected in (
+            (None, "unknown"),
+            ([128, 0, 0, 0], "initializing"),
+            ([16, 0, 16, 0], "external_input_lost"),
+            ([0, 16, 8, 0], "crystal_input_lost"),
+            ([8, 16, 16, 24], "crystal_input_lost"),
+            ([0, 16, 64, 32], "no_fault_observed"),
+            ([0, 16, 0, 64], "pll_unlocked"),
+            ([0, 0, 96, 8], "no_fault_observed"),
+            ([0, 0, 0, 32], "pll_unlocked"),
+            ([0, 0, 0, 64], "pll_unlocked"),
+            ([0, 0, 128, 16], "initializing"),
+        ):
+            with self.subTest(reads=reads):
+                header = dict(HEADER)
+                if reads is None:
+                    del header["si5351c_read"]
+                else:
+                    header["si5351c_read"] = reads
+                out = report(block(clock=CLOCK), header=header)
+                self.assertEqual(out["boot_clock_status"], expected)
+                self.assertEqual(out["last_receiver"], "external")
+                self.assertTrue(out["last_gpsdo_locked"])
 
     def test_boot_loss_and_stale_previous_stream(self):
         header = dict(HEADER, si5351c_read=[0, 0, 16, 0])

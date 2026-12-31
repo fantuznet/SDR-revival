@@ -31,6 +31,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The Airspy R2 simulator stops on descriptor damage during capture,
+  rejects contradictory recovery evidence and prevents repeated automatic
+  restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)
+  distinguishes startup faults and loss of the selected internal clock.
 - Keep the Doppler curve and frequencies in pass details when the orbital
   elements give a satellite a different name, such as ISS (ZARYA) for ISS.
 - Keep the satellite planner and network history charts within their
