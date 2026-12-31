@@ -13,6 +13,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- **Logins and roles for people who share a box** ([accounts.md](docs/accounts.md)):
+  viewer, operator and admin, with a People panel on the System page and
+  `sudo sdrbox user`. Viewers do not get pager texts and recorded calls.
+  Transmitting is a right of one person, given on the box with their callsign,
+  and the audit log names them. A box without accounts works as before. With
+  the first account the shared token no longer transmits; it still opens
+  everything else. Tested with simulated radios only.
 - The antenna survey and the band chapters of the 3D reception map count the FT8 and WSPR spots of
   OpenWebRX+ from the message log, also without a log file. A spot in both counts once.
 - *Nearby repeaters* on the Ham radio page also lists the repeaters that OpenStreetMap knows, from

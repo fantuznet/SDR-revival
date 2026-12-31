@@ -59,7 +59,7 @@ def is_link_or_junction(path: Path) -> bool:
     return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 
 
-def _patiently(do: Callable[[], Any]) -> Any:
+def patiently(do: Callable[[], Any]) -> Any:
     """`do()`, on Windows again for up to a second while another program has the file.
 
     There a file cannot be replaced while somebody reads it, nor read at the moment it is
@@ -83,7 +83,7 @@ def replace(new: str | os.PathLike, path: str | os.PathLike) -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
-    _patiently(lambda: os.replace(new, path))
+    patiently(lambda: os.replace(new, path))
 
 
 def read_json(path: Path, *, maximum: int | None = None) -> Any:
@@ -106,7 +106,7 @@ def read_json(path: Path, *, maximum: int | None = None) -> Any:
         return data.decode("utf-8")
 
     try:
-        return json.loads(_patiently(read))
+        return json.loads(patiently(read))
     except RecursionError as exc:
         raise ValueError(f"{path} is nested too deeply") from exc
 
@@ -760,7 +760,7 @@ def read_shared_rooted(root: Path, path: Path, maximum: int) -> FileData:
                 raise exc.__cause__ from None
             raise
 
-    return _patiently(read)
+    return patiently(read)
 
 
 def read_json_object(path: Path, maximum: int) -> tuple[dict[str, Any], os.stat_result]:

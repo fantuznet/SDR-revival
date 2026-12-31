@@ -838,7 +838,7 @@ function start() {
   source.onerror = async () => {
     if (live !== source) return;
     setLive("reconnecting", false);
-    const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+    const auth = await dashboardAuth();
     if (live !== source) return;
     if (auth.required && !auth.ok) { showLogin(); return; }
     // An opened EventSource retries by itself. A stream rejected before its
@@ -963,7 +963,7 @@ async function deleteStation() {
 }
 
 (async () => {
-  const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+  const auth = await dashboardAuth();
   $("logout").hidden = !auth.required;
   if (auth.required && !auth.ok) showLogin(); else start();
 })();
