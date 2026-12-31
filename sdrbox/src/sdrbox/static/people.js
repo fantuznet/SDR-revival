@@ -81,7 +81,7 @@
       const wasEmpty = data && !data.people.length;
       data = await ask(url, opts);
       first(data);
-      if (wasEmpty) dashboardWho.say("People now log in by name. Your token stays valid.");
+      if (wasEmpty) dashboardAuth().catch(() => {});  // from now on the page shows who is there
       return true;
     } catch (e) { $("pe-err").textContent = e.message; return false; }
     finally { busy = false; show(); }

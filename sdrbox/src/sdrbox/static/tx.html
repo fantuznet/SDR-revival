@@ -200,7 +200,6 @@
   </form>
 </div>
 <script src="/static/login.js"></script>
-<script src="/static/whoami.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -751,7 +750,7 @@ function begin() {
   timer = setInterval(load, 1000);
 }
 (async () => {
-  const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+  const auth = await dashboardAuth();
   $("logout").hidden = $("audit-tools").hidden = !auth.required;
   if (!auth.required) $("audit-state").textContent = "Enable dashboard login to review TX history.";
   if (auth.required && !auth.ok) showLogin(); else begin();

@@ -1,12 +1,12 @@
 // Who is logged in, on every page of a box with accounts (accounts.py): the name at the
 // top, "Change password", and controls that this person may not use are greyed out and
-// say which role they need. On a box without accounts this file does nothing.
+// say which role they need. login.js loads it, on a box with accounts only.
 //
 // The server decides (access.py): this only saves people a press that it would refuse.
 // A control that is missing here still works for who may use it, and shows the server's
 // refusal to everybody else.
 "use strict";
-const dashboardWho = (() => {
+(() => {
   // Selector -> what it needs. tests/test_access.py checks that each one still exists.
   const CONTROLS = {
     operate: `
@@ -209,11 +209,9 @@ const dashboardWho = (() => {
   }
   let asking = null;
   function refresh() {
-    return asking ||= fetch("/api/auth").then((r) => r.json()).then(draw).catch(() => {}).finally(() => { asking = null; });
+    asking ||= dashboardAuth().catch(() => {}).finally(() => { asking = null; });
   }
-  document.addEventListener("sdrbox-login", refresh);
+  document.addEventListener("sdrbox-auth", (event) => draw(event.detail));  // login.js
   document.addEventListener("sdrbox-refused", refresh);  // perhaps a role has changed since
   document.addEventListener("visibilitychange", () => { if (!document.hidden && you) refresh(); });
-  if (!window.SDRBOX_REPLAY) refresh();
-  return {refresh, say};
 })();

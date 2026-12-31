@@ -439,10 +439,10 @@ def test_every_control_that_is_greyed_out_exists():
 
 
 def test_every_page_with_a_login_knows_who_is_there():
-    for page in STATIC.glob("*.html"):
-        source = page.read_text(encoding="utf-8")
-        if "/static/login.js" in source:
-            assert "/static/whoami.js" in source, page.name
+    """Who asks /api/auth without dashboardAuth() shows no name and greys nothing out."""
+    for page in (*STATIC.glob("*.html"), *STATIC.glob("*.js")):
+        if page.name != "login.js":
+            assert 'fetch("/api/auth")' not in page.read_text(encoding="utf-8"), page.name
 
 
 def test_the_pages_say_the_same_as_the_server():

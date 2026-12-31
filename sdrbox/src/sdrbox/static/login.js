@@ -8,6 +8,23 @@ function postDashboard(path, json) {
 }
 const postDashboardToken = (token) => postDashboard("/api/login", {token: token.trim()});
 
+// Who is logged in here, if that is needed. On a box with accounts (accounts.py) this also
+// brings whoami.js: the name at the top, and controls greyed out that a role may not use.
+let dashboardWhoFile = null;
+async function dashboardAuth() {
+  const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+  if (auth.accounts || dashboardWhoFile) {
+    dashboardWhoFile ||= new Promise((done) => {
+      const file = document.createElement("script");
+      file.src = "/static/whoami.js";
+      file.onload = file.onerror = done;
+      document.head.append(file);
+    });
+    dashboardWhoFile.then(() => document.dispatchEvent(new CustomEvent("sdrbox-auth", {detail: auth})));
+  }
+  return auth;
+}
+
 // A person's own new password. Why not, or "" when it is changed.
 async function dashboardChoosePassword(old, next) {
   try {
@@ -111,7 +128,7 @@ function bindDashboardLogin(onSuccess) {
   let asked = 0;
   async function which() {
     const turn = ++asked;
-    const auth = await fetch("/api/auth").then((r) => r.json()).catch(() => null);
+    const auth = await dashboardAuth().catch(() => null);
     if (turn !== asked || panel.hidden || !auth || mode === "own") return;
     accounts = !!auth.accounts;
     other.hidden = !accounts;
@@ -134,7 +151,7 @@ function bindDashboardLogin(onSuccess) {
     help.open = false;
     panel.hidden = true;
     if (mode === "own") show("name", false);
-    document.dispatchEvent(new Event("sdrbox-login"));
+    if (accounts) dashboardAuth().catch(() => {});
     onSuccess();
   }
   async function byName() {

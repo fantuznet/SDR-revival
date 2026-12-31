@@ -240,7 +240,6 @@
 <div id="toast" hidden></div>
 
 <script src="/static/login.js"></script>
-<script src="/static/whoami.js"></script>
 <script src="/static/dom.js"></script>
 <script src="/static/radioask.js"></script>
 <script src="/static/svgtiles.js"></script>
@@ -921,7 +920,7 @@ function startLive() {
   source.onerror = async () => {
     if (live !== source) return;
     setLive("reconnecting", false);
-    const auth = await fetch("/api/auth").then((r) => r.json()).catch(() => ({}));
+    const auth = await dashboardAuth().catch(() => ({}));
     if (live !== source) return;
     if (auth.required && !auth.ok) { showLogin(); return; }
     if (source.readyState === EventSource.CLOSED) { live = null; setTimeout(startLive, 5000); }
@@ -1020,7 +1019,7 @@ function begin() {
     await postDashboardToken(decodeURIComponent(m[1])).catch(() => false);
     history.replaceState(null, "", location.pathname + location.search);
   }
-  const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+  const auth = await dashboardAuth();
   if (auth.required && !auth.ok) { showLogin(); return; }
   begin();
 })();
