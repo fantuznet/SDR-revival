@@ -24,6 +24,7 @@ time it is heard, and which other stations heard it in the last minutes.
 
     GET /api/tracks?window=6h&kind=&q=&limit=200
     GET /api/tracks/one?kind=adsb&ident=4b1805&window=24h
+    GET /api/tracks/find, /api/tracks/history       the whole log (senderhistory.py)
 
 Everything is read from the message store; nothing is sent anywhere.
 """
@@ -665,6 +666,7 @@ def window_s(text: str | None, default: float = 6 * 3600) -> float:
 
 
 def make_extension(args, config, manager):
+    from . import senderhistory
     from .extensions import Extension
 
     class Tracks(Extension):
@@ -781,6 +783,28 @@ def make_extension(args, config, manager):
                 res["stations"] = {
                     n: self._station_info(n) for n in {r[1] for r in rows if r[3] == ident}
                 }
+                return res
+
+            @app.get("/api/tracks/find")
+            def find_senders(q: str, kind: str | None = None):
+                store = self._store()
+                if store is None:
+                    raise HTTPException(404, "the message store is off")
+                if kind and kind not in KINDS:
+                    raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
+                return senderhistory.find(store, q, kind or None)
+
+            @app.get("/api/tracks/history")
+            def get_history(kind: str, ident: str):
+                store = self._store()
+                if store is None:
+                    raise HTTPException(404, "the message store is off")
+                if kind not in KINDS:
+                    raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
+                here = getattr(getattr(self.manager, "settings", None), "location", None)
+                res = senderhistory.history(store, kind, ident, here)
+                if res is None:
+                    raise HTTPException(404, f"{kind} {ident} is not in the message log")
                 return res
 
     return Tracks()
