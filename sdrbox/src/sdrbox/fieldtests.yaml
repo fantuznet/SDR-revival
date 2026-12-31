@@ -348,6 +348,30 @@ tests:
         line: "An idle Airspy"
         with: [airspy, hackrf, bladerf, rtlsdr]
         text: "Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them."
+  - id: airspy-restart
+    issue: 585
+    area: radios
+    title: An Airspy R2 takes the 10 MHz without a new plug-in
+    needs: an Airspy R2 on stock firmware, a 10 MHz clock, and a small program that sends the radio's restart command
+    with: [airspy]
+    page: spectrum
+    panel: p-clock-reference
+    doc: clock-reference.md#when-the-10-mhz-goes-away
+    other: ["If both work", "Correct clock-reference.md"]
+    checks:
+      - {id: moves, line: "On a real R2 with nothing using it", text: "Started without the 10 MHz and restarted by command with it, the radio runs from the 10 MHz. Note how long it is off USB."}
+      - {id: stays, line: "The same command on a radio", text: "A radio that already runs from the 10 MHz comes back on it in ten restarts out of ten."}
+  - id: airspy-rates
+    issue: 586
+    area: radios
+    title: An Airspy R2 at 6 and 4.096 MS/s
+    needs: an Airspy R2 on stock firmware, and for one point a 10 MHz clock
+    with: [airspy]
+    doc: airspy-families.md#rates-that-the-r2-does-not-list
+    other: ["If good"]
+    checks:
+      - {id: samples, line: "On a real R2 with stock firmware", text: "At 6 and at 4.096 MS/s a minute has the right number of samples, and no more spurs or noise than at 10 and 2.5 MS/s."}
+      - {id: exact, line: "The same on a 10 MHz reference", text: "On a 10 MHz clock both rates are exact."}
   - id: station-checkup
     issue: 453
     area: radios
@@ -599,6 +623,25 @@ tests:
         with: [airspy]
         text: "APRS and ACARS still decode at the high rate."
         proven: {date: 2026-12-26, with: Airspy R2, said: "6 APRS messages in 4 minutes, 4 of ACARS in 110 seconds"}
+  - id: weather-dish
+    issue: 595
+    area: satellites
+    title: Weather satellites at 1.7 GHz
+    needs: a dish with a helix feed or a long helix, and a filtered amplifier for 1.7 GHz
+    with: [airspy, hackrf, bladerf, rtlsdr]
+    page: decode
+    panel: p-weather-satellites
+    doc: weather-satellites.md#the-first-evening-at-17-ghz
+    checks:
+      - {id: carrier, line: "The carrier of Elektro-L3", text: "The carrier of Elektro-L3 at 1693 MHz shows on the Point page, strongest where the panel says it is."}
+      - {id: lift, line: "The number for", text: "“Beam above the phone” has the number at which the page says “On the aim” where the signal is strongest."}
+      - {id: metop, line: "A pass of MetOp-B or C", with: [airspy, hackrf, bladerf], text: "A chosen pass of MetOp is recorded and gives a picture."}
+      - {id: along, line: "The meter of the Point page reads along", text: "The meter reads along while the station records, and no samples are lost by it."}
+      - {id: hrpt, line: "A pass of Meteor-M N2-4", text: "A pass of Meteor-M N2-4 on 1700 MHz gives a picture. Is N2-3 there too?"}
+      - {id: lrit, line: "Elektro-L3: an LRIT", text: "A broadcast of Elektro-L3 gives a picture of the whole Earth, at the time in the list."}
+      - {id: aws, line: "The Arctic Weather Satellite", with: [airspy, hackrf, bladerf], text: "The Arctic Weather Satellite on 1707 MHz gives a picture."}
+      - {id: frames, line: '"keep: frames" deletes', text: "“keep: frames” deletes the recording and keeps the frames, from which SatDump makes the pictures again."}
+      - {id: cost, line: "Time and memory", text: "How long one MetOp pass takes to decode, and how much memory."}
   - id: amateur-satellites
     issue: 422
     area: satellites
@@ -651,6 +694,11 @@ tests:
       - {id: during, line: "During a pass", text: "“Details” says where to tune during a pass, and a second receiver tuned there hears the satellite."}
       - {id: visible, line: "Sun and shadow", text: "A pass that is said to be visible is seen with the eyes."}
       - {id: phone, line: "On a phone", text: "The picture of a pass and the planner's details are readable on a phone outdoors."}
+      - {id: orbit, line: "Better orbit", text: "`sdrbox satpictures orbit` tells the next pass of a new satellite better than its published orbit."}
+      - {id: turning, line: "Turning", text: "The time in which a steady signal fades is the same in two passes of one day."}
+      - {id: meteor, line: "Weather satellite", text: "The curve of a Meteor-M pass gives the same error of the radio as its calibration or the GPS clock."}
+      - {id: weeks, line: "Over the weeks", text: "“Frequency over the weeks” shows the passes of one satellite for two weeks, in the sun and in the shadow."}
+      - {id: stranger, line: "Unknown signal", text: "A signal of a new satellite gets its name from the launches of the last 30 days, or comes again when the box says."}
   - id: l-band
     issue: 423
     area: satellites
@@ -681,6 +729,22 @@ tests:
       - {id: fm-speed, line: "The last scan time", text: "The time of the last scan moves on every few seconds, also on a Raspberry Pi."}
       - {id: gps, line: "The dot is green", text: "GPS interference stays green on a normal day."}
       - {id: gps-compare, line: "Compare a day with", text: "A day agrees with gpsjam.org for the same region."}
+  - id: moving
+    issue: 576
+    area: decoders
+    title: A station that moves takes its place from GPS
+    needs: a GPS receiver that gpsd reads, and one drive
+    with: []
+    page: track
+    panel: p-gps
+    doc: gps.md#a-station-that-moves
+    checks:
+      - {id: rest, line: "Standing for an hour", text: "Standing for an hour, the place does not change."}
+      - {id: drive, line: "On a drive, the panel says", text: "On a drive the GPS panel says “Under way”, and the place is right within 200 m."}
+      - {id: readsb, line: "readsb takes the new place", text: "The aircraft decoder readsb takes the new place without a restart."}
+      - {id: far, line: "AIS-catcher or dump1090 starts again", text: "AIS-catcher or dump1090 starts again after 40 km, once."}
+      - {id: stop, line: "Ten minutes after the stop", text: "Ten minutes after the stop the panel says “Standing”, and the 3D reception map counts again."}
+      - {id: home, line: "Back home, the map goes on", text: "Back home, the map goes on with the setup from before the drive."}
   - id: experiments
     issue: 313
     area: decoders
@@ -840,6 +904,26 @@ tests:
       - {id: never, line: "Aircraft that are never heard", text: "“Aircraft that are never heard” shows both counts after an hour of “Missed aircraft (online data)”."}
       - {id: solid, line: "A file for a 3D printer or Blender", text: "The STL file is printed without support, and the .glb file opens in Blender."}
       - {id: pi, line: "On a Raspberry Pi", text: "On a Raspberry Pi: times, load and size of the database after a week."}
+  - id: known-senders
+    issue: 577
+    area: antennas
+    title: Known senders judge the antenna
+    needs: one radio, and for each check an antenna for that band
+    with: [rtlsdr, airspy, hackrf, bladerf]
+    page: lab
+    panel: p-invent
+    doc: inventions.md#known-senders
+    checks:
+      - {id: vor, line: "VOR: one look", text: "One look at a slice between 108 and 118 MHz names at least one VOR of an airport, and the angle fits the direction on a map."}
+      - {id: dab, line: "DAB+: a block", text: "A DAB+ block with several transmitters shows their codes, and a register or list that has them names the nearest."}
+      - {id: beacon, line: "Amateur beacons", text: "Amateur beacons on 144 or 432 MHz are read with their call."}
+      - {id: repeater, line: "An FM repeater", text: "An FM repeater with a CTCSS tone is found on its frequency while somebody talks."}
+      - {id: ncdxf, line: "Short-wave beacons", text: "Short-wave beacons on 14.1 MHz are named, and ncdxf.org agrees about who sent at that time."}
+      - {id: time, line: "DCF77 on 77.5 kHz", text: "DCF77 on 77.5 kHz is recognised, with a radio and antenna for long wave."}
+      - {id: orbcomm, line: "Orbcomm: after an hour", text: "After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land."}
+      - {id: iridium, line: "Iridium on 1626.27 MHz", text: "With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon."}
+      - {id: inmarsat, line: "Inmarsat on 1537.1", text: "The Inmarsat satellite in the south is heard."}
+      - {id: turns, line: "An antenna survey", text: "An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right."}
   - id: every-band
     issue: 520
     area: antennas
@@ -1016,6 +1100,9 @@ tests:
       - {id: address, line: "give the Pi another address", text: "With another address the Pi is still found by its name."}
       - {id: wireguard, line: "over WireGuard", text: "Pairing over WireGuard."}
       - {id: cost, line: "what the questions cost", text: "What it costs a Pi 3 to be watched."}
+      - {id: nearby, line: "sudo sdrbox fleet announce on", text: "After “fleet announce on” another computer finds the box, also over WiFi and from Windows."}
+      - {id: moved, line: "pair a box by its address", text: "A box that was paired by its address is found again after the address changed."}
+      - {id: calls, line: "sudo sdrbox fleet invite", text: "A box on another internet connection calls the main box through its router."}
   - id: pi-images
     issue: 324
     area: boxes
@@ -1106,3 +1193,46 @@ tests:
       - {id: unplug, line: "Unplug a radio", text: "A radio that is unplugged while it receives says so, and its station comes back."}
       - {id: spectrum, line: "Live spectrum on each radio", text: "Live spectrum at the highest rate has no gaps."}
       - {id: sleep, line: "A sleeping and waking", text: "After sleeping and waking the stations come back."}
+  - id: mqtt
+    issue: 589
+    area: boxes
+    title: Home Assistant and the decodes of OpenWebRX+
+    needs: a home with an MQTT broker, a weather sensor in reach, and OpenWebRX+ on another radio
+    with: []
+    doc: home-assistant.md
+    page: system
+    checks:
+      - {id: sensor, line: "A real weather sensor appears", text: "A real weather sensor appears in Home Assistant with the right name, unit and value, and goes on for a day."}
+      - {id: unplug, line: "Unplug a radio", text: "A radio that is unplugged says so in Home Assistant within ten minutes, and again when it is back."}
+      - {id: restarts, line: "Restart the broker", text: "After a restart of the broker, of Home Assistant and of the box, everything comes back by itself."}
+      - {id: ft8, line: "OpenWebRX+ decodes FT8", text: "FT8 that OpenWebRX+ decodes on a real band is in the message log and in the callsign log."}
+      - {id: places, line: "OpenWebRX+ decodes APRS", text: "APRS stations or ships that OpenWebRX+ decodes are on the Map at the right place."}
+  - id: weather-board
+    issue: 590
+    area: decoders
+    title: The own weather sensor at 868 MHz
+    needs: a Feather RP2040 RFM69 and a BME280 board with their cable, and an antenna for 868 MHz
+    with: [rtlsdr, hackrf]
+    doc: dashboard.md#an-own-sensor
+    page: decode
+    panel: p-sensors
+    checks:
+      - {id: starts, line: "The board starts", text: "The board starts with the five files, and its red light blinks once a minute."}
+      - {id: shown, line: "A station at 868.3 MHz", text: "A station at 868.3 MHz shows it in the Sensors panel as Fineoffset-WH25, with believable values."}
+      - {id: width, line: "The signal is in the middle", text: "The spectrum view shows its signal in the middle of 868.35 MHz, less than 200 kHz wide."}
+      - {id: reach, line: "It reaches from the balcony", text: "From the balcony or the garden it reaches the box for a day with few gaps."}
+      - {id: cable, line: "The small cable pulled out", text: "Its small cable pulled out and put back: three blinks, then it goes on by itself."}
+  - id: siggen
+    issue: 591
+    area: radios
+    title: The Si5351A signal generator
+    needs: the generator board, its USB adapter, an SMA cable and attenuators of 60 dB
+    with: [rtlsdr, hackrf]
+    doc: signal-generator.md
+    checks:
+      - {id: found, line: "sdrbox siggen status finds", text: "“sdrbox siggen status” finds the board on Debian or Ubuntu, without sudo."}
+      - {id: pi, line: "The same on Raspberry Pi OS", text: "The same on Raspberry Pi OS, whose kernel has no driver for the adapter."}
+      - {id: heard, line: "With 60 dB in the cable", text: "With 60 dB in the cable, “sdrbox siggen check nesdr 28M 100M 144.3M 432.9M --attenuator 60” hears all four, the last as a multiple."}
+      - {id: ends, line: "Ctrl-C, a closed terminal", text: "Ctrl-C, a closed terminal and “kill” each end the signal."}
+      - {id: crystal, line: "sdrbox siggen calibrate with", with: [hackrf], text: "“sdrbox siggen calibrate hackrf --attenuator 60”, on the GPS clock, gives less than 50 ppm, and twice the same within 1 ppm."}
+      - {id: strength, line: "The strength at 2 and 8 mA", text: "Its strength at 2 and 8 mA, measured, is not above 14 dBm."}

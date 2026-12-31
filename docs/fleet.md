@@ -144,6 +144,29 @@ a node behind a reverse proxy with a certificate of its own: leave
 `dashboard_pin` out and set `dashboard_ca` to its CA file, or neither when the
 system trusts it.
 
+## Find boxes on this network
+
+A box can say that it is there when another one looks for boxes. It stays silent until
+somebody allows it:
+
+```bash
+sudo sdrbox fleet announce on    # on the box that may be found; off again with `off`
+sdrbox fleet nearby              # on any other box: who is there?
+```
+
+**Look on this network** in the panel **Add a box** does the same as `nearby`. A box answers with its
+name, port, version and the fingerprint of its certificate, never with a key or a pairing code.
+Everybody on that network can ask, so leave it off on a guest network or at the club if nobody
+needs to know that a receiver is there. Being found is not being trusted: pairing still
+takes the code of `sudo sdrbox fleet share`.
+
+A paired box that does not answer at its address any more is looked for in the same way, once a
+minute. If it is found by its fingerprint, the main box asks it at the new address and says so on its card.
+
+The question goes by multicast DNS (mDNS, port 5353, service `_sdrbox._tcp`), so programs like
+`avahi-browse` see the boxes too. It stays within one network: not through a router, a guest WiFi
+that keeps its devices apart, or [WireGuard](wireguard.md). There, use names or addresses.
+
 ## Boxes at other sites
 
 The main box connects to the node, so the node needs an address that the main
@@ -154,6 +177,33 @@ for nodes behind any router. Then put the VPN address first in the code:
 ```bash
 sudo sdrbox fleet share --host 10.8.0.2
 ```
+
+### Without a VPN: a box that calls
+
+A box behind a router, for example on a mobile connection, can call the main box instead. Then only the
+main box needs an address that can be reached, and one port:
+
+```bash
+sudo sdrbox fleet invite cabin --host box.example.org   # on the main box: prints a code
+sudo sdrbox fleet call                                  # on the other box: paste it
+```
+
+The main box listens on TCP port 8443 (`--port` changes it) while somebody is invited. If it is behind a
+router, forward that port to it, and never the one of the dashboard. On this port it takes reports
+of invited boxes and nothing else: no dashboard, no login. Whoever else knocks gets the same
+answer, "nothing here". The other box knows the main box by the fingerprint in the code
+and sends nothing to another machine.
+
+- **Only for looking.** The Fleet page, its health check and its alerts show the box, with
+  its radios, stations, plans and newest decodes. Nothing can be started there, and its message
+  log and its places on the map stay there. For that, use a VPN.
+- It calls every 30 seconds with about 10 kB. After 100 seconds without a call it counts as down.
+- `sudo sdrbox fleet invite cabin --off` shuts it out, and the port closes with the last
+  invitation. `sudo sdrbox fleet call --off` on the other box ends the calls there.
+
+This ran between programs on one computer so far, not across a real router.
+
+### What it costs the network
 
 A paired node costs the network about 10 kB per question, one question
 every 10 seconds. While a map with the other boxes is open it also sends its
@@ -173,6 +223,17 @@ somebody has the map open. The main box keeps these places in memory: they are
 not in a look back in time, on the
 [touch screen's map](kiosk.md) or in the [3D reception map](reception-3d.md), which
 shows what the antennas of one box hear.
+
+## Planned on all boxes
+
+The panel **Planned on all boxes** has a line for every radio of the fleet with the
+[runs](radio-plan.md) of the next 24 hours: schedules, satellite passes, bookings and what is left
+out because something else has the radio. So a pass that the attic already records need not be
+recorded twice. Below the lines stands the same as a list.
+
+Each box plans for its own radios only, and says at most its next 40 runs. A booking is shown as
+"a booking": the words that somebody wrote with it stay on that box. A box with an older sdrbox does
+not say what it plans, and the panel names it.
 
 ## One message log
 
@@ -245,10 +306,11 @@ paired again.
 ## Which version a box runs
 
 Each box's version is on its card. One with an older sdrbox than the main box is
-marked **Older than this box**; `sdrbox fleet status` says so too. The boxes
-only compare with each other: nothing asks the internet for a new release, and
-it is no fault for the health check. So a fleet whose boxes are all equally old
-says nothing. Update each box on its own
+marked **Older than this box**; `sdrbox fleet status` says so too. It is no fault
+for the health check. The boxes only compare with each other, so a fleet whose
+boxes are all equally old says nothing, unless the main box may
+[ask once a day for a new version](privacy.md#a-new-version). Then every box with an older
+one says "0.30.0 is out". Update each box on its own
 ([packages](install.md#update-to-the-next-stable-release),
 [Raspberry Pi](raspberry-pi.md#updates)).
 

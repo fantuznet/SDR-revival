@@ -1,12 +1,15 @@
 """Pictures from weather satellites: a recorded pass is decoded when it is over.
 
-The scheduler records a pass of Meteor-M2-3 or M2-4 (scheduler.py). Afterwards
-one background worker, on the computer's spare time,
+The scheduler records a pass of a satellite, or a broadcast of one that stands still
+(scheduler.py; weathersats.py knows what each of them sends). Afterwards one background
+worker, on the computer's spare time,
 
   1. cuts the recording down to the satellite's channel (`sdrdsp reduce`):
      SatDump found nothing in a real 2.5 MS/s recording and 1680 frames in the
      same one after this (GitHub issue 367). The satellite's signal is moved to
-     the middle on the way, where SatDump does not lose it (issue 407);
+     the middle on the way, where SatDump does not lose it (issue 407). The wide
+     signals at 1.7 GHz go to SatDump as they are: with made-up signals it needed
+     the same strength either way;
   2. runs SatDump on that, if it is installed;
   3. leaves the pictures in SDR_DATA/satellites/<time>_<satellite>/ with a
      pass.json, and shows them on the Decoders page.
@@ -15,9 +18,10 @@ A satellite schedule decides with `decode:`
 
     decode: false                   # only record
     decode: {keep: reduced}         # then delete the full recording
+    decode: {keep: frames}          # delete the recording, keep the frames SatDump got
     decode: {pipeline: meteor_m2-x_lrpt, freq: 137.1M, width: 120k}
 
-The full recording stays unless `keep: reduced` asks for the small one. Then
+The full recording stays unless `keep:` asks for something smaller. Then
 it goes after a pass that gave a picture, by the rules of the clean-up panel
 (recordings.py): not in its first 15 minutes, never when it is kept or annotated.
 
@@ -27,7 +31,9 @@ it goes after a pass that gave a picture, by the rules of the clean-up panel
     POST /api/satpictures/{id}/decode      once more
     sdrbox satpictures [list]
     sdrbox satpictures decode RECORDING --satellite METEOR-M2-4
+    sdrbox satpictures decode SOUND.wav --satellite NOAA-19 --time 2024-06-01T08:15Z
     sdrbox satpictures doppler [PASS or RECORDING]
+    sdrbox satpictures orbit SATELLITE [--out FILE]
 
 Passes of amateur satellites go the same way, with other decoders: satsignals.py.
 """
@@ -45,6 +51,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import wave
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -53,7 +60,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from . import fileio, oscompat, satobservations
+from . import fileio, oscompat, satobservations, weathersats
 from .fileio import read_regular_bytes
 from .processio import bounded_run
 from .recordings import MIN_AGE_S, Recordings, RecordingsError, item_id
@@ -63,26 +70,32 @@ from .units import parse_freq, parse_hz
 log = logging.getLogger(__name__)
 
 FOLDER = "satellites"
-# Satellites that send pictures sdrbox knows how to decode. Meteor-M2-3 and
-# M2-4 send LRPT at 72 kBd on 137.9 MHz, at times on 137.1 MHz.
-KNOWN = ((re.compile(r"^METEOR-?M ?2[- ][34]$"), "meteor_m2-x_lrpt"),)
 # The symbol rate of pipelines whose signal `sdrdsp reduce` keeps in the middle.
 FOLLOWED = {"meteor_m2-x_lrpt": 72_000, "meteor_m2-x_lrpt_80k": 80_000}
 # SatDump's carrier loop may then stay within 1 Hz. Free, it wanders off in a
 # fade and often misses the signal afterwards. Only for a signal in the middle:
 # one that is a few kHz off gives no frame at all with this.
 HOLD = ["--costas_max_offset", "1"]
-IN_NAME = re.compile(r"meteor-?m-?2-([34])(?!\d)", re.IGNORECASE)
-KEEP = ("full", "reduced")
+KEEP = ("full", "reduced", "frames")
+# The names of the kinds of samples in SatDump.
+FORMATS = {"ci16_le": "cs16", "ci8": "cs8", "cu8": "cu8", "cf32_le": "cf32"}
+MIDDLE = 0.02  # a wide signal this near the middle, of the sample rate, needs no cutting
+SOUND = "noaa_apt"  # decoded from a sound file too
+STAMPS = (  # the time in the name of a sound file
+    re.compile(r"(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)[-_T. ]{0,3}([0-2]\d)[-_:.]?([0-5]\d)"
+               r"[-_:.]?([0-5]\d)?(?!\d)"),
+)  # fmt: skip
 ID = re.compile(r"^\d{8}T\d{6}Z_[a-z0-9][a-z0-9-]{0,60}\Z")
 STAMP = re.compile(r"^(\d{8}T\d{6}Z)_")
 SUFFIX = ".sigmf-meta"
-CADU = 1024  # bytes of one frame in SatDump's .cadu file
+BYTES = {"ci16_le": 4, "ci8": 2, "cu8": 2, "cf32_le": 8}  # of one sample
+CADU = 1024  # bytes of one frame in SatDump's .cadu file, unless weathersats.yaml says more
 WAITING, REDUCING, DECODING = "waiting", "reducing", "decoding"
 DONE, EMPTY, FAILED = "done", "empty", "failed"
 RUNNING = (WAITING, REDUCING, DECODING)
 REDUCE_S = 30 * 60
 DECODE_S = 30 * 60
+DECODE_WIDE_S = 3 * 3600  # a pass of MetOp is 30 GB
 MAX_WAITING = 20  # passes in the queue; more than a day of them
 MAX_PASSES = 100  # shown
 MAX_PICTURES = 40  # of one pass
@@ -113,13 +126,20 @@ class Decode:
     keep: str = "full"
 
 
-def pipeline_for(satellite: str) -> str | None:
-    name = " ".join(str(satellite).upper().split())
-    return next((p for pattern, p in KNOWN if pattern.match(name)), None)
+def pipeline_for(
+    satellite: str, freq: float | None = None, at: datetime | None = None
+) -> str | None:
+    """What SatDump calls the signal of a satellite at this frequency and time."""
+    sat = weathersats.find(satellite)
+    link = weathersats.downlink(sat, freq, at) if sat and sat.state != "out" else None
+    return link.service.pipeline if link else None
 
 
-def parse(raw: Any, satellite: str) -> Decode | None:
-    """A schedule's `decode:` for one satellite. None: only record."""
+def parse(
+    raw: Any, satellite: str, freq: float | None = None, at: datetime | None = None
+) -> Decode | None:
+    """A schedule's `decode:` for one satellite, recorded at `freq` from `at` on. None:
+    only record."""
     if raw is False:
         return None
     if raw is not None and raw is not True and not isinstance(raw, dict):
@@ -127,7 +147,12 @@ def parse(raw: Any, satellite: str) -> Decode | None:
     options = dict(raw) if isinstance(raw, dict) else {}
     if unknown := set(options) - {"pipeline", "freq", "width", "keep"}:
         raise PictureError(f"decode: unknown {', '.join(sorted(map(str, unknown)))}")
-    pipeline = options.get("pipeline") or pipeline_for(satellite)
+    channel = options.get("freq")
+    try:
+        channel = None if channel is None else float(parse_freq(channel))
+    except (TypeError, ValueError) as exc:
+        raise PictureError(f"decode: {exc}") from None
+    pipeline = options.get("pipeline") or pipeline_for(satellite, channel or freq, at)
     if not pipeline:
         if raw is None:
             return None
@@ -137,14 +162,14 @@ def parse(raw: Any, satellite: str) -> Decode | None:
     keep = options.get("keep", "full")
     if keep not in KEEP:
         raise PictureError(f"decode: keep must be {' or '.join(KEEP)}")
+    known = weathersats.service(str(pipeline))
     try:
-        freq = None if options.get("freq") is None else float(parse_freq(options["freq"]))
-        width = float(parse_hz(options.get("width", 120e3)))
+        width = float(parse_hz(options.get("width", known.width if known else 120e3)))
     except (TypeError, ValueError) as exc:
         raise PictureError(f"decode: {exc}") from None
     if not 1e3 <= width <= 20e6:
         raise PictureError("decode: width must be between 1k and 20M")
-    return Decode(str(pipeline), freq, width, keep)
+    return Decode(str(pipeline), channel, width, keep)
 
 
 def slug(text: str) -> str:
@@ -174,9 +199,13 @@ def _brief(note: dict) -> dict:
     if links := note.get("downlinks"):
         out["downlinks"] = [{k: v for k, v in d.items() if k != "levels"} for d in links]
     if curves := note.get("doppler"):
+        from .satdoppler import sentences
+
         out["doppler"] = [
             {k: t.get(k) for k in ("satellite", "expected", "freq", "every_s")} for t in curves
         ]
+        if note.get("kind") != "signals":  # no page of its own for the curve
+            out["curve"] = "; ".join(sentences(curves[0]))
     return out
 
 
@@ -236,14 +265,21 @@ def _title(name: str) -> str:
 
 
 def pictures(folder: Path) -> list[dict]:
-    """The PNG files SatDump wrote: finished pictures first, single channels last."""
+    """The PNG files SatDump wrote: finished pictures first, single channels last, and
+    those of the cameras before those of the other instruments."""
     found = []
-    for path in sorted(folder.rglob("*.png"))[:500]:
+    camera = re.compile(r"avhrr|msu[-_]mr|msu[-_]gs", re.IGNORECASE)
+
+    def other(path: Path) -> bool:
+        return not camera.search(path.relative_to(folder).as_posix())
+
+    for path in sorted(folder.rglob("*.png"), key=lambda p: (other(p), p))[:500]:
         if path.is_symlink() or not (size := png_size(path)):
             continue
         name = path.relative_to(folder).as_posix()
         stem = path.stem.lower()
         rank = (
+            other(path),
             "_rgb_" not in stem,
             "corrected" not in stem,
             not stem.endswith("_map"),
@@ -255,10 +291,10 @@ def pictures(folder: Path) -> list[dict]:
     return [p for _, p in sorted(found, key=lambda x: x[0])[:MAX_PICTURES]]
 
 
-def frames(folder: Path) -> int | None:
+def frames(folder: Path, size: int = CADU) -> int | None:
     """Frames SatDump recovered. Its text says "Done!" with none as well."""
     files = [p for p in folder.glob("*.cadu") if not p.is_symlink()]
-    return sum(p.stat().st_size for p in files) // CADU if files else None
+    return sum(p.stat().st_size for p in files) // size if files else None
 
 
 def find_recordings(
@@ -312,8 +348,38 @@ def find_recordings(
     return [path for _, path in sorted(found, key=lambda one: -one[0])]
 
 
+def _sound(path: Path) -> tuple[float, float]:
+    """(sample rate, seconds) of a .wav file."""
+    try:
+        with wave.open(str(path), "rb") as w:
+            return float(w.getframerate()), w.getnframes() / w.getframerate()
+    except (OSError, EOFError, wave.Error, ZeroDivisionError) as exc:
+        raise PictureError(f"{path.name} is not a readable sound file: {exc}") from None
+
+
+def _sound_began(path: Path, seconds: float) -> datetime:
+    """The time in the file's name (UTC), else its date less its length."""
+    for pattern in STAMPS:
+        if m := pattern.search(path.stem):
+            with contextlib.suppress(ValueError):
+                return datetime(*(int(v or 0) for v in m.groups()), tzinfo=UTC)
+    return datetime.fromtimestamp(path.stat().st_mtime - seconds, UTC)
+
+
+def _kind(meta: Path) -> str:
+    """How the samples of a recording are written."""
+    try:
+        with open(meta, "rb") as f:
+            return str(json.loads(f.read((1 << 20) + 1))["global"]["core:datatype"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise PictureError(f"{meta.name} is not a readable recording") from None
+
+
 def describe(meta: Path) -> tuple[float, float, datetime]:
-    """(centre, sample rate, start) of a recording."""
+    """(centre, sample rate, start) of a recording. A sound file has no centre: 0."""
+    if meta.suffix.lower() == ".wav":
+        rate, seconds = _sound(meta)
+        return 0.0, rate, _sound_began(meta, seconds)
     try:
         with open(meta, "rb") as f:
             doc = json.loads(f.read((1 << 20) + 1))
@@ -350,6 +416,8 @@ class Decoder:
         # recording, and who sends on which frequency. Both ask the internet.
         self.sky: Callable[[Path, int | None], dict] | None = None
         self.transmitters: Callable[[int], list[dict]] | None = None
+        # For the wide signal of a weather satellite: its middle against its orbit.
+        self.carrier: Callable[[str, dict, datetime, float], dict | None] | None = None
         self._proc: subprocess.Popen | None = None
         self._stopped = threading.Event()
         self._lock = threading.Lock()
@@ -433,13 +501,14 @@ class Decoder:
         satellite: str | None = None,
         extra: dict[str, str] | None = None,
         *,
+        at: datetime | None = None,
         new_only: bool = False,
         **more: Any,
     ) -> dict:
         """Note a pass that waits for its decoding, and return the note. `extra` are
         files the decoding needs."""
         meta = Path(os.path.abspath(meta))
-        _, _, at = describe(meta)
+        at = at or describe(meta)[2]
         how = how if isinstance(how, dict) else asdict(how)
         rid = f"{at:%Y%m%dT%H%M%SZ}_{slug(satellite or how['pipeline'])}"
         folder = self.folder(rid)
@@ -574,15 +643,59 @@ class Decoder:
         meta = self.recording(note)
         if not meta.is_file():
             raise PictureError("the recording is gone")
-        centre, _, _ = describe(meta)
-        step(REDUCING)
+        centre, rate, began = describe(meta)
+        known = weathersats.service(how.pipeline)
         small = folder / ".reduced"
+        work = folder / ".satdump"
+        if meta.suffix.lower() == ".wav":
+            argv = self._from_sound(note, meta, how)
+            step(DECODING, seconds=round(_sound(meta)[1], 1))
+        elif known and known.direct:
+            argv = self._as_it_is(meta, how, known, centre, rate, small, step)
+        else:
+            reduced = self._reduce(meta, how, centre, small, step)
+            doppler = self._carrier(note, reduced, began, how)
+            step(DECODING, seconds=reduced["seconds"], doppler=doppler)
+            argv = ["baseband", f"{small}.sigmf-data", "", "--samplerate"]
+            argv += [f"{reduced['rate']:.0f}", "--baseband_format", "cs16"]
+            if reduced.get("followed"):
+                argv += HOLD
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+        argv[2] = str(work)
+        limit = DECODE_WIDE_S if known and known.direct else DECODE_S
+        got, words = self._run([program, how.pipeline, *argv], limit)
+        (folder / "satdump.log").write_text(words, encoding="utf-8")
+        shown, count = pictures(work), frames(work, known.frame if known else CADU)
+        note.pop("warning", None)
+        if not shown and got.returncode:
+            last = next((w for w in reversed(words.splitlines()) if w.strip()), "")
+            why = f"SatDump ended with exit code {got.returncode}: {last}"[:300]
+            if not count:
+                raise PictureError(why)
+            note["warning"] = why  # it received something, and could not draw it
+        # Only now does an older result of this pass go.
+        shutil.rmtree(folder / "satdump", ignore_errors=True)
+        work.rename(folder / "satdump")
+        cut = Path(f"{small}{SUFFIX}").is_file() and not meta.name.endswith(f"_reduced{SUFFIX}")
+        if shown and how.keep == "frames" and count and meta.name.endswith(SUFFIX):
+            note["full"] = note["recording"]
+        elif shown and how.keep == "reduced" and cut:
+            note["full"] = note["recording"]
+            note["recording"] = self._keep_reduced(meta, small)
+        step(DONE if shown else EMPTY, frames=count, pictures=shown)
+
+    def _reduce(self, meta: Path, how: Decode, centre: float, small: Path, step) -> dict:
+        """Cut the satellite's channel out of a recording. What sdrdsp says about it."""
+        step(REDUCING)
         for old in (small.with_name(small.name + ".sigmf-data"), Path(f"{small}{SUFFIX}")):
             old.unlink(missing_ok=True)
         argv = [self.python, "-m", "sdrdsp", "reduce", str(meta), str(small), "--json"]
         argv += ["--width", f"{how.width:.0f}", "--offset", f"{(how.freq or centre) - centre:.0f}"]
         if baud := FOLLOWED.get(how.pipeline):
             argv += ["--follow", str(baud)]
+        elif known := weathersats.service(how.pipeline):
+            argv += ["--rate", f"{max(known.rate, 1.25 * how.width):.0f}"]
         got, words = self._run(argv, REDUCE_S)
         try:
             reduced = json.loads(got.stdout) if got.returncode == 0 else None
@@ -591,27 +704,56 @@ class Decoder:
         if reduced is None:
             why = words.strip().splitlines()[-1:] or [f"exit code {got.returncode}"]
             raise PictureError(f"could not reduce the recording: {why[0].removeprefix('error: ')}")
-        step(DECODING, seconds=reduced["seconds"])
-        work = folder / ".satdump"
-        shutil.rmtree(work, ignore_errors=True)
-        work.mkdir()
-        argv = [program, how.pipeline, "baseband", f"{small}.sigmf-data", str(work)]
-        argv += ["--samplerate", f"{reduced['rate']:.0f}", "--baseband_format", "cs16"]
-        if reduced.get("followed"):
-            argv += HOLD
-        got, words = self._run(argv, DECODE_S)
-        (folder / "satdump.log").write_text(words, encoding="utf-8")
-        shown, count = pictures(work), frames(work)
-        if not shown and got.returncode:
-            last = next((w for w in reversed(words.splitlines()) if w.strip()), "")
-            raise PictureError(f"SatDump ended with exit code {got.returncode}: {last}"[:300])
-        # Only now does an older result of this pass go.
-        shutil.rmtree(folder / "satdump", ignore_errors=True)
-        work.rename(folder / "satdump")
-        if shown and how.keep == "reduced" and not meta.name.endswith(f"_reduced{SUFFIX}"):
-            note["full"] = note["recording"]
-            note["recording"] = self._keep_reduced(meta, small)
-        step(DONE if shown else EMPTY, frames=count, pictures=shown)
+        return reduced
+
+    def _as_it_is(self, meta, how, known, centre, rate, small, step) -> list[str]:
+        """SatDump's arguments for a wide signal, which it reads straight from the recording."""
+        if rate < known.rate:
+            raise PictureError(
+                f"{known.name} is {known.width / 1e6:.2g} MHz wide, and this recording has "
+                f"{rate / 1e6:.3g} MS/s: record at {known.rate / 1e6:g} MS/s or more"
+            )
+        if abs((how.freq or centre) - centre) > MIDDLE * rate:
+            reduced = self._reduce(meta, how, centre, small, step)
+            data, rate, kind = f"{small}.sigmf-data", reduced["rate"], "ci16_le"
+            step(DECODING, seconds=reduced["seconds"])
+        else:
+            kind = _kind(meta)
+            if kind not in FORMATS:
+                raise PictureError(f"SatDump does not read {kind} samples")
+            data = str(meta.with_suffix(".sigmf-data"))
+            size = Path(data).stat().st_size / BYTES[kind]
+            step(DECODING, seconds=round(size / rate, 1))
+        argv = ["baseband", data, "", "--samplerate", f"{rate:.0f}"]
+        argv += ["--baseband_format", FORMATS[kind]]
+        # The radios' own spike in the middle; an Airspy has none.
+        return [*argv, "--dc_block"] if known.dc_block else argv
+
+    @staticmethod
+    def _from_sound(note: dict, path: Path, how: Decode) -> list[str]:
+        """SatDump's arguments for a pass that was kept as sound, as NOAA's were."""
+        if how.pipeline != SOUND:
+            raise PictureError("only NOAA's APT can be decoded from sound: name the satellite")
+        number = re.search(r"NOAA\D?(15|18|19)$", str(note.get("satellite") or ""))
+        if not number:
+            raise PictureError("which satellite was it? --satellite NOAA-15, NOAA-18 or NOAA-19")
+        began = datetime.fromisoformat(note["time"])
+        argv = ["audio_wav", str(path), "", "--satellite_number", number[1]]
+        return [*argv, "--start_timestamp", f"{began.timestamp():.0f}"]
+
+    def _carrier(self, note: dict, reduced: dict, began: datetime, how: Decode) -> list[dict]:
+        """The curve of a weather satellite: how far off the radio's clock is. A pass that
+        was followed before keeps what it had."""
+        followed = reduced.get("followed") or {}
+        if not followed.get("track") or self.carrier is None or not note.get("satellite"):
+            return note.get("doppler") or []
+        try:
+            freq = how.freq or round(followed["centre"], -5)  # LRPT stays on whole 100 kHz
+            got = self.carrier(str(note["satellite"]), followed, began, freq)
+        except Exception as exc:  # no orbit, no internet: the picture is what counts
+            log.warning("%s: no Doppler curve: %s", note["id"], exc)
+            return note.get("doppler") or []
+        return [got] if got else []
 
     def _keep_reduced(self, meta: Path, small: Path) -> str:
         """Put the small recording beside the full one, which may go later."""
@@ -648,8 +790,15 @@ class Decoder:
             with contextlib.suppress(OSError):
                 if now - max(path.stat().st_mtime, data.stat().st_mtime) < MIN_AGE_S:
                     continue
-            if not drop and not self.recording(note).is_file():
+            frames_only = full == note.get("recording")
+            if not drop and not frames_only and not self.recording(note).is_file():
                 continue  # the small one is gone: this is the only copy
+            if (
+                not drop
+                and frames_only
+                and not any((self.root / note["id"] / "satdump").glob("*.cadu"))
+            ):
+                continue  # and so it is here
             rel = "/".join(parts[1:]).removesuffix(SUFFIX)
             store = Recordings(self.data)
             choice = {"folders": [parts[0]], "ids": [item_id(parts[0], rel)]}
@@ -865,6 +1014,31 @@ class Worker:
         return out
 
 
+def station_freq(manager: Any, run: Any) -> float | None:
+    """Where the station of a run listens. It tells one signal of a satellite from another."""
+    stations = getattr(getattr(manager, "config", None), "stations", None) or {}
+    st = stations.get(run.station) if isinstance(stations, dict) else None
+    freq = getattr(st, "freq", None)
+    return float(freq) if freq else None
+
+
+def carrier_of(config: Any, tle_file: str | None = None) -> Callable:
+    """For Decoder.carrier: compares a wide signal's middle with the satellite's orbit."""
+
+    def look(name: str, followed: dict, began: datetime, freq: float) -> dict | None:
+        from . import satorbit, satpass
+        from .scheduler import element_source
+
+        place = (getattr(config, "sections", None) or {}).get("location")
+        orbit = element_source(config, tle_file).orbits([name]).get(name) if place else None
+        if orbit is None:
+            return None
+        got = satorbit.carrier(followed, orbit, satpass.Location.parse(place), began, freq)
+        return {**got, "satellite": name} if got else None
+
+    return look
+
+
 def make_extension(args, config, manager):
     from .extensions import Extension
 
@@ -894,6 +1068,7 @@ def make_extension(args, config, manager):
                 m.subscribe("run_unstarted", self.worker.history.unstarted)
             m.subscribe("run_finished", self.finished)
             m.subscribe("reloaded", self._follow)
+            m.subscribe("moved", self._follow)
 
         def _follow(self, config):
             """The place and the list of satellites, for the Doppler curves."""
@@ -909,6 +1084,7 @@ def make_extension(args, config, manager):
 
             self.decoder.sky = sky
             self.decoder.transmitters = satdoppler.transmitters()
+            self.decoder.carrier = carrier_of(config, getattr(args, "tle_file", None))
 
         def finished(self, run):
             """The scheduler ended a run (it holds its lock: only take a note)."""
@@ -921,7 +1097,7 @@ def make_extension(args, config, manager):
 
                 how = satsignals.job(sch, s, run)
             else:
-                how = parse(s.decode, run.satellite)
+                how = parse(s.decode, run.satellite, station_freq(manager, run), run.start)
             if how:
                 self.worker.put("pass", (run, how))
             elif not self.demo:
@@ -958,7 +1134,7 @@ def make_extension(args, config, manager):
 
             @app.get("/api/satpictures")
             def overview():
-                from . import satdoppler
+                from . import satdoppler, satorbit
 
                 notes = self.decoder.passes()
                 return {
@@ -968,6 +1144,7 @@ def make_extension(args, config, manager):
                     "passes": [_brief(n) for n in notes],
                     "observations": self.worker.history.recent(notes),
                     "radios": [satdoppler.radio_words(r) for r in satdoppler.across(notes)],
+                    "weeks": satorbit.weeks(notes),
                 }
 
             @app.get("/api/satpictures/{rid}/doppler")
@@ -1021,11 +1198,12 @@ def add_commands(sub) -> None:
     ssub = p.add_subparsers(dest="satpictures_command")
     ls = ssub.add_parser("list", help="decoded passes, newest first")
     d = ssub.add_parser("decode", help="decode a recording of a satellite")
-    d.add_argument("recording", help="the recording's .sigmf-meta file")
+    d.add_argument("recording", help="the .sigmf-meta file, or the sound of a NOAA pass (.wav)")
     d.add_argument("--satellite", help="name of the satellite (else from the file name)")
-    d.add_argument("--pipeline", help="SatDump pipeline (known for Meteor-M2-3 and M2-4)")
+    d.add_argument("--pipeline", help="SatDump pipeline (known for weather satellites)")
     d.add_argument("--freq", help="the channel, if it is not the recording's centre")
-    d.add_argument("--width", default="120k", help="width of the channel (default 120k)")
+    d.add_argument("--width", help="width of the channel (default: that of the signal)")
+    d.add_argument("--time", help="when a sound file began, e.g. 2024-06-01T08:15Z (else its name)")
     d.add_argument("--tle-file", help="amateur satellites: orbital elements instead of CelesTrak")
     c = ssub.add_parser(
         "doppler", help="which satellites a pass holds, how far off and how near they were"
@@ -1036,7 +1214,14 @@ def add_commands(sub) -> None:
     c.add_argument("--offline", action="store_true", help="do not ask SatNOGS who sends where")
     c.add_argument("--json", action="store_true")
     c.set_defaults(func=cmd_doppler)
-    for q in (p, ls, d, c):
+    o = ssub.add_parser(
+        "orbit", help="a better orbit of a satellite, from the Doppler curves of its passes"
+    )
+    o.add_argument("satellite", help="as the list of passes has it")
+    o.add_argument("--out", metavar="FILE", help="write the corrected elements (TLE)")
+    o.add_argument("--tle-file", help="the published elements, instead of CelesTrak")
+    o.set_defaults(func=cmd_orbit)
+    for q in (p, ls, d, c, o):
         q.add_argument("--data", help="data folder (default: SDR_DATA)")
     p.set_defaults(func=cmd_list)
     ls.set_defaults(func=cmd_list)
@@ -1060,7 +1245,8 @@ def summary(note: dict) -> str:
         text = f"{len(note['pictures'])} pictures"
         return f"{text}, {seen}" if seen else text
     if note["state"] == EMPTY:
-        return "no picture" + (f", {seen}" if seen else "")
+        text = "no picture" + (f", {seen}" if seen else "")
+        return f"{text}. {note['warning']}" if note.get("warning") else text
     return note.get("error") or note["state"]
 
 
@@ -1097,24 +1283,56 @@ def _signals(args, decoder: Decoder, meta: Path, satellite: str | None) -> dict 
     return satsignals.add(decoder, meta, work) if work else None
 
 
+def _carrier_by_hand(args) -> Callable | None:
+    from . import config as cfg
+
+    path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
+    with contextlib.suppress(cfg.ConfigError, OSError):
+        return carrier_of(cfg.load(path), args.tle_file) if path.exists() else None
+    return None
+
+
+def _time(text: str) -> datetime:
+    try:
+        at = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise PictureError(f"--time {text}: use e.g. 2024-06-01T08:15Z") from None
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(UTC)
+
+
+def _hz(text: str | None) -> float | None:
+    try:
+        return float(parse_freq(text)) if text else None
+    except ValueError as exc:
+        raise PictureError(f"--freq: {exc}") from None
+
+
 def cmd_decode(args, out) -> int:
     meta = Path(args.recording)
     if meta.name.endswith(".sigmf-data"):
         meta = meta.with_suffix(SUFFIX)
     satellite = args.satellite
-    if not satellite and (m := IN_NAME.search(meta.name)):
-        satellite = f"METEOR-M2-{m[1]}"
+    found = weathersats.find(satellite) if satellite else weathersats.in_text(meta.name)
+    satellite = found.name if found else satellite
     options = {"pipeline": args.pipeline, "freq": args.freq, "width": args.width}
     decoder = Decoder(_data(args))
     try:
-        note = None
-        if not args.pipeline and not (satellite and pipeline_for(satellite)):
+        note, sound = None, meta.suffix.lower() == ".wav"
+        centre, _, began = describe(meta)
+        centre = centre or None  # the sound of a pass does not say its frequency
+        if args.time:
+            began = _time(args.time)
+        pipeline = args.pipeline or (
+            pipeline_for(satellite, _hz(args.freq) or centre, began) if satellite else None
+        )
+        if not pipeline and not sound:
             note = _signals(args, decoder, meta, satellite)
         if note is None:
             if not satellite and not args.pipeline:
                 raise PictureError("name the satellite (--satellite) or a SatDump pipeline")
-            how = parse({k: v for k, v in options.items() if v}, satellite or "")
-            note = decoder.add(meta, how, satellite)
+            how = parse({k: v for k, v in options.items() if v}, satellite or "", centre, began)
+            note = decoder.add(meta, how, satellite, at=began)
+        decoder.carrier = _carrier_by_hand(args)
         note = decoder.decode(note)
     except KeyboardInterrupt:
         decoder.stop()
@@ -1172,7 +1390,7 @@ def cmd_doppler(args, out) -> int:
 
 
 def _doppler_list(decoder: Decoder, out) -> int:
-    from . import satdoppler
+    from . import satdoppler, satorbit
 
     notes = decoder.passes()
     for n in notes:
@@ -1180,9 +1398,65 @@ def _doppler_list(decoder: Decoder, out) -> int:
             out.write(f"{n['id']}  {'; '.join(satdoppler.sentences(t))}\n")
     for radio in satdoppler.across(notes):
         out.write(f"{satdoppler.radio_words(radio)}\n")
+    for row in satorbit.weeks(notes):
+        if len(row["points"]) > 1:
+            out.write(f"{row['satellite']}: {row['said']}\n")
     if not any(n.get("doppler") for n in notes):
         out.write("No pass with a Doppler curve yet.\n")
     return 0
+
+
+def cmd_orbit(args, out) -> int:
+    from . import config as cfg
+    from . import satcatalog, satorbit, satpass
+    from .scheduler import element_source
+
+    decoder = Decoder(_data(args))
+    try:
+        path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
+        conf = cfg.load(path) if path.exists() else cfg.parse({})
+        sat = satcatalog.load(conf).find(args.satellite)
+        name = sat.name if sat else args.satellite
+        source = element_source(conf, args.tle_file)
+        orbit = source.orbits([name]).get(name)
+        if orbit is None:
+            raise PictureError("; ".join(source.errors[:1]) or f"no orbital elements for {name}")
+        place = satpass.Location.parse(conf.sections.get("location"))
+        got = satorbit.correct(orbit, place, _seen(decoder, name, place))
+    except (cfg.ConfigError, satcatalog.CatalogError, satpass.SatError, ValueError, OSError) as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    for line in satorbit.words(got):
+        out.write(f"{line}\n")
+    text = satorbit.tle(got.orbit)
+    if args.out:
+        Path(args.out).write_text(text, encoding="ascii")
+        out.write(f"{args.out}: use it with --tle-file\n")
+    else:
+        out.write(f"\n{text}")
+    return 0 if got.better else 1
+
+
+def _seen(decoder: Decoder, name: str, place: Any) -> list:
+    """The passes of a satellite with a curve, of the last two weeks and from this place."""
+    from . import satorbit, satpass
+    from .coverage import distance_km
+
+    out = []
+    oldest = datetime.now(UTC) - timedelta(days=satorbit.DAYS)
+    for note in decoder.passes(MAX_SCAN):
+        began = datetime.fromisoformat(str(note["time"]))
+        if began < oldest or not any(t.get("satellite") == name for t in note.get("doppler") or []):
+            continue
+        with contextlib.suppress(PictureError, OSError, ValueError, KeyError, TypeError):
+            doc = decoder.doppler(note["id"])
+            orbits = decoder.folder(note["id"]) / "orbits.json"
+            at = json.loads(orbits.read_text(encoding="utf-8")).get("place")
+            if at and distance_km(at[0], at[1], place.lat, place.lon) > satpass.NEARBY_KM:
+                continue
+            if got := satorbit.seen(doc, name, began):
+                out.append(got)
+    return out
 
 
 def _doppler_of(args, decoder: Decoder) -> tuple[dict, str]:

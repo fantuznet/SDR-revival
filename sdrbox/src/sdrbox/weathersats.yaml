@@ -1,0 +1,202 @@
+# Weather satellites over Europe: what they send today, and what it takes to hear it.
+# sdrbox/weathersats.py reads this list; the schedules, the decoding of recordings, the
+# Point page and the panel "Weather satellites" use it (docs/weather-satellites.md).
+#
+# services: a kind of signal. pipeline: its name in SatDump 1.2.2. width: Hz that the signal
+#   takes. rate: the least sample rate that holds it. baud: symbols a second. direct: SatDump
+#   reads the recording as it is; else `sdrdsp reduce` cuts the channel out first. dish: the
+#   smallest and a comfortable dish in centimetres; none: a simple antenna that need not turn.
+#   frame: bytes of a frame in the .cadu file (else 1024). dc_block: whether SatDump may take
+#   out the spike some radios have in the middle; not where the signal has a carrier there.
+# satellites: state on, off (no longer sends) or out (sends, but nothing here receives it).
+#   lon: a satellite that stands still, degrees east. times: when a broadcast begins, UTC,
+#   and minutes: how long to record it. beacon: a carrier that is always there, to aim with.
+checked: 2026-12-30
+
+services:
+  lrpt:
+    name: LRPT
+    about: pictures at 1 km a pixel
+    pipeline: meteor_m2-x_lrpt
+    baud: 72k
+    width: 120k
+    rate: 250k
+  hrpt:
+    name: HRPT
+    about: all channels at 1 km a pixel, and the microwave sounder
+    pipeline: meteor_hrpt
+    baud: 665.4k
+    width: 2.6M
+    rate: 2.4M
+    direct: true
+    dc_block: false
+    dish: [60, 80]
+  ahrpt:
+    name: AHRPT
+    about: all instruments at full detail, 1 km a pixel
+    pipeline: metop_ahrpt
+    baud: 2.3333M
+    width: 3.5M
+    rate: 4M
+    direct: true
+    dish: [70, 80]
+  aws:
+    name: direct broadcast
+    about: microwave pictures of water vapour, rain and temperature, some 10 to 40 km a pixel
+    pipeline: aws_pfm
+    baud: 1.785M
+    width: 2.6M
+    rate: 3M
+    frame: 1279
+    direct: true
+    dish: [60, 80]
+  lrit:
+    name: LRIT
+    about: the whole disc of the Earth, small pictures
+    pipeline: elektro_lrit
+    baud: 294k
+    width: 441k
+    rate: 500k
+    direct: true
+    dish: [80, 100]
+  hrit:
+    name: HRIT
+    about: the whole disc of the Earth, full detail
+    pipeline: elektro_hrit
+    baud: 1.15M
+    width: 1.75M
+    rate: 2M
+    direct: true
+    dish: [100, 125]
+  apt:
+    name: APT
+    about: pictures at 4 km a pixel, as sound
+    pipeline: noaa_apt
+    width: 40k
+    rate: 50k
+
+satellites:
+  # -- they come over several times a day ---------------------------------------------
+  - name: METEOR-M2-4
+    norad: 59051
+    also: [METEOR-M N2-4]
+    about: Russian weather satellite, launched in 2024
+    downlinks:
+      - {service: lrpt, freq: 137.9M, other: [137.1M]}
+      - {service: hrpt, freq: 1700M, other: [1705M]}
+    source: https://www.a-centauri.com/articoli/easy-hrpt-guide
+  - name: METEOR-M2-3
+    norad: 57166
+    also: [METEOR-M N2-3]
+    about: Russian weather satellite, launched in 2023
+    note: Its 137 MHz antenna did not unfold fully, so LRPT is weaker than from METEOR-M2-4.
+    downlinks:
+      - {service: lrpt, freq: 137.9M, other: [137.1M]}
+      - service: hrpt
+        freq: 1700M
+        other: [1705M]
+        note: Heard in September 2026, reported as off at other times.
+    source: https://blog.metislair.com/docs/Radio/Improving%20the%20direct%20reception%20helix.html
+  - name: METOP-B
+    norad: 38771
+    also: [METOP B]
+    about: European weather satellite, in the morning and the evening
+    note: Planned to work until 2030.
+    downlinks:
+      - {service: ahrpt, freq: 1701.3M, other: [1707M]}
+    source: https://space.oscar.wmo.int/satellites/view/metop_b
+  - name: METOP-C
+    norad: 43689
+    also: [METOP C]
+    about: European weather satellite, in the morning and the evening
+    note: Planned to work until 2033.
+    downlinks:
+      - {service: ahrpt, freq: 1701.3M, other: [1707M]}
+    source: https://space.oscar.wmo.int/satellites/view/metop_c
+  - name: AWS
+    norad: 60543
+    also: [ARCTIC WEATHER SATELLITE, AWS PFM, AWS-PFM]
+    about: Arctic Weather Satellite of the European Space Agency, launched in 2024
+    downlinks:
+      - {service: aws, freq: 1707M}
+    source: https://space.oscar.wmo.int/satellites/view/aws
+
+  # -- it stands still ----------------------------------------------------------------
+  - name: ELEKTRO-L3
+    norad: 44903
+    also: [ELEKTRO-L 3, ELEKTRO-L N3, ELEKTRO-L NO.3]
+    about: Russian weather satellite over the Atlantic since October 2026
+    lon: -14.5
+    beacon: 1693M
+    note: Times and power may still change, it was moved there only in October 2026.
+    downlinks:
+      - {service: lrit, freq: 1691M, times: "00:42 every 3h", minutes: 12}
+      - {service: hrit, freq: 1691M, times: "00:12 every 3h", minutes: 7}
+    source: https://www.rtl-sdr.com/elektro-l3-arrives-at-14-5w-and-begins-testing-l-band-lrit-and-hrit/
+
+  # -- nothing on the air any more -------------------------------------------------------
+  - name: NOAA-15
+    norad: 25338
+    also: [NOAA 15]
+    state: "off"
+    since: 2025-08-19
+    about: American weather satellite
+    note: Old recordings can still be decoded.
+    downlinks:
+      - {service: apt, freq: 137.62M}
+    source: https://ospo.noaa.gov/data/messages/2025/08/MSG_20250819_1547.html
+  - name: NOAA-18
+    norad: 28654
+    also: [NOAA 18]
+    state: "off"
+    since: 2025-06-06
+    about: American weather satellite
+    note: Old recordings can still be decoded.
+    downlinks:
+      - {service: apt, freq: 137.9125M}
+    source: https://ospo.noaa.gov/data/messages/2025/08/MSG_20250819_1547.html
+  - name: NOAA-19
+    norad: 33591
+    also: [NOAA 19]
+    state: "off"
+    since: 2025-08-13
+    about: American weather satellite
+    note: Old recordings can still be decoded.
+    downlinks:
+      - {service: apt, freq: 137.1M}
+    source: https://ospo.noaa.gov/data/messages/2025/08/MSG_20250819_1547.html
+
+  # -- on the air, but not for this box ------------------------------------------------------
+  - name: NOAA-20, NOAA-21
+    norad: 43013
+    state: out
+    about: American weather satellites
+    note: They send on 7812 MHz only. That takes a dish of 2 m or more that follows them by motor.
+    source: https://space.oscar.wmo.int/satellites/view/noaa_20
+  - name: METEOSAT (MSG)
+    norad: 40732
+    also: [METEOSAT-11]
+    state: out
+    about: European weather satellites that stand still over Africa
+    lon: 0
+    note: >-
+      Since 2018 they no longer send ready pictures to users. EUMETSAT passes the pictures on as
+      EUMETCast, through television satellites: a TV dish, a DVB-S2 receiver and a free
+      registration. The raw signal at 1686.83 MHz needs a dish of 3 to 4 m.
+    source: https://www.eumetsat.int/eumetcast
+  - name: METEOSAT-12 (MTG)
+    norad: 54743
+    state: out
+    about: the newest European weather satellite that stands still
+    note: Its own signal is encrypted. The pictures come through EUMETCast too.
+    source: https://www.eumetsat.int/eumetcast
+  - name: EWS-G2 (GOES-15)
+    norad: 36411
+    state: out
+    about: American weather satellite over the Indian Ocean
+    lon: 61.5
+    note: >-
+      Low in the south-east from Switzerland. It sends GVAR on 1685.7 MHz: a dish of 1 m or more
+      and a program that evens out its signal. SatDump has a pipeline for it, this box does not
+      use it yet.
+    source: https://space.oscar.wmo.int/satellites/view/ews_g2

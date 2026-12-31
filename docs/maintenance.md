@@ -9,6 +9,7 @@ send to, and the rules, which you write.
 | --- | --- | --- |
 | `sdrbox clean` | Frees disk space before it runs out; gives files that `sudo` runs left behind back to sdrbox | `sdrbox-clean.timer`, hourly |
 | Alerts | A message (phone push, chat, e-mail) when a station fails, a radio goes away or the disk fills, and when it is fixed | `alerts:` in the stations file |
+| Station report | What was heard, what is new, what broke and came back, every day or once a week ([station-report.md](station-report.md)) | Overview; `report:` in the stations file |
 | Watchdogs | sdrbox is restarted when it hangs, not only when it crashes; a Raspberry Pi reboots when its kernel hangs | `sdrbox.service`, Pi images |
 | Recovery | A station that failed is started again (1 min, 5 min, 15 min, then hourly, 10 times); a radio missing at boot gets its start-at-boot station once it shows up | on by default; `autopilot:` in the stations file, Automation panel |
 | Rules | React to decodes: an alert when a callsign comes back or an aircraft squawks 7700, a station started for a while when a pager says so | `rules:` in the stations file, Automation panel |
@@ -79,6 +80,7 @@ alerts:
   level: FAIL          # FAIL (default) or WARN
   repeat_hours: 6      # remind while a problem lasts; 0 = once
   ignore: [usb]        # device or check names never to alert on
+  heartbeat: https://hc-ping.com/UUID       # a sign of life, see below
 ```
 
 To forecast radio conflicts, set `schedule_conflicts: true` and `level: WARN`
@@ -105,6 +107,23 @@ sdrbox tries again after about 5 and 10 minutes, then every half hour, then ever
 They arrive together in one message with the time of each. The health panel
 says how many wait (`alerts`). They wait in memory only: after a restart you
 hear about what is still wrong, but not about what was solved meanwhile.
+
+### When the whole box falls silent
+
+Every alert above comes from the box. Without power, without a network or with a dead
+card it sends nothing, and nobody hears about it. Two things notice that:
+
+- **A service outside that waits for a sign of life.** `heartbeat:` is the address it gives
+  you. The box calls it after each health check that ended (every 5 minutes), and the
+  service tells you when the calls stop: [healthchecks.io](https://healthchecks.io) or the
+  push monitor of [Uptime Kuma](https://github.com/louislam/uptime-kuma), which both also run
+  on a computer of your own. Set the time to wait there to 15 minutes. The call holds
+  nothing about the box, the service sees only its internet address. If the health checks
+  themselves hang, the box does not call. Three calls in a row that fail are a warning
+  (`heartbeat`) in the health panel. `heartbeat:` works alone too, without another target.
+- **Another box of yours.** The [Fleet page](fleet.md) asks each paired box every few
+  seconds, and one that does not answer is a health problem of the box that asks: it
+  goes out with that box's alerts.
 
 The dashboard's **Test alert** buttons require `--allow-edit` and configured
 targets. Both panels share a limit of one test per minute and one active
@@ -310,9 +329,8 @@ it, and with [alerts](#alerts) at `level: WARN` so does your phone.
 | Somebody or a time server sets the clock | Waiting times move along. After a jump of more than two days no message is deleted because of its age for a day |
 | Power is cut | Settings are on the disk before they replace the old ones |
 
-A box without power or with a dead network says nothing. Look at it from
-another box on the [Fleet page](fleet.md), or see
-[issue 567](https://github.com/fantuznet/sdr-revival/issues/567).
+A box without power or with a dead network says nothing. A service outside or
+another box can [notice that](#when-the-whole-box-falls-silent).
 
 These faults were provoked with simulated radios on a server. A real power cut on a real SD card
 is still to be tried ([issue 566](https://github.com/fantuznet/sdr-revival/issues/566)).

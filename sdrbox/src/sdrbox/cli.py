@@ -988,6 +988,11 @@ def main(argv: list[str] | None = None, out=None) -> int:
         return args.func(args, out or sys.stdout)
     except KeyboardInterrupt:
         return 130  # what a shell reports for Ctrl-C
+    except PermissionError as exc:  # the box keeps its files for its own user
+        print(f"error: {exc}", file=sys.stderr)
+        if os.name == "posix" and os.geteuid() != 0:
+            print("Put sudo before the command if this file belongs to the box.", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

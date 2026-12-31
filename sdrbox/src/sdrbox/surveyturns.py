@@ -2,8 +2,8 @@
 
 An antenna is judged by what arrives, and what arrives differs from band to band. So a
 radio that is given to the survey for a while can go round: aircraft, a look at the GPS
-satellites, the carriers of DMR and TETRA networks, FM transmitters, APRS, ships, ACARS,
-weather balloons. Each of them is something the box can already receive, started as the
+satellites, the carriers of DMR and TETRA networks, FM and DAB+ transmitters, the VOR of the
+airports, Orbcomm satellites, APRS, ships, ACARS, weather balloons. Each of them is something the box can already receive, started as the
 quick station of the radio's menu, one after the other. What comes out is told band by band
 (surveybands.py).
 
@@ -11,13 +11,16 @@ This module says which sources a radio can take, divides the time between them, 
 and ends the turns. It holds no state of its own: everything is in the run, which is saved,
 so a survey that was cut short knows how long it listened to what.
 
-TETRAPOL (Polycom, INPT) is left out unless it is ticked. Of it, as everywhere in the
+What needs an antenna of its own or a lot of time (short-wave beacons, time senders,
+Iridium, Inmarsat, beacons and FM repeaters of amateurs) is left out unless it is ticked,
+and so is TETRAPOL (Polycom, INPT). Of that one, as everywhere in the
 reception map, the box keeps how many cells it heard and how strong, and no frequency.
 """
 
 from __future__ import annotations
 
 import contextlib
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any, NamedTuple
@@ -40,13 +43,24 @@ TURNS = (
     Turn("gps", ("gps",), "", 75.0, 60.0),
     Turn("networks", ("dmr", "tetra", "tetrapol"), "", 90.0, 30.0),
     Turn("fm", ("fm",), "invent-fm-stations", 45.0, 15.0),
+    Turn("nav", ("nav",), "invent-known-senders", 75.0, 25.0),
+    Turn("dab", ("dab",), "invent-known-senders", 45.0, 15.0),
+    Turn("orbcomm", ("orbcomm",), "invent-known-senders", 45.0, 40.0),
     Turn("aprs", ("aprs",), "aprs", 180.0, 60.0),
     Turn("ships", ("ships",), "ais", 90.0, 40.0),
     Turn("acars", ("acars",), "acars", 90.0, 40.0),
     Turn("sonde", ("sonde",), "invent-radiosonde", 45.0, 15.0),
+    Turn("beacon", ("beacon",), "invent-known-senders", 80.0, 75.0),
+    Turn("repeater", ("repeater",), "invent-known-senders", 45.0, 15.0),
+    Turn("iridium", ("iridium",), "invent-known-senders", 45.0, 40.0),
+    Turn("inmarsat", ("inmarsat",), "invent-known-senders", 60.0, 20.0),
+    Turn("time", ("time",), "invent-known-senders", 80.0, 75.0),
+    # A round of the beacons begins every three minutes and takes as long.
+    Turn("ncdxf", ("ncdxf",), "invent-known-senders", 380.0, 375.0),
 )
 CHOICES = tuple(s for t in TURNS for s in t.sources)
-OPT_IN = ("tetrapol",)  # only when it is ticked
+# Only when it is ticked.
+OPT_IN = ("tetrapol", "beacon", "repeater", "iridium", "inmarsat", "time", "ncdxf")
 USUAL = tuple(s for s in CHOICES if s not in OPT_IN)
 LABELS = {
     "aircraft": "aircraft",
@@ -59,13 +73,40 @@ LABELS = {
     "ships": "ships",
     "acars": "ACARS",
     "sonde": "weather balloons",
+    "nav": "VOR of airports",
+    "dab": "DAB+ transmitters",
+    "orbcomm": "Orbcomm satellites",
+    "beacon": "amateur beacons: a minute for each band",
+    "repeater": "FM repeaters: they send only when somebody talks",
+    "iridium": "Iridium satellites: with an antenna for 1.6 GHz",
+    "inmarsat": "Inmarsat satellites: with an antenna for 1.5 GHz",
+    "time": "time senders on long wave (DCF77, MSF)",
+    "ncdxf": "short-wave beacons (NCDXF): three minutes and more for each band",
 }
+# Where the experiment known-senders listens for each of them, Hz: one after the other.
+STOPS = {
+    "nav": (109e6, 111e6, 113e6, 115e6, 117e6),
+    "dab": tuple(b * 1e3 for b in (
+        227360, 178352, 220352, 188928, 195936, 206352, 213360, 222064, 225648, 229072, 199360,
+        176640, 180064, 181936, 183648, 185360, 187072, 190640, 192352, 194064, 197648, 201072,
+        202928, 204640, 208064, 209936, 211648, 215072, 216928, 218640, 223936, 230784,
+    )),
+    "orbcomm": (137.5e6,),
+    "beacon": (144.45e6, 432.45e6, 1296.85e6, 50.45e6),
+    "repeater": (145.7e6, 438.8e6),
+    "iridium": (1626.27e6,),
+    "inmarsat": (1537.7e6, 1541.45e6, 1537.1e6),
+    "time": (77.5e3, 60e3, 162e3),
+    "ncdxf": (14.1e6, 21.15e6, 28.2e6, 18.11e6, 24.93e6),
+}  # fmt: skip
+
 NET_BANDS = {"dmr": "dmr-70cm", "tetra": "tetra-420", "tetrapol": "tetrapol-390"}
 NET_DWELL_S = 5.0  # two blocks of the decoder on each slice
 # Bands wider than what the radio sees at once: one slice after the other.
 SLICE_HZ = 2.1e6  # of the 2.4 MS/s an experiment runs with
 SLICE_S = 15.0  # with the start of the program, three blocks or more
 SONDE_HZ = (400.15e6, 406e6)
+NEAR_HZ = {"nav": 1.08e6, "dab": 100e3, "repeater": 1.08e6, "beacon": 110e3}
 RETRY_S = 30.0  # for a radio that somebody else uses
 
 
@@ -153,11 +194,35 @@ def can(manager: Any, device: str, features: Mapping[str, dict], gps: dict) -> d
                 row = gps
             elif turn.id == "networks":
                 row = _net_can(manager, device, source)
+            elif turn.id in STOPS:
+                row = _stops_can(manager, device, turn)
             else:
                 f = features.get(turn.feature) or {}
                 row = {"ok": bool(f.get("ok")), "why": "" if f.get("ok") else f.get("why", "not available")}  # fmt: skip
             out[source] = {"ok": bool(row["ok"]), "why": "" if row["ok"] else row.get("why", "")}
     return out
+
+
+def _feature(manager: Any, turn: Turn) -> Any:
+    return next(
+        (f for f in capabilities.features_for(manager.config) if f.id == turn.feature), None
+    )
+
+
+def _reached(manager: Any, device: str, turn: Turn) -> tuple[list[float], str]:
+    """(the frequencies of a turn this radio can take, why not where there is none)."""
+    f, why, out = _feature(manager, turn), "not available", []
+    for hz in STOPS[turn.id] if f is not None else ():
+        if no := capabilities.why_not(manager, device, replace(f, freq=hz)):
+            why = no
+        else:
+            out.append(hz)
+    return out, why
+
+
+def _stops_can(manager: Any, device: str, turn: Turn) -> dict:
+    found, why = _reached(manager, device, turn)
+    return {"ok": bool(found), "why": why}
 
 
 def _net_can(manager: Any, device: str, source: str) -> dict:
@@ -184,13 +249,21 @@ def _net_plan(manager: Any, device: str, sources: Iterable[str]) -> dict[str, An
 
 
 def plan(manager: Any, rx: dict, able: dict[str, dict], duration: float, fm: tuple[float, float],
-         known_fm: Iterable[float] = ()) -> dict:  # fmt: skip
-    """What one radio does during the survey: {steps, left_out, cannot}."""
+         known: Mapping[str, list[float]] | None = None) -> dict:  # fmt: skip
+    """What one radio does during the survey: {steps, enough_min, left_out, cannot}."""
     asked = [s for s in CHOICES if s in rx["sources"]]
     good = [s for s in asked if able.get(s, {}).get("ok")]
     turns = [t for t in TURNS if any(s in good for s in t.sources)]
     parts, late = divide(turns, duration)
-    middles = {"fm": slices(*fm, known_fm), "sonde": slices(*SONDE_HZ)}
+    known = known or {}
+    middles = {"fm": slices(*fm, known.get("fm", ())), "sonde": slices(*SONDE_HZ)}
+    for turn in turns:
+        if turn.id in STOPS:
+            there = _reached(manager, rx["device"], turn)[0]
+            # Where most of the known senders are comes first.
+            near = {hz: sum(abs(k - hz) <= NEAR_HZ.get(turn.id, 0.0) for k in known.get(turn.id, ()))
+                    for hz in there}  # fmt: skip
+            middles[turn.id] = sorted(there, key=lambda hz: -near[hz])
     at = dict.fromkeys(middles, 0)
     steps: list[dict] = []
     for turn, seconds in parts:
@@ -199,7 +272,7 @@ def plan(manager: Any, rx: dict, able: dict[str, dict], duration: float, fm: tup
         if turn.id not in middles:
             steps.append(step)
             continue
-        looks = max(1, int(seconds // SLICE_S))
+        looks = max(1, int(seconds // max(SLICE_S, turn.least)))
         for _ in range(min(looks, len(middles[turn.id]))):
             hz = middles[turn.id][at[turn.id] % len(middles[turn.id])]
             at[turn.id] += 1
@@ -207,6 +280,7 @@ def plan(manager: Any, rx: dict, able: dict[str, dict], duration: float, fm: tup
                                  "hz": hz})  # fmt: skip
     return {
         "steps": steps,
+        "enough_min": max(15, math.ceil(sum(t.least for t in turns) / 60)),
         "left_out": [s for t in late for s in t.sources if s in good],
         "cannot": {
             s: able.get(s, {}).get("why") or "not available" for s in asked if s not in good
@@ -228,7 +302,10 @@ def station(manager: Any, device: str, step: dict) -> Any:
         return Station(station_name(device), device, "sdrdsp", autostart=False,
                        rate=int(radio.rate) if radio.set_rate else None, extra=fields)  # fmt: skip
     turn = next(t for t in TURNS if t.id == step["turn"])
-    st = capabilities.station_for(device, turn.feature, manager)
+    if turn.id in STOPS:
+        st = capabilities.station_for(device, turn.feature, manager, freq=step["hz"])
+    else:
+        st = capabilities.station_for(device, turn.feature, manager)
     return replace(st, freq=int(step["hz"])) if step.get("hz") else st
 
 

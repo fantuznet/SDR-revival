@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 290" width="480" height="290" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>An offset that hid most aircraft</title>
+<rect x="0.5" y="0.5" width="479" height="289" rx="10" fill="#ffffff" stroke="#e3e6eb"/>
+<text x="18.0" y="30.0" font-size="16" fill="#1d2330" text-anchor="start" font-weight="600">An offset that hid most aircraft</text>
+<text x="18.0" y="49.0" font-size="13" fill="#667085" text-anchor="start">bladeRF x115, at three gain settings</text>
+<rect x="18.0" y="62" width="11" height="11" rx="2" fill="#257de0"/>
+<text x="35.0" y="72.0" font-size="13" fill="#1d2330" text-anchor="start">offset measured away</text>
+<rect x="193.0" y="62" width="11" height="11" rx="2" fill="#f47230"/>
+<text x="210.0" y="72.0" font-size="13" fill="#1d2330" text-anchor="start">left in</text>
+<path d="M104.0 88V248" stroke="#e3e6eb"/>
+<text x="104.0" y="264.0" font-size="12" fill="#667085" text-anchor="middle">0</text>
+<path d="M259.0 88V248" stroke="#e3e6eb"/>
+<text x="259.0" y="264.0" font-size="12" fill="#667085" text-anchor="middle">400</text>
+<path d="M414.0 88V248" stroke="#e3e6eb"/>
+<text x="414.0" y="264.0" font-size="12" fill="#667085" text-anchor="middle">800</text>
+<text x="259.0" y="280.0" font-size="12" fill="#667085" text-anchor="middle">messages in 9 seconds</text>
+<text x="94.0" y="118.7" font-size="13" fill="#1d2330" text-anchor="end">30 / 9 dB</text>
+<path fill="#257de0" d="M104 97.7h210.7q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-210.7z"/>
+<text x="324.7" y="110.7" font-size="13" fill="#1d2330" text-anchor="start">554</text>
+<path fill="#f47230" d="M104 115.7h4.5q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-4.5z"/>
+<text x="118.5" y="128.7" font-size="13" fill="#1d2330" text-anchor="start">22</text>
+<text x="94.0" y="172.0" font-size="13" fill="#1d2330" text-anchor="end">30 / 15 dB</text>
+<path fill="#257de0" d="M104 151.0h302.1q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-302.1z"/>
+<text x="416.1" y="164.0" font-size="13" fill="#1d2330" text-anchor="start">790</text>
+<path fill="#f47230" d="M104 169.0h11.5q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-11.5z"/>
+<text x="125.5" y="182.0" font-size="13" fill="#1d2330" text-anchor="start">40</text>
+<text x="94.0" y="225.3" font-size="13" fill="#1d2330" text-anchor="end">30 / 20 dB</text>
+<path fill="#257de0" d="M104 204.3h208.0q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-208.0z"/>
+<text x="322.0" y="217.3" font-size="13" fill="#1d2330" text-anchor="start">547</text>
+<path fill="#f47230" d="M104 222.3h4.5q4.0 0 4.0 4.0v8.0q0 4.0 -4.0 4.0h-4.5z"/>
+<text x="118.5" y="235.3" font-size="13" fill="#1d2330" text-anchor="start">22</text>
+</svg>

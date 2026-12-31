@@ -759,8 +759,11 @@ class Autopilot:
         f["last"] = now
         results = []
         who = (item.get("meta") or {}).get("ident") or "?"
+        text = render(rule.alert, rule.name, item) if rule.alert else ""
+        if emit := getattr(self.manager, "emit", None):
+            emit("rule", rule=rule.name, station=item.get("station"), ident=who, text=text)
         if rule.alert:
-            results.append(self._queue_alert(rule, render(rule.alert, rule.name, item)))
+            results.append(self._queue_alert(rule, text))
         if rule.start:
             if len(self._pending) == self._pending.maxlen:
                 results.append("start dropped: too many waiting")
@@ -1076,6 +1079,8 @@ def make_extension(args, config, manager) -> AutopilotExtension:
         settings = parse_settings(sections.get("autopilot"))
         rules = parse_rules(sections.get("rules"), config.stations)
         alert_settings = alerts.parse(sections.get("alerts"))
+        if alert_settings is not None and not alert_settings.targets:
+            alert_settings = None  # a sign of life alone tells nobody anything
     except (RuleError, alerts.AlertError) as exc:
         raise SystemExit(f"error: {exc}") from None
     state = getattr(args, "autopilot_state", None)

@@ -21,7 +21,7 @@ and the less work it is, the higher it stands.
 
 | Radio | For | Against | What is missing |
 | --- | --- | --- | --- |
-| [ADALM-Pluto](https://www.analog.com/ADALM-PLUTO) | 325 MHz to 3.8 GHz, 12 bit; a free driver | nothing below 325 MHz: no short wave, 2 m, airband or satellites at 137 MHz. USB 2 carries a small part of its 61 MS/s | driver component, rates, gain, transmit guard ([#575](https://github.com/fantuznet/SDR-revival/issues/575)) |
+| [ADALM-Pluto](https://wiki.analog.com/university/tools/pluto) | 325 MHz to 3.8 GHz, 12 bit; a free driver | nothing below 325 MHz: no short wave, 2 m, airband or satellites at 137 MHz. USB 2 carries a small part of its 61 MS/s | driver component, rates, gain, transmit guard ([#575](https://github.com/fantuznet/SDR-revival/issues/575)) |
 | [LimeSDR Mini 2.0](https://crowdsupply.com/lime-micro/limesdr-mini-2) | 10 MHz to 3.5 GHz, 12 bit, 30.72 MS/s; its driver is a package in Debian and Ubuntu | 399 dollars; needs USB 3 | gain, antenna choice, transmit guard ([#575](https://github.com/fantuznet/SDR-revival/issues/575)) |
 | RX888 | samples all of short wave at once | its [driver code has a poor record](https://www.rtl-sdr.com/highlighting-major-software-issues-with-the-rx888-sdr/), there is no package, and it needs USB 3 and much of a processor | more than a driver: SDR box reads one slice per radio, and this one makes sense only with many at a time |
 | Copies of the SDRplay RSP1 (Msi.SDR) | cheap; the free driver `soapysdr-module-mirisdr` is a package | nobody here has compared it with SDRplay's own | rates and gain of that driver |

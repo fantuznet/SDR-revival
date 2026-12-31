@@ -24,7 +24,10 @@ station that ran before. Runs on the same device that overlap are settled
 by priority (then by who starts first); the loser is skipped and listed
 with the reason. Satellite passes need `location:` (top level or per entry)
 and orbital elements: see satpass.ElementSource and the `satellites:`
-section. `tune: true` (always so for `satellites: amateur`) tunes the station
+section. A weather satellite that stands still (weathersats.py) has no passes: it is
+recorded at the times of its broadcasts, `services: [lrit]` picks among them.
+`passes: chosen` leaves it to people which passes are recorded, for a dish that
+somebody has to turn. `tune: true` (always so for `satellites: amateur`) tunes the station
 for each pass to what that satellite sends (satcatalog.tuning).
 
 For a box left alone for weeks: orbital elements are fetched again every
@@ -56,7 +59,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from . import origin, satcatalog, satpass, satpictures, satsignals
+from . import origin, satcatalog, satpass, satpictures, satsignals, weathersats
 from .extensions import Extension
 from .paths import native
 from .txguard import automation_session
@@ -72,6 +75,8 @@ DAY_SETS = {
     "weekends": {5, 6},
 }
 WINDOW = timedelta(hours=24)
+LONGEST = timedelta(days=366)  # of any duration; a slip of the finger is longer
+AHEAD_HOURS = 24 * 31  # of `sdrbox schedule list`; the orbits are guesses long before that
 DEFAULT_MANUAL = timedelta(minutes=15)
 # Elements older than this are fetched again in the background; the old ones
 # stay in use until the new ones arrive (and if the fetch fails).
@@ -89,6 +94,10 @@ PER_DAY = 12  # passes recorded in 24 hours, unless `per_day:` says otherwise
 TUNED_HORIZON = 5.0  # degrees: nothing but noise is lost below
 PICKED = 1000  # priority of a pass that somebody asked for
 BOOKED = 2000  # priority of a booking (radioplan.py): above everything planned
+# When the next run on a radio begins this soon, the station that lent the radio does not come
+# back in between: it would be cut off twice.
+SHORT_BREAK = timedelta(minutes=2)
+MAX_STATIONS = 8  # that one schedule may choose from
 AGAIN = 0.7  # what the next pass of the same satellite counts, compared with the last
 WORTHLESS = 0.1  # passes rated lower are never recorded by themselves
 
@@ -112,8 +121,10 @@ def parse_duration(value: Any) -> timedelta:
             secs = sum(float(n) * {"h": 3600, "m": 60, "s": 1}[u] for n, u in _DUR.findall(text))
         else:
             raise ScheduleError(f"bad duration {value!r}: use e.g. 90s, 10m, 1h30m")
-    if secs <= 0:
+    if not secs > 0:
         raise ScheduleError(f"duration must be positive, got {value!r}")
+    if secs > LONGEST.total_seconds():
+        raise ScheduleError(f"duration {value!r} is too long: at most {LONGEST.days} days")
     return timedelta(seconds=secs)
 
 
@@ -210,6 +221,10 @@ class Schedule:
     per_day: int = 0  # of a schedule that tunes: this many of its passes in 24 hours
     span: tuple[float, float] | None = None  # frequencies the antenna is for
     preempt: bool = True  # false: waits while anything but the start-at-boot station runs
+    others: tuple[tuple[str, str], ...] = ()  # (station, radio) to use when `device` is taken
+    services: tuple[str, ...] = ()  # of a satellite that stands still; none: all it sends
+    chosen_only: bool = False  # only passes that somebody asked for
+    at_least: timedelta | None = None  # a run that something is in the way of may be this short
 
     @property
     def kind(self) -> str:
@@ -239,12 +254,7 @@ def parse_schedules(config: Any) -> list[Schedule]:
 
 
 def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
-    station = e.get("station")
-    st = config.stations.get(station)
-    if st is None:
-        raise ScheduleError(f"unknown station {station!r}")
-    if getattr(st, "manual_only", False):
-        raise ScheduleError(f"station {station!r} requires a manual start")
+    station, st, others = _stations(e.get("station"), config)
     sats = e.get("satellites", e.get("satellite"))
     if isinstance(sats, str):
         sats = [sats]
@@ -257,7 +267,10 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
         "priority": int(e.get("priority", 0)),
         "enabled": bool(e.get("enabled", True)),
         "preempt": _yes_no(e, "preempt", True),
+        "others": tuple((o.name, o.device) for o in others),
     }
+    if "at_least" in e:
+        common["at_least"] = parse_duration(e["at_least"])
     if sats:
         loc_raw = e.get("location", top_loc)
         if loc_raw is None:
@@ -266,15 +279,25 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
         tune = bool(e.get("tune", group))
         if group and not tune:
             raise ScheduleError("satellites: amateur needs tune: true")
+        if tune and "at_least" in e:
+            raise ScheduleError("at_least does not go with tune: another pass is chosen instead")
         tuned = _tuned(e, st, sats, config) if tune else {}
+        for other in others if tune else ():
+            _tuned(e, other, sats, config)
         if not tune:
             for sat in sats:
-                satpictures.parse(e.get("decode"), str(sat))
+                known = weathersats.find(str(sat))
+                if known and known.state != "on":
+                    what = "is switched off" if known.state == "off" else "is not for this box"
+                    log.warning("schedule %s: %s %s. %s", name, known.name, what, known.note)
+                satpictures.parse(e.get("decode"), str(sat), st.freq)
             for key in ("per_day", "range"):
                 if key in e:
                     raise ScheduleError(f"{key} needs tune: true")
         return Schedule(
             **common,
+            services=_services(e.get("services"), sats),
+            chosen_only=_chosen_only(e, tune),
             **{
                 "satellites": tuple(str(s) for s in sats),
                 "min_elevation": float(e.get("min_elevation", 10)),
@@ -290,6 +313,54 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
     if "duration" not in e:
         raise ScheduleError("needs 'duration' (e.g. 10m)")
     return Schedule(**common, rule=CronRule.parse(e["at"]), duration=parse_duration(e["duration"]))
+
+
+def _services(raw: Any, sats: list) -> tuple[str, ...]:
+    """Which broadcasts of a satellite that stands still."""
+    if raw is None:
+        return ()
+    names = tuple(str(n).lower() for n in (raw if isinstance(raw, list) else [raw]))
+    timed = {
+        d.service.key
+        for sat in sats
+        if (known := weathersats.find(str(sat)))
+        for d in known.downlinks
+        if d.every
+    }
+    if not timed:
+        raise ScheduleError("services is for satellites that stand still, such as ELEKTRO-L3")
+    if unknown := set(names) - timed:
+        raise ScheduleError(
+            f"services: unknown {', '.join(sorted(unknown))} (use {', '.join(sorted(timed))})"
+        )
+    return names
+
+
+def _chosen_only(e: dict, tune: bool) -> bool:
+    which = e.get("passes", "all")
+    if which not in ("all", "chosen"):
+        raise ScheduleError("passes must be all or chosen")
+    if tune and "passes" in e:
+        raise ScheduleError("passes does not go with tune: per_day: 0 records chosen passes only")
+    return which == "chosen"
+
+
+def _stations(raw: Any, config: Any) -> tuple[str, Any, list]:
+    """The station of a schedule, and those that take its place on other radios."""
+    names = raw if isinstance(raw, list) else [raw]
+    if not 1 <= len(names) <= MAX_STATIONS:
+        raise ScheduleError(f"station takes one name, or a list of up to {MAX_STATIONS}")
+    found: list[Any] = []
+    for name in names:
+        st = config.stations.get(name) if isinstance(name, str) else None
+        if st is None:
+            raise ScheduleError(f"unknown station {name!r}")
+        if getattr(st, "manual_only", False):
+            raise ScheduleError(f"station {name!r} requires a manual start")
+        if any(st.device == f.device for f in found):
+            raise ScheduleError(f"station {name!r} uses {st.device} too: name one for each radio")
+        found.append(st)
+    return names[0], found[0], found[1:]
 
 
 def _yes_no(e: dict, key: str, default: bool) -> bool:
@@ -336,7 +407,10 @@ def element_source(config: Any, tle_file: str | None = None) -> satpass.ElementS
     local = raw.get("tle_file")
     catalog = satcatalog.load(config)
     return satpass.ElementSource(
-        numbers={n: s.norad for s in catalog.satellites for n in s.names},
+        numbers={
+            **weathersats.numbers(),
+            **{n: s.norad for s in catalog.satellites for n in s.names},
+        },
         file=tle_file or (native(local) if local else None),
         cache_dir=native(raw.get("cache_dir") or "/var/lib/sdrbox/tle"),
         max_age=parse_duration(max_age).total_seconds(),
@@ -374,6 +448,7 @@ class Run:
     # says so (running booked picked priority first).
     lost_to: str | None = None
     rule: str | None = None
+    slot: datetime | None = None  # when it would start had nothing been in its way
     # How it went:
     began: datetime | None = None  # its station started
     tries: int = 0  # starts after its program ended
@@ -386,7 +461,7 @@ class Run:
 
     @property
     def id(self) -> str:
-        return f"{self.schedule}@{self.start.astimezone(UTC):%Y%m%dT%H%M%SZ}"
+        return f"{self.schedule}@{(self.slot or self.start).astimezone(UTC):%Y%m%dT%H%M%SZ}"
 
     @property
     def title(self) -> str:
@@ -451,6 +526,20 @@ def _overflow_base(manager: Any, station: str) -> tuple[dict[str, int], int] | N
     return None
 
 
+def _broadcasts(
+    s: Schedule, name: str, sat: weathersats.Satellite, start: datetime, end: datetime
+) -> list[satpass.Pass]:
+    """What a satellite that stands still sends by its timetable, as passes."""
+    assert s.location is not None and sat.lon is not None
+    up = round(weathersats.direction(sat.lon, s.location)[0], 1)
+    if up < max(s.min_elevation, s.horizon):
+        raise satpass.SatError(f"{name} stands only {up:g}° high here: below min_elevation")
+    return [
+        satpass.Pass(name, t0, t1, up, t0, False)
+        for t0, t1, _ in weathersats.broadcasts(sat, start, end, s.services)
+    ]
+
+
 def _same_run(a: Run, b: Run) -> bool:
     """Two runs of one schedule (and satellite) that overlap: one occurrence."""
     return (
@@ -502,6 +591,8 @@ class Scheduler:
         self.retrying: dict[str, tuple[Run, datetime]] = {}
         self._pass_cache: dict[str, tuple[datetime, datetime, list[satpass.Pass]]] = {}
         self._next: datetime | None = None  # when a run starts or ends
+        # device -> (run that ended, the next one): what lent the radio waits for both
+        self.between: dict[str, tuple[Run, Run]] = {}
         # Set by satplan.py: how promising a pass is, and what people chose.
         self.rate: Callable[[Schedule, satpass.Pass], float] = lambda s, p: p.max_elevation / 90
         self.chosen: Callable[[Schedule, satpass.Pass], bool | None] = lambda s, p: None
@@ -561,7 +652,9 @@ class Scheduler:
         return at is not None and self.now() - at >= self.elements_refresh
 
     def _fetch_orbits(self) -> dict[str, satpass.Orbit]:
-        names = sorted({n for s in self.schedules for n in s.satellites})
+        # One that stands still needs no orbit: its place is in the list.
+        still = {n for w in weathersats.satellites() if w.lon is not None for n in w.names}
+        names = sorted({n for s in self.schedules for n in s.satellites} - still)
         if not names:
             return {}
         src = self.elements or element_source(self.config)
@@ -635,10 +728,13 @@ class Scheduler:
             c0, c1 = start - timedelta(hours=2), end + timedelta(hours=12)
             found: list[satpass.Pass] = []
             for sat in s.satellites:
-                orbit = orbits.get(sat)
-                if orbit is None:
-                    continue
+                known, orbit = weathersats.find(sat), orbits.get(sat)
                 try:
+                    if known and known.lon is not None:
+                        found += _broadcasts(s, sat, known, c0, c1)
+                        continue
+                    if orbit is None:
+                        continue
                     for p in satpass.passes(orbit, s.location, c0, c1, s.min_elevation, s.horizon):
                         found.append(replace(p, satellite=sat))
                 except satpass.SatError as exc:
@@ -660,7 +756,26 @@ class Scheduler:
             )
             for p in found
         ]
-        if s.tune:
+        if not s.tune:
+            # A satellite may have a dish schedule of chosen passes beside this one, which
+            # records all: a pass that somebody chose is meant for the dish.
+            others = {
+                weathersats.find(n)
+                for o in self.schedules
+                if o.enabled and o.chosen_only and not s.chosen_only
+                for n in o.satellites
+            }
+            keep = []
+            for run, p in zip(runs, found, strict=True):
+                wanted = self.chosen(s, p)
+                if wanted and weathersats.find(p.satellite) in others - {None}:
+                    wanted = None
+                if wanted:
+                    run.picked, run.priority = True, PICKED
+                if wanted or (wanted is None and not s.chosen_only):
+                    keep.append(run)
+            runs = keep
+        else:
             for run, p in zip(runs, found, strict=True):
                 run.worth = self.rate(s, p)
                 wanted = self.chosen(s, p)
@@ -714,23 +829,79 @@ class Scheduler:
             for level in sorted({r.priority for r in runs}, reverse=True):
                 for r in free:
                     if r.priority == level:
-                        self._settle(r, accepted)
-                self._choose([r for r in tuned if r.priority == level], accepted)
+                        self._settle(r, accepted, now)
+                self._choose([r for r in tuned if r.priority == level], accepted, now)
             if not everything:
                 tuned = [r for r in tuned if r.status in ("planned", "retrying")]
             shown = [*free, *tuned, *mine]
             return sorted(shown, key=lambda r: (r.start, r.schedule))
 
-    def _settle(self, r: Run, accepted: list[Run]) -> None:
+    def _there(self, device: str) -> bool:
+        """Whether a radio is plugged in, as far as anybody knows."""
+        resolved = getattr(self.manager, "resolved", None)
+        r = resolved.get(device) if isinstance(resolved, dict) else None
+        return r is None or r.device is not None
+
+    def _choices(self, r: Run) -> list[tuple[str, str]]:
+        """Where a run may go: (station, radio), the first free one wins."""
+        s, first = self.by_name.get(r.schedule), (r.station, r.device)
+        if s is None or not s.others or r.booking or r.manual:
+            return [first]
+        retry = self.retrying.get(r.id)
+        if retry is not None and retry[0].previous:  # it stopped something there already
+            return [(retry[0].station, retry[0].device)]
+        # A radio that is not plugged in comes last: it may be back in time.
+        return sorted([(s.station, s.device), *s.others], key=lambda c: not self._there(c[1]))
+
+    def _shorten(self, r: Run, accepted: list[Run], now: datetime) -> bool:
+        """Give a run the longest time its radio is free for, if that is long enough."""
+        s = self.by_name.get(r.schedule)
+        if s is None or s.at_least is None or r.booking or r.manual:
+            return False
+        best: tuple[timedelta, datetime, datetime, Run] | None = None
+        taken = sorted((a for a in accepted if a.device == r.device), key=lambda a: a.start)
+        begin, before = r.start, None
+        for a in [a for a in taken if a.start < r.end and r.start < a.end]:
+            if a.start > begin:
+                part = (a.start - max(begin, now), begin, a.start, before or a)
+                best = max(best, part, key=lambda p: p[0]) if best else part
+            begin, before = max(begin, a.end), a
+        if before is not None and r.end > begin:
+            part = (r.end - max(begin, now), begin, r.end, before)
+            best = max(best, part, key=lambda p: p[0]) if best else part
+        if best is None or best[0] < s.at_least:
+            return False
+        _, start, end, other = best
+        r.reason = f"shortened, {other.title} has {r.device} "
+        r.reason += f"until {self.hhmm(other.end)}" if start > r.start else f"from {self.hhmm(end)}"
+        r.slot, r.start, r.end = r.start, start, end
+        return True
+
+    def _settle(self, r: Run, accepted: list[Run], now: datetime) -> None:
         """Take a run into the plan, or say what is in its way."""
-        clash = next(
-            (
-                a
-                for a in accepted
-                if a.device == r.device and a.start < r.end and r.start < a.end
-            ),
-            None,
-        )  # fmt: skip
+        first, clash = None, None
+        choices = self._choices(r)
+        for station, device in choices:
+            r.station, r.device = station, device
+            clash = next(
+                (
+                    a
+                    for a in accepted
+                    if a.device == r.device and a.start < r.end and r.start < a.end
+                ),
+                None,
+            )  # fmt: skip
+            if clash is None:
+                break
+            first = first or clash
+        else:
+            for station, device in choices:
+                r.station, r.device = station, device
+                if self._shorten(r, accepted, now):
+                    clash = None
+                    break
+            else:
+                (r.station, r.device), clash = choices[0], first
         if clash is None:
             accepted.append(r)
             retry = self.retrying.get(r.id)
@@ -751,7 +922,7 @@ class Scheduler:
             why = f"priority {clash.priority}"
         r.reason = f"overlaps {clash.schedule} on {r.device} ({why})"
 
-    def _choose(self, runs: list[Run], accepted: list[Run]) -> None:
+    def _choose(self, runs: list[Run], accepted: list[Run], now: datetime) -> None:
         """The most promising passes of schedules that tune for each one.
 
         The best first. Every further pass of the same satellite counts less, so
@@ -772,7 +943,7 @@ class Scheduler:
             elif _most_in_a_day([*same, best.start], best.start) > limit:
                 best.status, best.reason = "left", f"{limit} better passes in 24 hours"
             else:
-                self._settle(best, accepted)
+                self._settle(best, accepted, now)
                 if best.status == "skipped":
                     best.status = "left"
                     other = next(
@@ -835,6 +1006,8 @@ class Scheduler:
         baseline = None
         if run.began is None and (first := self.retrying.get(run.id)) is not None:
             run.previous, run.was_free = first[0].previous, first[0].was_free
+        if run.began is None and (gap := self.between.pop(run.device, None)) is not None:
+            run.previous, run.was_free = gap[0].previous, gap[0].was_free
         before = run.previous
         try:
             kw: dict[str, Any] = {}
@@ -955,9 +1128,15 @@ class Scheduler:
         elif run.was_on and m.timed_failure(run.station) is None:
             result = f"done, {run.station} goes on as before"
         else:
+            nxt = self._soon(run, now)
+            back_to = None if nxt else run.previous
             with origin.by("booking" if run.booking else "schedule", run.note or run.schedule):
-                result = m.finish_timed(run.station, run.device, run.previous)
-            if run.was_free and self._idle(run.device):
+                result = m.finish_timed(run.station, run.device, back_to)
+            if nxt is not None and self._idle(run.device):
+                self.between[run.device] = (run, nxt)
+                result = f"{reason or 'done'}, {run.device} waits for {nxt.title} at "
+                result += self.hhmm(nxt.start)
+            elif run.was_free and self._idle(run.device):
                 m.freed.add(run.device)
         if run.booking and run.station not in m.config.stations:
             m.quick.pop(run.station, None)
@@ -972,6 +1151,29 @@ class Scheduler:
                     run.run_overflows = after - before
         self._note(f"{run.schedule}: {result}")
         m.emit("run_finished", run=run)
+
+    def _soon(self, run: Run, now: datetime) -> Run | None:
+        """The run that needs this radio in a moment, so that nothing comes back until then."""
+        if not run.previous and not run.was_free:
+            return None
+        with automation_session(self.manager) as tx:
+            if tx is not None:
+                return None
+        for r in self.plan(now, SHORT_BREAK, wait=False):
+            if r.device == run.device and r.status == "planned" and r.start - now <= SHORT_BREAK:
+                return None if r.station == run.previous else r
+        return None
+
+    def _end_breaks(self, now: datetime) -> None:
+        """Give a radio back when the run it waited for does not come."""
+        for device, (run, nxt) in list(self.between.items()):
+            if now >= nxt.start + self.start_retry or not any(
+                r.id == nxt.id and r.device == device for r in self.plan(now, SHORT_BREAK)
+            ):
+                del self.between[device]
+                self._put_back(run)
+                if run.was_free and self._idle(device):
+                    self.manager.freed.add(device)
 
     def _unstarted(self, run: Run) -> None:
         """A final decision, never a forecast or a start that will be retried."""
@@ -1099,6 +1301,7 @@ class Scheduler:
                         ahead.append(due)
                     elif now < run.end:
                         self._begin(run, now)
+            self._end_breaks(now)
             ahead += [r.end for r in self.held()]
             self._next = min(ahead, default=None)
             # forget old history
@@ -1130,13 +1333,16 @@ class Scheduler:
             raise KeyError(name)
         now = now or self.now()
         with self._lock:
-            busy = next((r for r in self.held() if r.device == s.device), None)
-            if busy is not None:
-                raise ScheduleError(f"{s.device} is busy with {busy.title}")
+            busy = {r.device: r for r in self.held()}
+            choices = [(s.station, s.device), *s.others]
+            free = [c for c in choices if c[1] not in busy]
+            if not free:
+                raise ScheduleError(f"{s.device} is busy with {busy[s.device].title}")
+            station, device = min(free, key=lambda c: not self._there(c[1]))
             run = Run(
                 s.name,
-                s.station,
-                s.device,
+                station,
+                device,
                 now,
                 now + (s.duration or DEFAULT_MANUAL),
                 s.priority,
@@ -1151,10 +1357,10 @@ class Scheduler:
                 run.satellite, run.max_elevation = best.satellite, best.max_elevation
                 run.worth, run.end = max(best.worth or 0, 0), best.end
             run.end = min(
-                [run.end, *(b.start for b in self.booked() if b.device == s.device and b.end > now)]
+                [run.end, *(b.start for b in self.booked() if b.device == device and b.end > now)]
             )
             if run.end <= now:
-                raise ScheduleError(f"{s.device} is booked now")
+                raise ScheduleError(f"{device} is booked now")
             self._begin(run, now)
             if run.status == "failed":
                 raise ScheduleError(run.reason or "failed")
@@ -1174,6 +1380,7 @@ class Scheduler:
                     "name": s.name,
                     "station": s.station,
                     "device": s.device,
+                    "others": [{"station": n, "device": d} for n, d in s.others],
                     "kind": s.kind,
                     "priority": s.priority,
                     "enabled": s.enabled,
@@ -1218,6 +1425,7 @@ class SchedulerExtension(Extension):
 
     def attach(self, manager: Any) -> None:
         manager.subscribe("reloaded", self._reloaded)
+        manager.subscribe("moved", self._reloaded)
         manager.subscribe("started", self._changed)
         manager.subscribe("stopped", self._changed)
         # Automation (autopilot.py) leaves radios with a run in progress alone.
@@ -1337,6 +1545,9 @@ def cmd_list(args, out) -> int:
     if not schedules:
         out.write("No schedules in the stations file.\n")
         return 0
+    if not 0 < args.hours <= AHEAD_HOURS:
+        out.write(f"error: --hours takes a number above 0, up to {AHEAD_HOURS}\n")
+        return 2
     view = sch.upcoming(args.hours)
     fmt = "%Y-%m-%d %H:%M:%S"
 

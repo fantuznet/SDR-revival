@@ -148,7 +148,11 @@ flowchart LR
     recording (`sdrdsp reduce`) and runs SatDump on it, both at the lowest
     priority, and keeps `pass.json` and the pictures in
     `SDR_DATA/satellites/`. API: `/api/satpictures`; CLI: `sdrbox satpictures`
-    ([satellite-pictures.md](satellite-pictures.md)).
+    ([satellite-pictures.md](satellite-pictures.md)). Which signal a satellite sends on
+    which frequency, and when, is in `weathersats.yaml` (`weathersats.py`): the
+    scheduler, the decoder, the Point page and the panel **Weather satellites** share it.
+    API: `/api/weathersats`; CLI: `sdrbox weathersats`
+    ([weather-satellites.md](weather-satellites.md)).
     A schedule with `satellites: amateur` takes them from the list in
     `satellites.yaml` (`satcatalog.py`). The **pass planner** (`satplan.py`)
     rates every pass, the scheduler takes the best ones and tunes the station

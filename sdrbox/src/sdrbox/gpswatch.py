@@ -79,7 +79,9 @@ def make_extension(args, config, manager):
                     return {"state": "unknown", "verdict": NOTHING, "aircraft": 0,
                             "areas": [], "hours": [], "capped": False}  # fmt: skip
                 argv = ["run", NAME, str(path)]
-                if home := location_of(getattr(config, "sections", None) or {}):
+                if home := location_of(
+                    getattr(getattr(manager, "config", config), "sections", None) or {}
+                ):
                     argv += ["--set", f"home={home[0]}:{home[1]}"]
                 res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot)["result"]
             return {**res, "capped": capped or bool(res.get("capped"))}

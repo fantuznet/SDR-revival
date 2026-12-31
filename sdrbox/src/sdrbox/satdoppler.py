@@ -37,9 +37,11 @@ from itertools import pairwise
 from statistics import median
 from typing import Any
 
-from . import satcatalog, satpass
+from . import satcatalog, satorbit, satpass
 
 GROUP = "satnogs"  # CelesTrak's list of the satellites that SatNOGS stations listen to
+NEW = "last-30-days"  # and of what was launched lately, for a signal that no other list has
+SILENT = ("STARLINK", "ONEWEB", "KUIPER", "QIANFAN", "GUOWANG", " DEB", " R/B")  # not heard here
 STEP_S = 5.0
 MARGIN_S = 60.0  # of a curve before and after the recording: a satellite may be early or late
 UP = -1.0  # degrees: lower than this it is not heard
@@ -95,6 +97,7 @@ class Curve:
             raise ValueError("a curve needs two values and a step")
         self.name, self.start, self.step, self.share = name, start, step, share
         self.age, self.norad = age, norad  # days since the orbit was measured; its number
+        self.period_s: float | None = None  # of a circle that was made to fit
 
     def at(self, t: float) -> float:
         """Smooth between the values (Catmull and Rom), level beyond them."""
@@ -175,9 +178,12 @@ def gather(
     named = [(names.get(o.catnr) or plain(o.name), o) for o in [*first, *known.values()]]
     found = curves(named, place, began, seconds)
     up = {c.norad for c in found}
+    new = [(plain(o.name), o) for o in source.group(NEW)[:MAX_ORBITS] if o.catnr not in known
+           and not (own and o.catnr == own.norad) and not any(s in o.name.upper() for s in SILENT)]  # fmt: skip
     sends = {s.name: sorted({d.freq for d in s.downlinks}) for s in catalog.satellites}
     return {
         **to_doc(found, mine, place, began, seconds),
+        "new": to_doc(curves(new, place, began, seconds), None, place, began, seconds)["curves"],
         "own": own.name if own else None,
         "sends": {names[n]: sends[names[n]] for n in up if n in names},
         "known": len(named),
@@ -191,9 +197,10 @@ def to_doc(
     began: datetime,
     seconds: float,
 ) -> dict:
-    sky = []
+    sky, lit = [], []
     for k in range(int(seconds / 10) + 2 if own else 0):
         at = began + timedelta(seconds=10 * k)
+        lit.append(own.sunlit(at))
         up, az = satpass.look_angles(own.teme(at), place, at)
         sky.append([10 * k, round(az, 1), round(up, 1), round(own.distance(place, at), 1)])
     return {
@@ -209,6 +216,8 @@ def to_doc(
             for c in found
         ],
         "sky": sky,
+        "sunlit": round(sum(lit) / len(lit), 2) if lit else None,
+        "place": [place.lat, place.lon, place.alt],  # a station may move (moving.py)
     }
 
 
@@ -567,7 +576,9 @@ def circle(shape: Shape, seconds: float) -> Curve:
         u = turn * (i * STEP_S - MARGIN_S - at)
         far = math.sqrt(RADIUS**2 + a**2 - 2 * RADIUS * a * side * math.cos(u))
         share.append(-RADIUS * a * side * math.sin(u) * turn / far / satpass.LIGHT_KM_S)
-    return Curve("", -MARGIN_S, STEP_S, share)
+    curve = Curve("", -MARGIN_S, STEP_S, share)
+    curve.period_s = math.tau * TURNS / turn
+    return curve
 
 
 def circles(seconds: float) -> list[tuple[Shape, Curve]]:
@@ -787,6 +798,8 @@ def report(got: dict, orbits: dict, lookup: Lookup | None = None) -> dict:
     own = orbits.get("own")
     senders = Senders(orbits.get("sends"), lookup)
     fits, left = tracks(got["looks"], middle, seconds, found, own, senders)
+    new = from_doc({**orbits, "curves": orbits.get("new") or []})
+    fits = [f if f.curve.name else _launched(f, new, middle) for f in fits]
     sky = orbits.get("sky") or []
     out = []
     for f in fits:
@@ -811,7 +824,12 @@ def report(got: dict, orbits: dict, lookup: Lookup | None = None) -> dict:
             row["sender"] = f.sender["what"]
             row["offset_hz"] = round(f.sent - known)
             row["ppm"] = round((f.sent - known) / known * 1e6, 2)
+        if turn := satorbit.turning(f.looks):
+            row["turn_s"], row["turn_db"] = turn
+        if row["expected"] and orbits.get("sunlit") is not None:
+            row["sunlit"] = orbits["sunlit"]
         if name:
+            row["new"] = f.curve.norad in {c.norad for c in new}
             row["age_days"] = f.curve.age
             if f.early_error < 2:
                 row["early_s"], row["early_error_s"] = round(f.early, 2), _short(f.early_error)
@@ -828,6 +846,8 @@ def report(got: dict, orbits: dict, lookup: Lookup | None = None) -> dict:
             guess = _unknown_distance(f)
             if guess:
                 row["nearest_km"], row["nearest_error_km"] = guess
+            if at is not None and f.curve.period_s:
+                row["again_s"] = round(at - f.early + f.curve.period_s, -1)
         ends = [k * STEP_S for k in range(int(seconds / STEP_S) + 1)]
         row["curve"] = [[t, round(f.sent * (1 + f.curve.at(t + f.early)) - middle)] for t in ends]
         if "offset_hz" in row:  # as the orbit and the known frequency have it
@@ -850,6 +870,17 @@ def report(got: dict, orbits: dict, lookup: Lookup | None = None) -> dict:
         "sky": sky,
         "left": len(left),
     }
+
+
+def _launched(f: Fit, new: list[Curve], middle: float) -> Fit:
+    """A signal without an orbit: is it one that was launched in the last weeks? Those of
+    one launch fly close together, so the next best ones are named with it."""
+    some = _best(f.looks, new, middle)
+    if not some or some[0].moments < 0.8 * f.moments or not some[0].fits():
+        return f
+    got = some[0]
+    got.others = _others(got, f.looks, new)
+    return got
 
 
 def _short(x: float) -> float | None:
@@ -881,7 +912,7 @@ def _unknown_distance(f: Fit) -> tuple[int, int] | None:
 BRIEF = (
     "satellite", "expected", "freq", "error_hz", "rms_hz", "moments", "offset_hz", "ppm",
     "early_s", "early_error_s", "age_days", "nearest_s", "nearest_km", "nearest_error_km",
-    "orbit_km", "every_s", "others", "sure", "sender",
+    "orbit_km", "every_s", "others", "sure", "sender", "turn_s", "turn_db", "sunlit", "again_s",
 )  # fmt: skip
 
 
@@ -977,8 +1008,21 @@ def sentences(t: dict, clock: Callable[[float], str] | None = None) -> list[str]
             if "orbit_km" in t:
                 text += f" (its orbit says {t['orbit_km']})"
         out.append(text)
+    if t.get("again_s") is not None:
+        when = clock(t["again_s"]) if clock else f"{t['again_s']:.0f} s"
+        out.append(
+            f"about one round later, near {when} (give or take 5 minutes), it may come again, "
+            "if it passed east of you; if west, about half a day later"
+        )
+    if t.get("new"):
+        out.append("launched in the last 30 days: the published orbit may be poor")
     if t.get("every_s"):
         out.append(f"sends every {t['every_s']:g} s")
+    if t.get("turn_s"):
+        out.append(
+            f"goes up and down by {2 * t['turn_db']:.0f} dB every {t['turn_s']:g} s: "
+            "it turns that fast, or half as fast"
+        )
     return out
 
 

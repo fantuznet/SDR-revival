@@ -20,7 +20,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-  const {measure, strongest, listen, tone, MAX_AGE_MS} = sdrboxMeter;
+  const {measure, strongest, listen, tone, MAX_AGE_MS, WIDE} = sdrboxMeter;
   const patch = sdrboxPatch, units = sdrboxUnits;
   const rad = (d) => d * Math.PI / 180, deg = (r) => r * 180 / Math.PI;
   const {wrap, diff} = sdrboxCompass;  // diff(a, b): how far a is to the right of b
@@ -33,6 +33,7 @@
   const GRID = 5, BINS = 360 / GRID;  // as pointing.py
   const C = 299792.458;  // km/s
   const ON_AIM = 4;  // degrees: nobody holds an antenna steadier
+  const LOSES_1DB = 0.29;  // of a dish's beam width: so far off costs 1 dB
   const PULSE_MS = 1500;  // a signal that comes and goes counts with its strongest moment in this time
   const POST_MS = 8000;  // no answer in this time: the box is out of reach
   const OLD_DAYS = 14;  // orbital elements older than this may be a beam's width off
@@ -107,7 +108,7 @@
   const KEY = "sdrbox.point";
   const kept = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch { return {}; } })();
   const prefs = {radio: "", freq: 145.5, width: 12500, span: 40, gain: 30, lastGain: 30, tone: "off", mode: "hunt",
-    signal: "steady", mount: "top", correction: 0, step: 30, turns: 1, up: "north", hunt: "", sure: "8", ...kept};
+    signal: "steady", mount: "top", correction: 0, step: 30, turns: 1, up: "north", hunt: "", sure: "8", dish: 0, lift: 0, ...kept};
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch { /* private mode */ } };
 
   let box = null;  // /api/point: home, declination, sun, sweeps, demo
@@ -189,7 +190,7 @@
   // signal near the channel, when it is not in the middle of it.
   let near = null;
   function beside() {
-    const found = rows.length < 10 || sweep ? null : strongest(rows), off = found ? found.freq - tuned() : 0;
+    const found = rows.length < 10 || sweep || prefs.width > WIDE ? null : strongest(rows), off = found ? found.freq - tuned() : 0;
     const reach = Math.max(15e3, tuned() * 3e-5);
     near = found && found.over > 10 && Math.abs(off) > prefs.width * 0.3 && Math.abs(off) <= reach ? Math.round(found.freq / shift() / 100) / 1e4 : null;
     $("m-near").hidden = near === null;
@@ -199,13 +200,13 @@
 
   // An overdriven radio shows less than there is, and the strongest direction the
   // least. Half a second of it: less gain, by itself. True when it starts anew.
-  let warned = false;
+  let warned = false, along = false;  // along: the meter reads what a station records
   function tooStrong() {
     loud = cur.hot ? loud + 1 : 0;
     if (!loud) { if (warned) { warned = false; say("m-info", ""); } return false; }
-    if (sweep || prefs.gain === "auto" || prefs.gain <= 0) {
+    if (sweep || along || prefs.gain === "auto" || prefs.gain <= 0) {
       warned = true;
-      say("m-info", `Too strong for the radio: ${prefs.gain === 0 ? "put an attenuator in the cable" : "less gain, or an attenuator"}.`, true);
+      say("m-info", `Too strong for the radio: ${along ? "lower the gain of the station" : prefs.gain === 0 ? "put an attenuator in the cable" : "less gain, or an attenuator"}.`, true);
       return false;
     }
     if (loud < 5) return false;
@@ -246,7 +247,7 @@
     if (!(prefs.freq > 0)) { say("m-info", "Type the frequency in MHz.", true); $("m-set").open = true; return; }
     stop();
     const mine = meter = listen({radio: prefs.radio, freq: prefs.freq * 1e6, gain: prefs.gain, width: prefs.width}, {
-      start(head) { noLevel(); say("m-info", because || (head.source === "simulated" ? (box?.demo ? `Simulated: a made-up Yagi, and a transmitter at ${box.demo.bearing}°.` : "Simulated radio.") : "")); if (outbox.length) send(); },
+      start(head) { noLevel(); along = head.source === "growing"; say("m-info", because || (along ? "The radio records: the meter reads along, with the gain of its station." : "") || (head.source === "simulated" ? (box?.demo ? `Simulated: a made-up Yagi, and a transmitter at ${box.demo.bearing}°.` : "Simulated radio.") : "")); if (outbox.length) send(); },
       row: onRow,
       lost() { noLevel(); say("m-info", "Connection lost. Trying again…", true); },
       over: () => { if (meter === mine) stop(); },
@@ -261,13 +262,16 @@
   let again = 0;
   function restart() { if (meter && !again) again = setTimeout(() => { again = 0; if (meter) start(); }, 500); }
 
+  const usable = (d) => d.ok || !!d.recording;
   async function radios() {
     let r;
     try { r = await api("/api/spectrum/sources"); } catch { return; }
     if (!r.ok) { say("m-info", "The live spectrum is off on this box (--no-spectrum), so there is no meter. Bearings can still be saved.", true); return; }
     const list = (await r.json()).devices;
-    patch($("m-radio"), list.map((d) => `<option value="${esc(d.name)}" ${d.ok ? "" : "disabled"}>${esc(d.name)} (${esc(d.driver)})${d.ok ? "" : " · " + esc(d.why)}</option>`).join("") || `<option value="" disabled>no radios</option>`);
-    if (!list.some((d) => d.ok && d.name === prefs.radio)) prefs.radio = list.find((d) => d.ok)?.name || "";
+    patch($("m-radio"), list.map((d) => `<option value="${esc(d.name)}" ${usable(d) ? "" : "disabled"}>${esc(d.name)} (${esc(d.driver)})${d.ok ? "" : d.recording ? ` · records ${+(d.recording.freq / 1e6).toFixed(4)} MHz, the meter reads along` : " · " + esc(d.why)}</option>`).join("") || `<option value="" disabled>no radios</option>`);
+    // A recording in which the frequency lies comes first: that is the pass somebody aims for.
+    const holds = (d) => d.recording && Math.abs(prefs.freq * 1e6 - d.recording.freq) < d.recording.rate / 2;
+    if (!list.some((d) => usable(d) && d.name === prefs.radio)) prefs.radio = (list.find(holds) || list.find((d) => d.ok))?.name || "";
     $("m-radio").value = prefs.radio;
     settings();
   }
@@ -332,7 +336,7 @@
   // north; `truly` makes it a bearing from true north, with the person's correction.
   const compass = {on: false, made: null, wait: 0, said: 0};
   const truly = (magnetic) => wrap(magnetic + (box?.declination || 0) + prefs.correction);
-  function byCompass() { const at = compass.made?.last; if (at) point(truly(at.b), at.el); }
+  function byCompass() { const at = compass.made?.last; if (at) point(truly(at.b), at.el === null || at.el === undefined ? at.el : at.el + prefs.lift); }
   function turned(e) {
     if (!compass.on) return;
     const t = performance.now(), got = compass.made.feed(e, t);
@@ -482,7 +486,7 @@
           out += `<circle cx="${at(p[1], sky(p[2]))[0].toFixed(1)}" cy="${at(p[1], sky(p[2]))[1].toFixed(1)}" r="3" style="fill:var(--accent)"/><text x="${x.toFixed(1)}" y="${y.toFixed(1)}">${name}</text>`;
         }
         const s = satAt(now());
-        if (s) { const [x, y] = at(s.az, sky(s.el)); out += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" style="fill:var(--accent);stroke:var(--card)" stroke-width="2"><title>${esc(sat.name)}</title></circle>`; }
+        if (s) { const [x, y] = at(s.az, sky(s.el)); out += (beam() ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${Math.max(9, R * beam() / 180).toFixed(1)}" fill="none" style="stroke:var(--ok)" stroke-dasharray="3 2"><title>The beam of the dish</title></circle>` : "") + `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" style="fill:var(--accent);stroke:var(--card)" stroke-width="2"><title>${esc(sat.name)}</title></circle>`; }
       }
     } else if (mode === "sweep") {
       if (compared) out += outline(compared.result.curve, "two");
@@ -531,8 +535,8 @@
     if (to) {
       const off = diff(to.bearing, bearing), up = tilt !== null && to.el !== undefined ? to.el - tilt : null;
       const ways = [];
-      if (Math.abs(off) > ON_AIM) ways.push(`${off > 0 ? "right" : "left"} ${Math.round(Math.abs(off))}°`);
-      if (up !== null && Math.abs(up) > ON_AIM) ways.push(`${up > 0 ? "up" : "down"} ${Math.round(Math.abs(up))}°`);
+      if (Math.abs(off) * (up === null ? 1 : Math.cos(rad(to.el))) > within()) ways.push(`${off > 0 ? "right" : "left"} ${Math.round(Math.abs(off))}°`);
+      if (up !== null && Math.abs(up) > within()) ways.push(`${up > 0 ? "up" : "down"} ${Math.round(Math.abs(up))}°`);
       text = ways.length ? `Turn ${ways.join(", ")}` : "On the aim";
       sub = to.label;
     }
@@ -600,6 +604,9 @@
     const flat = Math.abs(diff(to.bearing, bearing));
     return tilt !== null && to.el !== undefined ? Math.hypot(flat * Math.cos(rad(to.el)), to.el - tilt) : flat;
   }
+  // The beam of a dish (degrees between its 3 dB points), null without one.
+  const beam = () => mode === "sat" && prefs.dish > 0 && prefs.freq > 1000 ? 70 * (C / 1e3 / prefs.freq) / (prefs.dish / 100) : null;
+  const within = () => Math.min(12, Math.max(1.5, (beam() || ON_AIM / LOSES_1DB) * LOSES_1DB));
   const toward = (lat, lon) => { const me = here(); return me ? sdrboxPlace.between([me.lat, me.lon], [lat, lon]) : null; };
 
   function choices() {
@@ -981,6 +988,15 @@
     say("p-info", sat.why || "");
     follow(); passList(); draw();
   }
+  $("p-now").onclick = (e) => {
+    const [freq, width] = (e.target.dataset.signal || "").split("|").map(Number);
+    if (!freq || sweep) return;
+    prefs.freq = freq / 1e6; prefs.width = width; save(); settings(); forgetTrace(); follow(); radios(); restart();
+  };
+  for (const [id, key, lo, hi] of [["p-dish", "dish", 0, 1000], ["p-lift", "lift", -60, 60]]) {
+    $(id).value = prefs[key] || "";
+    $(id).onchange = (e) => { prefs[key] = Math.min(hi, Math.max(lo, parseFloat(e.target.value) || 0)); e.target.value = prefs[key] || ""; save(); byCompass(); follow(); draw(); };
+  }
   $("p-list").onclick = (e) => { const n = e.target.dataset.sat; if (n) pick(n); };
   function follow() {
     if (!sat?.track.length) { patch($("p-now"), `<div class="muted small">Choose a satellite:</div>`); return; }
@@ -993,6 +1009,8 @@
       html += `<div class="stats">${cell("Direction", way(s.az))}${cell("Height", `${Math.round(s.el)}°`)}${cell("Distance", units.dist(s.km, 0))}${cell("Doppler", `${shift < 0 ? "−" : "+"}${(Math.abs(shift) / 1e3).toFixed(2)} kHz`)}</div>
         <div class="small muted">The meter listens at ${(tuned() / 1e6).toFixed(4)} MHz, for ${+prefs.freq.toFixed(4)} MHz sent.${hill !== null && s.el < hill ? ` <span class="warn-text">Behind the terrain, which is ${Math.round(hill)}° high there.</span>` : ""}</div>`;
     } else html += `<div class="stats">${cell("Rises at", way(sat.aos_az))}${cell("Up to", `${Math.round(sat.max_elevation)}°`)}${cell("Highest at", way(sat.max_az))}${cell("Sets at", way(sat.los_az))}</div>`;
+    if (sat.signals?.length) html += `<div class="row small" style="margin-top:6px">Listen to ${sat.signals.map((g) => `<button class="small" data-signal="${g.freq}|${g.width}" aria-pressed="${Math.abs(g.freq - prefs.freq * 1e6) < 1e3 && prefs.width === g.width}">${esc(g.name)}, ${+(g.freq / 1e6).toFixed(4)} MHz</button>`).join(" ")}</div>`;
+    if (beam()) html += `<div class="small muted">A dish of ${prefs.dish} cm has a beam of ${beam().toFixed(0)}° here. Within ${within().toFixed(0)}° of the satellite it loses less than 1 dB.</div>`;
     if (sat.age_days > OLD_DAYS) html += `<div class="note warn">The orbit is ${Math.round(sat.age_days)} days old: the satellite may come some seconds earlier or later than this. The box reads new ones when it is online.</div>`;
     if (Math.abs(skew) > 3000) html += `<div class="note warn">The clocks of this phone and the box are ${Math.round(Math.abs(skew) / 1000)} s apart. This page goes by the box's: check it when the box has no internet.</div>`;
     patch($("p-now"), html);
@@ -1082,6 +1100,8 @@
     if (f > 0 && f < 7e9) prefs.freq = f > 1e5 ? f / 1e6 : f;
     if (q.get("radio")) prefs.radio = q.get("radio").slice(0, 80);
     if (/^[A-Za-z0-9][\w.-]{0,39}$/.test(q.get("hunt") || "")) { prefs.hunt = q.get("hunt"); mode = "hunt"; }
+    const w = parseFloat(q.get("width"));
+    if ([...$("m-width").options].some((o) => +o.value === w)) prefs.width = w;
     if (["hunt", "sweep", "sat", "check"].includes(q.get("mode"))) mode = q.get("mode");
     if (q.get("sat")) mode = "sat";
     const b = parseFloat(q.get("bearing"));
@@ -1095,7 +1115,9 @@
   let timers = [], tried = 0;
   async function begin() {
     timers.forEach(clearInterval);
-    await Promise.all([refresh(), radios(), loadHunt(prefs.hunt), ask("/api/point/aims").then((a) => { aims = a; }).catch(() => {})]);
+    // The box reads its whole reception for these, which can take long: nothing waits for them.
+    ask("/api/point/aims").then((a) => { aims = a; seen(); }).catch(() => {});
+    await Promise.all([refresh(), radios(), loadHunt(prefs.hunt)]);
     seen();  // the hunt may have come before the place it is seen from
     if (link?.aim) { $("a-what").value = "typed"; aimed(); }
     if (link?.sat) await pick(link.sat);

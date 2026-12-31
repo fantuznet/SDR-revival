@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import faults, fileio
+from . import faults, fileio, online
 from .fileio import FileBoundaryError, read_regular_bytes_rooted
 from .hamlocal import rfmap_folder
 from .invent import PanelError, Slot, sdrdsp_json
@@ -49,7 +49,7 @@ class Directory:
         self.folder = None
         with contextlib.suppress(ImportError):
             self.folder = rfmap_folder(args)
-        self.offline = bool(
+        self._never = bool(
             getattr(args, "spacewx_offline", False)
             or getattr(args, "spacewx_from_dir", None)
             or getattr(args, "simulate", None) is not None
@@ -62,6 +62,10 @@ class Directory:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
+
+    @property
+    def offline(self):
+        return self._never or online.off()
 
     def _enabled(self):
         if not self.folder:
@@ -89,7 +93,7 @@ class Directory:
         if not self.folder:
             reason = "Install sdrdsp or set --rfmap-dir to use the repeater directory."
         elif self.offline:
-            reason = f"{self.name} downloads are off in offline, demo and saved-response modes."
+            reason = f"{self.name} downloads are off (System page, What goes online) or in offline, demo and saved-response modes."
         elif not location:
             reason = "Save the box position to find nearby repeaters."
         updated = self._mtime(f"{self.source}.json") if self.folder else None
@@ -194,7 +198,7 @@ class Directory:
         return 0
 
     def start(self):
-        if self.offline or not self.folder or (self._thread and self._thread.is_alive()):
+        if self._never or not self.folder or (self._thread and self._thread.is_alive()):
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name=self.source, daemon=True)

@@ -138,7 +138,7 @@ cannot update the DSP helper.
 | [FCC FM Query](https://www.fcc.gov/media/radio/fm-query) and [TV Query](https://www.fcc.gov/media/television/tv-query) (`rfmap register us-broadcast`) | United States: licensed FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Work of the US government, public domain |
 | [ISED spectrum licences, broadcast](https://open.canada.ca/data/en/dataset/508040d7-6fa9-46e4-afbc-aa61f3ca317e) (`rfmap register ca-broadcast`) | Canada: FM and TV stations with frequency or channel, power and call sign ([details](#united-states-and-canada)) | Open Government Licence - Canada |
 | [ACMA broadcast transmitters](#australia) (`rfmap register au-broadcast`) | Australia: FM, DAB+ and TV transmitters with frequency or channel, power and call sign | CC BY, credit "© Commonwealth of Australia (ACMA)" |
-| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`, and for FM also `station,pi`: [your own list](#your-own-list), or a regulator's rewritten to these columns | As published |
+| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind`, for FM also `station,pi` and for DAB+ `tii`: [your own list](#your-own-list), or a regulator's rewritten to these columns | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | Counted WiFi networks ([details](#wifi-networks)) | Your account, non-commercial |
 | This box's own WiFi card (panel: **WiFi → Count with this box's WiFi card**) | How many networks it hears where it stands | Yours |
@@ -263,6 +263,12 @@ transmitter and gives its distance: `station` is the name that the station
 shows, `pi` its RDS code. Both may be empty or left out. Without a station name
 the finder takes `name`. Several programmes of one mast are several lines. A
 line with the same place, name and frequency replaces the old one.
+
+For a DAB+ transmitter, `freq_mhz` is the middle of its block, and an optional column `tii` its
+own code in the network as main and sub, such as `12-3`. The antenna map tells the
+transmitters of one network apart by it ([known senders](inventions.md#known-senders)). Ofcom's
+`TxParamsDAB.csv` brings the codes when it has columns whose names begin with "TII Main" and
+"TII Sub"; that was not tried on the real file.
 
 #### French TV channels
 

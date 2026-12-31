@@ -259,18 +259,19 @@ class Calls(Extension):
             "running": self.running(),
             "latest": self.latest,
             "notes": region_notes(self.config),
-            "voice_script": self.voice_script(),
-            "voice_none": oscompat.WINDOWS and not self.demo,  # there is none for Windows yet
+            "voice_command": self.voice_command(),
             "terminal": terminal(self.demo),
             "demo": self.demo,
         }
 
-    def voice_script(self) -> str | None:
-        """The script that builds the voice decoder, where this box has it."""
+    def voice_command(self) -> str | None:
+        """What to type, before `dmr` or `tetra`, to build a voice decoder on this box."""
         if self.demo:
-            return f"scripts/{VOICE_SCRIPT}"
+            return f"sudo scripts/{VOICE_SCRIPT}"
+        if oscompat.WINDOWS:
+            return "sdrdsp calls codecs"
         path = self.manager.settings.scripts_dir / VOICE_SCRIPT
-        return str(path) if not oscompat.WINDOWS and path.is_file() else None
+        return f"sudo {path}" if path.is_file() else None
 
     def receivers(self) -> list[dict]:
         out = []

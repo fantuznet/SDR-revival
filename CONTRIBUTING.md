@@ -22,6 +22,26 @@ python3 -m venv .venv && .venv/bin/pip install -e './sdrbox[web,test,sat]' -r .g
 Everything runs without radios: `--simulate demo` fakes six radios (three RTL-SDR sticks, Airspy R2, bladeRF, HackRF) and
 prints sample decodes; `sdrdsp testsignal` writes recordings to receive from.
 
+## Your first contribution
+
+You need no radio, and no code for some of these:
+
+- **Report what your radio did** with a
+  [hardware report](https://github.com/fantuznet/SDR-revival/issues/new?template=hardware-report.yml).
+  A run that failed is worth as much as one that worked. Leave out your address,
+  your position and what you heard other people say.
+- **Try something on a radio that nobody has tried**:
+  [help wanted](https://github.com/fantuznet/SDR-revival/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22).
+  Each of these issues lists the steps.
+- **Pick a small task**:
+  [good first issues](https://github.com/fantuznet/SDR-revival/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22).
+  Say in the issue that you are on it, so that nobody does it twice.
+- **Correct a guide** that was wrong or hard to follow. For a small change, the pencil on
+  the page on GitHub is enough.
+
+Not sure where something belongs? Ask in
+[Discussions](https://github.com/fantuznet/SDR-revival/discussions).
+
 ## Pull requests
 
 - One topic per pull request, or one wave of related work when asked for;
@@ -38,6 +58,9 @@ prints sample decodes; `sdrdsp testsignal` writes recordings to receive from.
 - Shell scripts must pass shellcheck, Python ruff (`ruff.toml`), Markdown
   markdownlint. Never add anything that transmits outside `sdrdsp tx-test`
   and its guards ([gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only)).
+  The programs under `firmware/` for boards of their own, which the box never starts, are
+  licence-exempt devices and hold their band, power and time on the air in the code
+  ([weather sensor](firmware/weather-868/README.md)).
 
 ## Checks (CI)
 

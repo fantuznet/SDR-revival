@@ -192,6 +192,31 @@ def test_a_box_with_an_older_version_says_so(open_fleet, fleet_server):
     expect(page.locator(".fl-box", has_text="Older than")).to_have_count(1)
 
 
+def test_what_is_planned_on_all_boxes(open_fleet, fleet_server):
+    answer = answer_of(fleet_server)
+    here, attic, garden = answer["boxes"][:3]
+    assert attic["report"]["plan"] and here["report"]["plan"] == []
+    now = answer["now"]
+    run = {"radio": "airspy", "title": "airband-hour", "station": "airband", "status": "planned",
+           "start": now + 3600, "end": now + 7200, "booked": False}  # fmt: skip
+    here["report"]["plan"] = [run, {**run, "title": "over", "start": now - 60, "end": now - 1}]
+    garden["report"]["plan"] = None
+    page = open_fleet(answer)
+    show(page, "#p-fleet-plan")
+    expect(page.locator("#fl-plan .fl-lane")).to_have_count(3)  # one here, two in the attic
+    expect(page.locator("#fl-plan")).to_contain_text("METEOR-M2 4 (meteor)")
+    expect(page.locator("#fl-plan")).to_contain_text("left out")
+    expect(page.locator("#fl-plan .fl-lane-head").first).to_contain_text(here["name"])
+    expect(page.locator("#fl-plan")).to_contain_text("airband-hour (airband)")
+    expect(page.locator("#fl-plan")).not_to_contain_text("over")
+    expect(page.locator("#fl-plan-note")).to_contain_text(f"Not known of {garden['name']}")
+    page.get_by_text("As a list").click()
+    expect(page.locator("#fl-plan-table tr")).to_have_count(6)
+    seg = page.locator("#fl-plan .fl-seg").first
+    lane = seg.locator("xpath=..").bounding_box()
+    assert 0 < seg.bounding_box()["x"] - lane["x"] < lane["width"]
+
+
 def test_the_map_shows_what_the_other_boxes_heard(open_fleet, fleet_server):
     page = open_fleet()
     page.goto(fleet_server["url"] + "/map")
@@ -218,6 +243,8 @@ def test_what_another_box_says_is_only_text(open_fleet, fleet_server):
     b["report"]["radios"][1].update(name=NASTY, problem=NASTY)
     b["report"]["stations"][0].update(name=NASTY, device=NASTY, what=NASTY, error=NASTY)
     b["report"]["health"]["problems"][0].update(device=NASTY, check=NASTY, detail=NASTY)
+    b["report"]["plan"] = [{"radio": NASTY, "title": NASTY, "station": NASTY, "status": "planned",
+                            "start": answer["now"], "end": answer["now"] + 60, "booked": True}]  # fmt: skip
     answer["heard"] = [{"box": NASTY, "station": NASTY, "received": 1.0, "kind": NASTY,
                         "ident": NASTY, "label": NASTY, "text": NASTY}]  # fmt: skip
     page = open_fleet(answer)
@@ -227,6 +254,8 @@ def test_what_another_box_says_is_only_text(open_fleet, fleet_server):
     expect(card).to_have_attribute("data-old", "")
     expect(page.locator("#fl-stations")).to_contain_text(NASTY)
     expect(page.locator("#fl-heard")).to_contain_text(NASTY)
+    show(page, "#p-fleet-plan")
+    expect(page.locator("#fl-plan .fl-lane-head", has_text="onerror")).to_contain_text(NASTY)
     assert page.locator("main img").count() == 0
     assert page.evaluate("window.HACKED") is None
     # It does not answer now: nothing to press.

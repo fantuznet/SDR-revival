@@ -696,3 +696,109 @@ def test_a_box_without_a_setup_has_an_empty_list():
     assert set(idle(out)) == {k for k, s in SOURCES.items() if s.start}
     assert coverage.compass(0) == "N"
     eng.close()
+
+
+# ---------------------------------------------------------------- senders that are always on
+
+
+def look(kind, freq, found, rate=8000.0, seconds=60.0, **more):
+    return {"event": "invent", "name": "known-senders", "freq": freq, "rate": rate,
+            "seconds": seconds, "result": {"kind": kind, "senders": found, **more}}  # fmt: skip
+
+
+def test_the_frequency_says_what_the_experiment_looks_for():
+    def job(freq):
+        return jobs_of(station("sdrdsp", command="invent", name="known-senders"), lambda s: freq)
+
+    assert job(None) == [("nav", 113e6)]
+    assert job(77.5e3) == [("time", 77.5e3)] and job(14.1e6) == [("ncdxf", 14.1e6)]
+    assert job(227.36e6) == [("dab", 227.36e6)] and job(1626.27e6) == [("iridium", 1626.27e6)]
+    assert job(144.45e6) == [("beacon", 144.45e6)] and job(145.7e6) == [("repeater", 145.7e6)]
+    assert job(300e6) == [("", 300e6)]
+
+
+def test_time_senders_and_short_wave_beacons():
+    rows = [
+        (SEEN, JOB, look("time", 77.5e3, [{"name": "DCF77", "level_db": 31.0}])),
+        (SEEN + 60, JOB, look("time", 77.5e3, [])),
+        (SEEN + 300, JOB, look("ncdxf", 14.1e6, [
+            {"call": "OH2B", "lat": 60.3, "lon": 24.4, "steps": 4, "level_db": 20.0},
+            {"call": "4X6TU", "lat": 32.05, "lon": 34.8, "steps": 1, "level_db": 2.0}],
+            seconds=180.0)),
+    ]  # fmt: skip
+    out = told(engine(rows))
+    dcf = source(out, "time")
+    assert (dcf["n"], dcf["due"], dcf["heard"], dcf["who"], dcf["level"]) == (1, 2, 1, 1, 31.0)
+    assert 200 < dcf["km"] < 600 and row(out, "lw")
+    hf = source(out, "ncdxf")
+    # The ionosphere decides what arrives: nothing is missed there.
+    assert (hf["n"], hf["who"], hf["due"], hf["weak"]) == (2, 2, 0, [])
+    assert hf["level"] in (0.0, 30.0) and hf["km"] > 2000
+    assert {s for s in ("time", "ncdxf", "iridium") if s in idle(out)} == {"iridium"}
+
+
+def test_satellites_are_told_when_their_orbits_are_there(monkeypatch):
+    from sdrbox import knownsky
+
+    eng = engine([
+        (SEEN, JOB, look("iridium", 1626.27e6, [{}], 250e3, 20.0, t0=SEEN - 20)),
+        (SEEN + 20, JOB, look("orbcomm", 137.5e6, [{}], 800e3, 20.0, t0=SEEN)),
+        (SEEN + 40, JOB, look("inmarsat", 1541.45e6, [
+            {"frequency_hz": 1_541_450_000, "level_db": 11.0}], 48e3, 6.0)),
+    ])  # fmt: skip
+    asked = []
+    monkeypatch.setattr(part(eng), "_group", lambda name: asked.append(name) or ["an orbit"])
+    points = [knownsky.Point("A", 100.0, 60.0, True, 12.0), knownsky.Point("B", 200.0, 40.0, False, None),
+              knownsky.Point("C", 300.0, 1.0, False, None)]  # hardly above the land  # fmt: skip
+    monkeypatch.setattr(knownsky, "iridium", lambda *a: points)
+    monkeypatch.setattr(knownsky, "orbcomm", lambda *a: None)  # it fits none
+    eng.catch_up(HOME)
+    assert not asked  # reading asks no service
+    part(eng).look_up(NOW)
+    eng.history().save(part(eng).write)
+    out = part(eng).answer(30)
+    assert asked == ["iridium-NEXT", "orbcomm"]
+    ring = source(out, "iridium")
+    assert (ring["n"], ring["who"], ring["due"], ring["heard"], ring["level"]) == (1, 1, 2, 1, 12.0)
+    assert ring["ways"][3]["heard"] == 1 and ring["ways"][6]["due"] == 1
+    few = source(out, "orbcomm")
+    assert (few["n"], few["due"], few["unplaced"], few["ways"]) == (1, 0, 1, None)
+    still = source(out, "inmarsat")
+    assert (still["n"], still["due"], still["heard"]) == (1, 1, 1)
+    # Old days become weeks here too.
+    eng.history().save(lambda db: part(eng).compact(db, int(NOW // 86400) + 60))
+    assert source(part(eng).answer(0), "iridium")["due"] == 2
+
+
+def test_without_a_network_the_orbits_are_not_asked_every_minute(monkeypatch):
+    from sdrbox import scheduler
+
+    asked = []
+
+    class Source:
+        def __init__(self):
+            self.errors = []
+
+        def group(self, name):
+            asked.append(name)
+            return []
+
+    now = [NOW]
+    eng = engine(clock=lambda: now[0])
+    monkeypatch.setattr(scheduler, "element_source", lambda config: Source())
+    eng.manager.config = object()
+    assert part(eng)._group("orbcomm") == [] and part(eng)._group("orbcomm") == []
+    now[0] += 3600
+    part(eng)._group("orbcomm")
+    assert len(asked) == 2
+
+
+def test_vor_and_transmitters_of_dab_are_in_the_list():
+    known = [listed("FRI Fribourg", 110.85e6, 200, 30, "nav", None, "FRI"),
+             listed("WIL Willisau", 110.25e6, 90, 40, "nav", None, "WIL")]  # fmt: skip
+    found = [{"system": "VOR", "name": "FRI", "frequency_hz": 110_850_000, "level_db": 30.0}]
+    out = told(engine([(SEEN, JOB, look("nav", 110.5e6, found, 2.4e6, 10.0))], Panel(known)))
+    vor = source(out, "nav")
+    assert (vor["due"], vor["heard"], vor["who"], vor["counts"]) == (
+        2, 1, 1, "looks that found one")  # fmt: skip
+    assert row(out, "air")["seconds"] == 10

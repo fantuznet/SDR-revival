@@ -48,8 +48,12 @@ def stand(at):
 
 
 def fix(at, age=60.0, **more):
+    """Save a fix as the GPS panel does: whole at once, also for one who reads meanwhile."""
     doc = {"lat": at[0], "lon": at[1], "time": time.time() - age, "spread_m": 6.0, **more}
-    gpsfix.fix_file().write_text(json.dumps(doc))
+    path = gpsfix.fix_file()
+    new = path.with_name("gps-fix.new")
+    new.write_text(json.dumps(doc))
+    boxpaths.replace(new, path)
     return doc
 
 

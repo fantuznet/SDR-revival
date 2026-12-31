@@ -21,15 +21,15 @@ the demo website is this page fed a recording of
 
 | Tab | Address | Panels |
 | --- | --- | --- |
-| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, [Receiver diagnostics](monitoring.md#receiver-diagnostics), Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, [Who gets which radio](radio-plan.md), Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
+| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, [Receiver diagnostics](monitoring.md#receiver-diagnostics), Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, [Who gets which radio](radio-plan.md), Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), [Station report](station-report.md), OpenWebRX+ bridge |
 | **Guide** | `/guide` | [Goals and the steps to each](guide.md): Goals, Steps; [Field tests](field-tests.md): what was tried on real radios and what was not |
-| **Decoders** | `/decode` | Digital decoders overview (networks, channels heard and watched stations at a glance), Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Station watch](station-watch.md), [Decoder test](decoder-test.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
+| **Decoders** | `/decode` | Digital decoders overview (networks, channels heard and watched stations at a glance), Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Station watch](station-watch.md), [Decoder test](decoder-test.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Weather satellites](#weather-satellites-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, [Direction finding](bearing.md#compare-setups-before-recording), RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
-| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md) |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md), MQTT and Home Assistant ([when it is set up](home-assistant.md)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Point** | `/point` | [Point a directional antenna by hand](pointing.md): meter with a tone, compass rose, bearings, antenna pattern, satellite passes; made for a phone |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
@@ -168,11 +168,16 @@ values stay in km and m. These are not converted:
 - **Host**: the `sdrbox tune` checks, the board and Raspberry Pi power, and
   NVIDIA GPUs ([system-tuning.md](system-tuning.md)); apply and revert stay
   on the command line.
+- **What goes online**: every public service that the box asks by itself, one switch that stops
+  it all, and the optional question for a new version ([privacy.md](privacy.md)).
+- **MQTT and Home Assistant**, with an `mqtt:` section in the stations file only: whether the
+  box is connected to the broker, what it told, and how much of each mode came from
+  OpenWebRX+ ([home-assistant.md](home-assistant.md)).
 - **Station check-up**: noise and carriers that never stop at one radio, and what to do about
   them ([checkup.md](checkup.md)).
 
-Each panel shows its command-line equivalent. **Back up now**, **Verify**
-and **Send test alert** need `--allow-edit`. The dashboard allows one test
+Each panel shows its command-line equivalent. **Back up now**, **Verify**,
+**Send test alert** and the switches under **What goes online** need `--allow-edit`. The dashboard allows one test
 alert per minute across all sessions and both the Automation and System
 panels. Demo mode disables test sends.
 
@@ -600,11 +605,18 @@ The data is at `GET /api/sensors?window=24h&min_count=3&tpms=0&hidden=0`;
 `POST /api/sensors/name` with `{"key": "Nexus-TH/12/ch1", "name": "Garden", "hidden": false}`
 names or hides one.
 
+### An own sensor
+
+Two small boards make [a weather sensor of your own](../firmware/weather-868/README.md): it sends
+temperature, humidity and air pressure at 868 MHz in a way that rtl_433 knows, so it appears here
+like one from a shop.
+
 ## Callsign log
 
 The **Callsign log** lists every callsign the box heard: APRS packets from
-the message log (Dire Wolf stations) and WSPR spots from the radio log's
-`ALL_WSPR.TXT` (`--wspr-log`). One row per callsign with its country (from
+the message log (Dire Wolf stations), WSPR spots from the radio log's
+`ALL_WSPR.TXT` (`--wspr-log`) and the FT8, WSPR and similar spots that
+[OpenWebRX+ reports](home-assistant.md#decodes-from-openwebrx-into-the-message-log). One row per callsign with its country (from
 the prefix, for every country the ITU gives call signs to: `HB9` Switzerland,
 `JA` Japan; a visitor such as `F/HB9XYZ` shows as France with a licence from
 `CH`), when it was last and first heard, how often, by which station, how far away its
@@ -632,6 +644,9 @@ The **Message log** on the **Decoders** page has a time window, **Show more** (u
 rows) and a click on a sender searches for its messages. When the messages of
 [paired boxes](fleet.md#one-message-log) are kept here too, it also has a choice of
 box: all, this one or another. The CSV holds what the filters show.
+
+The commands that only read the log (`sdrbox messages`, `runs`, `calls`, `netwatch show`) need no
+`sudo` on an installed box when you are in the group `plugdev`, also while the service writes to it.
 
 ### Search by place
 
@@ -816,6 +831,16 @@ back. These buttons need a schedule with `satellites: amateur`; without one the 
 a list to look at. **Details** shows a pass by itself: its way across the sky, where to tune
 from its rise to its end and right now, distance, height, sun or shadow. How passes are rated and how to switch the recording on:
 [amateur-satellites.md](amateur-satellites.md).
+
+## Weather satellites panel
+
+The **Weather satellites** panel (Decoders page) says what each weather satellite sends today,
+the antenna it takes and which radios of the box fit, with the passes or broadcasts of the
+next 24 hours. **Record** picks one and **Leave out** drops one; both need a schedule for the
+satellite, and the panel says when there is none. **Point at it** opens the
+[Point page](pointing.md#a-dish) at its frequency. Satellites that were switched off, or that
+nothing here receives, are listed below with the reason. Antennas to build and schedules to
+copy: [weather-satellites.md](weather-satellites.md).
 
 ## Satellite pictures panel
 
@@ -1545,6 +1570,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
 | `GET /api/satplan?hours=24` (1 to 48), `GET /api/satplan/pass?satellite=&start=`, `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; one pass every few seconds (direction, distance, Doppler shift, sun); record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
+| `GET /api/weathersats`, `POST /api/weathersats/choose` | weather satellites: signals, radios that fit, next passes; record one or leave it out: `{"satellite", "start", "record": true}` or `false` ([Weather satellites panel](#weather-satellites-panel)) |
 | `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `GET /api/satpictures/{id}/doppler`, `GET /api/satpictures/{id}/doppler.png`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); the [Doppler curves](amateur-satellites.md#the-doppler-shift) in a pass and the recording as a picture; decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
 | `GET /api/adsb/online`, `POST /api/adsb/online` (`{"minutes": 10}`), `POST /api/adsb/online/stop` | Aircraft that the antenna misses, against online data; asks the service only after the POST ([adsb.md](adsb.md#what-the-antenna-misses)) |
 | `GET /api/adsb/meter`, `POST /api/adsb/meter/zero` | Level of senders that stand still, and the change since zero, for moving the antenna ([adsb.md](adsb.md#a-meter-for-turning-and-moving-it)) |
@@ -1554,6 +1580,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/rules` (`?to=IT`) | bands, power, visitor's call, calling and emergency frequencies here and across the next borders ([Rules where you stand](#rules-where-you-stand)) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
+| `GET /api/moving` | a [station that moves](gps.md#a-station-that-moves): the place now, how sure, how old, whether it moves |
+| `PUT /api/moving` | `{"on": true}` lets the place follow the GPS, `{"on": false}` goes back to the saved one |
 | `POST /api/gps/capture` | request a snapshot or fix. Overview sends e.g. `{"device":"bladerf","fix":true,"immediate":true,"fix_seconds":45}`. Omit `fix_seconds` for the configured duration. Omit `immediate` to allow queuing |
 | `POST /api/gps/cancel` | send `{"id":"…"}` from `running.id` to stop that run only. A stale ID returns 409 |
 | `POST /api/gps/apply-ppm` | write a verified clock correction with its radio name and receipt |
@@ -1569,6 +1597,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
 | `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |
+| `GET /api/report?days=1` | the [station report](station-report.md) of 1, 7 or 30 days; `{"pending": true}` while the log is still being read, then ask again |
 | `GET /api/autopilot` | recovery (stations waiting, tries, next try), rules (fired, last, result), rule runs, recent automation events ([maintenance](maintenance.md#rules-react-to-what-the-box-hears)) |
 | `POST /api/autopilot` | `{"recover": true/false, "rules": true/false, "usb_reset": true/false}`: the Automation panel's switches |
 | `POST /api/devices/{name}/usb-reset` | reset the USB of a radio that does not answer, once ([clock reference](clock-reference.md#when-the-10-mhz-goes-away)) |
@@ -1576,11 +1605,13 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
 | `GET /api/fleet` | this box and every paired one: state, health, radios, stations, newest decodes ([fleet.md](fleet.md)) |
+| `GET /api/fleet/nearby` | the boxes on this network that [let themselves be found](fleet.md#find-boxes-on-this-network); takes 1.5 s |
 | `POST /api/fleet/boxes/{name}/stations/{station}/start`, `/stop` | start or stop a station on a paired box that allows it; 409 for a station with a slash in its name, which only that box's own dashboard starts |
 | `POST /api/fleet/boxes/{name}/messages/keep`, `/stop` | keep a copy of a paired box's [message log](fleet.md#one-message-log) here, or stop (with `--allow-edit`) |
 | `GET /api/fleet/box/messages?source=&after=&at=&since=&limit=` | one page of this box's own message log, as another box asks for it; only with a key that may read it |
 | `GET /api/fleet/box`, `GET /api/fleet/box/places`, `POST /api/fleet/box/stations/{name}/start`, `/stop` | the same for this box alone, as others ask it, and where the senders are that it heard in the last hour. Opens with the dashboard's token or this box's [fleet key](fleet.md#who-trusts-whom); a key made without `--control` gets 403 on the last two |
 | `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
+| `GET /api/online`, `POST /api/online` | what the box asks online by itself, and `{"offline": true}` or `{"releases": true}` to change it (needs `--allow-edit`) |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
 | `GET /api/checkup`, `POST /api/checkup/run`, `/checkup/cancel` | the [station check-up](checkup.md): radios, the check that runs, results with advice; start one (`{"device", "freq", "take_over"}`), stop it |
 | `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |

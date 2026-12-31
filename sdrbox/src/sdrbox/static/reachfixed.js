@@ -1,5 +1,5 @@
-// Senders that never move in the 3D reception map (reachfixed.py): FM transmitters,
-// digital repeaters, APRS digipeaters and AIS base stations. As pins on the land,
+// Senders that never move in the 3D reception map (reachfixed.py): FM and DAB+ transmitters,
+// repeaters, beacons, VOR, APRS digipeaters and AIS base stations. As pins on the land,
 // and as a chapter: what should be heard and is, what should be and is not, and
 // what is heard although the land hides it.
 "use strict";
@@ -12,7 +12,12 @@
     tetra: ["TETRA repeaters", "TETRA repeater", "TETRA repeaters", "diamond"],
     aprs: ["APRS digipeaters", "APRS digipeater", "APRS digipeaters", "triangle"],
     ais: ["AIS base stations", "AIS base station", "AIS base stations", "flag"],
+    dab: ["DAB+ radio", "DAB+ transmitter", "DAB+ transmitters", "circle"],
+    nav: ["VOR of airports", "VOR", "VOR", "diamond"],
+    beacon: ["Amateur beacons", "amateur beacon", "amateur beacons", "triangle"],
+    repeater: ["FM repeaters", "FM repeater", "FM repeaters", "square"],
   };
+  const WHOLE = {fm: "88 to 108", dab: "174 to 240", nav: "108 to 118"};  // told as a band
   const WAY = {direct: "direct", bent: "bent over the land", reflected: "reflected off a slope", scattered: "scattered in the air"};
   const STATE = {
     heard: "heard", missing: "not heard, and it should be", unsure: "not heard, uncertain", hidden: "hidden by the land",
@@ -25,7 +30,7 @@
   const mhz = (hz) => `${num(hz / 1e6, hz % 1e5 ? (hz % 1e3 ? 4 : 3) : 1)} MHz`;
   const power = (dbm) => { const w = Number((10 ** (dbm / 10) / 1000).toPrecision(2)); return w >= 1000 ? `${num(w / 1000, w < 1e4 ? 1 : 0)} kW` : `${num(w, w < 10 ? 1 : 0)} W`; };
   const span = (b) => (b.low_hz === b.high_hz ? mhz(b.low_hz) : `${num(b.low_hz / 1e6, 1)} to ${num(b.high_hz / 1e6, 1)} MHz`);
-  const band = (b) => `${KIND[b.kind][0]} at ${b.kind === "fm" ? "88 to 108" : num((b.low_hz + b.high_hz) / 2e6)} MHz`;
+  const band = (b) => `${KIND[b.kind][0]} at ${WHOLE[b.kind] || num((b.low_hz + b.high_hz) / 2e6)} MHz`;
   const odd = (s) => s.n > 0 && s.margin < 0;
   const list = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
   const extra = (s) => `${WAY[s.way]}${s.extra_db >= 1 ? `, ${num(s.extra_db)} dB more loss than in free space` : ""}`;
@@ -97,7 +102,7 @@
   const what = (s) => `${KIND[s.kind][1]}${s.site ? ` ${esc(s.site)}` : ""}, ${mhz(s.hz)}${s.power_dbm == null ? "" : `, ${power(s.power_dbm)}`}`;
   const heard = (s) => (s.n ? `heard${odd(s) ? " although the land hides it" : ""}${s.level == null ? "" : `, ${num(s.level)} dB${s.kind === "ais" ? "" : " over the noise"}`}${s.against == null ? "" : `, ${signed(s.against)} dB against the usual level of its band`}` : STATE[s.state]);
   function choose(s) {
-    const up = got.mast_m[s.kind], alt = r3.ground(s.az, s.km) + up, z = (alt - r3.eye()) / 1000 - r3.drop(s.km), b = got.bands.find((x) => x.kind === s.kind);
+    const up = got.mast_m[s.kind], alt = r3.ground(s.az, s.km) + up, z = (alt - r3.eye()) / 1000 - r3.drop(s.km), b = got.bands.find((x) => x.kind === s.kind && x.part === s.part);
     r3.choose({
       lat: s.lat, lon: s.lon, kind: "other", freq: s.hz, alt, km: s.km, az: s.az, el: Math.atan2(z, s.km) / r3.RAD, n: s.n, ts: s.ts,
       device: (b && b.device) || (r3.data.judged ? r3.data.judged.device : ""), path: {direct: "direct", bent: "edge"}[s.way] || "beyond", pos: r3.at(s.az, s.km, z),
@@ -117,7 +122,7 @@
   r3.key(() => (shown() && got.senders.length ? [...new Set(got.senders.map((s) => s.kind))].map((k) => `<span>${mark(k, "heard")}${KIND[k][2]}</span>`).join("")
     + `<span>filled: heard · with a cross: not heard, and it should be · empty: hidden, uncertain or never looked for</span>` : ""));
 
-  $("r3-bands-box").insertAdjacentHTML("afterend", ` <label id="r3-fixed-box" title="Transmitters whose place is known: FM radio, repeaters, digipeaters"><input type="checkbox" id="r3-fixed"> fixed senders</label>`);
+  $("r3-bands-box").insertAdjacentHTML("afterend", ` <label id="r3-fixed-box" title="Transmitters whose place is known: FM and DAB+ radio, VOR, beacons, repeaters, digipeaters"><input type="checkbox" id="r3-fixed"> fixed senders</label>`);
   r3.on("show", () => { $("r3-fixed-box").hidden = r3.view === "dome" || !!r3.survey; });
   async function turn(to) {
     on = to; $("r3-fixed").checked = to;
@@ -178,8 +183,8 @@
   const sheet = (rows) => `<div style="overflow:auto"><table class="small" style="white-space:nowrap"><tr><th>Heard?</th><th>Sender</th><th style="text-align:right">Frequency</th><th>Where</th><th style="text-align:right">Power</th><th>Way here, extra loss</th><th style="text-align:right">Worked out</th><th>Last heard, level</th></tr>${rows}</table></div>`;
   function tables(d) {
     return d.bands.map((b) => {
-      const mine = d.senders.map((s, i) => [s, i]).filter(([s]) => s.kind === b.kind && (s.hz > 300e6) === (b.high_hz > 300e6)), told = mine.filter(([s]) => s.n || s.state === "missing"), rest = mine.length - told.length, c = b.count;
-      const worth = told.filter(([s]) => s.state === "missing" || odd(s)).length, most = matchMedia("(max-width: 700px)").matches ? FEW : ROWS, open = told.length <= most + 2 ? told.length : Math.max(most, Math.min(worth, 3 * most)), more = told.length - open, id = `${b.kind}${b.high_hz > 300e6}`;
+      const mine = d.senders.map((s, i) => [s, i]).filter(([s]) => s.kind === b.kind && s.part === b.part), told = mine.filter(([s]) => s.n || s.state === "missing"), rest = mine.length - told.length, c = b.count;
+      const worth = told.filter(([s]) => s.state === "missing" || odd(s)).length, most = matchMedia("(max-width: 700px)").matches ? FEW : ROWS, open = told.length <= most + 2 ? told.length : Math.max(most, Math.min(worth, 3 * most)), more = told.length - open, id = `${b.kind}${b.part}`;
       const looked = b.device ? `${esc(b.device)} ${b.kind === "aprs" || b.kind === "ais" ? "received this band" : `looked for them ${num(b.looks)} ${b.looks === 1 ? "time" : "times"}, ${b.seconds >= 7200 ? `${num(b.seconds / 3600, 1)} hours` : b.seconds >= 120 ? `${num(b.seconds / 60)} minutes` : `${num(b.seconds)} s`} in all`}, last ${sdrbox.when(b.last)}.` : `<b>No radio looked at this band.</b> ${HOW[b.kind]}`;
       const left = [[c.hidden, "hidden by the land"], [c.unsure, "uncertain, hardly strong enough"], [c.masked, "under a stronger station"], [c.few, `listened to for less than ${num(d.enough_s / 3600)} hour, and a repeater only sends when somebody talks`], [c.never, "never looked for, on frequencies no radio covered"]].filter(([n]) => n).map(([n, t]) => `${num(n)} ${t}`);
       return `<h3>${band(b)} <span class="sub">${num(b.known)} known within ${away(200)}, ${span(b)}</span></h3><div class="muted" style="margin:2px 0">${looked}${left.length ? ` Not counted: ${left.join("; ")}.` : ""}</div>
@@ -192,6 +197,10 @@
     dmr: `<a href="/decode#p-dmr-networks">Decoders, DMR networks</a>, "Monitor", listens to one slice of the band.`,
     tetra: `<a href="/decode#p-tetra-networks">Decoders, TETRA networks</a>, "Monitor", listens to one slice of the band.`,
     aprs: "A station with Dire Wolf on the APRS frequency hears digipeaters.", ais: "A station with AIS-catcher hears base stations at the coast.",
+    dab: `<a href="/lab#p-invent">Lab, Invent</a>, "Known senders", on a DAB+ block looks for them.`,
+    nav: `<a href="/lab#p-invent">Lab, Invent</a>, "Known senders", between 108 and 118 MHz looks for them.`,
+    beacon: `<a href="/lab#p-invent">Lab, Invent</a>, "Known senders", on a beacon segment looks for them.`,
+    repeater: `<a href="/lab#p-invent">Lab, Invent</a>, "Known senders", on a band with repeaters looks for them.`,
   };
   const NONE = `<div class="empty">Nothing yet: the box has not looked for senders with a known place in this period. It takes two things.<br>
     <b>Listen:</b> ${HOW.fm} One look of some seconds at each slice from 88 to 108 MHz is enough. ${HOW.dmr} ${HOW.aprs}<br>

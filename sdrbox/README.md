@@ -177,6 +177,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox plan [show]`, `sdrbox plan book RADIO --for 30m`, `sdrbox plan with RADIO -- COMMAND`, `sdrbox plan end ID` | Who gets which radio; keep one for a while, or for one program ([docs/radio-plan.md](../docs/radio-plan.md)) |
 | `sdrbox satpictures [list]`, `sdrbox satpictures decode RECORDING` | Decoded satellite passes; decode a recording of a weather satellite with SatDump ([docs/satellite-pictures.md](../docs/satellite-pictures.md)), of an amateur satellite with sdrdsp |
 | `sdrbox satpictures doppler [PASS or RECORDING]` | Which satellites a pass holds by their Doppler curves, how far off their frequencies are, how near they came ([docs/amateur-satellites.md](../docs/amateur-satellites.md#the-doppler-shift)) |
+| `sdrbox weathersats [list]`, `sdrbox weathersats passes`, `sdrbox weathersats dish CM`, `sdrbox weathersats test` | What weather satellites send today and what it takes; their next passes and broadcasts; gain and beam of a dish with its helix; decode made-up signals to see that this computer can ([docs/weather-satellites.md](../docs/weather-satellites.md)) |
 | `sdrbox satplan [--hours 24] [--all]` | Passes of amateur satellites and the ISS that are worth recording, with the reasons ([docs/amateur-satellites.md](../docs/amateur-satellites.md)) |
 | `sdrbox setup` | Detect the radios and write a stations file, or [add new radios to the one you have](#running-setup-again) |
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
@@ -190,6 +191,9 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox checkup [device] [--freq F] [--last]` | Noise and carriers that never stop at one radio, a leaking 10 MHz clock among them, with advice ([docs/checkup.md](../docs/checkup.md)) |
 | `sdrbox usb-reset <device>` | Reset the USB of a radio that is plugged in and does not answer (Linux, [when the 10 MHz goes away](../docs/clock-reference.md#when-the-10-mhz-goes-away)) |
 | `sdrbox regions [CODE...]` | Regions known and active; notes, profiles and presets ([docs/regions.md](../docs/regions.md)) |
+| `sdrbox siggen status\|on\|off\|check\|calibrate` | A Si5351A clock generator as test signal, by cable and attenuator ([docs/signal-generator.md](../docs/signal-generator.md)) |
+| `sdrbox report [--days 7] [--send] [--json]` | A day or a week of this box: heard, new, broken, passes, sensors ([docs/station-report.md](../docs/station-report.md)) |
+| `sdrbox mqtt test [--listen SECONDS]`, `sdrbox mqtt show` | Home Assistant and other programs by MQTT: test the broker, see what OpenWebRX+ reports, print every topic ([docs/home-assistant.md](../docs/home-assistant.md)) |
 | `sdrbox backup [-o FILE \| --dir D --keep N]`, `sdrbox restore FILE [--dry-run]` | Save and restore stations, settings and the message database |
 | `sdrbox --version` | Installed version |
 
@@ -416,7 +420,10 @@ schedules:
   `satellites: amateur` records the most promising passes of some thirty amateur
   satellites and the ISS, tunes the station for each and decodes it afterwards
   ([amateur-satellites.md](../docs/amateur-satellites.md)).
-  Satellites are found by name (`METEOR-M2-3`, `METEOR-M2-4`, `ISS`) or
+  `passes: chosen` records only passes that somebody picked on the dashboard, and a satellite
+  that stands still (`ELEKTRO-L3`) is recorded at the times of its broadcasts
+  ([weather-satellites.md](../docs/weather-satellites.md#schedules-to-copy)).
+  Satellites are found by name (`METEOR-M2-3`, `METOP-B`, `ISS`) or
   NORAD number. NOAA 15, 18 and 19 were switched off in 2025.
 - Pass prediction needs `pip install 'sdrbox[sat]'` (the small `sgp4`
   package). Orbital elements come from CelesTrak as OMM JSON (by catalog
@@ -430,6 +437,9 @@ schedules:
   higher `priority` wins, then the one that starts first; the other is skipped
   and shown with the reason. A booking by a person wins over both. All rules,
   bookings and `sdrbox plan`: [radio-plan.md](../docs/radio-plan.md).
+- `station:` can be a list with one station per radio, and `at_least: 40m` allows a
+  shorter run. So a run that something is in the way of goes to a free radio, or
+  gives up its beginning or end, before it is left out.
 - If someone stops the scheduled station by hand, or starts another on its
   device, sdrbox leaves the device alone and calls the run "cut short".
 - A run that cannot start (its radio is off the bus) is tried again every
@@ -502,9 +512,8 @@ Deployment boundaries and remote-access guidance are in
 
 ## Not done yet
 
-- Of the weather satellites, only Meteor-M2-3 and M2-4 are decoded by themselves. Others
-  need a SatDump pipeline by name (`decode:` in the schedule). Decoding
-  [amateur satellites](../docs/amateur-satellites.md) has not been tried on a real pass.
+- Of the [weather satellites](../docs/weather-satellites.md), only Meteor-M on 137.9 MHz was
+  received for real. MetOp, Elektro-L3 and the others at 1.7 GHz ran on made-up signals.
 - AIS NMEA sentences (`!AIVDM`) are not decoded; use a decoder that prints
   JSON, such as AIS-catcher.
 - Physical qualification is in progress. Initial Debian 13 runs cover parts of

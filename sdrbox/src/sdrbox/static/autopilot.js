@@ -58,6 +58,11 @@
     } catch (e) { /* login form shown */ }
   }
 
+  // The service outside that speaks up when this box falls silent (alerts: heartbeat).
+  const life = (h) => !h ? "" : `<div class="muted">${h.error
+    ? `The last sign of life did not get through: ${esc(h.error)}.`
+    : h.last ? `Last sign of life sent ${esc(clock(h.last))}.` : "The first sign of life follows the next health check."}</div>`;
+
   sdrbox.panels.push({
     render(status) {
       const a = status.autopilot;
@@ -78,7 +83,7 @@
       sdrbox.patch($("ap-recovering"), (rec || `<div class="muted">${a.recover ? "All stations that should run are running." : "Recovery is off."}</div>`) + open +
         `<div class="muted">A station is started again at most ${esc(a.tries)} times, then the box gives up and says so. ${a.usb_reset ?
           `A radio that does not answer gets ${esc(a.usb_reset)} USB resets at most.` : "USB resets of a radio that does not answer are off: nobody has tried them on a real one yet."}</div>` +
-        (alerts ? `<div class="muted">Alerts go to ${esc(alerts.targets.join(", "))}.${Object.entries(alerts.waiting || {}).map(([t, n]) => ` ${esc(n)} for ${esc(t)} wait until it can be reached.`).join("")}</div>` : `<div class="muted">No alerts: section, so problems are not sent anywhere (docs/maintenance.md).</div>`));
+        (alerts && alerts.targets.length ? `<div class="muted">Alerts go to ${esc(alerts.targets.join(", "))}.${Object.entries(alerts.waiting || {}).map(([t, n]) => ` ${esc(n)} for ${esc(t)} wait until it can be reached.`).join("")}</div>` : `<div class="muted">No target in an alerts: section, so problems are not sent anywhere (docs/maintenance.md).</div>`) + life(alerts?.heartbeat));
       const runs = a.runs.map((r) => `<div class="small">Rule <b>${esc(r.rule)}</b> runs ${esc(r.station)} until ${esc(clock(r.until))}</div>`).join("");
       sdrbox.patch($("ap-rule-list"), a.rules.length ? runs + `<table class="small"><tr><th></th><th>Rule</th><th>Fired</th><th>Last</th></tr>` +
         a.rules.map((r) => `<tr><td><input type="checkbox" data-rule="${esc(r.name)}" ${r.enabled ? "checked" : ""} ${a.rules_on ? "" : "disabled"} title="Enable or disable this rule"></td>

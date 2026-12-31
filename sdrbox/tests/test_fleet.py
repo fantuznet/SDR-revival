@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -26,6 +27,7 @@ from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.remotes import Remote
+from sdrbox.scheduler import Run
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
@@ -353,6 +355,37 @@ def test_report_of_a_box(example_config_path, tmp_path):
     assert [p["device"] for p in got["health"]["problems"]] == ["rtl2", "disk"]
     assert got["health"]["FAIL"] == 1 and len(got["health"]["problems"][0]["detail"]) == 200
     assert got["radios"] and all(set(x) >= {"name", "present", "problem"} for x in got["radios"])
+
+
+def test_the_plan_of_a_box(example_config_path, tmp_path, monkeypatch):
+    m = make_manager(example_config_path, tmp_path)
+    assert fleetnode.planned(m) == []  # nothing makes plans here
+    begin = datetime(2027, 1, 5, 18, tzinfo=UTC)
+    runs = [
+        Run("evening", "airband", "airspy", begin, begin + timedelta(hours=2), 0),
+        Run("meteor", "sat", "airspy", begin, begin + timedelta(minutes=9), 5, satellite="M2 4"),
+        Run("booking", "", "rtl", begin, begin, 100, booking="for my neighbour"),
+    ]
+    runs[1].status = "skipped"
+    asked = []
+    m.scheduler = SimpleNamespace(plan=lambda **k: asked.append(k) or runs)
+    r = fleetnode.Reporter(m, host=dict)
+    got = r.report()["plan"]
+    assert asked[0]["wait"] is False  # no report waits for the orbits of satellites
+    assert [(x["title"], x["station"], x["status"]) for x in got] == [
+        ("evening", "airband", "planned"),
+        ("M2 4", "sat", "skipped"),
+        ("a booking", "", "planned"),
+    ]
+    assert "neighbour" not in json.dumps(got)  # what a person wrote stays on the box
+    assert got[0]["start"] == begin.timestamp() and got[0]["end"] - got[0]["start"] == 7200
+    r._cached = None
+    r.report()
+    assert len(asked) == 1  # worked out every 20 seconds at most
+    raw = {**REPORT, "plan": [*got, {**got[0], "status": "x"}, {**got[0], "end": None}, 5]}
+    assert fleet.tidy(raw)["plan"] == got
+    assert fleet.tidy(REPORT)["plan"] is None  # an older box does not say it
+    assert len(fleet.tidy({**REPORT, "plan": got * 99})["plan"]) == fleetnode.MAX_RUNS
 
 
 def test_decodes_become_plain_words():

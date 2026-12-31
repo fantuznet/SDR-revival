@@ -156,7 +156,8 @@ CATALOGUE: dict[str, Profile] = {
         # HF and below: an RTL-SDR Blog V3 in direct sampling, a HackRF, or a
         # radio behind an upconverter (SpyVerter, Ham It Up).
         _p("2200m", "2200 m", "135.7k", "137.8k", "136k", "usb", 100, _HAM),
-        _p("lw", "LW broadcast", "148.5k", "283.5k", "198k", "am", 9000, _BC),
+        # Solec Kujawski, day and night. The BBC left 198 kHz on 27 June 2026.
+        _p("lw", "LW broadcast", "148.5k", "283.5k", "225k", "am", 9000, _BC),
         _p("630m", "630 m", "472k", "479k", "474.2k", "usb", 100, _HAM),
         _p("mw", "MW broadcast", "531k", "1602k", "1000k", "am", 9000, _BC),
         _p("160m", "160 m", "1.81M", "2.0M", "1.84M", "lsb", 500, _HAM),

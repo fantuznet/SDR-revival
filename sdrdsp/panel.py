@@ -916,6 +916,12 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--cache", help="space weather cache folder")
     h.add_argument("--offline", action="store_true", help="cache only, fetch nothing")
     h.add_argument("--force", action="store_true", help="fetch every source now")
+    h.add_argument(
+        "--coarse",
+        type=float,
+        default=0.0,
+        help="ask for the weather with a place rounded to these degrees (a station that moves)",
+    )
     h.add_argument("--from-dir", help="saved responses instead of the network")
     h.add_argument("--observatory", help="magnetic observatory code (default: nearest)")
     h.add_argument("--country", help="ISO code whose amateur bands the outlook covers")
@@ -1115,6 +1121,7 @@ def _answer(a) -> dict:
         except ValueError as exc:
             raise PanelError(f"--country: {exc}") from None
         get = spacewx.fixture_getter(a.from_dir) if a.from_dir else None
+        spacewx.COARSE = max(0.0, a.coarse)
         out = spacewx.tidy(
             spacewx.build(
                 a.lat,

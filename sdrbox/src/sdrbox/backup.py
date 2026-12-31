@@ -208,6 +208,10 @@ def default_items(config_path: Path) -> list[Item]:
     items.append(Item("gain", native("/var/lib/sdrbox/gain/tuning.json"), "file"))
     # what was tried on this box's radios (sdrbox/fieldtests.py)
     items.append(Item("field-tests", native("/var/lib/sdrbox/fieldtests.json"), "file"))
+    # when health checks failed and when nothing ran (sdrbox/report.py)
+    items.append(Item("report", native("/var/lib/sdrbox/report.json"), "file"))
+    # whether the box may ask anything online by itself (sdrbox/online.py)
+    items.append(Item("online", native("/var/lib/sdrbox/online"), "dir"))
     if owrx is not None:
         items.append(Item("openwebrx", owrx, "dir"))
     # /etc/sdrbox holds the stations file in a default install: keep one copy.

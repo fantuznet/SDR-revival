@@ -145,7 +145,8 @@ class Pending:
             orbit = satpass.Orbit.from_omm(doc["orbit"])
             how = satsignals.job(scheduler, s, run, orbit=orbit)
         else:
-            how = satpictures.parse(s.decode, sat)
+            freq = satpictures.station_freq(self.manager, run)
+            how = satpictures.parse(s.decode, sat, freq, start)
         return (run, how) if how else None
 
 

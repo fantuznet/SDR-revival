@@ -14,6 +14,7 @@
         <div id="gps-sky" aria-label="GPS sky view"></div>
         <div style="flex:1 1 420px;min-width:0">
           <div id="gps-fix" class="small"></div>
+          <div id="gps-moving" class="small" style="margin-top:8px"></div>
           <div style="overflow-x:auto"><table id="gps-radios" style="margin-top:8px"></table></div>
           <div id="gps-note" class="small muted" style="margin-top:6px"></div>
           <div id="gps-msg" class="small" role="status" style="margin-top:6px"></div>
@@ -39,7 +40,7 @@
   // This comparison never writes a location, starts a capture or keeps a track.
   function offsetNote(v) {
     const f = v.fix, loc = v.location;
-    if (!loc || v.location_from_fix || v.simulated || f?.simulated) return "";
+    if (!loc || moving?.on || v.location_from_fix || v.simulated || f?.simulated) return "";
     const saved = "The station stays at its saved location.";
     if (!f || v.fix_failure) return `No current fix to compare. ${saved}`;
     const age = Date.now() / 1000 - f.time;
@@ -48,6 +49,29 @@
     const metres = 1000 * sdrboxPlace.distanceKm([f.lat, f.lon], [loc.lat, loc.lon]);
     if (metres < 100) return `GPS within ${units.tall(100)} of the saved station.`;
     return `GPS offset ${units.near(metres)}. Check the fix and antenna position. ${saved}`;
+  }
+  // A car, a boat, a camper: the place follows the GPS all the time (docs/gps.md).
+  let moving = null, movingAt = 0;
+  function movingRow() {
+    if (!moving) return;
+    const m = moving;
+    let now = "";
+    if (m.on) {
+      const here = Number.isFinite(m.lat) ? `${m.lat.toFixed(4)}, ${m.lon.toFixed(4)}` : "no place yet";
+      const from = {gpsd: "by GPS", radio: "by a radio's fix", saved: "the saved position", last: "the last place"}[m.source] || "";
+      const sure = m.fresh && Number.isFinite(m.sure_m) ? `, within ${units.tall(m.sure_m)}` : "";
+      const old = !m.fresh && Number.isFinite(m.age_s) ? `, last fix ${ago(Date.now() / 1000 - m.age_s)}` : "";
+      now = `<div><b>${m.moving ? "Under way" : "Standing"}</b> at ${here}, ${from}${sure}${old}.${
+        m.moving ? " The reception map, surveys and comparisons count nothing until it has stood still for ten minutes." : ""}</div>`;
+      if (m.why) now += `<div class="muted">${esc(m.why)}</div>`;
+    } else now = `<div class="muted">For a car, a boat or a camper: the place follows a GPS receiver on ${esc(m.gpsd)}. Nothing is sent and no track is kept.</div>`;
+    sdrbox.patch($("gps-moving"), `<label><input type="checkbox" id="gps-moves" ${m.on ? "checked" : ""} ${m.editable ? "" : "disabled"}> This station moves</label>${
+      !m.editable && m.reason ? ` <span class="muted">(${esc(m.reason)})</span>` : ""}${now}`);
+  }
+  async function loadMoving() {
+    movingAt = Date.now();
+    const r = await api("/api/moving").catch(() => null);
+    if (r?.ok) { moving = await r.json(); movingRow(); }
   }
   const sign = (v, d = 3) => (v >= 0 ? "+" : "") + v.toFixed(d);
 
@@ -220,8 +244,19 @@
     }
   });
 
+  box.addEventListener("change", async (e) => {
+    if (e.target.id !== "gps-moves") return;
+    const r = await api("/api/moving", {method: "PUT", json: {on: e.target.checked}}).catch((er) => ({ok: false, statusText: er.message}));
+    const said = r.json ? await r.json().catch(() => ({})) : {};
+    if (r.ok) moving = said;
+    else $("gps-msg").textContent = said.detail || r.statusText;
+    movingRow();
+    if (moving) $("gps-moves").checked = moving.on;  // a refusal takes the tick back
+  });
+
   sdrbox.panels.push({
     render(status) {
+      if (Date.now() - movingAt > (moving?.on ? 5000 : 60000)) loadMoving();
       const running = !!(status && status.gps && status.gps.running);
       // Fetch again when a capture starts or ends, else once a minute.
       if (running !== wasRunning || running || Date.now() - last > 60000) { wasRunning = running; return load(); }

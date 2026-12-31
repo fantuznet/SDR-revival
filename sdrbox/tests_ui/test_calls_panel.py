@@ -139,7 +139,12 @@ def test_the_panel_on_windows_that_others_reach(page, server):  # noqa: F811
         reply = route.fetch()
         route.fulfill(
             response=reply,
-            json={**reply.json(), "private": False, "voice_none": True, "terminal": how},
+            json={
+                **reply.json(),
+                "private": False,
+                "voice_command": "sdrdsp calls codecs",
+                "terminal": how,
+            },
         )
 
     page.route("**/api/calls", windows)
@@ -148,8 +153,7 @@ def test_the_panel_on_windows_that_others_reach(page, server):  # noqa: F811
     show(page, "#calls-card")
     expect(page.locator("#calls-switch")).to_contain_text("Start menu and type this")
     expect(page.locator("#calls-switch code")).to_have_text("sdrdsp calls switch on --who")
-    expect(page.locator("#calls-silent")).to_contain_text("no voice decoder for Windows")
-    expect(page.locator("#calls-sound")).to_be_empty()
+    expect(page.locator("#calls-sound")).to_contain_text("type: sdrdsp calls codecs dmr and")
     page.click("#calls-more summary")
     expect(page.locator("#calls-test")).to_be_disabled()
     expect(page.locator("#calls-by-hand")).to_contain_text("sdrdsp calls test start --who")

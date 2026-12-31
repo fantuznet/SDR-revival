@@ -48,7 +48,8 @@ To try it without radios: `sdrbox-dashboard.cmd --simulate demo`.
 | SDR box command prompt | `sdrbox`, `sdrdsp`, `SoapySDRUtil`, `rtl_test`, `hackrf_info`, `bladeRF-cli` and the decoders |
 | Stations, logs and recordings | your files, in `%LOCALAPPDATA%\sdrbox` |
 
-The setup program can also put the dashboard on the desktop, and start it when
+The setup program says what SDR box asks online by itself, and can turn that off
+([privacy.md](privacy.md)). It can also put the dashboard on the desktop, and start it when
 you sign in to Windows (in a minimized window, without opening the browser).
 It does not run while nobody is signed in: Windows then has no session for it.
 
@@ -175,13 +176,13 @@ The ship and APRS stations ran only briefly. An Airspy, an [HF+](airspy-hf.md), 
 | SoapySDR: RTL-SDR, Airspy, Airspy HF+, HackRF, bladeRF | yes | WinUSB with `sdrbox drivers` ([above](#radio-drivers)) |
 | Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `airspyhf_info`, `bladeRF-cli`) | yes | |
 | Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled MSYS2 `sh` |
-| Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
+| Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json`. `THIRD-PARTY.txt` in the bundle lists the parts with their licences and sources, also the libraries that a decoder brings along |
 | Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it plays nothing of its own and keys nothing (with [`kiss_port`](../sdrbox/README.md#aprs-packets-for-other-programs) another program can make it play packets). CI has no sound card, so it is not decoded there |
 | Sensors (rtl_433) and ships (AIS-catcher) | yes, on every radio (the HF+: ships only) | on an Airspy, an HF+, a HackRF or a bladeRF they get a slice of the band from sdrdsp, as on Linux ([how](#samples-for-the-decoders)) |
 | Aircraft (ADS-B) | yes, on every radio but the HF+ | sdrdsp decodes them instead of readsb and serves no Beast port, so nothing feeds other maps or sites ([how](#aircraft)) |
 | Recorder stations (`run: recorder`) | yes | `sdrdsp record` instead of `record-iq.sh`: the same kind of file, in `srv\sdr\recordings\<station>`; one that a schedule started is in `recordings\<schedule>` |
 | [Amateur satellites and the ISS](amateur-satellites.md) | yes | recorded, decoded and planned as on Linux; gr-satellites is not in the bundle |
-| [Clear DMR and TETRA calls](clear-traffic.md#on-windows), text messages | without sound | calls are recorded and their quality is measured. There is no voice decoder for Windows yet ([#466](https://github.com/fantuznet/SDR-revival/issues/466)) |
+| [Clear DMR and TETRA calls](clear-traffic.md#on-windows), text messages | yes | sound needs a voice decoder that you build yourself, as on Linux: [`sdrdsp calls codecs`](clear-traffic.md#sound) fetches a compiler for it and deletes it again |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |

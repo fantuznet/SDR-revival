@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 358 points proven.
+Compared with the issues on 2026-12-30: 49 of 411 points proven.
 
 ### The computer and its radios
 
@@ -299,6 +299,24 @@ It takes an Airspy R2 on a 10 MHz clock, and a station that runs on it.
 - [ ] The radio is on a hub whose power the box can switch.
 - [ ] Radios that stood idle for an hour still open and stream: the box's question every 10 seconds does not disturb them.
 
+#### An Airspy R2 takes the 10 MHz without a new plug-in
+
+[Issue 585](https://github.com/fantuznet/sdr-revival/issues/585) · 0 of 2 proven · Airspy R2 / Mini · [how it works](clock-reference.md#when-the-10-mhz-goes-away)
+
+It takes an Airspy R2 on stock firmware, a 10 MHz clock, and a small program that sends the radio's restart command.
+
+- [ ] Started without the 10 MHz and restarted by command with it, the radio runs from the 10 MHz. Note how long it is off USB.
+- [ ] A radio that already runs from the 10 MHz comes back on it in ten restarts out of ten.
+
+#### An Airspy R2 at 6 and 4.096 MS/s
+
+[Issue 586](https://github.com/fantuznet/sdr-revival/issues/586) · 0 of 2 proven · Airspy R2 / Mini · [how it works](airspy-families.md#rates-that-the-r2-does-not-list)
+
+It takes an Airspy R2 on stock firmware, and for one point a 10 MHz clock.
+
+- [ ] At 6 and at 4.096 MS/s a minute has the right number of samples, and no more spurs or noise than at 10 and 2.5 MS/s.
+- [ ] On a 10 MHz clock both rates are exact.
+
 #### Station check-up: noise, steady carriers and a leaking 10 MHz clock
 
 [Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
@@ -342,6 +360,19 @@ It takes a GeForce GTX 745 or 750, or a Raspberry Pi 4.
 - [ ] 16 channels run for an hour on the card, without falling back and without growing memory.
 - [ ] When the card stops, reception goes on with the processor.
 - [ ] The same sweep on a Raspberry Pi 4.
+
+#### The Si5351A signal generator
+
+[Issue 591](https://github.com/fantuznet/sdr-revival/issues/591) · 0 of 6 proven · RTL-SDR or HackRF One · [how it works](signal-generator.md)
+
+It takes the generator board, its USB adapter, an SMA cable and attenuators of 60 dB.
+
+- [ ] “sdrbox siggen status” finds the board on Debian or Ubuntu, without sudo.
+- [ ] The same on Raspberry Pi OS, whose kernel has no driver for the adapter.
+- [ ] With 60 dB in the cable, “sdrbox siggen check nesdr 28M 100M 144.3M 432.9M --attenuator 60” hears all four, the last as a multiple.
+- [ ] Ctrl-C, a closed terminal and “kill” each end the signal.
+- [ ] “sdrbox siggen calibrate hackrf --attenuator 60”, on the GPS clock, gives less than 50 ppm, and twice the same within 1 ppm.
+- [ ] Its strength at 2 and 8 mA, measured, is not above 14 dBm.
 
 ### DMR, TETRA and TETRAPOL networks
 
@@ -457,6 +488,22 @@ It takes an antenna for 137 MHz outdoors, SatDump.
 - [x] Processor load with “one_rate”, against the load without. *2026-12-26, Airspy R2: 14 % instead of 6 % on 2 m, 16 % both ways on DAB+*
 - [x] APRS and ACARS still decode at the high rate. *2026-12-26, Airspy R2: 6 APRS messages in 4 minutes, 4 of ACARS in 110 seconds*
 
+#### Weather satellites at 1.7 GHz
+
+[Issue 595](https://github.com/fantuznet/sdr-revival/issues/595) · 0 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](weather-satellites.md#the-first-evening-at-17-ghz)
+
+It takes a dish with a helix feed or a long helix, and a filtered amplifier for 1.7 GHz.
+
+- [ ] The carrier of Elektro-L3 at 1693 MHz shows on the Point page, strongest where the panel says it is.
+- [ ] “Beam above the phone” has the number at which the page says “On the aim” where the signal is strongest.
+- [ ] A chosen pass of MetOp is recorded and gives a picture.
+- [ ] The meter reads along while the station records, and no samples are lost by it.
+- [ ] A pass of Meteor-M N2-4 on 1700 MHz gives a picture. Is N2-3 there too?
+- [ ] A broadcast of Elektro-L3 gives a picture of the whole Earth, at the time in the list.
+- [ ] The Arctic Weather Satellite on 1707 MHz gives a picture.
+- [ ] “keep: frames” deletes the recording and keeps the frames, from which SatDump makes the pictures again.
+- [ ] How long one MetOp pass takes to decode, and how much memory.
+
 #### Amateur satellites and the ISS
 
 [Issue 422](https://github.com/fantuznet/sdr-revival/issues/422) · 4 of 11 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md)
@@ -477,7 +524,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 #### What the Doppler shift of a pass tells
 
-[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
+[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 12 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
@@ -488,6 +535,11 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 - [ ] “Details” says where to tune during a pass, and a second receiver tuned there hears the satellite.
 - [ ] A pass that is said to be visible is seen with the eyes.
 - [ ] The picture of a pass and the planner's details are readable on a phone outdoors.
+- [ ] `sdrbox satpictures orbit` tells the next pass of a new satellite better than its published orbit.
+- [ ] The time in which a steady signal fades is the same in two passes of one day.
+- [ ] The curve of a Meteor-M pass gives the same error of the radio as its calibration or the GPS clock.
+- [ ] “Frequency over the weeks” shows the passes of one satellite for two weeks, in the sun and in the shadow.
+- [ ] A signal of a new satellite gets its name from the launches of the last 30 days, or comes again when the box says.
 
 #### L-band: safety bulletins of Inmarsat, and Iridium
 
@@ -513,6 +565,19 @@ It takes an antenna for 403 MHz, one for FM, and some hours of aircraft.
 - [ ] The time of the last scan moves on every few seconds, also on a Raspberry Pi.
 - [ ] GPS interference stays green on a normal day.
 - [ ] A day agrees with gpsjam.org for the same region.
+
+#### A station that moves takes its place from GPS
+
+[Issue 576](https://github.com/fantuznet/sdr-revival/issues/576) · 0 of 6 proven · [how it works](gps.md#a-station-that-moves)
+
+It takes a GPS receiver that gpsd reads, and one drive.
+
+- [ ] Standing for an hour, the place does not change.
+- [ ] On a drive the GPS panel says “Under way”, and the place is right within 200 m.
+- [ ] The aircraft decoder readsb takes the new place without a restart.
+- [ ] AIS-catcher or dump1090 starts again after 40 km, once.
+- [ ] Ten minutes after the stop the panel says “Standing”, and the 3D reception map counts again.
+- [ ] Back home, the map goes on with the setup from before the drive.
 
 #### Experiments that found nothing yet
 
@@ -553,6 +618,18 @@ It takes an FM handheld that CHIRP can write, or a radio for short wave.
 It takes an evening in Italy, Germany, Austria, Spain, Great Britain or the USA.
 
 - [ ] The bands of that country's region receive what they name.
+
+#### The own weather sensor at 868 MHz
+
+[Issue 590](https://github.com/fantuznet/sdr-revival/issues/590) · 0 of 5 proven · RTL-SDR or HackRF One · [how it works](dashboard.md#an-own-sensor)
+
+It takes a Feather RP2040 RFM69 and a BME280 board with their cable, and an antenna for 868 MHz.
+
+- [ ] The board starts with the five files, and its red light blinks once a minute.
+- [ ] A station at 868.3 MHz shows it in the Sensors panel as Fineoffset-WH25, with believable values.
+- [ ] The spectrum view shows its signal in the middle of 868.35 MHz, less than 200 kHz wide.
+- [ ] From the balcony or the garden it reaches the box for a day with few gaps.
+- [ ] Its small cable pulled out and put back: three blinks, then it goes on by itself.
 
 ### Antennas, maps and direction finding
 
@@ -648,6 +725,23 @@ It takes some days of aircraft from the box's own antenna; a second radio, a bal
 - [ ] “Aircraft that are never heard” shows both counts after an hour of “Missed aircraft (online data)”.
 - [ ] The STL file is printed without support, and the .glb file opens in Blender.
 - [ ] On a Raspberry Pi: times, load and size of the database after a week.
+
+#### Known senders judge the antenna
+
+[Issue 577](https://github.com/fantuznet/sdr-revival/issues/577) · 0 of 10 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#known-senders)
+
+It takes one radio, and for each check an antenna for that band.
+
+- [ ] One look at a slice between 108 and 118 MHz names at least one VOR of an airport, and the angle fits the direction on a map.
+- [ ] A DAB+ block with several transmitters shows their codes, and a register or list that has them names the nearest.
+- [ ] Amateur beacons on 144 or 432 MHz are read with their call.
+- [ ] An FM repeater with a CTCSS tone is found on its frequency while somebody talks.
+- [ ] Short-wave beacons on 14.1 MHz are named, and ncdxf.org agrees about who sent at that time.
+- [ ] DCF77 on 77.5 kHz is recognised, with a radio and antenna for long wave.
+- [ ] After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land.
+- [ ] With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon.
+- [ ] The Inmarsat satellite in the south is heard.
+- [ ] An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right.
 
 #### Every band, and one radio for every source in turn
 
@@ -769,7 +863,7 @@ It takes an iPhone or an Android phone, and a dark place outside.
 
 #### A Raspberry Pi on the Fleet page
 
-[Issue 349](https://github.com/fantuznet/sdr-revival/issues/349) · 0 of 7 proven · [how it works](fleet.md)
+[Issue 349](https://github.com/fantuznet/sdr-revival/issues/349) · 0 of 10 proven · [how it works](fleet.md)
 
 It takes a Raspberry Pi 3 or 4 with sdrbox.
 
@@ -782,6 +876,9 @@ Two PCs, one with Windows and one with Debian, were paired on 26 December 2026, 
 - [ ] With another address the Pi is still found by its name.
 - [ ] Pairing over WireGuard.
 - [ ] What it costs a Pi 3 to be watched.
+- [ ] After “fleet announce on” another computer finds the box, also over WiFi and from Windows.
+- [ ] A box that was paired by its address is found again after the address changed.
+- [ ] A box on another internet connection calls the main box through its router.
 
 #### The Raspberry Pi images
 
@@ -845,5 +942,17 @@ It takes a PC with Windows 11.
 - [ ] A radio that is unplugged while it receives says so, and its station comes back.
 - [ ] Live spectrum at the highest rate has no gaps.
 - [ ] After sleeping and waking the stations come back.
+
+#### Home Assistant and the decodes of OpenWebRX+
+
+[Issue 589](https://github.com/fantuznet/sdr-revival/issues/589) · 0 of 5 proven · [how it works](home-assistant.md)
+
+It takes a home with an MQTT broker, a weather sensor in reach, and OpenWebRX+ on another radio.
+
+- [ ] A real weather sensor appears in Home Assistant with the right name, unit and value, and goes on for a day.
+- [ ] A radio that is unplugged says so in Home Assistant within ten minutes, and again when it is back.
+- [ ] After a restart of the broker, of Home Assistant and of the box, everything comes back by itself.
+- [ ] FT8 that OpenWebRX+ decodes on a real band is in the message log and in the callsign log.
+- [ ] APRS stations or ships that OpenWebRX+ decodes are on the Map at the right place.
 
 <!-- field tests: end -->

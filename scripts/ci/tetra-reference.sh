@@ -54,6 +54,18 @@ if curl --fail --location --silent --show-error --retry 8 --retry-max-time 300 -
   cp -R "$CODECS" "$SDRDSP_TEST_VOICE_CODECS"
   scripts/13-voice-codecs.sh remove
   test ! -e "$CODECS"
+  # The same samples as the decoder that is built on Windows (packaging/windows/smoke.ps1),
+  # which reads what it is made of from ETSI's makefile.
+  SDRDSP_VOICE_CODECS="$SDRDSP_TEST_VOICE_CODECS" python3 -m sdrdsp calls codecs check
+  SDRDSP_VOICE_CODECS="$src/mine" python3 - "$src/etsi.zip" <<'EOF'
+import sys
+from pathlib import Path
+
+from sdrdsp.calls import codecs
+
+print(codecs.build("tetra", Path(sys.argv[1]), say=print))
+assert codecs.check("tetra")["same_as_on_linux"], codecs.check("tetra")
+EOF
   # The other three programs, which the box has no use for, built in the same way.
   unzip -q -LL "$src/etsi.zip" -d "$src/etsi"
   export ETSI_CODEC="$src/etsi/c-code"

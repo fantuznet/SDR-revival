@@ -336,7 +336,7 @@ def test_a_watch_waits_for_the_radio_of_a_run_in_progress(box, radios):
     sch._begin(run, now)
     r = box.post("/api/netwatch/start", json={"radios": radios, "bands": ["tetra-420"]})
     assert r.status_code == 200 and r.json()["started"] == [n for n in radios if n != "nesdr"]
-    until = f"{run.end:%H:%M}"
+    until = f"{run.end.astimezone():%H:%M}"
     assert r.json()["problems"]["nesdr"].endswith(f"starts at {until}, when the schedule pass ends")
     (device,) = [d for d in m.snapshot()["devices"] if d["name"] == "nesdr"]
     assert device["active"] == "watch-2m"

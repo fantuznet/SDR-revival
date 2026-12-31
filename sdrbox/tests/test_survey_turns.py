@@ -20,29 +20,32 @@ from test_survey import HOME, _wait, box  # noqa: F401
 from sdrbox import coverage, survey, surveybands, surveyturns
 from sdrbox import surveyturns as st
 
+# What a survey does when nobody ticks more.
+ROUND = [t for t in st.TURNS if set(t.sources) & set(st.USUAL)]
+
 # ---------------------------------------------------------------- dividing the time
 
 
 def test_a_quarter_of_an_hour_is_one_round_with_every_source():
-    parts, late = st.divide(st.TURNS, 900)
-    assert [t.id for t, _ in parts] == [t.id for t in st.TURNS] and not late
+    parts, late = st.divide(ROUND, 900)
+    assert [t.id for t, _ in parts] == [t.id for t in ROUND] and not late
     assert sum(s for _, s in parts) == pytest.approx(900)
     assert max(parts, key=lambda p: p[1])[0].id == "aircraft"
 
 
 @pytest.mark.parametrize("duration", [60, 100, 300, 420, 900, 1800, 3600, 7200])
 def test_no_turn_is_too_short_and_the_time_is_used_up(duration):
-    parts, late = st.divide(st.TURNS, duration)
+    parts, late = st.divide(ROUND, duration)
     assert sum(s for _, s in parts) == pytest.approx(duration)
     assert all(s >= t.least - 1e-6 for t, s in parts)
-    assert {t.id for t, _ in parts} | {t.id for t in late} == {t.id for t in st.TURNS}
+    assert {t.id for t, _ in parts} | {t.id for t in late} == {t.id for t in ROUND}
     # With too little time the least telling ones are left out, never the aircraft.
     assert parts[0][0].id == "aircraft" and (not late or late[-1].id == "sonde")
 
 
 def test_an_hour_is_several_short_rounds():
-    parts, _ = st.divide(st.TURNS, 3600)
-    assert sum(t.id == "aircraft" for t, _ in parts) == 4
+    parts, _ = st.divide(ROUND, 3600)
+    assert sum(t.id == "aircraft" for t, _ in parts) == 3
 
 
 def test_one_source_gets_all_the_time_even_when_it_is_little():

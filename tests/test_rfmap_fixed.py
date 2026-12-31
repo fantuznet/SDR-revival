@@ -150,7 +150,9 @@ def test_the_panel_answers_for_lists_and_for_points(tmp_path, capsys):
 
     lat, lon = north(30)
     code, out = run("--agl", "9", "--folder", str(tmp_path), f"--points={lat},{lon},144800000,10")
-    assert code == 0 and [s["name"] for s in out["senders"]] == ["One"]
+    assert code == 0 and [s["name"] for s in out["senders"] if s["kind"] != "nav"] == ["One"]
+    # The VOR come with the program: no register has to be downloaded for them.
+    assert any(s["code"] == "FRI" and s["hz"] == 110_850_000 for s in out["senders"])
     assert out["senders"][0]["km"] == pytest.approx(20, abs=0.05) and "bent" in out["senders"][0]
     assert len(out["points"]) == 1 and out["points"][0]["km"] == pytest.approx(30, abs=0.05)
     code, out = run()
@@ -158,3 +160,26 @@ def test_the_panel_answers_for_lists_and_for_points(tmp_path, capsys):
     for bad in ("1,2,3", "x,7,1e8,10", "99,7,1e8,10", "46.5,7,1,10", "46.5,7,1e8,-5"):
         code, out = run(f"--points={bad}")
         assert code != 0 and "--points wants" in out["error"], bad
+
+
+def test_senders_that_are_always_on(tmp_path):
+    """DAB+, beacons and FM repeaters: with what tells each of them on the air."""
+    block = 227.36e6
+    lat, lon = north(30)
+    dab = {"kind": "dab", "lat": lat, "lon": lon, "name": "Hill", "eirp_dbm": 70.0,
+           "bands": [[block - 768e3, block + 768e3]], "tii": "12-3"}  # fmt: skip
+    wide = {**dab, "name": "Any", "bands": [[174e6, 230e6]], "tii": None}  # its block is unknown
+    register(tmp_path, dab, wide)
+    write(tmp_path, "repeaters.json", [
+        repeater(20, 145.7e6, "FM", "R1", tone_out="88.5"), repeater(40, 145.6e6, "FM/DMR", "R2"),
+        repeater(50, 432.4e6, "CW", "B1", kind="beacon"), repeater(60, 145.3e6, "D-STAR", "R3"),
+    ])  # fmt: skip
+
+    def got(*kinds):
+        return [(s["name"], s["hz"], s["code"]) for s in fixed.senders(tmp_path, *HOME, 200, kinds)]
+
+    assert got("dab") == [("Hill", 227_360_000, "12-3")]
+    assert sorted(got("repeater")) == [("R1", 145_700_000, "88.5"), ("R2", 145_600_000, None)]
+    assert got("beacon") == [("B1", 432_400_000, None)]
+    assert got("dmr") == [("R2", 145_600_000, None)]
+    assert all(108e6 <= hz <= 118e6 for _, hz, _ in got("nav"))

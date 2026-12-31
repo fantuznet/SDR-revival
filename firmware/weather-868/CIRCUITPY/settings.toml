@@ -1,0 +1,13 @@
+# Settings of the weather sensor. Change them, save, and the board starts again by itself.
+
+# 0 to 255. Without this line the board takes a number from its chip, always the same one.
+# SENSOR_NUMBER = 25
+
+# 10 is the shortest.
+EVERY_SECONDS = 60
+
+# 868044 to 868556.
+FREQUENCY_KHZ = 868350
+
+# -2 to 13. 10 dBm is 10 mW.
+POWER_DBM = 10

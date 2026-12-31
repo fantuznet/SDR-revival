@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import fileio
+from . import fileio, moving
 from .adsbcompare import distance_bearing
 from .adsbmeter import Meter, demo_doc
 
@@ -551,6 +551,8 @@ def make_extension(args, config, manager):
             place = self.place()
             if place is None:
                 raise ValueError("Set the antenna's position first, on the RF map.")
+            if why := moving.under_way(manager):
+                raise ValueError(why)
             if not 1 <= minutes <= LONGEST_MIN:
                 raise ValueError(f"Between 1 and {LONGEST_MIN} minutes.")
             with self._lock:
@@ -576,6 +578,9 @@ def make_extension(args, config, manager):
 
             def sleep(seconds: float) -> None:
                 if stop.wait(seconds):
+                    raise _Stopped
+                if why := moving.under_way(manager):
+                    self.problem = why
                     raise _Stopped
 
             def tell(text: str) -> None:

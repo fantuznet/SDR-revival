@@ -8,6 +8,9 @@
 | `../img/architecture.svg`, `../img/tdoa-principle.svg`, `../img/demo-site.svg` | Drawn for this repo by `tools/make_diagrams.py` | Made for this repo |
 | `site/captures/*.json` (demo website) | Aircraft receptions and gain sweeps of the maintainer's own radios, without position, times or identities, by `tools/site_capture.py` | Made for this repo |
 | `../img/demo-*.png` | Screenshots of the demo website (synthetic data; `demo-real-*` from `site/captures`; no map tiles) by `tools/site_screenshots.py` | Made for this repo |
+| `../img/coverage-turning.webp`, `../img/coverage-turning.png` | The real coverage of `site/captures/coverage.json` in the dashboard's 3D view, by `tools/site_screenshots.py --turning` | Made for this repo |
+| `../img/real-*.svg` | Charts of the measurements in `site/assets/measured.json`, by `tools/make_result_charts.py` | Made for this repo |
+| `../img/meteor-mediterranean.jpg` | Part of a picture of the weather satellite Meteor-M2-4, received by the maintainer's own radio in December 2026; decoded, coloured and given borders by [SatDump](https://github.com/SatDump/SatDump) | Made for this repo |
 | `site/vendor/leaflet/` (demo website) | [Leaflet](https://leafletjs.com/) 1.9.4, Volodymyr Agafonkin and contributors | BSD 2-Clause, see `site/vendor/leaflet/LICENSE` |
 | `photos/*` | Owner's own photos | Made for this repo |
 

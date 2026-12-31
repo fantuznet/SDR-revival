@@ -27,7 +27,7 @@ import json
 import math
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import astuple, dataclass
 from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -291,6 +291,54 @@ def functions(db: sqlite3.Connection) -> None:
     """What the questions here ask of Python, on a connection that is to answer them."""
     db.create_function("place_km", 4, _km, deterministic=True)
     db.create_function("place_in", 3, _place_in, deterministic=True)
+
+
+MOST_FAR = 20_000  # places looked at for the farthest one: many relayed ones may come first
+
+
+def from_far(
+    db: sqlite3.Connection,
+    kind: str,
+    since: float,
+    until: float,
+    here: tuple[float, float],
+    most_km: float,
+) -> Iterator[tuple[int, float]]:
+    """(number of the message, distance) in the index, from the farthest place inwards.
+
+    Square by square: the places in a square are read only when none of a farther square
+    can be farther away, so of a long log only the edge is read."""
+    half = CELL / 2
+    corner = math.hypot(half, half) / UNITS * KM_PER_DEGREE  # from the middle, at the equator
+    squares = []
+    for (cell,) in db.execute(
+        "SELECT cell FROM places WHERE ts >= ? AND ts < ? AND kind = ? GROUP BY cell",
+        (since, until, kind),
+    ):
+        row, column = divmod(cell, 2048)
+        middle = (row * CELL + half) / UNITS - 90, (column * CELL + half) / UNITS - 180
+        squares.append((distance_km(middle, here) + corner, cell))
+    squares.sort()
+    found: list[tuple[float, int]] = []
+    given = 0
+    while (squares or found) and given < MOST_FAR:
+        if found and (not squares or found[-1][0] >= squares[-1][0]):
+            km, number = found.pop()
+            given += 1
+            yield number, km
+            continue
+        edge, cell = squares.pop()
+        if edge - 2 * corner > most_km:
+            continue
+        found += [
+            (km, r[0])
+            for r in db.execute(
+                "SELECT id, lat, lon FROM places WHERE cell = ? AND ts >= ? AND ts < ? AND kind = ?",
+                (cell, since, until, kind),
+            )
+            if (km := distance_km((r[1] / UNITS, r[2] / UNITS), here)) <= most_km
+        ]
+        found.sort()
 
 
 def _edge(area: Area) -> tuple[str, list]:

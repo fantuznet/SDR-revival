@@ -39,6 +39,10 @@ mode = (here / "mode").read_text()
 if mode == "crash":
     print("\\x1b[31mterminate called after throwing an instance\\x1b[0m", file=sys.stderr)
     sys.exit(134)
+if mode.startswith("frames"):
+    (out / "x.cadu").write_bytes(bytes(100 * 1024))
+    print("No Ephemeris or TLE", file=sys.stderr)
+    sys.exit(134)
 (out / "MSU-MR").mkdir()
 (out / "meteor_m2-x_lrpt.cadu").write_bytes(b"\\0" * (753 * 1024 if mode == "good" else 0))
 if mode == "good":
@@ -719,3 +723,136 @@ def test_decode_retry_reserves_before_writing_and_releases_on_failure(box, monke
         assert client.post(url).status_code == 200
         assert box.decoder.note(note["id"])["state"] == "waiting"
         assert list(worker.queue) == [("decode", note["id"])]
+
+
+# -- the wide signals at 1.7 GHz, and sound ----------------------------------------------
+
+
+def wide(box, freq=1701.3e6, rate=5e6, kind="ci16_le", size=4, name="metop-b"):
+    meta = recording(box.data, f"iq/2026-12-26/20261226T034010Z_airspy_1701.3000MHz_{name}")
+    doc = json.loads(meta.read_text())
+    doc["global"].update({"core:datatype": kind, "core:sample_rate": rate})
+    doc["captures"][0]["core:frequency"] = freq
+    meta.write_text(json.dumps(doc))
+    meta.with_suffix(".sigmf-data").write_bytes(bytes(int(rate * 0.02) * size))
+    return meta
+
+
+def test_a_wide_signal_goes_to_satdump_as_it_is(box):
+    for kind, size, called in (("ci16_le", 4, "cs16"), ("ci8", 2, "cs8"), ("cf32_le", 8, "cf32")):
+        meta = wide(box, kind=kind, size=size)
+        how = satpictures.parse(True, "METOP-B", 1701.3e6)
+        got = box.decoder.decode(box.decoder.add(meta, how, "METOP-B"))
+        assert got["state"] == "done" and got["seconds"] == pytest.approx(0.02, abs=0.05)
+        call = box.calls()[-1]
+        assert call[:3] == ["metop_ahrpt", "baseband", str(meta.with_suffix(".sigmf-data"))]
+        assert call[4:] == ["--samplerate", "5000000", "--baseband_format", called, "--dc_block"]
+    # HRPT has a carrier in its middle, which must stay.
+    how = satpictures.parse(True, "METEOR-M2-4", 1700e6)
+    box.decoder.decode(box.decoder.add(wide(box, 1700e6), how, "METEOR-M2-4"))
+    assert box.calls()[-1][0] == "meteor_hrpt" and "--dc_block" not in box.calls()[-1]
+
+
+def test_a_signal_beside_the_middle_is_cut_out_first(box):
+    meta = wide(box, freq=1700.3e6, rate=10e6)
+    how = satpictures.parse({"freq": "1701.3M"}, "METOP-B", 1700.3e6)
+    got = box.decoder.decode(box.decoder.add(meta, how, "METOP-B"))
+    assert got["state"] == "done", got
+    call = box.calls()[-1]
+    assert call[2].endswith(".reduced.sigmf-data") and call[5] == "5000000"
+
+
+def test_a_recording_too_narrow_for_the_signal_says_so(box):
+    how = satpictures.parse(True, "METOP-B", 1701.3e6)
+    got = box.decoder.decode(box.decoder.add(wide(box, rate=2.5e6), how, "METOP-B"))
+    assert got["state"] == "failed" and "record at 4 MS/s or more" in got["error"]
+
+
+def test_frames_without_a_picture_are_told(box):
+    """Offline SatDump has no orbit and breaks off after the frames."""
+    box.mode("frames, then a crash")
+    how = satpictures.parse(True, "METOP-B", 1701.3e6)
+    got = box.decoder.decode(box.decoder.add(wide(box), how, "METOP-B"))
+    assert (got["state"], got["frames"]) == ("empty", 100)
+    assert "134: No Ephemeris" in got["warning"]
+    assert "100 frames. SatDump ended" in satpictures.summary(got)
+    box.mode("good")
+    got = box.decoder.decode(got)
+    assert got["state"] == "done" and "warning" not in got
+
+
+@pytest.mark.parametrize("cadu", [True, False])
+def test_keep_frames_deletes_a_wide_recording_later(box, cadu):
+    how = satpictures.parse({"keep": "frames"}, "METOP-B", 1701.3e6)
+    meta = wide(box)
+    got = box.decoder.decode(box.decoder.add(meta, how, "METOP-B"))
+    assert got["full"] == got["recording"]
+    frames = next((box.decoder.folder(got["id"]) / "satdump").glob("*.cadu"))
+    if not cadu:
+        frames.unlink()
+    box.decoder.tidy()
+    assert meta.is_file()  # too recent
+    old = time.time() - satpictures.MIN_AGE_S - 60
+    for path in (meta, meta.with_suffix(".sigmf-data")):
+        os.utime(path, (old, old))
+    box.decoder.tidy()
+    assert meta.is_file() is not cadu  # the frames are gone: then it is the only copy
+    assert box.decoder.passes()[0]["pictures"]
+
+
+def test_the_pictures_of_the_camera_come_first(tmp_path):
+    png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 4, 3)
+    for name in ("AMSU/amsu_rgb_all_corrected.png", "AVHRR/AVHRR-1.png", "AVHRR/avhrr_3_rgb_221.png",
+                 "IASI/iasi_1.png"):  # fmt: skip
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(png)
+    got = [p["file"].split("/")[0] for p in satpictures.pictures(tmp_path)]
+    assert got == ["AVHRR", "AVHRR", "AMSU", "IASI"]
+
+
+def sound(path, seconds=1):
+    import wave
+
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, 11025, 0, "NONE", ""))
+        w.writeframes(bytes(2 * 11025 * seconds))
+    return path
+
+
+def test_the_sound_of_a_noaa_pass(box, tmp_path):
+    path = sound(tmp_path / "NOAA-19 2024-06-01 08.15.30.wav")
+    assert satpictures.describe(path) == (0.0, 11025.0, datetime(2024, 6, 1, 8, 15, 30, tzinfo=UTC))
+    at = satpictures.describe(path)[2]
+    how = satpictures.parse(None, "NOAA-19", None, at)
+    assert how.pipeline == "noaa_apt"
+    got = box.decoder.decode(box.decoder.add(path, how, "NOAA-19", at=at))
+    assert got["state"] == "done" and got["id"] == "20240601T081530Z_noaa-19"
+    call = box.calls()[-1]
+    assert call[:3] == ["noaa_apt", "audio_wav", str(path)]
+    assert call[4:] == ["--satellite_number", "19", "--start_timestamp", f"{at.timestamp():.0f}"]
+    # Another satellite's sound, or none that is named, is no use.
+    for name, pipeline in (("ISS", "noaa_apt"), ("NOAA-19", "metop_ahrpt")):
+        got = box.decoder.decode(box.decoder.add(path, Decode(pipeline), name))
+        assert got["state"] == "failed"
+    (tmp_path / "bad.wav").write_bytes(b"RIFF")
+    with pytest.raises(PictureError):
+        satpictures.describe(tmp_path / "bad.wav")
+    # Without a time in its name the file's date counts, less its length.
+    plain = sound(tmp_path / "pass.wav", 60)
+    os.utime(plain, (1_700_000_000, 1_700_000_000))
+    assert satpictures.describe(plain)[2].timestamp() == pytest.approx(1_700_000_000 - 60)
+
+
+def test_the_command_knows_sound_and_time(box, tmp_path, monkeypatch):
+    import io
+
+    path = sound(tmp_path / "old.wav")
+    monkeypatch.setattr(satpictures, "Decoder", lambda data: box.decoder)
+    base = ["satpictures", "decode", str(path), "--data", str(box.data)]
+    out = io.StringIO()
+    code = cli([*base, "--satellite", "noaa 18", "--time", "2024-06-01T08:15Z"], out=out)
+    assert code == 0, out.getvalue()
+    assert "20240601T081500Z_noaa-18" in out.getvalue()
+    assert cli([*base, "--satellite", "NOAA-18", "--time", "soon"], out=io.StringIO()) == 2
+    out = io.StringIO()
+    assert cli(base, out=out) == 2 and "name the satellite" in out.getvalue()

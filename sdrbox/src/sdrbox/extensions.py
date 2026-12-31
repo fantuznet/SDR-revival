@@ -33,6 +33,7 @@ FEATURES: list[str] = [
     "sdrbox.firstrun",
     "sdrbox.doctor",
     "sdrbox.bench",
+    "sdrbox.siggen",
     "sdrbox.metrics",
     "sdrbox.gpu",
     "sdrbox.tune",
@@ -41,6 +42,7 @@ FEATURES: list[str] = [
     "sdrbox.backup",
     "sdrbox.clean",
     "sdrbox.alerts",
+    "sdrbox.mqtt",
     # after scheduler: leaves radios with a schedule run alone
     "sdrbox.autopilot",
     "sdrbox.storage",
@@ -70,6 +72,8 @@ FEATURES: list[str] = [
     "sdrbox.callsigns",
     "sdrbox.sensors",
     "sdrbox.location",
+    # after gps: takes the fixes that the GPS panel makes, too
+    "sdrbox.moving",
     "sdrbox.hamwx",
     "sdrbox.countryrules",
     "sdrbox.invent",
@@ -102,6 +106,9 @@ FEATURES: list[str] = [
     # after scheduler: rates its passes, then decodes the ones it recorded
     "sdrbox.satplan",
     "sdrbox.satpictures",
+    "sdrbox.weathersats",
+    # after satpictures: counts its passes
+    "sdrbox.report",
     "sdrbox.fmstations",
     "sdrbox.gpswatch",
     "sdrbox.kiosk",
@@ -109,6 +116,7 @@ FEATURES: list[str] = [
     "sdrbox.capabilities",
     "sdrbox.components",
     "sdrbox.system",
+    "sdrbox.online",
     # after survey and adsb: names the directions that they found empty
     "sdrbox.checkup",
     # reads what the others have kept, so that it can say what was done already
@@ -143,8 +151,10 @@ COMMANDS = {
     "gpsdo": "sdrbox.bodnar",
     "gpu": "sdrbox.gpu",
     "messages": "sdrbox.store",
+    "mqtt": "sdrbox.mqtt",
     "netwatch": "sdrbox.netwatch",
     "nodes": "sdrbox.remotes",
+    "online": "sdrbox.online",
     "openwebrx": "sdrbox.openwebrx",
     "perf": "sdrbox.perf",
     "plan": "sdrbox.radioplan",
@@ -155,6 +165,7 @@ COMMANDS = {
     "recordings": "sdrbox.recordings",
     "regions": "sdrbox.regions",
     "replay": "sdrbox.workbench",
+    "report": "sdrbox.report",
     "restore": "sdrbox.backup",
     "rtl-eeprom": "sdrbox.rtleeprom",
     "rtl-serial": "sdrbox.rtlserial",
@@ -164,6 +175,7 @@ COMMANDS = {
     "schedule": "sdrbox.scheduler",
     "sensors": "sdrbox.sensors",
     "setup": "sdrbox.wizard",
+    "siggen": "sdrbox.siggen",
     "stationwatch": "sdrbox.stationwatch",
     "storage": "sdrbox.storage",
     "survey": "sdrbox.survey",
@@ -171,6 +183,7 @@ COMMANDS = {
     "tune": "sdrbox.tune",
     "tx": "sdrbox.txguard",
     "usb-reset": "sdrbox.refwatch",
+    "weathersats": "sdrbox.weathersats",
 }
 
 

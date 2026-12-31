@@ -12,21 +12,27 @@
 <main class="home">
   <section class="hero">
     <div>
-      <h1>A dashboard for multiple SDR receivers</h1>
-      <p class="lead">RTL-SDR, Airspy, bladeRF and HackRF receivers can run concurrently, with per-radio
-        assignments, decoder status, spectrum and reception maps.</p>
+      <h1>Put every radio you own to work</h1>
+      <p class="lead">Plug in your RTL-SDR, Airspy, HackRF and bladeRF. SDR box gives each receiver a job: aircraft,
+        weather satellites, sensors, digital networks, ham bands. One dashboard shows what they hear, and how far
+        your antenna really reaches.</p>
       <p class="buttons">
-        <a class="button primary" href="dashboard/">Open the dashboard</a>
-        <a class="button" href="measured.html">See real measurements</a>
+        <a class="button primary" href="dashboard/">Try it in your browser</a>
         <a class="button" href="https://github.com/fantuznet/SDR-revival/releases/latest">Download</a>
+        <a class="button" href="measured.html">See real measurements</a>
       </p>
       <p class="small muted">Free software under the MIT license, for Debian, Ubuntu, Raspberry Pi and Windows.
         It works without the cloud, and receives only until you allow it to transmit.</p>
     </div>
-    <a class="hero-shot" href="dashboard/spectrum.html?capture=coverage-0">
-      <img data-card="hero" alt="3D map of the space around a real antenna: dots where aircraft were heard, and the covered space as a wall, red where it reaches much less far">
-      <span class="small">Where a real antenna heard aircraft in three days, in the dashboard's 3D view. Open it and turn it.</span>
-    </a>
+    <div class="hero-shot">
+      <a href="dashboard/spectrum.html?capture=coverage-0"><picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="img/coverage-turning.png">
+        <img id="turning" src="img/coverage-turning.webp" width="900" height="492" alt="The space around a real antenna, turning: dots where aircraft were heard, and the covered space as a blue body, red where it reaches much less far">
+      </picture></a>
+      <p class="small"><span class="tag real">real</span> Where an antenna heard aircraft in three days. Red: something near the antenna is in the way.
+        <a href="dashboard/spectrum.html?capture=coverage-0">Turn it yourself</a>
+        <button type="button" class="link" id="still" hidden>Stop the picture</button></p>
+    </div>
   </section>
 
   <p class="note">The dashboard on this site is the real one, playing back a recorded session of
@@ -59,11 +65,11 @@
       <b>Where an antenna hears aircraft</b>
       <span class="small muted">Three days of receptions with an RTL-SDR, added up in squares of 11 km.</span>
     </a>
-    <a class="card demo-card" href="measured.html#clocks">
-      <img class="whole" data-card="realclock" alt="Clock errors on a scale: an Airspy R2 and a HackRF One on a GPS clock at zero, a bladeRF on its own crystal 0.25 ppm off">
-      <b>GPS clock</b>
-      <span class="small muted">Two radios on one GPS clock and one on its own crystal, checked against digital
-        radio.</span>
+    <a class="card demo-card" href="measured.html#decoder">
+      <img class="whole" data-card="realdecoder" alt="Bars: the box's own decoder read 12,534, 7,749 and 6,143 aircraft messages, dump1090x 6,291, 5,069 and 3,742">
+      <b>More aircraft from the same signal</b>
+      <span class="small muted">Messages read in the same three recordings. Blue: the box's own
+        decoder. Orange: dump1090x.</span>
     </a>
     <a class="card demo-card" href="measured.html#sweep">
       <img data-card="realgain" alt="Noise floor of three radios rising with their gain">
@@ -72,6 +78,13 @@
         six bands.</span>
     </a>
   </div>
+
+  <figure class="strip">
+    <img src="img/meteor-mediterranean.jpg" width="1600" height="248" alt="Satellite picture from Spain over Sardinia and Italy to the Balkans, with clouds over the sea and the mountains">
+    <figcaption class="small muted">From Spain to the Balkans: part of a picture that an Airspy R2 received from the weather
+      satellite Meteor-M2-4 in December 2026. SatDump decoded it and added the colours and borders.
+      <a href="measured.html#satellite">More</a></figcaption>
+  </figure>
 
   <h2>Maps in 2D and 3D <span class="tag">simulated</span></h2>
   <div class="grid row">
@@ -211,8 +224,8 @@
     <a class="card demo-card" href="dashboard/index.html#p-schedule">
       <img data-card="system" alt="Schedule of the next satellite passes and an evening of airband">
       <b>Runs by itself</b>
-      <span class="small muted">Schedules, restarts after a fault, alerts, backups and a report for bug
-        hunts.</span>
+      <span class="small muted">Schedules, restarts after a fault, alerts, a daily or weekly report of what it
+        heard, and backups.</span>
     </a>
     <a class="card demo-card" href="dashboard/kiosk.html">
       <img data-card="kiosk" alt="Dark touch-screen view with large buttons">
@@ -247,6 +260,18 @@
     <img src="img/architecture.svg" alt="Architecture: radios on USB, sdrbox assigns them to jobs, the dashboard controls everything" style="width:100%;max-width:980px;display:block;margin:auto">
   </div>
 
+  <h2>When something else fits better</h2>
+  <div class="card scroll">
+    <table>
+      <tr><th>You want</th><th>Look at</th></tr>
+      <tr><td>Several radios with different jobs, day and night, and to know how well your antennas hear</td><td><b>SDR box</b></td></tr>
+      <tr><td>To tune by hand and listen in the browser, alone or with others</td><td><a href="https://github.com/luarvique/openwebrx">OpenWebRX+</a>. The box sets it up and shares the radios with it</td></tr>
+      <tr><td>One radio and a fast waterfall on the desktop</td><td><a href="https://github.com/AlexandreRouma/SDRPlusPlus">SDR++</a>, <a href="https://github.com/gqrx-sdr/gqrx">Gqrx</a> or <a href="https://github.com/f4exb/sdrangel">SDRangel</a></td></tr>
+      <tr><td>Pictures and data from many kinds of satellites</td><td><a href="https://github.com/SatDump/SatDump">SatDump</a>. The box runs it after a pass of a Meteor, MetOp or other weather satellite that it recorded</td></tr>
+      <tr><td>WiFi and Bluetooth beside the radio signals</td><td><a href="https://github.com/smittix/intercept">Intercept</a></td></tr>
+    </table>
+  </div>
+
   <h2>Get it</h2>
   <div class="card scroll">
     <table>
@@ -257,6 +282,7 @@
       <tr><td>Try it on Windows 10 or 11</td><td><a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/windows.md">Setup program, or a zip without installing</a></td></tr>
     </table>
   </div>
+  <p><a href="https://github.com/fantuznet/SDR-revival/blob/main/docs/privacy.md">What SDR box asks online by itself</a>, and how to stop it.</p>
   <p>All files are on the <a href="https://github.com/fantuznet/SDR-revival/releases/latest">release page</a>.
     To run the simulated radios on your own computer:</p>
   <pre>git clone https://github.com/fantuznet/sdr-revival && cd sdr-revival
@@ -268,8 +294,28 @@ sdrbox --config sdrbox/examples/stations.yaml --simulate demo serve
 
 # Rebuild this website, data included, and look at it
 python3 tools/make_site.py --out _site && python3 -m http.server -d _site 8000</pre>
+
+  <h2>Ask, report, take part</h2>
+  <p>Built by one person so far, and open to more. Ask, or show your station, in the
+    <a href="https://github.com/fantuznet/SDR-revival/discussions">discussions</a>. A
+    <a href="https://github.com/fantuznet/SDR-revival/issues/new?template=hardware-report.yml">report from your radio or computer</a>
+    helps most, good or bad. Some tests
+    <a href="https://github.com/fantuznet/SDR-revival/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22">wait for a radio</a>
+    that you may own, and there are
+    <a href="https://github.com/fantuznet/SDR-revival/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22">first tasks</a>
+    for newcomers. Faults and wishes go to the
+    <a href="https://github.com/fantuznet/SDR-revival/issues">issues</a>.</p>
 </main>
 <script>
+  // A picture that moves for longer than five seconds can be stopped.
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    $("still").hidden = false;
+    $("still").onclick = () => {
+      const moves = $("turning").src.endsWith(".webp");
+      $("turning").src = `img/coverage-turning.${moves ? "png" : "webp"}`;
+      $("still").textContent = moves ? "Turn the picture again" : "Stop the picture";
+    };
+  }
   loadJSON("data/build.json").then((b) => {
     if (b.experiments) $("experiments").textContent = b.experiments;
     if (b.coverage) {

@@ -391,13 +391,26 @@ def parse(data: dict[str, Any]) -> Config:
                 "the others from the dashboard"
             )
     sections = {k: v for k, v in data.items() if k not in ("devices", "stations")}
-    from . import alerts, autopilot, bodnar, dirfinder, gpsdo, netplan, regions, remotes
+    from . import (
+        alerts,
+        autopilot,
+        bodnar,
+        dirfinder,
+        gpsdo,
+        mqtt,
+        netplan,
+        regions,
+        remotes,
+        report,
+    )
 
     conf = Config(devices=devices, stations=stations, sections=sections)
     try:
         local_drivers(devices.values())
         remotes.parse(sections.get("remotes"))
         alerts.parse(sections.get("alerts"))
+        mqtt.parse(sections.get("mqtt"))
+        report.parse(sections.get("report"))
         autopilot.check(sections, stations)
         gpsdo.parse(sections.get("gpsd"))
         dirfinder.parse(sections.get(dirfinder.SECTION))

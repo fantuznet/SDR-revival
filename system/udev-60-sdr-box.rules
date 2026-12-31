@@ -13,6 +13,11 @@
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1dd2", ATTRS{idProduct}=="2210|2211", MODE:="0660", GROUP:="plugdev", ENV{.SDR_BOX_CLOCK}="1"
 # Newer clocks expose only a status query to the controller.
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1dd2", ATTRS{idProduct}=="2443|2444|226f", MODE:="0640", GROUP:="plugdev", ENV{.SDR_BOX_CLOCK}="1"
+# The USB to I2C adapter of `sdrbox siggen` (MCP2221A). Kernels with a driver for it show an
+# I2C bus, which needs i2c-dev for a device node; others leave it a hidraw node.
+ACTION=="add", SUBSYSTEM=="i2c", ATTR{name}=="MCP2221 usb-i2c bridge", RUN{builtin}+="kmod load i2c-dev"
+SUBSYSTEM=="i2c-dev", ATTR{name}=="MCP2221 usb-i2c bridge", MODE:="0660", GROUP:="plugdev"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="00dd", MODE:="0660", GROUP:="plugdev"
 SUBSYSTEM!="usb", GOTO="sdr_box_end"
 ENV{DEVTYPE}!="usb_device", GOTO="sdr_box_end"
 # RTL-SDR Blog V3 and NooElec NESDR (RTL2832U), and sticks with the chip's other ID

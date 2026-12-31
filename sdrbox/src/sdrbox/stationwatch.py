@@ -454,7 +454,8 @@ class StationWatch(Extension):
 
         def alerts_on() -> bool:
             sections = getattr(self.manager.config, "sections", None) or {}
-            return bool(sections.get("alerts"))
+            raw = sections.get("alerts") or {}
+            return any(raw.get(t) for t in ("ntfy", "webhook", "email"))
 
         @app.get("/api/stationwatch")
         def state(hours: float = PANEL_HOURS):
@@ -583,7 +584,7 @@ def cmd_show(args, out) -> int:
 
     from . import dmr_heard, tetra, tetrapol
     from .netwatch import device_of
-    from .store import Store, default_path
+    from .store import Unreadable, default_path, open_to_read
     from .userdata import JsonFile
 
     opened = _open(args, out)
@@ -597,14 +598,19 @@ def cmd_show(args, out) -> int:
     raw: dict[str, dict] = {}
     path = default_path(conf, args.db)
     try:
-        if path.exists():
-            store = Store(path)
+        store = open_to_read(path)
+        if store is not None:
             try:
                 for name, module in (("tetra", tetra), ("dmr", dmr_heard), ("tetrapol", tetrapol)):
                     raw[name] = module.new_reader().raw(store, max(0.1, args.hours), time.time())
             finally:
                 store.close()
-    except (OSError, sqlite3.OperationalError) as exc:
+    except Unreadable as exc:
+        out.write(f"error: {exc}\n")
+        if not args.db:
+            out.write("Put sudo before the command.\n")
+        return 2
+    except sqlite3.OperationalError as exc:
         out.write(f"error: cannot open the message log {path}: {exc}\n")
         if not args.db:
             out.write("Put sudo before the command.\n")

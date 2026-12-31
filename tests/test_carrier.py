@@ -121,6 +121,10 @@ def test_reduce_puts_the_satellite_in_the_middle(tmp_path, capsys):
     assert got["followed"]["clear_s"] > 10
     assert abs(got["followed"]["from_hz"] - hz[0]) < 40
     assert abs(got["followed"]["to_hz"] - hz[-1]) < 40
+    # Its way through the pass, a point a second, for the comparison with the orbit.
+    points = got["followed"]["track"]
+    assert 8 < len(points) <= 13
+    assert all(abs(at - hz[int(s * rate)]) < 30 for s, at in points)
     small = np.fromfile(tmp_path / "small.sigmf-data", "<i2").reshape(-1, 2)
     after = carrier.follow(small, RATE, BAUD)
     assert all(abs(after.at(s)) < 15 for s in (2, 6, 10))

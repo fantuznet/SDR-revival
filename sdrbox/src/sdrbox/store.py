@@ -1,7 +1,7 @@
 """Decoded-message store: every decode in SQLite, searchable from the API.
 
 Each message a decoder prints is classified (adsb, ais, aprs, pager, ism,
-acars, other), its key fields go into indexed columns and the whole message is
+acars, ham, other), its key fields go into indexed columns and the whole message is
 kept as JSON. Text search uses SQLite FTS5 when the library has it and
 falls back to LIKE. readsb and dump1090 write aircraft.json files rather
 than printing lines, so a poller reads those; Direwolf and multimon-ng
@@ -36,14 +36,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aprsparse, clocks, logroom, places, safejson, storecare
+from . import aprsparse, clocks, logroom, places, safejson, silence, storecare
 from .extensions import Extension
-from .fileio import FileBoundaryError, read_json_object
+from .fileio import FileBoundaryError, read_json_object, read_only_uri
 from .paths import native
-from .positions import adsc_frame, adsc_sender
+from .positions import adsc_frame, adsc_sender, heard_direct
 
 DEFAULT_DB = native("/var/lib/sdrbox/messages.db")
-KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "other")
+KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "ham", "other")
 DECODER_KIND = {
     "readsb": "adsb",
     "dump1090": "adsb",
@@ -58,6 +58,7 @@ DECODER_KIND = {
 }
 ADSB_DECODERS = ("readsb", "dump1090")
 MAX_LIMIT = 1000
+CSV_PIECE = 1 << 16  # characters
 MAX_EXPORT = 100_000
 MAX_MATERIALIZED = 25_000
 MAX_PANEL_ROWS = 50_000
@@ -112,6 +113,9 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
     """
     if data.get("type") == "radiosonde":  # sdrdsp invent live radiosonde
         return "other", _s(data.get("serial")), _s(data.get("model"))
+    if data.get("type") == "ham_spot":  # FT8, WSPR and the like, from OpenWebRX+ (mqtt.py)
+        said = (data.get("mode"), data.get("locator"), data.get("text"))
+        return "ham", _s(data.get("callsign")), " ".join(str(x) for x in said if x)
     if data.get("event") == "call" and data.get("system"):  # sdrdsp calls live
         hz = data.get("frequency_hz")
         where = f"{hz / 1e6:.5f} MHz" if isinstance(hz, int | float) else ""
@@ -133,12 +137,16 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
     if kind is None:
         if "mmsi" in data:
             kind = "ais"
+        elif (
+            "label" in data
+            and "model" not in data
+            and ("tail" in data or "flight" in data or "text" in data)
+        ):  # before adsb: such a message can name the ICAO address too
+            kind = "acars"
         elif "hex" in data or "icao" in data:
             kind = "adsb"
         elif "model" in data:
             kind = "ism"
-        elif "label" in data and ("tail" in data or "flight" in data or "text" in data):
-            kind = "acars"
         elif "address" in data and ("message" in data or "protocol" in data):
             kind = "pager"
         elif ("src" in data or "from" in data) and ("info" in data or "path" in data):
@@ -494,6 +502,39 @@ def is_busy(exc: BaseException) -> bool:
     return code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
+def _not_ours_to_write(exc: sqlite3.OperationalError) -> bool:
+    """Whether the file belongs to another user, who may let us read it all the same."""
+    code = getattr(exc, "sqlite_errorcode", None) or 0
+    return code & 0xFF in (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN)
+
+
+class Unreadable(PermissionError):
+    """The message log cannot be opened, with a sentence for the user."""
+
+
+def open_to_read(path: str | Path) -> Store | None:
+    """The database for a command that only looks things up; None when there is none yet.
+
+    An installed box keeps it for its own user (`sdr`), and the group plugdev may read it.
+    So a user of the box looks at it without sudo, also while the box writes to it."""
+    path = Path(path)
+    try:
+        path.stat()  # exists() says "no" from Python 3.14 on when the folder is closed to us
+        try:
+            return Store(path)
+        except sqlite3.OperationalError as exc:
+            if not _not_ours_to_write(exc):
+                raise
+            return Store(path, read_only=True)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except (sqlite3.DatabaseError, OSError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) else exc
+        # Only the service repairs it: it knows whether somebody else writes there.
+        more = " (docs/troubleshooting.md)" if storecare.is_damaged(exc) else ""
+        raise Unreadable(f"cannot read the message log {path}: {why}{more}") from exc
+
+
 class Store:
     """Thread-safe SQLite message store (WAL).
 
@@ -502,8 +543,12 @@ class Store:
     decoders and the live status must not wait for it.
     """
 
-    def __init__(self, path: str | Path = DEFAULT_DB, fts: bool | None = None):
+    def __init__(
+        self, path: str | Path = DEFAULT_DB, fts: bool | None = None, *, read_only: bool = False
+    ):
+        """read_only: only look at a database that is there, and change nothing in it."""
         self.path = str(path)
+        self._uri = read_only_uri(self.path) if read_only else None
         self._lock = threading.Lock()
         self._want_fts = fts
         self.box_bytes = MAX_BOX_BYTES
@@ -516,18 +561,49 @@ class Store:
         self._files = 0  # grows with every file opened: connections to an old one go
         # What SQLite said when it found the file damaged (storecare.py repairs it).
         self.damage: str | None = None
-        self._db, self._wal, self.fts = self._open(self.path)
+        if not read_only:
+            self._db, self._wal, self.fts = self._open(self.path)
+            return
+        self._db = self._connect(self.path, BUSY_WAIT)
+        try:
+            self._wal = True  # every read on a connection of its own
+            self.fts = self._want_fts is not False and self._has_fts(self._db)
+        except BaseException:
+            self._db.close()
+            raise
 
     # -- the file --------------------------------------------------------
+    def _connect(self, path: str, timeout: float = 5.0) -> sqlite3.Connection:
+        db = sqlite3.connect(
+            self._uri or path,
+            timeout=timeout,
+            check_same_thread=False,
+            isolation_level=None,
+            uri=self._uri is not None,
+        )
+        db.row_factory = sqlite3.Row
+        places.functions(db)
+        return db
+
+    @staticmethod
+    def _has_fts(db: sqlite3.Connection) -> bool:
+        """Whether both search tables are in the file and this SQLite can read them."""
+        try:
+            for table in ("messages_fts", "box_messages_fts"):
+                db.execute(f"SELECT rowid FROM {table} LIMIT 1").fetchone()
+        except sqlite3.OperationalError as exc:
+            if _not_ours_to_write(exc):
+                raise
+            return False
+        return True
+
     def _open(self, path: str) -> tuple[sqlite3.Connection, bool, bool]:
         """A connection to write with, whether readers can work beside it, and whether
         it has a search index."""
         if path != storecare.MEMORY:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(path, timeout=BUSY_WAIT, check_same_thread=False, isolation_level=None)
+        db = self._connect(path, BUSY_WAIT)
         try:
-            db.row_factory = sqlite3.Row
-            places.functions(db)
             # Two processes opening a new database at once (the service and a
             # `sdrbox messages` export) race to switch it to WAL, and SQLite
             # answers "database is locked" at once instead of waiting.
@@ -723,9 +799,7 @@ class Store:
                     raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
                 db = self._idle.pop() if self._idle else None
             if db is None:
-                db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
-                db.row_factory = sqlite3.Row
-                places.functions(db)
+                db = self._connect(self.path)
                 db.execute("PRAGMA query_only=ON")
             keep = False
             try:
@@ -1511,6 +1585,68 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    # In the questions of the station report: what was heard, not what a recording gave again.
+    _HEARD = "(run_id IS NULL OR run_id NOT IN (SELECT id FROM runs WHERE kind = 'replay'))"
+
+    def counts(self, since: float, until: float) -> list[dict]:
+        """Per station and kind in a period: messages, senders, hours with any, first, last."""
+        with self._reading() as db:
+            rows = db.execute(
+                "SELECT station, kind, count(*) n, count(DISTINCT ident) senders,"
+                " count(DISTINCT CAST(ts / 3600 AS INTEGER)) hours, min(ts) first, max(ts) last"
+                f" FROM messages WHERE ts >= ? AND ts < ? AND {self._HEARD}"
+                " GROUP BY station, kind ORDER BY station, kind",
+                (since, until),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def beginning(self) -> float | None:
+        """The time of the oldest message."""
+        with self._reading() as db:
+            return db.execute("SELECT min(ts) FROM messages").fetchone()[0]
+
+    def senders(self, kind: str, since: float, until: float, limit: int = 5) -> dict:
+        """How many senders of a kind a period had, how many of them were not in the log
+        before, and the names of the first `limit` of those."""
+        heard = new = 0
+        names = []
+        with self._reading() as db:
+            for r in db.execute(
+                "SELECT ident, max(label) label, min(ts) first FROM messages"
+                f" WHERE kind = ? AND ts >= ? AND ts < ? AND ident IS NOT NULL AND {self._HEARD}"
+                " GROUP BY ident ORDER BY first",
+                (kind, since, until),
+            ):
+                heard += 1
+                before = db.execute(
+                    # By sender: SQLite would else walk through all messages of the kind.
+                    "SELECT 1 FROM messages WHERE ident = ? AND +kind = ? AND +ts < ? LIMIT 1",
+                    (r["ident"], kind, since),
+                )
+                if before.fetchone() is None:
+                    new += 1
+                    if len(names) < limit:
+                        names.append({"ident": r["ident"], "label": r["label"]})
+        return {"heard": heard, "new": new, "names": names}
+
+    def farthest(
+        self, kind: str, since: float, until: float, here: tuple[float, float], most_km: float
+    ) -> dict | None:
+        """The farthest place that an antenna here heard something of a kind from by itself.
+        Places beyond `most_km` are taken for errors in the message."""
+        with self._reading() as db:
+            for number, km in places.from_far(db, kind, since, until, here, most_km):
+                r = db.execute(
+                    "SELECT ts, station, ident, label, data FROM messages"
+                    f" WHERE id = ? AND {self._HEARD}",
+                    (number,),
+                ).fetchone()
+                data = safejson.loads(r["data"]) if r else None
+                if isinstance(data, dict) and heard_direct(kind, data):
+                    keys = ("station", "ident", "label")
+                    return {"time": r["ts"], "km": round(km), **{k: r[k] for k in keys}}
+        return None
+
     def rows(
         self,
         kind: str,
@@ -1599,6 +1735,17 @@ class Store:
             for r in rows
         ]
 
+    def heard(self, station: str, since: float, until: float) -> bool:
+        """Whether a message of this station came in from `since` until just before `until`."""
+        with self._reading() as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM messages WHERE station = ? AND ts >= ? AND ts < ? LIMIT 1",
+                    (station, since, until),
+                ).fetchone()
+                is not None
+            )
+
     def count(self) -> int:
         """Messages stored. The live status asks every second, so it is kept, and
         counted again only after another process has written to the file."""
@@ -1631,18 +1778,14 @@ class Store:
         parts = (
             self._parts(box, wanted) if box else [("messages", OWN_COLUMNS, *self._where(*wanted))]
         )
+        # In pieces of many rows: the web server hands every piece from one thread to
+        # another, and 80,000 of them took forty times as long as making them.
         buf = io.StringIO()
         w = csv.writer(buf)
 
-        def line(values) -> str:
-            buf.seek(0)
-            buf.truncate()
-            w.writerow(values)
-            return buf.getvalue()
-
         # The column of the box comes last and only when boxes were asked for: a
         # script that reads the older columns goes on working.
-        yield line(["time", "station", "kind", "ident", "label", "data", *(["box"] if box else [])])
+        w.writerow(["time", "station", "kind", "ident", "label", "data", *(["box"] if box else [])])
         # Each table is read newest first; merged, they are one list in that order.
         newest_first = heapq.merge(
             *(self._csv_rows(*part, limit) for part in parts), key=lambda r: (-r["ts"], -r["id"])
@@ -1657,7 +1800,12 @@ class Store:
                 r["data"],
                 *([r["box"]] if box else []),
             ]
-            yield line([self._csv_cell(str(c)) for c in row])
+            w.writerow([self._csv_cell(str(c)) for c in row])
+            if buf.tell() >= CSV_PIECE:
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate()
+        yield buf.getvalue()
 
     def _csv_rows(
         self, table: str, columns: str, where: str, params: list, remaining: int
@@ -1954,6 +2102,7 @@ class StoreExtension(Extension):
         if checks is not None:
             checks.append(self.room.health)
             checks.append(self.waiting.health)
+            checks.append(self.silent)
             checks.append(self.health)
         self.poller.on_rows = self._aircraft_decoded
         manager.subscribe("message", self.on_message)
@@ -2011,6 +2160,10 @@ class StoreExtension(Extension):
                 path = live_json_dir(settings, name) / "aircraft.json"
                 n += self.poller.poll_file(name, path)
         return n
+
+    def silent(self) -> list:
+        supervisor = getattr(self.manager, "supervisor", None)
+        return silence.check(supervisor.jobs(), self.store.heard) if supervisor else []
 
     def health(self) -> list:
         from .health import Result
@@ -2262,14 +2415,7 @@ def _config_for_cli(args) -> Any:
 
 
 def _open_for_cli(args) -> Store | None:
-    path = default_path(_config_for_cli(args), args.db)
-    if not path.exists():
-        return None
-    try:
-        return Store(path)
-    except sqlite3.DatabaseError as exc:
-        # Only the service repairs it: it knows whether somebody else writes there.
-        sys.exit(f"sdrbox: cannot open {path}: {exc} (docs/troubleshooting.md)")
+    return open_to_read(default_path(_config_for_cli(args), args.db))
 
 
 def _fmt_ts(ts: float | None) -> str:

@@ -44,7 +44,7 @@
     const r = await api("/api/callsigns?" + p);
     if (!r.ok) return;
     const res = await r.json();
-    const src = [res.store ? "APRS (message log)" : "", res.wspr_log ? "WSPR" : ""].filter(Boolean).join(" and ");
+    const src = [res.store ? "APRS and OpenWebRX+ (message log)" : "", res.wspr_log ? "WSPR" : ""].filter(Boolean).join(" and ");
     $("cs-info").textContent = `${plural(res.calls.length, "callsign")} from ${plural(res.countries, "country", "countries")}` +
       (res.others ? `, ${plural(res.others, "other APRS name")}` : "") + (src ? ` · from ${src}` : "");
     sdrbox.patch($("cs-table"), res.calls.length
@@ -56,7 +56,7 @@
           <td>${e.km !== undefined ? units.num(e.km, 0) : ""}</td>
           <td class="small">${esc(e.last_text || (e.locator ? `${e.locator}${e.best_snr !== undefined ? `, best ${e.best_snr} dB` : ""}${e.bands ? " " + e.bands.join(" ") : ""}` : ""))}${e.via && e.via.length ? ` <span class="muted">via ${esc(e.via.join(","))}</span>` : ""}</td>
           <td class="small">${esc(e.note)}</td></tr>`).join("")
-      : `<tr><td class="empty">No callsigns heard yet. APRS (decoder: direwolf) and WSPR stations fill this log.</td></tr>`);
+      : `<tr><td class="empty">No callsigns heard yet. APRS (decoder: direwolf), WSPR and what OpenWebRX+ decodes fill this log.</td></tr>`);
   }
 
   // F/HB9XYZ: "France (licence CH)". A station at sea or in the air has no iso.

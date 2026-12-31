@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from sdrbox import alerts, cli, watchdog
+from sdrbox import alerts, cli, health, watchdog
 from sdrbox import config as cfg
 
 
@@ -126,6 +126,43 @@ def test_extension_subscribes_to_health(monkeypatch):
     subs["health"](results=[res("a", "b", "FAIL")])
     assert seen.wait(2)
     assert alerts.make_extension(None, SimpleNamespace(sections={}), manager) is None
+
+
+def test_a_sign_of_life_after_each_health_check(monkeypatch):
+    from types import SimpleNamespace
+
+    url = "https://hc.example/secret"
+    asked, wrong = [], []
+
+    def call(address):
+        asked.append(address)
+        if wrong:
+            raise OSError(f"cannot reach {address}")
+
+    monkeypatch.setattr(alerts, "_call", call)
+    subs = {}
+    manager = SimpleNamespace(settings=SimpleNamespace(demo=False), health_checks=[],
+                              subscribe=lambda e, fn: subs.setdefault(e, fn))  # fmt: skip
+    conf = SimpleNamespace(sections={"alerts": {"heartbeat": url}})
+    ext = alerts.make_extension(None, conf, manager)
+    ext.attach(manager)
+    ext._evaluate([res("a", "b", "FAIL")])  # a problem is told by the alerts, the box lives
+    assert asked == [url] and ext.status()["heartbeat"]["last"]
+    ext._evaluate([res("sdrbox", health.STUCK, "FAIL")])  # the checks hang: silence tells it
+    assert len(asked) == 1
+    wrong.append(1)
+    said = []
+    for _ in range(3):
+        ext._evaluate([])
+        said.append([r for check in manager.health_checks for r in check()])
+    assert said[0] == said[1] == [] and said[2][0].check == "heartbeat"
+    assert "secret" not in said[2][0].detail and "secret" not in str(ext.status())
+    wrong.clear()
+    ext._evaluate([])
+    assert not [r for check in manager.health_checks for r in check()]
+    assert alerts.send_test(alerts.parse({"heartbeat": url})) == {"heartbeat": "ok"}
+    with pytest.raises(alerts.AlertError, match="heartbeat"):
+        alerts.parse({"heartbeat": "ping me"})
 
 
 # -- watchdog -------------------------------------------------------------------

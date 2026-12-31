@@ -57,10 +57,13 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .hero { display: grid; gap: 28px; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; padding: 18px 0 10px; }
 .hero h1 { font-size: clamp(28px, 4vw, 42px); line-height: 1.15; margin: 0 0 12px; text-wrap: balance; }
 .hero .lead { font-size: 17px; }
-.hero-shot { color: var(--muted); text-decoration: none; display: grid; gap: 6px; }
-.hero-shot img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
-.hero-shot img:not([src]) { display: none; }
+.hero-shot { color: var(--muted); display: grid; gap: 8px; }
+.hero-shot p { margin: 0; }
+.hero-shot img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: #12151b; }
+button.link { border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline; }
 .hero-shot:hover img { border-color: var(--accent); }
+.strip { margin: 14px 0 0; display: grid; gap: 6px; }
+.strip img { display: block; width: 100%; height: auto; min-height: 120px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
 .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
 .button { padding: 9px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-decoration: none; font-weight: 600; }
 .button:hover { border-color: var(--accent); }

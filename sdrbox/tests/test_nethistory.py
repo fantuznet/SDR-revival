@@ -213,6 +213,35 @@ def test_each_finished_hour_is_added_once(tmp_path):
     store.close()
 
 
+def test_a_clock_that_runs_ahead_deletes_nothing(tmp_path):
+    store = _store(tmp_path / "messages.db", {ago: [MAIN] for ago in range(30)})
+    now, steady = [NOW], [0.0]
+    keeper = _keeper(store, tmp_path / "networks.db", lambda: now[0])
+    keeper.ahead.steady = lambda: steady[0]
+    keeper.catch_up()
+    history = keeper.history()
+    kept = len(list(history.channels(0)))
+    assert kept == 29 and history.seen() == NOW
+    now[0] = NOW + 5 * 365 * 86400
+    keeper.catch_up()
+    assert keeper.ahead.by > 0 and len(list(history.channels(0))) == kept
+    assert history.last_hour() > HOUR + 40_000 and history.seen() == NOW
+    # Set right two hours later: the history goes on, and knows nothing of the future.
+    now[0] = NOW + 7200
+    assert keeper.catch_up() == 2 and keeper.ahead.by == 0
+    found, sites = one(history, now=now[0])
+    assert found["until"] == (HOUR + 2) * 3600 and sites[MAIN]["last"] == (HOUR + 1) * 3600
+    # A box that really was off so long begins to delete after a day.
+    now[0] = NOW + 5 * 365 * 86400 + 90_000
+    keeper.catch_up()
+    assert len(list(history.channels(0))) > 0
+    now[0], steady[0] = now[0] + 86_400, 86_400.0
+    keeper.catch_up()
+    assert list(history.channels(0)) == []
+    keeper.stop()
+    store.close()
+
+
 def test_the_job_keeps_going_when_the_disk_is_full(tmp_path, monkeypatch):
     calls = []
 

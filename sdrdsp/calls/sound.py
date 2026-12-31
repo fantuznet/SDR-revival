@@ -3,9 +3,9 @@
 DMR sends speech in AMBE+2, a code that its maker holds patents on. In Europe the
 one for this rate has run out, in the USA it has not. TETRA has a code of its own;
 ETSI publishes a decoder for it, and does not let others pass it on. The box therefore
-ships neither: `scripts/13-voice-codecs.sh` builds mbelib for DMR and ETSI's decoder
-for TETRA on the box itself, for those who may use them. Without them calls are still
-recorded and measured, and can be turned into sound later.
+ships neither: `scripts/13-voice-codecs.sh`, on Windows `sdrdsp calls codecs`, builds
+mbelib for DMR and ETSI's decoder for TETRA on the box itself, for those who may use them.
+Without them calls are still recorded and measured, and can be turned into sound later.
 
 Both read what came over the air, so they run in a process of their own with a
 limit on time and memory (`make`), and never inside a job that holds a radio.
@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from ..boxpaths import WINDOWS, native
-from . import store, tchs
+from . import cage, store, tchs
 
 FOLDER = native("/usr/local/lib/sdr-box-codecs")
 PROGRAMS = {  # by system: what the script puts there
@@ -73,13 +73,12 @@ def missing(systems: Iterable[str]) -> str:
     without = [s.upper() for s in PROGRAMS if s in systems and installed(s) is None]
     if not without:
         return ""
+    how = "See scripts/13-voice-codecs.sh and docs/clear-traffic.md"
     if WINDOWS:
-        return (
-            "there is no voice decoder for Windows yet: calls are recorded and measured, not heard"
-        )
+        how = f"See docs/clear-traffic.md and: sdrdsp calls codecs {without[0].lower()}"
     return (
         f"no voice decoder for {' and '.join(without)} is installed: calls are recorded and "
-        "measured, not heard. See scripts/13-voice-codecs.sh and docs/clear-traffic.md"
+        f"measured, not heard. {how}"
     )
 
 
@@ -180,7 +179,7 @@ class TetraDecoder:
             speech, made = Path(home) / "speech", Path(home) / "sound"
             speech.write_bytes(words.tobytes())
             try:
-                subprocess.run([str(self.path), str(speech), str(made)], check=True, cwd=home,
+                subprocess.run([str(self.path), speech.name, made.name], check=True, cwd=home,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                timeout=TIMEOUT_S)  # fmt: skip
                 sound = np.fromfile(made, np.int16)
@@ -224,25 +223,22 @@ def _system(call: Path) -> str:
     return about["system"]
 
 
-def _limits() -> None:  # pragma: no cover - in the child
-    import resource
-
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-
-
 def make(folder: Path, call_id: str, *, cancel: threading.Event | None = None) -> dict:
     """The sound of a recorded call, made in a process of its own."""
     call = store.find(folder, call_id)
     _needed(_system(call))
-    argv = [sys.executable, "-m", "sdrdsp", "calls", "sound", call_id, "--here"]
-    argv += ["--folder", str(folder)]
-    more = {} if WINDOWS else {"preexec_fn": _limits}
+    answer = helper(["sound", call_id, "--here", "--folder", str(folder)], cancel)
+    return {"id": call_id, "sound": str(call.with_suffix(".wav")), **answer}
+
+
+def helper(argv: list[str], cancel: threading.Event | None = None) -> dict:
+    """What `sdrdsp calls ...` answers in a process of its own, with little memory and time."""
+    argv = [sys.executable, "-m", "sdrdsp", "calls", *argv]
     root = Path(__file__).resolve().parents[2]
     env = {**os.environ, "OPENBLAS_NUM_THREADS": "1", "PYTHONPATH": str(root)}
     try:
-        with subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, **more
+        with cage.Popen(
+            argv, MEMORY, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env
         ) as child:
             deadline = time.monotonic() + TIMEOUT_S
             try:
@@ -266,4 +262,4 @@ def make(folder: Path, call_id: str, *, cancel: threading.Event | None = None) -
         raise NoDecoder(f"the voice decoder gave up: {type(exc).__name__}") from None
     if child.returncode or "error" in answer:
         raise NoDecoder(str(answer.get("error") or "the voice decoder gave up")[:300])
-    return {"id": call_id, "sound": str(call.with_suffix(".wav")), **answer}
+    return answer
