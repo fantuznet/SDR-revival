@@ -113,10 +113,11 @@ sdrbox satplan --all --hours 12
 ## What happens after a pass
 
 1. The recorder keeps one channel around the satellite's frequency, 125 kHz wide. Ten
-   minutes take 300 MB. When the ISS sends pictures it is 400 kHz, so that its APRS
-   packets are in the same recording: 1 GB for ten minutes.
+   minutes take 300 MB. When the ISS sends pictures it is 500 kHz, so that its APRS
+   packets are in the same recording: 1.2 GB for ten minutes.
 2. `sdrdsp downlink` takes the Doppler shift off with the satellite's orbit, looks for the
-   signal and runs the decoders of what this satellite sends. In the test environment a
+   signal and runs the decoders of what this satellite sends. The noise it compares with
+   follows the edge of the recording, where the recorder's filter takes it away. In the test environment a
    pass of 150 seconds took about 10 seconds. It runs at the lowest priority, one pass at a
    time.
 3. The pass appears under **Satellite pictures**, with its pictures, packets or Morse

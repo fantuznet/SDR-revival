@@ -154,28 +154,32 @@ def read_samples(f, count, datatype):
     return values.view(np.complex64)
 
 
+def looks(f, start: int, count: int, bps: int, datatype: str, rate: float):
+    """(power spectrum with the centre in the middle, DC level) of short pieces spread
+    over the recording. The spectra leave the DC level out."""
+    nfft = 1 << max(6, math.ceil(math.log2(rate / 800)))
+    size = min(nfft * FRAMES, count // nfft * nfft)
+    if not size:
+        raise ValueError("The recording is too short to scan")
+    many = min(SEGMENTS, count // size)
+    window = np.hanning(nfft).astype(np.float32)
+    for i in range(many):
+        f.seek(start + (count - size) * i // max(1, many - 1) * bps)
+        frames = read_samples(f, size, datatype).reshape(-1, nfft)
+        mean = frames.mean(dtype=complex)
+        frames = (frames - np.complex64(mean)) * window
+        yield np.fft.fftshift(fastfft.power(frames).sum(axis=0)), mean
+
+
 def spectrum(f, start: int, count: int, bps: int, datatype: str, rate: float):
     """Averaged power spectrum (centre in the middle), its bin width and the DC level.
 
     Zero-IF radios add a constant, a spike at the tuned frequency that would
     hide a channel there. It is left out of the spectrum.
     """
-    nfft = 1 << max(6, math.ceil(math.log2(rate / 800)))
-    size = min(nfft * FRAMES, count // nfft * nfft)
-    if not size:
-        raise ValueError("The recording is too short to scan")
-    looks = min(SEGMENTS, count // size)
-    window = np.hanning(nfft).astype(np.float32)
-    power = np.zeros(nfft)
-    constant = 0j
-    for i in range(looks):
-        f.seek(start + (count - size) * i // max(1, looks - 1) * bps)
-        frames = read_samples(f, size, datatype).reshape(-1, nfft)
-        mean = frames.mean(dtype=complex)
-        constant += mean / looks
-        frames = (frames - np.complex64(mean)) * window
-        power += fastfft.power(frames).sum(axis=0)
-    return np.fft.fftshift(power), rate / nfft, np.complex64(constant)
+    power, means = zip(*looks(f, start, count, bps, datatype, rate), strict=True)
+    total = np.sum(power, axis=0, dtype=np.float64)
+    return total, rate / total.size, np.complex64(np.mean(means))
 
 
 def _smooth(power: np.ndarray, width: int) -> np.ndarray:

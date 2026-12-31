@@ -36,6 +36,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- A pass of the ISS with readable pictures was called "empty". The recording was too narrow
+  for its two transmitters, and the edge of its filter counted as a signal and moved the
+  decoder 6 kHz away. The box now records 500 kHz instead of 400, and `sdrdsp downlink`
+  follows the shape of the noise, so it also reads recordings made before (#626).
 - `sdrdsp rx` and `sdrdsp iq` on a HackRF, a bladeRF or an SDRplay tune beside the channel when
   no `--center` is given. They tuned exactly to it, where these radios have a constant of
   their own, and a strong FM station was only hiss. The detectors of the radio menu that wait

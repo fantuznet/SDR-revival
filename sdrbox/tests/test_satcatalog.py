@@ -46,7 +46,7 @@ def test_each_transmitter_fits_its_recording():
             for d in t.downlinks:
                 away = abs(d.freq - t.freq)
                 assert away >= satcatalog.BESIDE_HZ - 1, f"{sat.name}: on the middle"
-                assert away + d.freq * satcatalog.DOPPLER + 4e3 < 0.4 * t.channel, sat.name
+                assert away + d.freq * satcatalog.DOPPLER + 4e3 < 0.35 * t.channel, sat.name
 
 
 def test_morse_beside_the_packets_is_looked_for_too():
