@@ -93,7 +93,7 @@ repaired bit, and it needs far more computing than dump1090x.
 
 All files are under **Assets** of the [latest release](https://github.com/fantuznet/SDR-revival/releases/latest).
 Compare an image with its `.sha256` file and packages with `SHA256SUMS`: this finds a damaged download,
-but it is not a signature. **Writing an image erases the selected drive.**
+but it is not a signature. [More ways to check](#security-and-release-integrity). **Writing an image erases the selected drive.**
 
 The live image needs no password and no installation: write it to a stick, start the PC from it, plug in the
 radios and open the dashboard. You can keep changes on the stick or on a
@@ -133,6 +133,19 @@ pip install -e './sdrbox[web,sat]' numpy
 sdrbox --config sdrbox/examples/stations.yaml --simulate demo serve   # open http://localhost:8080
 ```
 
+## Security and release integrity
+
+| You want to | Go to |
+| --- | --- |
+| Report a security hole, in private | [Security policy](SECURITY.md) |
+| Check that a download is whole and was built here | [Verify a download](docs/release-integrity.md#verify-a-download) |
+| Know what is signed on each platform | [Each kind of file](docs/release-integrity.md#each-kind-of-file). The Windows programs are **not signed yet** |
+| See which checks run, and their results | [Checks that run](docs/release-integrity.md#checks-that-run): [CI](https://github.com/fantuznet/SDR-revival/actions/workflows/ci.yml), [CodeQL and dependency review](https://github.com/fantuznet/SDR-revival/actions/workflows/security.yml), [releases](https://github.com/fantuznet/SDR-revival/actions/workflows/release.yml) |
+| Run the box safely at home | [Security and backups](docs/security.md) |
+
+Each release is locked once it is public, and GitHub records which workflow built its files. That
+shows where a file comes from, not that it has no faults.
+
 ## Radios
 
 | Radio | On the reference box |
@@ -143,7 +156,8 @@ sdrbox --config sdrbox/examples/stations.yaml --simulate demo serve   # open htt
 | HackRF One, also with a PortaPack | Exploring by hand, GNU Radio, transmit |
 
 [Airspy HF+](docs/airspy-hf.md), [SDRplay RSP](docs/sdrplay.md), RTL-SDR Blog V4 and HackRF Pro are supported in software
-and have not been tried on a real one. [More radio models](docs/more-radios.md) says which others work and which one to buy.
+and have not been tried on a real one. Short wave through the SpyVerter and
+transmitting have no result from the reference box yet. [More radio models](docs/more-radios.md) says which others work and which one to buy.
 The PC of the reference box is an old Intel i5. A Raspberry Pi 4 can carry [part of the work](docs/raspberry-pi.md).
 
 ## How it fits together

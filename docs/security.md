@@ -179,8 +179,8 @@ The checksum command must report the asset you intended to verify; a checksum
 file with no matching local file proves nothing. The manifest and SBOM make a
 release inspectable, while the attestation proves which repository workflow
 produced those bytes. None of them establishes that the software is free of
-vulnerabilities. See [Releasing](releasing.md) for the full asset matrix and
-verification procedure.
+vulnerabilities. [Security and release integrity](release-integrity.md) says what each check
+proves, what is signed on which platform and which checks run; [Releasing](releasing.md) lists every file.
 
 ## Backups
 

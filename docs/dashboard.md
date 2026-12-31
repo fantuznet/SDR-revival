@@ -26,10 +26,10 @@ the demo website is this page fed a recording of
 | **Decoders** | `/decode` | Digital decoders overview (networks, channels heard and watched stations at a glance), Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), [Networks across radios](network-watch.md), [Station watch](station-watch.md), [Decoder test](decoder-test.md), [Clear calls](#clear-calls-panel), [Satellites worth recording](#satellites-worth-recording-panel), [Weather satellites](#weather-satellites-panel), [Satellite pictures](#satellite-pictures-panel), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)), [GPS interference](#gps-interference-panel) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, [Side by side](side-by-side.md), [Band occupancy](band-occupancy.md), [Direction finding](bearing.md#compare-setups-before-recording), RF map, Antenna survey, [3D reception map](reception-3d.md), [FM stations](#fm-stations-panel), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
-| **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
+| **Ham radio** | `/ham` | Ham info (space weather, bands), [Rules where you stand](#rules-where-you-stand), HF listening (the frequency to tune for FT8, WSPR, time signals or broadcasts, also behind a converter), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **Fleet** | `/fleet` | [Several boxes on one page](fleet.md): Boxes, Stations on all boxes, Heard on all boxes, Add a box |
-| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [Station check-up](checkup.md), [Radio history](monitoring.md#radio-history), MQTT and Home Assistant ([when it is set up](home-assistant.md)) |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)), [What goes online](privacy.md), [Station check-up](checkup.md), [Radio history](monitoring.md#radio-history), MQTT and Home Assistant ([when it is set up](home-assistant.md)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Point** | `/point` | [Point a directional antenna by hand](pointing.md): meter with a tone, compass rose, bearings, antenna pattern, satellite passes; made for a phone |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending, **beacon on** while a [beacon](transmit.md#repeat-it-a-beacon) waits for its next turn |
@@ -804,12 +804,14 @@ radio covers yet. DMR and TETRAPOL channels carry their number and how its frequ
 radios are divided, the bands, the commands and the limits:
 [network-watch.md](network-watch.md).
 
-## Clear calls panel
+## Station watch panel
 
 The **Station watch** panel (Decoders page) is a short list of DMR, TETRA and TETRAPOL
 stations to keep an eye on, on top of the network watch. For each one it shows whether it is
 on the air, its level, error rate, load and when it was last heard. It alerts when one goes
 quiet while a radio listens there, until it is heard again. See [station-watch.md](station-watch.md).
+
+## Clear calls panel
 
 The **Clear calls** panel (Decoders page) records DMR and TETRA calls that are not encrypted,
 on up to 16 channels of one radio (a TETRA carrier counts as two), and lists them with
@@ -1559,6 +1561,7 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/radiohistory?days=` | each radio over 1, 7, 30 or 90 days ([radio history](monitoring.md#radio-history)) |
 | `GET /api/tracks/find?q=&kind=`, `GET /api/tracks/history?kind=&ident=` | senders in the whole message log, and every visit of one ([tracks.md](tracks.md#every-visit-of-a-sender)) |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
+| `POST /api/gain/calibrate`, `POST /api/gain/amp` | remove a bladeRF x40 or x115's DC offset on the band of `freq`; check whether a HackRF's receive amplifier still works: `{"device", "freq", "pause"}`, and `pause` lets it stop the radio's station meanwhile |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
 | `POST /api/calibration/measure`, `POST /api/calibration/apply` | measure DAB or a continuous carrier, apply a verified correction with station editing enabled |
 | `GET /api/calibration/history.json` | download recent clock history, including GPS |
@@ -1573,6 +1576,9 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud", "decoders"}`, the self-test |
+| `GET /api/stationwatch`, `POST /api/stationwatch/add`, `/remove` | the [station watch](station-watch.md): what is on the list and how it is heard; add or remove a station |
+| `GET /api/decodertest`, `POST /api/decodertest/run`, `/save`, `/demo`, `/cancel` | the [decoder test](decoder-test.md): results and progress; run it on a recording, keep the result, try made-up signals, stop |
+| `GET /api/fox`, `/layer`, `/export`, `POST /api/fox/reading`, `/bearing`, `/auto`, `/forget` | the [fox hunt](tracks.md): readings, bearings and where they cross, for the map and as a file; add one, measure by itself, forget |
 | `GET /api/satplan?hours=24` (1 to 48), `GET /api/satplan/pass?satellite=&start=`, `POST /api/satplan/choose` | passes of amateur satellites, rated, with reasons; one pass every few seconds (direction, distance, Doppler shift, sun); record one or leave it out: `{"satellite", "start", "record": true}`, `false`, or `null` for neither ([Satellites worth recording panel](#satellites-worth-recording-panel)) |
 | `GET /api/weathersats`, `POST /api/weathersats/choose` | weather satellites: signals, radios that fit, next passes; record one or leave it out: `{"satellite", "start", "record": true}` or `false` ([Weather satellites panel](#weather-satellites-panel)) |
 | `GET /api/satpictures`, `GET /api/satpictures/{id}/{number}`, `GET /api/satpictures/{id}/doppler`, `GET /api/satpictures/{id}/doppler.png`, `POST /api/satpictures/{id}/decode` | decoded satellite passes and what is being decoded now; one picture (PNG); the [Doppler curves](amateur-satellites.md#the-doppler-shift) in a pass and the recording as a picture; decode a pass again ([Satellite pictures panel](#satellite-pictures-panel)) |
@@ -1601,6 +1607,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
 | `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |
+| `GET /api/perf`, `/api/perf/compare`, `/api/perf/{id}` | [benchmark](benchmarks.md) reports: the list, two compared, one whole |
+| `GET /api/fieldtests`, `/report`, `POST /api/fieldtests/result`, `DELETE /api/fieldtests/result/{id}` | the [field tests](field-tests.md): the list with your results, a text for the GitHub issue; note a result, take it back |
 | `GET /api/report?days=1` | the [station report](station-report.md) of 1, 7 or 30 days; `{"pending": true}` while the log is still being read, then ask again |
 | `GET /api/autopilot` | recovery (stations waiting, tries, next try), rules (fired, last, result), rule runs, recent automation events ([maintenance](maintenance.md#rules-react-to-what-the-box-hears)) |
 | `POST /api/autopilot` | `{"recover": true/false, "rules": true/false, "usb_reset": true/false}`: the Automation panel's switches |
@@ -1622,7 +1630,8 @@ behind a proxy that decodes `%2F`. A call has at most 20 characters.
 | `POST /api/recordings/preview`, `POST /api/recordings/delete`, `POST /api/recordings/keep` | what `{"folders", "older_than", "larger_than", "ids"}` would delete and its `token`; delete with the same choices and token; set or clear a Keep mark |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see
-[sdrbox/README.md](../sdrbox/README.md#api). Interactive docs at `/docs`.
+[sdrbox/README.md](../sdrbox/README.md#api). Some panels list theirs in their own guide.
+Every route is in the interactive docs at `/docs`.
 
 ## Diagnostics: `sdrbox doctor`
 
