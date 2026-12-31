@@ -5,6 +5,11 @@ name: Demo website
 # real radios in site/captures), takes the overview's pictures from it, opens
 # every page in a browser, and publishes it on GitHub Pages from main.
 #
+# The website also carries the signed apt repository of the released packages, at
+# /apt (docs/apt-repository.md). A deployment replaces the whole website, so every
+# one builds it again. When that fails nothing is deployed, and boxes keep the
+# repository that is there. Release starts this workflow after it has published.
+#
 # One-time setting (repository admin): Settings > Pages > Build and
 # deployment > Source: "GitHub Actions". Until then the deploy job fails and
 # the build job still checks the site. Pull requests check the site in CI
@@ -22,8 +27,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  packages:
+    # Without the signing key, so it also runs by hand on a branch.
+    name: Fetch and verify the released packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: read
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download them and check digests and attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/apt_repo.py fetch --repo "$GITHUB_REPOSITORY" --out debs
+      - name: Keep them for the signing job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: released-packages
+          path: debs/
+          if-no-files-found: error
+          retention-days: 1
+
+  repository:
+    # The only job that sees the signing key. The environment gives it to main alone.
+    # Nothing is installed here and no other code runs.
+    name: Build and sign the apt repository
+    needs: packages
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: apt-signing
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the verified packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: released-packages
+          path: debs
+      - name: Build and sign
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: >-
+          python3 scripts/ci/apt_repo.py build --debs debs --out apt
+          --public-key packaging/apt/sdr-box-archive-keyring.asc
+      - name: Keep the repository for the website
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apt-repository
+          path: apt/
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: Build and check the site
+    needs: repository
+    if: ${{ !cancelled() && (needs.repository.result == 'success' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -50,6 +115,12 @@ jobs:
         env:
           SDRBOX_SITE: ${{ github.workspace }}/_site
         run: python -m pytest -q tests_ui/test_site.py
+      - name: Add the signed apt repository
+        if: needs.repository.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apt-repository
+          path: _site/apt
       - name: Upload the site for Pages
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
@@ -58,7 +129,7 @@ jobs:
   deploy:
     name: Publish on GitHub Pages
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

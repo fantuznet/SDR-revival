@@ -153,7 +153,8 @@ The images take updates only from the distribution's security archive
 and never restart the box. A service can restart, which interrupts a recording
 that uses it. Restart the box yourself when `/var/run/reboot-required` exists.
 SDR box, the decoders built from source and the containers are not part of
-these updates.
+these updates. New releases of SDR box come with `apt upgrade`, when you run it, from its
+[signed apt repository](apt-repository.md#what-the-signature-covers).
 
 ## Verify release downloads
 

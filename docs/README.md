@@ -27,6 +27,7 @@ Start with the task at hand, or look for a topic in the [list of all pages](#all
 | [testing.md](testing.md) | How the project is tested: what runs on every pull request and every night, where each test lives, markers, property-based tests, coverage floors |
 | [platforms.md](platforms.md) | **Capability matrix by platform and radio**: what the PC install, live USB, Pi images and Windows bundle carry, `sdrbox extras`, and which hardware paths are implemented; qualification is tracked separately |
 | [install.md](install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
+| [apt-repository.md](apt-repository.md) | **Updates with apt**: the signed repository of the released packages, how to turn it on, what `apt upgrade` renews and what not, going back a version, the signing key |
 | [demo-site.md](demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [storage-and-profiles.md](storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
 | [dashboard.md](dashboard.md) | The dashboard: pages by theme (Overview, Guide, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Fleet, System, Map, Point, Transmit), light, dark and red night colours, live view, job logs, editing stations, login token, API |

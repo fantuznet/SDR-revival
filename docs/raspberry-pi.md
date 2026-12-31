@@ -319,6 +319,10 @@ and now and then:
 sudo apt update && sudo apt full-upgrade    # then reboot
 ```
 
+In images made after release 0.30.0 this also brings new releases of the SDR box, from its
+[signed apt repository](apt-repository.md). On an older card, or a Pi set up by hand, turn that
+on [with two files](apt-repository.md#turn-it-on).
+
 Security updates install by themselves (`unattended-upgrades`), on Ubuntu and,
 in images made after release 0.23.0, on Raspberry Pi OS. On a Pi set up from
 an older Raspberry Pi OS image, turn them on with:

@@ -46,6 +46,10 @@ built again when the release names a newer version
 ([platforms.md](platforms.md#decoders-built-from-source)). An update needs no
 reboot unless apt installed a new kernel. `dpkg -l sdrbox` shows which commit is installed.
 
+New releases of the three packages can also come with `sudo apt upgrade`, from the
+[signed apt repository](apt-repository.md). The installer renews the containers and the
+decoders built from source as well.
+
 The other routes, and when they fit:
 
 | Route | Use it when | What it leaves out |
@@ -53,6 +57,7 @@ The other routes, and when they fit:
 | Release-tag checkout plus `sudo ./scripts/01-install.sh --with-debs` (above) | a stable full PC install or update | nothing |
 | `main` checkout plus the same command | testing unreleased development changes | nothing, but the revision is not a stable release |
 | `./scripts/build-debs.sh --install` | Debian/Ubuntu already set up by the line above, and you only want new packages | Docker, backports, contrib, the components (decoders, ADS-B), the compose update |
+| The [apt repository](apt-repository.md) | new releases with `apt upgrade`, on a PC or a Raspberry Pi | as for `build-debs.sh`, and builds between releases |
 | The three `_all.deb` files of a [release](https://github.com/fantuznet/sdr-revival/releases) in an empty directory | no git checkout, a fixed release | as for `build-debs.sh`. Follow the release notes to install all three together |
 | Live USB, Raspberry Pi images | see [image/README.md](../image/README.md), [raspberry-pi.md](raspberry-pi.md) | |
 | `sudo ./scripts/01-install.sh` without `--with-debs` | the scripts only, no controller or dashboard | sdrbox, sdrdsp, the dashboard |

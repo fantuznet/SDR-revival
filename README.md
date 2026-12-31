@@ -86,7 +86,7 @@ repaired bit, and it needs far more computing than dump1090x.
 | Look around without installing or owning a radio | [Browser demo](https://fantuznet.github.io/SDR-revival/) |
 | Try it from a USB stick | [Debian or Ubuntu live image](image/README.md#live-usb-image), ending in `amd64.iso` for Intel and AMD PCs or `arm64.iso` for ARM UEFI machines |
 | Set up a Raspberry Pi 3 or 4 | [SD card image](docs/raspberry-pi.md) with `-pi-` in the name, ending in `.img.xz`. Tested on an emulated Pi so far, so [tell us](#take-part) how yours did |
-| Add it to a Linux PC | [The installer](#install-it-on-a-linux-pc), or the [`_all.deb` packages](docs/install.md) for Debian 13 and Ubuntu 26.04 |
+| Add it to a Linux PC | [The installer](#install-it-on-a-linux-pc), the [apt repository](docs/apt-repository.md) or the [`_all.deb` packages](docs/install.md) for Debian 13 and Ubuntu 26.04 |
 | Try it on Windows 10 or 11 | [Setup program](docs/windows.md) `sdrbox-windows-x64-<version>-setup.exe`, or the `.zip` to run without installing |
 
 All files are under **Assets** of the [latest release](https://github.com/fantuznet/SDR-revival/releases/latest).
@@ -117,7 +117,8 @@ dashboard makes its own certificate, so [check its fingerprint](docs/dashboard.m
 before you trust it. It finds the radios by itself; `sudo sdrbox setup` asks you what each one should do.
 If something is off, run `sudo sdrbox doctor` and see [Troubleshooting](docs/troubleshooting.md).
 
-[Installation](docs/install.md) has updates, the other ways to install, what each package contains and how
+New releases can come with [`apt upgrade`](docs/apt-repository.md), from a signed repository.
+[Installation](docs/install.md) has the other updates, the other ways to install, what each package contains and how
 to remove it all. [Your first evening with the box](docs/first-evening.md) says what to do next.
 
 ### Try it with simulated radios

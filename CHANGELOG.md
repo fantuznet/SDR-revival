@@ -11,6 +11,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- A [signed apt repository](docs/apt-repository.md) with the packages of the last five releases, on the
+  project's website: Debian and Ubuntu boxes get new versions with `apt upgrade`. The Raspberry Pi
+  and live images have it on, other boxes turn it on with two files.
+
 ### Changed
 
 - In the [Airspy R2 firmware lab](firmware/airspy-r2/README.md),
@@ -31,6 +37,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The packages give the same installed size wherever they are built. It used to depend on the file
+  system, and apt would have replaced a package built on the box with the released one of the same version.
 - The Airspy R2 simulator stops on descriptor damage during capture,
   rejects contradictory recovery evidence and prevents repeated automatic
   restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)
