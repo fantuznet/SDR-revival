@@ -256,7 +256,7 @@ rating counts more than this table.
 
 | Satellite | NORAD | MHz | What it sends |
 | --- | --- | --- | --- |
-| ISS | 25544 | 437.550<br>437.825 | pictures, 31 December 2026 to 6 January 2027: ARISS SSTV Series 36, Robot 36, a picture of 36 s every two and a half minutes<br>packets, AFSK 1200 (APRS digipeater of the Russian segment, RS0ISS) |
+| ISS | 25544 | 437.550<br>437.825 | pictures, 31 December 2026 to 8 January 2027: ARISS SSTV Series 36, Robot 36, a picture of 36 s every two and a half minutes<br>packets, AFSK 1200 (APRS digipeater of the Russian segment, RS0ISS) |
 | RS40S (UMKA-1) | 57172 | 437.625 | pictures (Robot 36, a picture every 200 s; telemetry in USP between them) and Morse |
 | HC1PX (GALAPAGOS-UTE-SWSU) | 67279 | 437.050 | pictures |
 | RS57S (MONITOR-4) | 57182 | 436.080 | pictures |

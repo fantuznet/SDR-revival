@@ -19,7 +19,7 @@ measures. sdrbox compares the measurements with the orbits (satdoppler.py).
 
 One look is [seconds, Hz from the recording's middle, its error in Hz, dB over the
 noise in its own width, width in Hz]. numpy only; memory follows the length of the
-recording, about 60 kB a second.
+recording: 60 kB a second at 125 kHz, 200 kB at 400 kHz and more.
 """
 
 from __future__ import annotations
@@ -38,9 +38,10 @@ from . import fastfft, iqscan, sigmf_io
 ROW_S = 0.26
 MAX_ROWS = 4000  # a longer recording gets longer rows
 BIN_HZ = 31.0
-SPAN_HZ = 150e3  # looked at, around the middle: a wider recording is cut
+SPAN_HZ = 400e3  # looked at, around the middle: the ISS sends pictures and packets 275 kHz apart
 WIDTHS = (100.0, 500.0, 1500.0, 4000.0, 8000.0, 14000.0)
 SURE = 5.2  # standard deviations over the noise
+BLOCK_ROWS = 256  # searched at once: the search takes ten times the memory of its rows
 PER_ROW = 4  # signals looked for in one row and width
 LOOK_S = 1.0  # a longer signal gives one look for each of these
 MAX_LOOKS = 3000
@@ -149,10 +150,16 @@ def _sure(mean: np.ndarray, freedom: float) -> np.ndarray:
 
 
 def _candidates(s: Spectrum, sure: float) -> np.ndarray:
-    """[row, bin, width in bins, sureness] of what stands out, the surest first."""
-    rows, bins = s.over.shape
+    """[row, bin, width in bins, sureness] of what stands out, by row, the surest first."""
+    parts = [_search(s, a, sure) for a in range(0, s.over.shape[0], BLOCK_ROWS)]
+    return np.concatenate(parts) if parts else np.zeros((0, 4))
+
+
+def _search(s: Spectrum, first: int, sure: float) -> np.ndarray:
+    over = s.over[first : first + BLOCK_ROWS]
+    rows, bins = over.shape
     total = np.concatenate(
-        (np.zeros((rows, 1), np.float32), np.cumsum(s.over, axis=1, dtype=np.float64)), axis=1
+        (np.zeros((rows, 1), np.float32), np.cumsum(over, axis=1, dtype=np.float64)), axis=1
     )
     out = []
     for width in WIDTHS:
@@ -169,7 +176,7 @@ def _candidates(s: Spectrum, sure: float) -> np.ndarray:
             if not on.any():
                 break
             row, k, best = row[on], k[on], best[on]
-            out.append(np.column_stack((row, k + w // 2, np.full(k.size, w), best)))
+            out.append(np.column_stack((first + row, k + w // 2, np.full(k.size, w), best)))
             z = z[on]
             near = np.abs(np.arange(z.shape[1])[None, :] - k[:, None]) < w
             z[near] = 0

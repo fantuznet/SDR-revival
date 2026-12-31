@@ -68,6 +68,20 @@ def test_two_tones_are_one_signal_between_them():
         assert doppler._pairs([two[0], other]) == []
 
 
+def test_a_transmitter_far_from_the_middle_is_seen(tmp_path):
+    """The two of the ISS are 137 kHz to each side of one recording of 500 kHz (#627)."""
+    rate, seconds = 500_000, 12
+    t = np.arange(seconds * rate) / rate
+    rng = np.random.default_rng(4)
+    x = (rng.normal(size=t.size) + 1j * rng.normal(size=t.size)) / np.sqrt(2)
+    for hz in (-137_500, 137_500):
+        x += 0.3 * np.exp(2j * np.pi * np.mod(hz * t - 100 * t**2, 1))
+    got = doppler.measure(record(tmp_path, (x / 12).astype(np.complex64), rate))
+    for hz in (-137_500, 137_500):
+        near = [k for k in got["looks"] if abs(k[1] - (hz - 200 * k[0])) < 150]
+        assert len(near) >= 10
+
+
 def test_bursts_are_found_along_their_curve(tmp_path):
     starts = np.arange(3, 58, 6.0)
     got = doppler.measure(record(tmp_path, sky(starts, snr=-2.0)), tmp_path / "p.png")

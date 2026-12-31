@@ -36,6 +36,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The pictures of the ISS go on until 8 January 2027, 16:30 UTC, as ARISS now says. The list
+  of satellites ended them two days early (#604).
+- `sdrdsp doppler` looks at 400 kHz of a recording instead of 150, so the two transmitters of
+  the ISS get their curve. It needs less memory than before (#627).
 - A pass of the ISS with readable pictures was called "empty". The recording was too narrow
   for its two transmitters, and the edge of its filter counted as a signal and moved the
   decoder 6 kHz away. The box now records 500 kHz instead of 400, and `sdrdsp downlink`

@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-31: 63 of 411 points proven.
+Compared with the issues on 2026-12-31: 64 of 411 points proven.
 
 ### The computer and its radios
 
@@ -512,7 +512,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 - [x] “Satellites worth recording” lists tonight's passes with reasons. *2026-12-27, Airspy R2: 89 passes of 33 satellites with their reasons, and four AMSAT reports*
 - [x] The radio goes to the satellite's frequency for a pass, and back to its station after it. *2026-12-27, Airspy R2: a night of passes, recorded and decoded without a click, and back to the network watch after each*
-- [ ] A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027.
+- [ ] A picture of the ISS on 437.550 MHz, 31 December 2026 to 8 January 2027.
 - [ ] A picture of RS40S on 437.625 MHz.
 - [ ] Packets at 9600 baud of LASARsat or GRBBeta.
 - [ ] The Morse beacon of RS-44 on 435.605 MHz.
@@ -524,12 +524,12 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 #### What the Doppler shift of a pass tells
 
-[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 12 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
+[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 2 of 12 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 - [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-27, Airspy R2: ten satellites named, eight of them within 0.7 ppm of their listed frequencies*
-- [ ] In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz.
+- [x] In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz. *2027-01-01, Airspy R2: ISS picture on 437.550 MHz, -211 Hz from the curve and -196 Hz from the decoder*
 - [ ] After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same.
 - [ ] A pass on a radio with its own crystal shows the error that its calibration has.
 - [ ] “Details” says where to tune during a pass, and a second receiver tuned there hears the satellite.
