@@ -49,6 +49,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Dashboard, with the older web packages that Debian and Ubuntu ship: a request for very many
+  parts of a file no longer keeps it busy (CVE-2025-62727), the login check reads the same path as
+  the router (CVE-2026-48710), and on Windows a file name can't make it connect to another
+  computer (CVE-2026-48818). [What was looked at](docs/security-review.md#code-scanning-alerts).
+- Dependabot also watches the Python package of the Airspy R2 firmware tests, and proposes a new
+  version only once it is a week old. Security updates don't wait.
+- A test on Windows failed now and then because it counted the output readers of other tests.
 - The Airspy R2 simulator stops on descriptor damage during capture,
   rejects contradictory recovery evidence and prevents repeated automatic
   restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)

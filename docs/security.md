@@ -138,7 +138,7 @@ The OpenWebRX+ image is pinned to a release and digest in
 `openwebrx/docker-compose.yml` instead of `:latest` (the map in
 `adsb/docker-compose.yml` by digest), so an upstream change
 never arrives unannounced. Dependabot proposes the update as a pull request
-every Monday; to update by hand, change the tag and run `docker compose pull
+on a Monday, once the new version is a week old; to update by hand, change the tag and run `docker compose pull
 && docker compose up -d`.
 
 For the OS, `unattended-upgrades` installs security updates by itself:
