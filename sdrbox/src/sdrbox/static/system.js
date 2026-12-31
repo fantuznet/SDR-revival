@@ -327,7 +327,8 @@
 
   // -- Host ------------------------------------------------------------------------
   panel("p-sys-host", "Host", "system limits, board, power and GPU",
-    `<div id="sy-ho">${loading}</div><div class="err" id="sy-ho-err"></div><div id="sy-ho-cli"></div>`,
+    `<div id="sy-ho">${loading}</div><div class="err" id="sy-ho-err"></div><div id="sy-ho-cli"></div>
+     <p class="small">A spare screen? The <a href="/kiosk?mode=wall">wall view</a> shows the map, the radios and the newest decodes on it, with nothing to press.</p>`,
     (s) => host.due(s));
   const STATE = {ok: ["ok", "OK"], off: ["warn", "off"], "n/a": ["", "n/a"]};
   const KIND = [["default", "On by default (checked)"], ["proposed", "Proposed: safe, but a choice"], ["manual", "Manual: needs a kernel option or a reboot"]];

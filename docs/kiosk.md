@@ -102,6 +102,32 @@ device; the named `spi-*` panels add `drm`). Old framebuffer-only drivers
 These screens are slow for anything that moves; expect the waterfall and the
 slide fades to stutter.
 
+## Wall view
+
+For a spare monitor, a television or an old tablet that nobody touches:
+`https://<box>:8080/kiosk?mode=wall` shows everything at once. On the left is the map
+of the last hour, on the right each radio with its station, what the health check complains
+about, and the newest decodes. At the top are the time and the counts. There is nothing to
+press on it, it starts and stops nothing, and it never opens a radio.
+
+![The wall view: map, radios and newest decodes on one screen](img/wall-view.png)
+
+- Letters grow with the screen, so a large one can be read from across the room. On an
+  upright screen the map stands above the lists.
+- Everybody in the room can read it, so the text of pager messages and of ACARS stays off it.
+- When the box no longer answers, a red note says since when. What stands around it is
+  the last that came.
+- `&dim=23-7` darkens it from 23:00 to 7:00. Every five minutes the picture moves by a few
+  pixels, so that nothing burns in.
+- Over HTTPS most browsers keep the screen awake for it. Otherwise turn off the screen
+  saver of that computer.
+- With a [login token](#login-token) add `#token=<token>` once. The page removes it from
+  the address and stays logged in. That screen's browser can then open the whole
+  dashboard, so choose one that you trust with it.
+- On a Raspberry Pi with the kiosk, `mode=wall` in `sdrbox-kiosk.txt` starts it at boot.
+
+It ran in a browser against simulated radios so far, not on a real wall screen.
+
 ## Turn it on, off, or pick the panel
 
 On a Pi, open `sdrbox-kiosk.txt` on the SD card's boot partition from any
@@ -137,7 +163,7 @@ directly. Each value is checked; a bad one is ignored and logged
 | `url` | `https://127.0.0.1:8080/kiosk` | what to show: this box, or another box, such as `https://sdrbox.local:8080/kiosk` |
 | `token_file` | `/etc/sdrbox/token` | the dashboard token, when the dashboard has a login |
 | `tls_ca_file` | `/etc/sdrbox/tls/server.crt` | exact certificate/CA used to verify HTTPS; for another box, securely copy and pin that box's certificate here |
-| `mode` | `ui` | `ui`: touch screens with the screensaver after `idle`; `screensaver`: rolling data only; `ui-only`: never the screensaver |
+| `mode` | `ui` | `ui`: touch screens with the screensaver after `idle`; `screensaver`: rolling data only; `ui-only`: never the screensaver; `wall`: the [wall view](#wall-view) |
 | `idle` | `120` | seconds without a touch before the screensaver (`0`: never) |
 | `slide_seconds` | `12` | seconds per screensaver slide |
 | `slides` | all | which slides and in what order: `overview,decodes,map,waterfall,activity,system` |
