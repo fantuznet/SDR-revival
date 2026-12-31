@@ -31,7 +31,7 @@ sudo apt update
 The line with `gpg` is a check. It must show this fingerprint:
 
 ```text
-@FINGERPRINT@
+2D80 0A8B AB9E 30AC 4C9D  BC3B 1853 8579 B3EC 8588
 ```
 
 ## Update
