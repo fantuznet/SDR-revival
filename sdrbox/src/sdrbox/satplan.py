@@ -710,9 +710,20 @@ def add_commands(sub) -> None:
     p.set_defaults(func=cmd_satplan)
 
 
+def for_command(conf: Any, scheduler: Any, elements: satpass.ElementSource) -> Planner:
+    """The plan as the service makes it: AMSAT's reports, this box's own results, and what
+    people chose. Without it a command rates passes by their height alone."""
+    from .boxconf import data_dir
+
+    planner = Planner(
+        conf, scheduler, state=native(STATE), notes=lambda: _notes(data_dir()), elements=elements
+    )
+    planner.reports.refresh()
+    return planner
+
+
 def cmd_satplan(args, out) -> int:
     from . import config as cfg
-    from .boxconf import data_dir
     from .cli import _table
     from .scheduler import ScheduleError, Scheduler, element_source, parse_schedules
 
@@ -721,10 +732,7 @@ def cmd_satplan(args, out) -> int:
         source = element_source(conf, args.tle_file)
         schedules = parse_schedules(conf)
         real = Scheduler(conf, schedules=schedules, elements=source) if schedules else None
-        planner = Planner(
-            conf, real, state=native(STATE), notes=lambda: _notes(data_dir()), elements=source
-        )
-        planner.reports.refresh()
+        planner = for_command(conf, real, source)
         got = planner.rows(args.hours, wait=True)
     except (cfg.ConfigError, ScheduleError, satcatalog.CatalogError, PlanError) as exc:
         out.write(f"error: {exc}\n")

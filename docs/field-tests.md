@@ -76,28 +76,28 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 49 of 411 points proven.
+Compared with the issues on 2026-12-30: 54 of 411 points proven.
 
 ### The computer and its radios
 
 #### The computer and its USB ports
 
-[Issue 8](https://github.com/fantuznet/sdr-revival/issues/8) · 0 of 4 proven · [how it works](bringup.md#steps-and-pass-marks)
+[Issue 8](https://github.com/fantuznet/sdr-revival/issues/8) · 2 of 4 proven · [how it works](bringup.md#steps-and-pass-marks)
 
 It takes a PC with Debian 13 or Ubuntu 26.04.
 
-- [ ] The host report names processor, memory and USB controllers.
+- [x] The host report names processor, memory and USB controllers. *2026-12-31, Debian 13: Core i5-3470 with 4 threads, 31.3 GB, one USB 3 and two USB 2 controllers*
 - [ ] After the installation “01-install.sh --check” finds nothing missing.
-- [ ] After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised.
+- [x] After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised. *2026-12-31, Debian 13: limit 0, chrony within a millisecond*
 - [ ] Which radio is on which rear port is written down (“lsusb -t”).
 
 #### First run of the RTL-SDR sticks
 
-[Issue 9](https://github.com/fantuznet/sdr-revival/issues/9) · 0 of 4 proven · RTL-SDR · [how it works](bringup.md)
+[Issue 9](https://github.com/fantuznet/sdr-revival/issues/9) · 1 of 4 proven · RTL-SDR · [how it works](bringup.md)
 
 - [ ] Every stick is found, each with a serial number of its own.
 - [ ] “02-check-devices.sh rtlsdr” passes.
-- [ ] The aircraft station shows aircraft in the dashboard and in the message log.
+- [x] The aircraft station shows aircraft in the dashboard and in the message log. *2026-12-31, RTL-SDR: 6 aircraft in the message log in 20 minutes of a quiet night, and the one in the air in the panel*
 - [ ] The 433 MHz station decodes sensors.
 
 #### First run of the Airspy R2 and the SpyVerter
@@ -319,19 +319,19 @@ It takes an Airspy R2 on stock firmware, and for one point a 10 MHz clock.
 
 #### Station check-up: noise, steady carriers and a leaking 10 MHz clock
 
-[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
+[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 2 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
 
 It takes an antenna, and for some points the 10 MHz clock with its cables.
 
 It only receives, and one check takes about half a minute.
 
-- [ ] A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB.
+- [x] A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB. *2026-12-31, RTL-SDR: -106.8 and -107.4 dBFS/Hz, 17 seconds each*
 - [ ] The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power.
 - [ ] On an Airspy that runs from the 10 MHz the panel says that this alone proves nothing. Then again without the 10 MHz cable, after its USB cable was unplugged and plugged in.
 - [ ] A check at 145 MHz and one at 433.5 MHz on a HackRF One.
 - [ ] A switching supply near the antenna, on and off at 145 MHz: the noise or new lines show it.
 - [ ] With the antenna taken off, the lines marked “outside” go away and those marked “radio” stay.
-- [ ] A station pauses for a check from the panel, and goes on afterwards.
+- [x] A station pauses for a check from the panel, and goes on afterwards. *2026-12-31, RTL-SDR: the aircraft station stopped and ran again, two times of two*
 - [ ] How long a check takes on a Raspberry Pi, and how much memory.
 
 #### Radio planner: a radio changes hands

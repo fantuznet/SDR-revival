@@ -1,6 +1,7 @@
 """Which passes are worth recording, and the schedule that tunes for each of them."""
 
 import json
+import re
 import threading
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -516,6 +517,55 @@ def test_a_page_does_not_name_the_file_with_the_orbits(sky, tmp_path, caplog):
         one = web.get("/api/satplan/pass", params={"satellite": "ISS", "start": "x"})
         assert one.status_code == 404 and one.json()["detail"] == said
     assert caplog.text.count(str(broken)) == 2
+
+
+def test_of_equally_promising_passes_the_higher_one_is_taken(sky):
+    # Above 55 degrees the rating of a satellite's passes is the same number.
+    sch = scheduler(config(sky, amateur(per_day=1)))
+    sch.rate = lambda s, p: 0.5
+    (run,) = sch.plan(T0, DAY)
+    everything = sch.plan(T0, DAY, everything=True)
+    assert run.max_elevation == max(r.max_elevation for r in everything)
+
+
+def test_schedule_list_shows_the_passes_that_the_box_records(sky, tmp_path, capsys, monkeypatch):
+    import yaml
+
+    amateur_sky(sky, datetime.now(UTC))
+    monkeypatch.setenv("SDR_DATA", str(tmp_path))
+    monkeypatch.setattr(satplan, "STATE", str(tmp_path / "satplan.json"))
+    path = tmp_path / "stations.yaml"
+    doc = {
+        "devices": {"airspy": {"match": {"driver": "airspy"}}}, "stations": STATIONS,
+        "satellites": {"tle_file": str(sky), "amsat_reports": False},
+        "location": {"lat": 46.5, "lon": 7.0}, "schedules": amateur(),
+    }  # fmt: skip
+    path.write_text(yaml.safe_dump(doc))
+
+    def planned(*command):
+        assert main(["--config", str(path), *command, "--utc"]) == 0
+        rows = [r for r in capsys.readouterr().out.splitlines() if "planned" in r]
+        name = r"(\S+) max " if command[0] == "schedule" else r"^\S+ [\d:]+ +[\d:]+ +(\S+)"
+        return sorted(re.search(name, r)[1] for r in rows)
+
+    listed = planned("schedule", "list")
+    assert len(listed) > 5 and listed == planned("satplan")
+    # A pass chosen by hand is in both, too.
+    left = [(p["start"], p["satellite"]) for p in rows_left(path)]
+    start, satellite = min(p for p in left if p[1] not in listed)
+    choices = satplan.Choices(tmp_path / "satplan.json", lambda: datetime.now(UTC))
+    choices.set(satellite, datetime.fromisoformat(start), True)
+    again = planned("schedule", "list")
+    assert satellite in again and again == planned("satplan")
+
+
+def rows_left(path):
+    """The passes that the plan leaves out and that do not clash with a planned one."""
+    conf = cfg.load(path)
+    source = element_source(conf, None)
+    sch = Scheduler(conf, schedules=parse_schedules(conf), elements=source)
+    got = satplan.Planner(conf, sch, elements=source).rows(24, wait=True)
+    return [p for p in got["passes"] if p["why"] and "better passes" in p["why"]]
 
 
 def test_command_line(sky, tmp_path, capsys, monkeypatch):

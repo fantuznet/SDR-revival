@@ -43,9 +43,15 @@ tests:
     with: []
     doc: bringup.md#steps-and-pass-marks
     checks:
-      - {id: report, line: "./scripts/00-host-report.sh", text: "The host report names processor, memory and USB controllers."}
+      - id: report
+        line: "./scripts/00-host-report.sh"
+        text: "The host report names processor, memory and USB controllers."
+        proven: {date: 2026-12-31, with: Debian 13, said: "Core i5-3470 with 4 threads, 31.3 GB, one USB 3 and two USB 2 controllers"}
       - {id: install, line: "Install on Debian 13", text: "After the installation “01-install.sh --check” finds nothing missing."}
-      - {id: workstation, line: "04-workstation.sh", text: "After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised."}
+      - id: workstation
+        line: "04-workstation.sh"
+        text: "After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised."
+        proven: {date: 2026-12-31, with: Debian 13, said: "limit 0, chrony within a millisecond"}
       - {id: ports, line: "Note which rear port", text: "Which radio is on which rear port is written down (“lsusb -t”)."}
   - id: rtlsdr
     issue: 9
@@ -56,7 +62,10 @@ tests:
     checks:
       - {id: serials, line: "Both detected", text: "Every stick is found, each with a serial number of its own."}
       - {id: device, line: "./scripts/02-check-devices.sh rtlsdr", text: "“02-check-devices.sh rtlsdr” passes."}
-      - {id: aircraft, line: "adsb station", text: "The aircraft station shows aircraft in the dashboard and in the message log."}
+      - id: aircraft
+        line: "adsb station"
+        text: "The aircraft station shows aircraft in the dashboard and in the message log."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "6 aircraft in the message log in 20 minutes of a quiet night, and the one in the air in the panel"}
       - {id: sensors, line: "ism station", text: "The 433 MHz station decodes sensors."}
   - id: airspy
     issue: 10
@@ -383,13 +392,20 @@ tests:
     panel: p-station-check-up
     doc: checkup.md
     checks:
-      - {id: stick, line: "sdrbox checkup <stick>", with: [rtlsdr], text: "A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB."}
+      - id: stick
+        line: "sdrbox checkup <stick>"
+        with: [rtlsdr]
+        text: "A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "-106.8 and -107.4 dBFS/Hz, 17 seconds each"}
       - {id: clock, line: "The same with the USB cable of the GPS clock", with: [rtlsdr], text: "The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power."}
       - {id: own-clock, line: "The same on an Airspy", with: [airspy], text: "On an Airspy that runs from the 10 MHz the panel says that this alone proves nothing. Then again without the 10 MHz cable, after its USB cable was unplugged and plugged in."}
       - {id: hackrf, line: "On a HackRF One", with: [hackrf], text: "A check at 145 MHz and one at 433.5 MHz on a HackRF One."}
       - {id: supply, line: "A switching supply", text: "A switching supply near the antenna, on and off at 145 MHz: the noise or new lines show it."}
       - {id: antenna, line: "With the antenna taken off", text: "With the antenna taken off, the lines marked “outside” go away and those marked “radio” stay."}
-      - {id: pause, line: "A station pauses for a check", text: "A station pauses for a check from the panel, and goes on afterwards."}
+      - id: pause
+        line: "A station pauses for a check"
+        text: "A station pauses for a check from the panel, and goes on afterwards."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "the aircraft station stopped and ran again, two times of two"}
       - {id: pi, line: "On a Raspberry Pi", text: "How long a check takes on a Raspberry Pi, and how much memory."}
   - id: radio-plan
     issue: 451

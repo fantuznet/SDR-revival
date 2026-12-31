@@ -925,13 +925,14 @@ class Scheduler:
     def _choose(self, runs: list[Run], accepted: list[Run], now: datetime) -> None:
         """The most promising passes of schedules that tune for each one.
 
-        The best first. Every further pass of the same satellite counts less, so
+        The best first, of two equal ones the higher (from 55 degrees on the
+        rating is the same). Every further pass of the same satellite counts less, so
         that a day is not all of one; and `per_day` ends it."""
         past = [r for r in self.finished.values() if r.status == "done"]
         left = list(runs)
         seen = Counter(r.satellite for r in [*accepted, *past] if r.worth is not None)
         while left:
-            best = max(left, key=lambda r: ((r.worth or 0) * AGAIN ** seen[r.satellite], r.id))
+            best = max(left, key=lambda r: _promise(r, seen[r.satellite]))
             left.remove(best)
             limit = self.by_name[best.schedule].per_day
             same = [a.start for a in [*accepted, *past] if a.schedule == best.schedule]
@@ -1529,17 +1530,24 @@ def add_commands(sub) -> None:
     ls.set_defaults(func=cmd_list)
 
 
+def _promise(run: Run, seen: int) -> tuple:
+    """What a pass is measured by when it is compared with others: the largest is the best."""
+    return (run.worth or 0) * AGAIN**seen, run.max_elevation or 0, -run.start.timestamp(), run.id
+
+
 def cmd_list(args, out) -> int:
     from . import config as cfg
+    from . import satplan
     from .cli import _table
 
     try:
         conf = cfg.load(args.config)
         schedules = parse_schedules(conf)
-        sch = Scheduler(
-            conf, schedules=schedules or [], elements=element_source(conf, args.tle_file)
-        )
-    except (cfg.ConfigError, ScheduleError) as exc:
+        source = element_source(conf, args.tle_file)
+        sch = Scheduler(conf, schedules=schedules or [], elements=source)
+        if any(s.tune and s.enabled for s in schedules or []):
+            satplan.for_command(conf, sch, source)  # the passes that the box takes, not others
+    except (cfg.ConfigError, ScheduleError, satcatalog.CatalogError) as exc:
         out.write(f"error: {exc}\n")
         return 2
     if not schedules:

@@ -33,6 +33,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `sdrbox schedule list` shows the satellite passes that the box records. It rated them by
+  height alone, and left out the passes chosen by hand. Of two passes that promise the same,
+  the box takes the higher one, not the later one (#621).
+- `02-check-devices.sh rtlsdr` and the daily health check no longer call every RTL-SDR faulty
+  for the few bytes that `rtl_test` reports as lost at each start. A loss later still
+  fails (#620). `00-host-report.sh` counts the USB 2 controllers of Intel computers.
 - The Airspy R2 simulator stops on descriptor damage during capture,
   rejects contradictory recovery evidence and prevents repeated automatic
   restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)
