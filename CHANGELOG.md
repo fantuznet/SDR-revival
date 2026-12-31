@@ -32,6 +32,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - A [signed apt repository](docs/apt-repository.md) with the packages of the last five releases, on the
   project's website: Debian and Ubuntu boxes get new versions with `apt upgrade`. The Raspberry Pi
   and live images have it on, other boxes turn it on with two files.
+- Drawings for a [helix antenna in three levels](docs/helix-antenna.md), from a drain pipe with a tin
+  lid to one for outdoors, with templates in real size, three wires and three cables to compare, and
+  the same design at other frequencies. Simulated, not built yet.
+- A [holder for that antenna from a 3D printer](docs/helix-holder/README.md): print files for 9 to 11
+  turns and wire of 1.8, 2.5 and 3 mm, with a drill template and the steps. The website's front
+  page and the README show it. Checked on the computer, not printed yet.
 - **Logins and roles for people who share a box** ([accounts.md](docs/accounts.md)):
   viewer, operator and admin, with a People panel on the System page and
   `sudo sdrbox user`. Viewers do not get pager texts and recorded calls.
@@ -73,6 +79,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   question could run on for up to 150 seconds.
 - The packages give the same installed size wherever they are built. It used to depend on the file
   system, and apt would have replaced a package built on the box with the released one of the same version.
+- Dashboard, with the older web packages that Debian and Ubuntu ship: a request for very many
+  parts of a file no longer keeps it busy (CVE-2025-62727), the login check reads the same path as
+  the router (CVE-2026-48710), and on Windows a file name can't make it connect to another
+  computer (CVE-2026-48818). [What was looked at](docs/security-review.md#code-scanning-alerts).
+- Dependabot also watches the Python package of the Airspy R2 firmware tests, and proposes a new
+  version only once it is a week old. Security updates don't wait.
 - The Airspy R2 simulator stops on descriptor damage during capture,
   rejects contradictory recovery evidence and prevents repeated automatic
   restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)

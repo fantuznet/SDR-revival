@@ -1,0 +1,22 @@
+partdown 3
+part "Hole gauge" {
+  material "PETG"
+  color "#d9a441"
+  made by print(walls: 4, infill: 40)
+  or made by print(walls: 4, infill: 40), material "ABS"
+
+  param wire = 2.5 mm in 1.5..3.5 mm "Wire thickness"
+  // Three upright holes like those of the mast, with 0.3, 0.6 and 0.9 of play, and one to three notches to tell them apart.
+  sketch foot_plan on xy { outline = rect(48 mm, 14 mm, corner: 2 mm) }
+  foot = extrude(foot_plan, 2 mm)
+  sketch wall_plan on xz {
+    side = rect(48 mm, 14 mm, center: [0, 7 mm])
+    first = circle(d: wire + 0.3 mm, center: [-16 mm, 7.5 mm])
+    second = circle(d: wire + 0.6 mm, center: [0, 7.5 mm])
+    third = circle(d: wire + 0.9 mm, center: [16 mm, 7.5 mm])
+    notches = repeat(rect(1.2 mm, 3 mm), at: [[-16 mm, 14 mm], [-1.5 mm, 14 mm], [1.5 mm, 14 mm], [13 mm, 14 mm], [16 mm, 14 mm], [19 mm, 14 mm]])
+    outline = side - first - second - third - notches
+  }
+  wall = extrude(wall_plan, 3 mm, both: true)
+  frame print_bed = place(origin: [0, 0, 0], z: [0, 0, -1])
+}

@@ -84,14 +84,17 @@ a short helix in front hears more, and is the way to MetOp without gaps and to E
 
 ### A long helix, without a dish
 
+**[Drawings in three levels](helix-antenna.md)**, from a drain pipe with a tin lid to one for outdoors, with
+templates to print, and [a holder for a 3D printer](helix-holder/README.md). None of them has been built yet.
+
 Nine to eleven turns on a metal plate, held in the hand. Somebody in Europe received Meteor-M N2-3 at
 1700 MHz with it at 10 to 13 dB, down to the horizon, and MetOp-B from some 10° up. The
 carrier of Elektro-L3 was 10 dB over the noise, its LRIT only just enough
 ([how it was built](https://blog.metislair.com/docs/Radio/Improving%20the%20direct%20reception%20helix.html),
 and [the first version](https://blog.metislair.com/docs/Radio/Creating%20a%20helix%20for%20direct%20satrx.html)).
 
-- Diameter, spacing, wire, socket and tuning are those of the feed below. Nine turns take 1.7 m
-  of wire and are some 25 cm long.
+- The drawings have all sizes. Diameter and wire are those of the feed below, with 28 mm from turn to turn. Nine turns
+  take 1.7 m of wire and are some 25 cm long.
 - **It is wound to the right**, as a normal screw: no dish mirrors the wave here.
 - The plate is 17 by 17 cm or larger. Edges bent up by a few centimetres gave 1.5 dB more.
 - The height over the ground matters: move it up and down by half a metre and stay where it is
@@ -120,7 +123,8 @@ waves. A dish mirrors them, so its feed must be **left-handed**.
 2. Pull it to its length. Look at it from the end where the socket will be: going away from
    you, the wire turns **to the left**, against a normal screw. Wound the other way it hears
    almost nothing through a dish.
-3. Hold the turns with a plastic rod or a printed holder with a hole for each turn. No metal.
+3. Hold the turns with a plastic rod or a printed holder with a hole for each turn. No metal. The
+   [holder in this repository](helix-holder/README.md) is for the long helix and turns the other way: it does not fit here.
 4. Drill the plate, screw in an N or SMA socket and solder the wire to its pin. The first
    quarter turn runs flat, some millimetres above the plate, and rises only then.
 5. Tune it with that first quarter turn: closer to the plate or farther from it. On a network

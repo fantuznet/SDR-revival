@@ -61,6 +61,9 @@ SITE_IMAGES = [
     "coverage-turning.webp",
     "coverage-turning.png",
     "meteor-mediterranean.jpg",
+    "helix-holder.png",
+    "helix-level-1.svg",
+    "helix-sizes.svg",
 ]
 
 SITE_URL = "https://fantuznet.github.io/SDR-revival/"

@@ -1,0 +1,42 @@
+partdown 3
+part "Stick socket" {
+  material "PETG"
+  color "#7fa3a8"
+  made by print(walls: 4, infill: 40)
+  or made by print(walls: 4, infill: 40), material "ABS"
+  or made by print(process: "SLS"), material "PA12"
+
+  param stick_d = 24 mm in 18..30 mm "Diameter of the broomstick"
+  param deep = 45 mm in 30..70 mm "Depth of the stick in the socket"
+
+  let tube_d = stick_d + 0.6 mm + 6.4 mm
+  // The screws stand just outside the tube.
+  let bolt_r = 19.5 mm
+
+  sketch flange_plan on xy {
+    disc = circle(d: tube_d)
+    ear_a = slot(from: [0, 0], to: [bolt_r * cos(135 deg), bolt_r * sin(135 deg)], width: 10 mm)
+    ear_b = slot(from: [0, 0], to: [bolt_r * cos(195 deg), bolt_r * sin(195 deg)], width: 10 mm)
+    ear_c = slot(from: [0, 0], to: [bolt_r * cos(315 deg), bolt_r * sin(315 deg)], width: 10 mm)
+    outline = disc + ear_a + ear_b + ear_c
+  }
+  flange = extrude(flange_plan, 5 mm, down: true)
+  sketch tube_plan on flange.bottom { outline = circle(d: tube_d) }
+  tube_wall = extrude(tube_plan, deep)
+  sketch stick_plan on tube_wall.end { outline = circle(d: stick_d + 0.6 mm) }
+  stick_hole = cut(stick_plan, depth: deep)
+  stick_lead = chamfer(edges(stick_hole.walls, tube_wall.end), 1 mm)
+
+  let bolts = [[bolt_r * cos(135 deg), bolt_r * sin(135 deg), 0], [bolt_r * cos(195 deg), bolt_r * sin(195 deg), 0], [bolt_r * cos(315 deg), bolt_r * sin(315 deg), 0]]
+  screw_holes = hole(flange.top, at: bolts, d: 3.4 mm)
+  // One hole through both walls, for two wood screws that hold the stick.
+  frame across = place(origin: [0, 0, -5 mm - deep * 0.6], z: [0, 1, 0])
+  wood_screws = hole(across, at: [0, 0], d: 3.5 mm)
+
+  frame print_bed = place(origin: [0, 0, 0], z: [0, 0, 1])
+  frame front = place(origin: [0, 0, 0], z: [0, 0, 1])
+  frame head_a = place(origin: [bolt_r * cos(135 deg), bolt_r * sin(135 deg), -5 mm], z: [0, 0, -1])
+  frame head_b = place(origin: [bolt_r * cos(195 deg), bolt_r * sin(195 deg), -5 mm], z: [0, 0, -1])
+  frame head_c = place(origin: [bolt_r * cos(315 deg), bolt_r * sin(315 deg), -5 mm], z: [0, 0, -1])
+  frame seat = place(origin: [0, 0, -5 mm], z: [0, 0, 1])
+}

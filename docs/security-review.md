@@ -64,6 +64,21 @@ Two more came up on 2026-12-27, before 0.25.0
 | `satpictures.py`, "decode again" | a path made from the address of a request | Right in one case: a link in the folder of the passes was followed. Now the name is taken from the folders that are there |
 | `satplan.py`, the list of passes | the text of an exception sent to a visitor | Right: such a text can name files of the box. The page now gets fixed sentences, and the text goes to the log. Since 0.25.1 the page of one pass and the schedules do the same for the operator's file with the orbits ([#475](https://github.com/fantuznet/SDR-revival/issues/475)) |
 
+Dependabot had no alert on 2026-12-31. It reads the versions this repository names, not
+what a box has installed: the packages use the `python3-starlette` of Debian or Ubuntu, which
+is older. So the published faults of Starlette were compared with what the dashboard does:
+
+| Fault | Fixed in Starlette | Does it reach the dashboard? |
+| --- | --- | --- |
+| CVE-2025-62727, a request for very many parts of a file keeps the server busy | 0.49.1 | Yes, on files that need no login. The dashboard now ignores a request for more than 8 parts and sends the whole file |
+| CVE-2026-48818, on Windows a file name can make the server connect to another computer | 1.1.0 | Yes, on Windows with an older Starlette. Such names are now refused before they are looked for |
+| CVE-2026-48710 and CVE-2026-54282, an address put together from what the browser sends | 1.0.1, 1.3.0 | Not with the usual list of names the box answers to. The login check now reads the same path as the router in any case |
+| CVE-2024-47874, CVE-2025-54121 and CVE-2026-54283, forms and uploads | 0.40.0, 0.47.2, 1.3.1 | No: the dashboard reads no forms |
+| CVE-2026-48817, `HTTPEndpoint` | 1.1.0 | No: not used |
+
+Distributions repair faults without a new version number, so the number alone does not tell
+whether a box had them. These guards work with every version.
+
 From 300 changed files on, GitHub seems unable to tell old alerts from new ones,
 and an open alert on `main` then stops the pull request.
 

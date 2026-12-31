@@ -52,6 +52,13 @@ a [wall screen](docs/kiosk.md#wall-view), [which channels are busy at which hour
 [two antennas compared](docs/side-by-side.md) and
 [dozens of experiments](docs/inventions.md), from the winds aloft to the speed of light in a cable.
 
+<p align="center">
+  <a href="docs/helix-holder/README.md"><img src="docs/img/helix-holder.png" width="520" alt="A printed mast that holds a coil of copper wire over a metal plate, from the front and from behind, on a wooden stick"></a>
+  <br>
+  <sub><b>An antenna to print and build:</b> it should hear weather satellites at 1.7 GHz from your hand, without a dish.
+  <a href="docs/helix-holder/README.md">Print files</a> · <a href="docs/helix-antenna.md">other ways to build it</a>. A drawing so far: nobody has built it yet.</sub>
+</p>
+
 ## Measured on real radios
 
 ![Satellite picture from Spain over Sardinia and Italy to the Balkans, with clouds over the sea and the mountains](docs/img/meteor-mediterranean.jpg)

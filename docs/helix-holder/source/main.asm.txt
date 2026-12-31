@@ -1,0 +1,41 @@
+partdown 3
+assembly "Helix antenna holder for 1.7 GHz" {
+  param turns: count = 10 in 9..11 "Turns"
+  param wire = 2.5 mm in 1.5..3.5 mm "Wire thickness"
+  param play = 0.6 mm in 0.3..1.2 mm "Play in each hole"
+  param inner_d = 55 mm in 50..60 mm "Inner diameter of the helix"
+  param pitch = 28 mm in 25..30 mm "From turn to turn"
+  param low = 3.5 mm in 2..8 mm "Middle of the wire above the plate, first quarter turn"
+  param socket_r = 27.5 mm in 25..32 mm "Socket hole from the middle of the plate"
+  param plate_side = 170 mm in 170..250 mm "Side of the plate"
+  param plate_t = 2 mm in 0.5..4 mm "Thickness of the plate"
+  param stick_d = 24 mm in 18..30 mm "Diameter of the broomstick"
+
+  use plate = part("plate.part", side: plate_side, thick: plate_t, socket_r: socket_r)
+  use lower = part("lower.part", wire: wire, play: play, inner_d: inner_d, pitch: pitch, low: low)
+  use upper = part("upper.part", turns: turns, wire: wire, play: play, inner_d: inner_d, pitch: pitch)
+  use coil = part("wire.part", turns: turns, wire: wire, inner_d: inner_d, pitch: pitch, low: low)
+  use sma = part("socket.part", plate_t: plate_t, reach: low - wire / 2)
+  use grip = part("grip.part", stick_d: stick_d)
+  use stick = part("stick.part", stick_d: stick_d)
+  use screws = part("screw.part", copies: 3)
+  use nuts = part("nut.part", copies: 3)
+  use template = part("template.part", socket_r: socket_r)
+
+  joint foot = fixed(plate.front, lower.base, same_way: true)
+  joint glue = fixed(lower.joint_face, upper.joint_face, same_way: true)
+  joint winding = fixed(plate.front, coil.base, same_way: true)
+  frame socket_place = place(origin: [socket_r, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+  joint feed = fixed(socket_place, sma.base, same_way: true)
+  joint behind = fixed(plate.back, grip.front, same_way: true)
+  joint held = fixed(grip.seat, stick.top, same_way: true)
+  joint screw_a = fixed(grip.head_a, screws[0].seat, same_way: true)
+  joint nut_a = fixed(lower.nut_seat_a, nuts[0].seat, offset_a: place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(165 deg), sin(165 deg), 0]), same_way: true)
+  joint screw_b = fixed(grip.head_b, screws[1].seat, same_way: true)
+  joint nut_b = fixed(lower.nut_seat_b, nuts[1].seat, offset_a: place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(225 deg), sin(225 deg), 0]), same_way: true)
+  joint screw_c = fixed(grip.head_c, screws[2].seat, same_way: true)
+  joint nut_c = fixed(lower.nut_seat_c, nuts[2].seat, offset_a: place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(345 deg), sin(345 deg), 0]), same_way: true)
+  // The template lies beside the antenna. It is only for marking the plate.
+  frame beside = place(origin: [0, -120 mm, -257 mm], z: [0, 0, 1], x: [1, 0, 0])
+  joint loose = fixed(beside, template.base, same_way: true)
+}

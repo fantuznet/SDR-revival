@@ -80,6 +80,7 @@ FIRST_PATHS = ("/api/account/password",)
 STILL_EVERY = 1.0  # seconds between two looks whether an open stream may go on
 SESSION_MAX_AGE = 30 * 86400
 SESSION_CLOCK_SKEW = 300
+MAX_RANGES = 8  # parts of a file in one request; a browser or player asks for one
 DEFAULT_TRUSTED_HOSTS = ("testserver", "localhost", "127.0.0.1", "::1")
 
 
@@ -156,6 +157,24 @@ class RequestBodyLimit:
             {"detail": f"request body too large (limit {maximum} bytes)"}, status_code=413
         )
         await response(scope, receive, send)
+
+
+class FewRanges:
+    """Ignore a Range header that asks for very many parts, and send the whole file.
+
+    Starlette before 0.49.1, which distributions still ship, compares every part with
+    every other one, on files that need no login (CVE-2025-62727). HTTP lets a server ignore the header.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            parts = sum(1 + v.count(b",") for k, v in scope["headers"] if k == b"range")
+            if parts > MAX_RANGES:
+                scope = {**scope, "headers": [h for h in scope["headers"] if h[0] != b"range"]}
+        await self.app(scope, receive, send)
 
 
 def _host_name(value: str) -> str | None:
@@ -266,6 +285,14 @@ class SecurityHeaders:
 
 class DashboardFiles(StaticFiles):
     """Revalidate unversioned files even when a package preserves their date and size."""
+
+    async def get_response(self, path, scope):
+        # On Windows a name with a backslash or a colon can mean another drive or
+        # another computer, and looking for it already connects there
+        # (CVE-2026-48818). None of the dashboard's files has one.
+        if any(c in scope["path"] for c in "\\:"):
+            raise AnyHTTPException(404)
+        return await super().get_response(path, scope)
 
     def file_response(self, full_path, stat_result, scope, status_code=200):
         response = FileResponse(full_path, status_code=status_code, stat_result=stat_result)
@@ -629,7 +656,9 @@ def create_app(
         # otherwise POST controls or start resource-owning GET streams (for
         # example a spectrum feed) on loopback/the LAN. Browser provenance
         # headers protect both; direct CLI clients legitimately omit them.
-        path = request.url.path
+        # What the router looks at. request.url also holds the Host header, and an older
+        # Starlette can read the two together as another path (CVE-2026-48710).
+        path = request.scope["path"]
         if path.startswith("/api/"):
             fetch_site = request.headers.get("sec-fetch-site", "").lower()
             supplied_origin = request.headers.get("origin")
@@ -678,6 +707,7 @@ def create_app(
             "/api/rfmap/import": MAX_RF_IMPORT_BODY,
         },
     )
+    app.add_middleware(FewRanges)
     app.add_middleware(TrustedHosts, allowed=tuple(trusted_hosts))
     app.add_middleware(Compress)
     # Added last so rejected hosts, oversized bodies and endpoint errors get
