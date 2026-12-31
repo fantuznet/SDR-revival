@@ -11,6 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Logins and roles for people who share a box** ([accounts.md](docs/accounts.md)):
+  viewer, operator and admin, with a People panel on the System page and
+  `sudo sdrbox user`. Viewers do not get pager texts and recorded calls.
+  Transmitting is a right of one person, given on the box with their callsign,
+  and the audit log names them. A box without accounts works as before. With
+  the first account the shared token no longer transmits; it still opens
+  everything else. Tested with simulated radios only.
+
 ### Changed
 
 - In the [Airspy R2 firmware lab](firmware/airspy-r2/README.md),

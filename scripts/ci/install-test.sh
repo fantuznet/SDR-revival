@@ -55,6 +55,7 @@ postrm_tls_purge_test() (
   install -d -m 0755 "$root/etc/sdrbox/fleet"
   install -m 0640 /dev/null "$root/etc/sdrbox/token"
   install -m 0640 /dev/null "$root/etc/sdrbox/fleet.key"
+  install -m 0640 /dev/null "$root/etc/sdrbox/transmitters.json"
   install -m 0640 /dev/null "$root/etc/sdrbox/fleet/attic.key"
   DPKG_ROOT="$root" sh "$REPO/packaging/deb/sdrbox/postrm" purge
   absent "$root/etc/sdrbox"

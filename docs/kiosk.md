@@ -203,6 +203,10 @@ itself is readable by group `plugdev`). Chromium and Cog accept their address
 only on the command line, so the launcher deliberately does **not** append the
 bearer token for those browsers; log in manually or use `browser=webkit`.
 
+On a box with [accounts](accounts.md) the token opens everything except the
+transmitter, to whoever touches the screen. Where that is too much, write
+`token_file=` with nothing behind it and log in as a viewer (every 30 days).
+
 When `url` points at another box, this box's own token is not sent there:
 copy that box's token into a file and point `token_file` at it.
 `sdr-kiosk --status` says whether the token is passed and why. Without a
