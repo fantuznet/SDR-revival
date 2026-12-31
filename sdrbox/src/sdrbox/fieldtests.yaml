@@ -186,8 +186,14 @@ tests:
     doc: bringup.md
     other: ["Do not flash stock"]
     checks:
-      - {id: mode, line: "Mayhem version noted", text: "In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down."}
-      - {id: device, line: "./scripts/02-check-devices.sh hackrf", text: "“02-check-devices.sh hackrf” passes on a USB port of its own."}
+      - id: mode
+        line: "Mayhem version noted"
+        text: "In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down."
+        proven: {date: 2026-12-31, with: HackRF One, said: "Mayhem v2.4.0, switched to HackRF mode over USB, then 1d50:6089"}
+      - id: device
+        line: "./scripts/02-check-devices.sh hackrf"
+        text: "“02-check-devices.sh hackrf” passes on a USB port of its own."
+        proven: {date: 2026-12-31, with: HackRF One, said: "20 MS/s for 60 seconds, slowest second 39.8 MiB/s"}
       - {id: listen, line: "SDR++ and sdrdsp rx", text: "SDR++ and “sdrdsp rx hackrf” receive."}
   - id: together
     issue: 13
@@ -408,7 +414,11 @@ tests:
         proven: {date: 2026-12-31, with: RTL-SDR, said: "-106.8 and -107.4 dBFS/Hz, 17 seconds each"}
       - {id: clock, line: "The same with the USB cable of the GPS clock", with: [rtlsdr], text: "The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power."}
       - {id: own-clock, line: "The same on an Airspy", with: [airspy], text: "On an Airspy that runs from the 10 MHz the panel says that this alone proves nothing. Then again without the 10 MHz cable, after its USB cable was unplugged and plugged in."}
-      - {id: hackrf, line: "On a HackRF One", with: [hackrf], text: "A check at 145 MHz and one at 433.5 MHz on a HackRF One."}
+      - id: hackrf
+        line: "On a HackRF One"
+        with: [hackrf]
+        text: "A check at 145 MHz and one at 433.5 MHz on a HackRF One."
+        proven: {date: 2026-12-31, with: HackRF One, said: "-116.0 and -116.5 dBFS/Hz at gain 48, with the lines of the radio told from those outside"}
       - {id: supply, line: "A switching supply", text: "A switching supply near the antenna, on and off at 145 MHz: the noise or new lines show it."}
       - {id: antenna, line: "With the antenna taken off", text: "With the antenna taken off, the lines marked “outside” go away and those marked “radio” stay."}
       - id: pause

@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-31: 60 of 411 points proven.
+Compared with the issues on 2026-12-31: 63 of 411 points proven.
 
 ### The computer and its radios
 
@@ -191,10 +191,10 @@ It takes a HackRF Pro and an antenna for medium wave.
 
 #### First run of the HackRF One with a PortaPack
 
-[Issue 12](https://github.com/fantuznet/sdr-revival/issues/12) · 0 of 3 proven · HackRF One · [how it works](bringup.md)
+[Issue 12](https://github.com/fantuznet/sdr-revival/issues/12) · 2 of 3 proven · HackRF One · [how it works](bringup.md)
 
-- [ ] In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down.
-- [ ] “02-check-devices.sh hackrf” passes on a USB port of its own.
+- [x] In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down. *2026-12-31, HackRF One: Mayhem v2.4.0, switched to HackRF mode over USB, then 1d50:6089*
+- [x] “02-check-devices.sh hackrf” passes on a USB port of its own. *2026-12-31, HackRF One: 20 MS/s for 60 seconds, slowest second 39.8 MiB/s*
 - [ ] SDR++ and “sdrdsp rx hackrf” receive.
 
 #### All radios at the same time
@@ -319,7 +319,7 @@ It takes an Airspy R2 on stock firmware, and for one point a 10 MHz clock.
 
 #### Station check-up: noise, steady carriers and a leaking 10 MHz clock
 
-[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 2 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
+[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 3 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
 
 It takes an antenna, and for some points the 10 MHz clock with its cables.
 
@@ -328,7 +328,7 @@ It only receives, and one check takes about half a minute.
 - [x] A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB. *2026-12-31, RTL-SDR: -106.8 and -107.4 dBFS/Hz, 17 seconds each*
 - [ ] The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power.
 - [ ] On an Airspy that runs from the 10 MHz the panel says that this alone proves nothing. Then again without the 10 MHz cable, after its USB cable was unplugged and plugged in.
-- [ ] A check at 145 MHz and one at 433.5 MHz on a HackRF One.
+- [x] A check at 145 MHz and one at 433.5 MHz on a HackRF One. *2026-12-31, HackRF One: -116.0 and -116.5 dBFS/Hz at gain 48, with the lines of the radio told from those outside*
 - [ ] A switching supply near the antenna, on and off at 145 MHz: the noise or new lines show it.
 - [ ] With the antenna taken off, the lines marked “outside” go away and those marked “radio” stay.
 - [x] A station pauses for a check from the panel, and goes on afterwards. *2026-12-31, RTL-SDR: the aircraft station stopped and ran again, two times of two*
