@@ -136,6 +136,7 @@ class Trial:
         self.stopping = False
         self.detached = False
         self.preload = False
+        self.watched = False
         self._cores = []
         bench.begin(run, simulated_return(run)[0], unloaded=self.unloaded)
         self.baseline = bench.checkpoint
@@ -152,11 +153,15 @@ class Trial:
                 self.u.mem_write(check_profile.ADDRESS, check_profile.profile(run))
                 self.u.mem_write(RECORD, words(run, run ^ MASK, 31, 25000000, 3) + bytes(48))
         except BaseException:
-            try:
-                self.unload()
-            except BaseException as err:
-                raise PendingDetach(self.unload) from err
+            self.abort()
             raise
+
+    def abort(self):
+        """A failed startup must not strand a guest that the caller cannot reach."""
+        try:
+            self.unload()
+        except BaseException as err:
+            raise PendingDetach(self.unload) from err
 
     def require_live(self):
         if self.stopping or self.bench.checkpoint is not self.baseline:

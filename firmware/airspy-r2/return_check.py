@@ -236,6 +236,19 @@ class Rehearsal:
         self._require_unloaded()
         return inventory._hold.reserve()
 
+    def collect_recheck(self, readback):
+        """A collector that dies before returning still spends its ID."""
+        inventory = self.inventory
+        epoch = self.reserve_recheck()
+        try:
+            after = readback(epoch)
+        except BaseException:
+            if inventory._lease is self._lease:
+                inventory._hold.interrupt()
+            raise
+        self.finish_recheck(epoch, after)
+        return epoch
+
     def finish_recheck(self, epoch, after):
         inventory = self.inventory
         if not inventory._recheck:

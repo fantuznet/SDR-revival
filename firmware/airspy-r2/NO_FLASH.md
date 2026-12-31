@@ -216,8 +216,12 @@ flush. The linked preview has no automatic restart.
 The [watchdog drill](tests/check_watchdog.py) suspends both emulated
 cores during startup or with a USB completion pending in raw or packed
 mode. An independent scheduler waits four synthetic ticks. Only a new
-retired block for the current run counts as progress. No guest instruction
-or cleanup is required for expiry. The scheduler retains a 12-byte
+retirement count for the current run counts as progress. Several blocks
+may complete between observations. The check accepts forward movement
+across counter rollover and rejects backwards or ambiguous jumps of half
+the counter range. It also checks readiness, queue depth, DMA status and
+the original handshake. No guest instruction or cleanup is required for
+expiry. The scheduler retains a 12-byte
 record of phase, run and delivery count outside the guests.
 
 A timeout alone cannot identify clock loss. Given a separate simulated
@@ -225,7 +229,9 @@ observation of that cause, the supervisor permits at most one internal
 reference attempt after full detach and a fresh independent stock check.
 The new run starts from blank instruction banks. A missing or stale
 record, unexplained timeout, stale readback or unavailable internal
-reference prevents further attempts. The negative clock control starts
+reference prevents further attempts. A lost reader spends its observation
+ID. An interrupted clock check detaches the new guests before returning
+the error. The negative clock control starts
 with staged code to exercise the M4 readiness timeout.
 
 The test exercises clock choice separately through the extracted M4
