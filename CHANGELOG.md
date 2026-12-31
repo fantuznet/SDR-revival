@@ -26,6 +26,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Keep the Doppler curve and frequencies in pass details when the orbital
+  elements give a satellite a different name, such as ISS (ZARYA) for ISS.
 - Keep the satellite planner and network history charts within their
   columns when the Decoders page shrinks to a phone viewport.
 
