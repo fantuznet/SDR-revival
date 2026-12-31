@@ -190,6 +190,8 @@ The [offline comparison](airspy-r2-upstream.md) covers all eight commits,
 including a loss of precision at some corrected reference frequencies
 and the limits of the proposed packing selector.
 
+### Why the existing community branch needs more work
+
 An independent source review covered [firmware PR 27](https://github.com/airspy/airspyone_firmware/pull/27)
 at `c0da065f4cc63814407384505cbba8a9106d09fe` and
 [host PR 106](https://github.com/airspy/airspyone_host/pull/106) at
