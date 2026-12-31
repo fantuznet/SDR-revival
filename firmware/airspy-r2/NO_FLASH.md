@@ -264,8 +264,14 @@ checkpoint or a checkpoint from another trial cannot advance recovery.
 For a trial with emulated CPUs, the observer requires confirmed detachment
 before accepting any return phase. If a current receipt contradicts the
 baseline, submitting clean data under the same ID cannot clear the hold.
+This includes a duplicate or early receipt and a contradiction later in
+a batch of up to four observations, even after a stale first row. A clean
+duplicate cannot advance the sequence. The detach witness cannot run
+a second completion inside the first one.
+
 An independent check must repeat all four phases under a fresh ID. A
-failed or abandoned check consumes that ID. Changing the observer preserves
+failed or abandoned check consumes that ID. A late answer for an expired
+ID cannot consume the active check. Changing the observer preserves
 the hold and cancels any incomplete check. This procedure verifies simulated
 evidence only. It never attempts to repair a sector or rewrite calibration.
 
