@@ -48,6 +48,12 @@ The page is off until all three of these hold:
 
 Until then the page lists what is missing. Receiving is not affected.
 
+On a box with [accounts](accounts.md#who-may-transmit) there is one more: **the person who
+is logged in may transmit**, which only `sudo sdrbox user transmit <name> --callsign <call>`
+can say. The token does not transmit there. Only the person who armed can send, and what
+they have on the air stops when they lose the right. Anybody who is logged in may press
+STOP.
+
 ### When the GPS puts the box elsewhere
 
 The bands, the power and the call on the air follow the saved position. If the
@@ -461,7 +467,8 @@ Every arm, refusal, transmission, stop and end is one JSON line in
 `/var/lib/sdrbox/tx-audit.jsonl`: time (UTC), event, client address, radio,
 frequency, mode, gain, amplifier, the command line, the exit code and why it
 stopped. A beacon adds a line when it starts, leaves a turn out and ends. A
-dismissed GPS position adds one with both positions (`gps-dismissed`). If the log cannot be written, nothing is armed or sent. `sdrbox backup`
+dismissed GPS position adds one with both positions (`gps-dismissed`). On a box with
+[accounts](accounts.md) each line also has the person and their own callsign. If the log cannot be written, nothing is armed or sent. `sdrbox backup`
 keeps a copy. Protect this local file and its backups as private data.
 
 The **Audit log** card requires dashboard login even when transmitting is
@@ -472,8 +479,9 @@ indicator and **STOP** keep updating throughout the review.
 
 The API and download now expose summaries only. They retain UTC time, event
 and any available radio driver, frequency in Hz, mode, gain in dB, amplifier
-flag, elapsed seconds, stop flag and exit code. Client addresses, custom
-device names, callsigns, messages, file paths, command lines, identifiers and
+flag, elapsed seconds, stop flag and exit code, and on a box with accounts the
+person and their callsign. Client addresses, custom
+device names, the station's callsign, messages, file paths, command lines, identifiers and
 free-form output stay out of the history response. Timestamps and frequencies
 can still reveal activity. Review the file before sharing.
 

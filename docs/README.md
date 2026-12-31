@@ -102,6 +102,7 @@ Start with the task at hand, or look for a topic in the [list of all pages](#all
 | [station-report.md](station-report.md) | **Station report**: a day or a week on one page and as a message: what was heard, what is new, what broke and came back, passes, sensors |
 | [home-assistant.md](home-assistant.md) | **Home Assistant and MQTT**: sensors, stations, radios and problems appear in Home Assistant by themselves; decodes of OpenWebRX+ (FT8, APRS, ships, aircraft, balloons) come into the message log |
 | [monitoring.md](monitoring.md) | Lost samples and what they mean for each radio, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
+| [accounts.md](accounts.md) | **Logins and roles for people who share a box**: viewer, operator, admin, who may transmit, the `sdrbox user` command, what the token still opens |
 | [security.md](security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
 | [SECURITY.md](../SECURITY.md) | Supported security-fix policy and vulnerability reporting without publishing sensitive details |
 | [regions.md](regions.md) | Receiving in your country: CH, FR, IT, DE, AT, ES, GB and US built in, a band plan for each ITU region, several countries at once; which country counts (`regions:`, the position or the licence); what may be received; visiting prefixes |
