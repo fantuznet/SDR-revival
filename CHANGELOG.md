@@ -30,6 +30,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   loader or physical watchdog is enabled.
 - [Security and release integrity](docs/release-integrity.md): how to verify a download, what
   is signed on each platform, which checks run and which are missing. Linked from the README.
+- The unlisted sample rates of the Airspy R2 were tried on a radio: 6 and 4.096 MS/s are
+  exact, but the radio adds lines of its own, most of them at 4.096 MS/s
+  ([docs/airspy-families.md](docs/airspy-families.md#rates-that-the-r2-does-not-list), #586).
 
 ### Fixed
 

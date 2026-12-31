@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-31: 57 of 411 points proven.
+Compared with the issues on 2026-12-31: 58 of 411 points proven.
 
 ### The computer and its radios
 
@@ -310,12 +310,12 @@ It takes an Airspy R2 on stock firmware, a 10 MHz clock, and a small program tha
 
 #### An Airspy R2 at 6 and 4.096 MS/s
 
-[Issue 586](https://github.com/fantuznet/sdr-revival/issues/586) · 0 of 2 proven · Airspy R2 / Mini · [how it works](airspy-families.md#rates-that-the-r2-does-not-list)
+[Issue 586](https://github.com/fantuznet/sdr-revival/issues/586) · 1 of 2 proven · Airspy R2 / Mini · [how it works](airspy-families.md#rates-that-the-r2-does-not-list)
 
 It takes an Airspy R2 on stock firmware, and for one point a 10 MHz clock.
 
 - [ ] At 6 and at 4.096 MS/s a minute has the right number of samples, and no more spurs or noise than at 10 and 2.5 MS/s.
-- [ ] On a 10 MHz clock both rates are exact.
+- [x] On a 10 MHz clock both rates are exact. *2026-12-31, Airspy R2: within 0.025 ppm of a DAB+ transmitter, like 10 and 2.5 MS/s*
 
 #### Station check-up: noise, steady carriers and a leaking 10 MHz clock
 

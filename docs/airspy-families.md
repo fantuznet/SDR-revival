@@ -58,9 +58,17 @@ SDR box does not offer them for an R2.
 | 6 MS/s | 24 MB/s | 18 MB/s |
 | 4.096 MS/s | 16.4 MB/s | 12.3 MB/s |
 
-This was read in the source and **not tried on a radio**. The rates come from another clock
-circuit in the chip than 10 and 2.5 MS/s, which may add spurs. What to measure first is in
-[issue 586](https://github.com/fantuznet/SDR-revival/issues/586).
+Tried on one R2 with stock firmware on 31 December 2026, at 6 and 4.096 MS/s
+([figures](https://github.com/fantuznet/SDR-revival/issues/586)):
+
+- A minute has the right number of samples. On a 10 MHz clock both rates are exact, within
+  0.025 ppm of a DAB+ transmitter.
+- The rates come from another clock circuit in the chip than 10 and 2.5 MS/s, and **the radio
+  adds lines of its own**. At 4.096 MS/s about 20 of them stand in the picture at low and
+  middle gain, the strongest 76 dB below full scale and 0.576 MHz above the centre. At
+  6 MS/s there is one that comes and goes, 1 MHz below the centre, 72 to 77 dB below
+  full scale. At 10 and 2.5 MS/s there was at most one, at -84 dB.
+- 12 MS/s was not tried, and neither were the packed samples.
 
 ## Check the reference separately
 

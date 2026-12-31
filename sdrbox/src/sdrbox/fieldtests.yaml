@@ -386,7 +386,10 @@ tests:
     other: ["If good"]
     checks:
       - {id: samples, line: "On a real R2 with stock firmware", text: "At 6 and at 4.096 MS/s a minute has the right number of samples, and no more spurs or noise than at 10 and 2.5 MS/s."}
-      - {id: exact, line: "The same on a 10 MHz reference", text: "On a 10 MHz clock both rates are exact."}
+      - id: exact
+        line: "The same on a 10 MHz reference"
+        text: "On a 10 MHz clock both rates are exact."
+        proven: {date: 2026-12-31, with: Airspy R2, said: "within 0.025 ppm of a DAB+ transmitter, like 10 and 2.5 MS/s"}
   - id: station-checkup
     issue: 453
     area: radios
