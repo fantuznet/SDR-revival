@@ -24,6 +24,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   evidence. An [upstream comparison](docs/airspy-r2-upstream.md) checks
   the newer clock plans and tuner arithmetic against the published R2 release.
 
+### Fixed
+
+- Keep the satellite planner and network history charts within their
+  columns when the Decoders page shrinks to a phone viewport.
+
 ## [0.30.0] - 2026-12-31
 
 [SDR box v0.30.0](docs/releases/v0.30.0.md) tells Home Assistant what the box hears, takes the

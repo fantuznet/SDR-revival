@@ -464,7 +464,8 @@
     for (const [k] of marks.filter((_, i) => i % every === 0)) {
       const x = k * step;
       if (x > width - 44) continue;
-      row.append(el("span", date(past.starts[k] + (past.step_h >= 24 ? DAY / 2 : 0)), null, `position:absolute;left:${x}px;border-left:1px solid var(--line);padding-left:3px;white-space:nowrap`));
+      // Keep date labels inside the grid while the viewport shrinks, before redraw.
+      row.append(el("span", date(past.starts[k] + (past.step_h >= 24 ? DAY / 2 : 0)), null, `position:absolute;left:min(${100 * k / n}%, calc(100% - 44px));border-left:1px solid var(--line);padding-left:3px;white-space:nowrap`));
     }
     return row;
   }
