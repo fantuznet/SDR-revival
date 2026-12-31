@@ -35,7 +35,7 @@ import secrets
 import subprocess
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -163,10 +163,8 @@ def read(log: Path, *, recent: bool = False) -> list[dict]:
     return out
 
 
-def drift(entries: Sequence[dict]) -> dict[str, dict]:
-    """Per radio: latest ppm, spread, and drift in ppm per day (least squares)."""
-    by_dev: dict[str, list[tuple[float, float]]] = {}
-    latest = {}
+def clock_points(entries: Sequence[dict]) -> Iterator[tuple[str, float, float, dict]]:
+    """(radio, time, ppm, entry) of every usable clock measurement."""
     for e in entries:
         dev = e.get("device")
         if e.get("kind") != "ppm" or not isinstance(dev, str):
@@ -181,6 +179,14 @@ def drift(entries: Sequence[dict]) -> dict[str, dict]:
         error = detail.get("ppm_timing_err") if isinstance(detail, dict) else None
         if type(error) in (float, int) and error > DAB_TIMING_PPM:
             continue  # kept by an older version, which did not check it
+        yield dev, t, ppm, e
+
+
+def drift(entries: Sequence[dict]) -> dict[str, dict]:
+    """Per radio: latest ppm, spread, and drift in ppm per day (least squares)."""
+    by_dev: dict[str, list[tuple[float, float]]] = {}
+    latest = {}
+    for dev, t, ppm, e in clock_points(entries):
         by_dev.setdefault(dev, []).append((t, ppm))
         if dev not in latest or t >= latest[dev][0]:
             ref = e.get("reference")

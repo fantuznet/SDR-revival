@@ -216,14 +216,17 @@ def attach(
             notes.append(f"offload: decoded messages copied to {new_db}")
         except (OSError, sqlite3.Error) as exc:
             notes.append(f"offload: could not copy {db} ({exc}); a new database starts")
-    # The long-term summaries (reception.py, nethistory.py, occupancy.py) live beside the messages.
-    for name in ("reception.db", "networks.db", "occupancy.db"):
+    # The long-term summaries (reception.py, nethistory.py, occupancy.py, radiohistory.py)
+    # live beside the messages.
+    for name in ("reception.db", "networks.db", "occupancy.db", "radiohistory.db"):
         kept, new_kept = db.with_name(name), new_db.with_name(name)
         if kept.is_file() and not new_kept.exists():
             try:
                 _copy_db(kept, new_kept)
             except (OSError, sqlite3.Error) as exc:
-                notes.append(f"offload: could not copy {kept} ({exc}); it is read again")
+                measured = name in ("occupancy.db", "radiohistory.db")
+                then = "it begins anew" if measured else "it is read again"
+                notes.append(f"offload: could not copy {kept} ({exc}); {then}")
     notes.append(f"offload: decoded messages kept in {new_db}")
     if posix and journal_offloadable(link, run_dir) and not _mounted_on(run_dir, proc):
         journal = state / "journal"

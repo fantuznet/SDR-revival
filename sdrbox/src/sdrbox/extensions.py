@@ -122,6 +122,8 @@ FEATURES: list[str] = [
     "sdrbox.online",
     # after survey and adsb: names the directions that they found empty
     "sdrbox.checkup",
+    # after store and metrics: keeps what they count, beside the messages
+    "sdrbox.radiohistory",
     # reads what the others have kept, so that it can say what was done already
     "sdrbox.guide",
     "sdrbox.fieldtests",

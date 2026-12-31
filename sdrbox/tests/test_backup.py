@@ -51,6 +51,7 @@ def test_default_items_follow_the_stations_file(box, monkeypatch):
     assert items["reception"].path == box.db.with_name("reception.db")
     assert items["networks"].path == box.db.with_name("networks.db")
     assert items["occupancy"].path == box.db.with_name("occupancy.db")
+    assert items["radio-history"].path == box.db.with_name("radiohistory.db")
     assert items["openwebrx"].path == box.owrx
     assert items["stations"].path == box.stations
     broken = box.root / "broken.yaml"

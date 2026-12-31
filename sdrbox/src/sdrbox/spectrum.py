@@ -458,10 +458,10 @@ class SpectrumExtension(Extension):
             if not f.params.get("simulated"):
                 f.stop(why or "a station started on this radio")
 
-    def _lost(self, count: int) -> None:
+    def _lost(self, count: int, radio: str | None = None) -> None:
         metrics = getattr(self.manager, "metrics", None)  # none with --no-metrics
         if metrics is not None:
-            metrics.lost(OWNER, count)
+            metrics.lost(OWNER, count, radio)
 
     def _exited(self, feed: Feed, lease: Lease | None = None) -> None:
         with self._lock:
@@ -759,7 +759,10 @@ class SpectrumExtension(Extension):
                 self._exited(f, lease)
 
             try:
-                feed = Feed(key, argv, params, self.popen, exited, self._lost)
+                radio = params["label"] if dk else None
+                feed = Feed(
+                    key, argv, params, self.popen, exited, lambda count: self._lost(count, radio)
+                )
             except OSError as exc:
                 if lease is not None:
                     self.manager.leases.release(dk, OWNER, lease)
