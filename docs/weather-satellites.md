@@ -243,7 +243,7 @@ Roughly, over the noise in the width of the signal: HRPT needs 0.5 to 1 dB, LRIT
 A few dB more give a picture without lines. The meter can show less than there is while the
 dish is not yet in the beam, and phone masts can look like a satellite: a real one follows the page.
 
-A Meteor-M or MetOp satellite can change over to its second frequency for weeks. The box does not
+A Meteor-M or MetOp satellite can change over to its second frequency. The box does not
 notice that by itself. After a pass without a single frame the result names the other frequency:
 set the `freq` of the station to it for the next pass.
 

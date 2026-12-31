@@ -207,7 +207,7 @@ def downlink(sat: Satellite, freq: float | None = None, at: datetime | None = No
 
 def elsewhere(name: str, pipeline: str, freq: float) -> str:
     """What to try when a recording of `freq` held nothing: some satellites change over to
-    a second frequency for weeks, and nobody tells the box."""
+    a second frequency, and nobody tells the box."""
     sat = find(name)
     links = [d for d in sat.downlinks if d.service.pipeline == pipeline] if sat else []
     for d in links:
