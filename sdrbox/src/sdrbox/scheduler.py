@@ -809,12 +809,14 @@ class Scheduler:
         wait=False never waits for orbital elements: satellite passes are left
         out until they have loaded (the dashboard's status). A schedule that
         tunes for each pass sees some hundred passes a day: only the ones that
-        will be recorded are listed, the others too with `everything`, as "left"."""
+        will be recorded are listed, the others too with `everything`, as "left".
+        Which ones that are hangs on the other passes of the day, so a day is looked at
+        for a shorter list as well, and a longer one starts with the same day."""
         now = now or self.now()
         with self._lock:
-            runs = [
-                r for r in self.candidates(now, now + window, wait) if r.id not in self.finished
-            ]
+            tunes = any(s.enabled and s.tune for s in self.schedules)
+            ahead = max(window, WINDOW) if tunes else window
+            runs = [r for r in self.candidates(now, now + ahead, wait) if r.id not in self.finished]
             mine = self.held()
             held_ids = {r.id for r in mine}
             runs = [r for r in runs if r.id not in held_ids]
@@ -830,10 +832,12 @@ class Scheduler:
                 for r in free:
                     if r.priority == level:
                         self._settle(r, accepted, now)
-                self._choose([r for r in tuned if r.priority == level], accepted, now)
+                mates = [r for r in tuned if r.priority == level]
+                self._choose([r for r in mates if r.start < now + WINDOW], accepted, now)
+                self._choose([r for r in mates if r.start >= now + WINDOW], accepted, now)
             if not everything:
                 tuned = [r for r in tuned if r.status in ("planned", "retrying")]
-            shown = [*free, *tuned, *mine]
+            shown = [*(r for r in [*free, *tuned] if r.start < now + window), *mine]
             return sorted(shown, key=lambda r: (r.start, r.schedule))
 
     def _there(self, device: str) -> bool:

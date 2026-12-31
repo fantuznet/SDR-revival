@@ -36,6 +36,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrbox schedule list` shows the satellite passes that the box records. It rated them by
   height alone, and left out the passes chosen by hand. Of two passes that promise the same,
   the box takes the higher one, not the later one (#621).
+- The satellite passes in the plan are the same for every number of hours one asks for. With
+  12 hours, as in the radio planner, or 48, other passes were announced than the box
+  records (#624).
 - `02-check-devices.sh rtlsdr` and the daily health check no longer call every RTL-SDR faulty
   for the few bytes that `rtl_test` reports as lost at each start. A loss later still
   fails (#620). `00-host-report.sh` counts the USB 2 controllers of Intel computers.

@@ -528,6 +528,23 @@ def test_of_equally_promising_passes_the_higher_one_is_taken(sky):
     assert run.max_elevation == max(r.max_elevation for r in everything)
 
 
+def test_the_same_passes_are_planned_however_far_one_looks(sky):
+    """The planner asks for 12 hours, `schedule list` for 48 and the box itself for 24."""
+    sch = scheduler(config(sky, amateur(per_day=3)))
+
+    def planned(hours, until):
+        runs = sch.plan(T0, timedelta(hours=hours))
+        assert all(r.start < T0 + timedelta(hours=hours) for r in runs)
+        return [r.id for r in runs if r.start < T0 + timedelta(hours=until)]
+
+    day = planned(24, 24)
+    assert len(day) == 3
+    for hours in (1, 2, 6, 12):
+        assert planned(hours, hours) == planned(24, hours)
+    for hours in (36, 48):
+        assert planned(hours, 24) == day
+
+
 def test_schedule_list_shows_the_passes_that_the_box_records(sky, tmp_path, capsys, monkeypatch):
     import yaml
 
