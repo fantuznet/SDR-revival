@@ -99,7 +99,7 @@ static struct capture_lli descriptor(unsigned half)
     };
 }
 
-static bool ring_valid(void)
+int lab_ring_valid(void)
 {
     for (unsigned i = 0; i < 2; i++) {
         const struct capture_lli expected = descriptor(i);
@@ -132,7 +132,7 @@ uint32_t lab_init(uint32_t run)
     // When USB uses local SRAM, the descriptor page is outside BSS.
     for (unsigned i = 0; i < 2; i++)
         adchs_dma_lli[i] = descriptor(i);
-    if (!ring_valid())
+    if (!lab_ring_valid())
         return 0;
     lab_offer.run = lab_offer.accepted = lab_offer.drained = 0;
     volatile uint8_t *pipe = (volatile uint8_t *)&cm4_data_share;
@@ -165,14 +165,14 @@ uint32_t lab_arm(uint32_t run)
     if (lab_offer.accepted != run || lab_offer.drained)
         return 0;
     r2_barrier();
-    if (!matches(run) || !cold_mailbox() || !ring_valid())
+    if (!matches(run) || !cold_mailbox() || !lab_ring_valid())
         return 0;
 #ifdef LAB_RESET
     extern int lab_permit(uint32_t), lab_live(uint32_t);
     // The peer can stall or restart during the second handshake. No
-    // legitimate writer owns any of the receive slots before first arm.
+    // legitimate writer owns any receive slot or descriptor before first arm.
     if (!lab_permit(run) || !cold_mailbox() || lab_offer.accepted != run ||
-        lab_offer.drained || !matches(run) || !settled() || !lab_live(run))
+        lab_offer.drained || !matches(run) || !settled() || !lab_ring_valid() || !lab_live(run))
         return 0;
 #endif
     lab_offer.accepted = 0;
@@ -231,7 +231,7 @@ uint32_t lab_resume(uint32_t run, uint32_t epoch)
         stream_record.request != epoch || stream_record.confirmed != epoch)
         return 0;
     r2_barrier();
-    if (!current() || !settled() || !warmed(epoch) || !ring_valid() ||
+    if (!current() || !settled() || !warmed(epoch) ||
         cm4_data_share.ready_epoch != epoch + 1u ||
         dma.ENBLDCHNS || dma.INTTCSTAT || dma.INTERRSTAT ||
         cm4_data_share.dma_fault || !cm4_data_share.running ||
@@ -269,16 +269,14 @@ uint32_t lab_capture(unsigned half, unsigned packed)
     if (format_epoch == last + 1u && use_packing != (int)packed)
         return 0;
     format_epoch = last + 1u;
-#endif
-    if (!ring_valid()) {
-        cm4_data_share.dma_fault = 1;
-#ifdef LAB_RESET
-        lab_fail();
 #else
+    // The reset model already rechecks both descriptors in lab_active().
+    if (!lab_ring_valid()) {
+        cm4_data_share.dma_fault = 1;
         r2_stop();
-#endif
         return 0;
     }
+#endif
     use_packing = (int)packed;
     const volatile struct capture_lli *active = &adchs_dma_lli[1u - half];
     dma.C0DESTADDR = active->destination;

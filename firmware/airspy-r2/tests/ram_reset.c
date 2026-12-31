@@ -93,10 +93,22 @@ int lab_active(void)
     const uint32_t run = boot_record.run;
     // Read the volatile peer state after scanning the profile. The peer
     // can fail while this processor is still checking the identity bytes.
-    if (valid(run) && boot_record.reply == run && boot_record.request == ticket(run) &&
+    if (!valid(run))
+        goto fail;
+#ifdef LAB_M4
+    // M4 checks the ring after enabling DMA, at IRQ entry and after the
+    // copy, before publishing. The cursor alone can survive ring damage.
+    extern int lab_ring_valid(void);
+    if (!lab_ring_valid()) {
+        cm4_data_share.dma_fault = 1;
+        goto fail;
+    }
+#endif
+    if (boot_record.reply == run && boot_record.request == ticket(run) &&
         boot_record.response == ticket(run) && boot_record.ready == BOTH &&
         boot_record.m4 == ARMED && boot_record.m0 == ANSWERED)
         return 1;
+fail:
     lab_fail();
     return 0;
 }

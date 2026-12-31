@@ -6,12 +6,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+from check_entry import Entry, evidence
 from check_handoff import Handoff
 from check_ram import ADC, BLOCK, LLI, M0, M4, PIPE, Core, build, clock_source, link, usb, validate
-from check_reset import Trial, reset_images, words
+from check_reset import ANSWERED, FAILED, STAGE, Trial, execute, reset_images, words
 from check_stream import stopped
 from return_check import Rehearsal
-from unicorn import UC_PROT_READ, UC_PROT_WRITE
+from unicorn import UC_HOOK_MEM_WRITE, UC_PROT_READ, UC_PROT_WRITE
+from unicorn.arm_const import UC_ARM_REG_PRIMASK
 
 # Synthetic source token, destination, next descriptor address and length in words.
 RING = words(0, ADC, LLI + 16, BLOCK // 4, 0, ADC + BLOCK, LLI, BLOCK // 4)
@@ -48,8 +50,75 @@ def placement(work, root, slots, ordinary):
     assert m4.call("arm", run)
 
 
-def held_transfer(root):
-    images = reset_images(root)
+def late_arm_fault(trial, during_enable):
+    # The first ring check precedes a bounded wait for M0's second reply.
+    pair = Entry(trial, evidence(trial.run))
+    pair.stage(pair.parts)
+    pair.offer()
+    pair.accept()
+    execute(trial.m4, None, "confirm")
+    execute(trial.m0, None)
+    dma = trial.m4.names["dma"] + 16
+    enables = []
+
+    def watch(_u, _op, _addr, _size, value, _data):
+        if value:
+            enables.append(value)
+            if during_enable:
+                trial.u.mem_write(LLI + 4, words(ADC + 1))
+
+    if not during_enable:
+        trial.u.mem_write(LLI + 4, words(ADC + 1))
+    hook = trial.u.hook_add(UC_HOOK_MEM_WRITE, watch, begin=dma, end=dma)
+    try:
+        execute(trial.m4, None)
+    finally:
+        trial.u.hook_del(hook)
+    assert enables == ([1] if during_enable else [])
+    assert trial.u.mem_read(LLI + 4, 4) == words(ADC + 1)
+    trial.expect(FAILED, ANSWERED)
+    assert trial.u.reg_read(UC_ARM_REG_PRIMASK) == 1
+    assert trial.u.mem_read(dma, 4) == words(0)
+    assert trial.u.mem_read(PIPE, 12) == bytes(12) and not any(trial.shared[1].raw)
+    assert not trial.m0.call("ready")
+    assert not trial.m0.call("progress")
+    trial.expect(FAILED, FAILED)
+
+
+def copy_fault(trial, packed, cut):
+    # M0 owns stage zero and has a completion pending. The next transfer
+    # may dirty the draft in stage one but must never publish or retire.
+    desc = trial.stage_frame(packed)
+    descriptor = bytes(trial.m0.u.mem_read(desc, 32))
+    payload = trial.shared[1].raw
+    assert trial.m0.call("finish", 0, 0)
+    assert trial.m4.call("capture", 1, packed)
+
+    def damage(*_):
+        trial.u.mem_write(LLI + 16 + 8, words(LLI + 16))
+
+    if cut is None:  # pending DMA interrupt
+        damage()
+        trial.m4.invoke(trial.m4.vector(18))
+        assert trial.shared[1].raw == payload
+    else:
+        address = STAGE + BLOCK + cut
+        hook = trial.u.hook_add(UC_HOOK_MEM_WRITE, damage, begin=address, end=address)
+        try:
+            trial.m4.invoke(trial.m4.vector(18))
+        finally:
+            trial.u.hook_del(hook)
+    assert trial.u.mem_read(LLI + 16 + 8, 4) == words(LLI + 16)
+    assert trial.u.mem_read(PIPE, 12) == words(1, 0, 0)
+    assert trial.u.mem_read(PIPE + 92, 4) == words(1)  # DMA fault
+    assert trial.u.mem_read(trial.m4.names["dma"] + 16, 4) == words(0)
+    assert trial.m0.u.mem_read(desc, 32) == descriptor
+    assert trial.shared[1].raw[:BLOCK] == payload[:BLOCK]
+    assert trial.shared[1].raw[2 * BLOCK :] == payload[2 * BLOCK :]
+    stopped(trial, desc)
+
+
+def held_transfer(images):
     bench = Rehearsal()
     for offset, value in enumerate(RING):
         trial = Trial(images, bench, 5800 + offset)
@@ -73,8 +142,20 @@ def exercise(root):
         (work / "clock.inc").write_text(clock_source((root / "common/airspy_core.c").read_text()))
         for slots in (4, 6):
             placement(work, root, slots, ordinary["adchs_dma_lli"])
-    held_transfer(root)
-    print("R2 SRAM: 32/48 KiB bank checks, 64 pre-arm faults and 32 in-flight stops passed.")
+    images = reset_images(root)
+    held_transfer(images)
+    bench = Rehearsal()
+    for i in range(2):
+        trial = Trial(images, bench, 5900 + i, preinstall=False)
+        late_arm_fault(trial, bool(i))
+        trial.cold_return()
+    for packed, size in enumerate((BLOCK, 6144)):
+        for index, cut in enumerate((None, 0, size // 2, size - 4)):
+            trial = Trial(images, bench, 5910 + 4 * packed + index)
+            Handoff(trial).load()
+            copy_fault(trial, packed, cut)
+            trial.cold_return()
+    print("R2 SRAM: 32/48 KiB bank checks, 64 pre-arm, 2 late arm and 40 capture faults passed.")
 
 
 if __name__ == "__main__":

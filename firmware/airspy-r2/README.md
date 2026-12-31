@@ -302,8 +302,13 @@ The 32 and 48 KiB [bank tests](tests/check_banks.py) place two simulated
 16-byte ADC DMA descriptors on the M4-only, non-executable ADCHS page at
 `0x20002000`. They check the linked address and the ring used during
 capture. Both descriptors must stay outside the local bank used for USB
-staging. Corruption before arming blocks capture. Corruption during
-capture stops publication and preserves the outstanding USB payload.
+staging. Both layouts reject a damaged ring before arming. The 32 KiB
+reset model checks again after the peer handshake, after DMA enable,
+at interrupt entry and before publication. Tests inject faults at the
+first, middle and last copy writes in raw and packed modes. The affected
+block stays unpublished and the outstanding USB payload remains intact.
+These are checks at specific events. A real DMA controller might already
+have used a damaged descriptor between checks.
 The original 16 KiB linked preview is unchanged. Only a physical
 measurement can establish the effect on bus contention or FIFO loss.
 
