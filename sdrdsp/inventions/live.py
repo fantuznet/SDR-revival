@@ -40,6 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import closing
 from ..devices import CLEAN_MIDDLE
 from ._common import rounded
 
@@ -616,12 +617,13 @@ def iq_blocks(
                 return
             yield x, out_rate, centre  # with max_samples: pieces of the block, true rate
     finally:
-        tb.stop()
-        running = True
-        while running:
-            running = not ended.wait(0.05)
-            while not q.empty():  # the flowgraph may wait for a place in the queue
-                q.get_nowait()
+        with closing.limited():
+            tb.stop()
+            running = True
+            while running:
+                running = not ended.wait(0.05)
+                while not q.empty():  # the flowgraph may wait for a place in the queue
+                    q.get_nowait()
 
 
 # -- text sources --------------------------------------------------------------

@@ -5,16 +5,20 @@ radio. Two threads waited for the same flowgraph there, which is a possible reas
 a proven one (issue 421).
 """
 
+import contextlib
 import signal
+import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
 
 from sdrdsp import __main__ as main
+from sdrdsp import closing
 from sdrdsp.inventions import live
 
 
@@ -83,3 +87,43 @@ def test_a_run_of_some_seconds_ends():
         for s, handler in handlers.items():
             signal.signal(s, handler)
     assert tb.ended.is_set() and tb.together == 1
+
+
+STUCK = """
+import sys, threading
+from sdrdsp import __main__ as main, closing
+closing.LIMIT_S = 1.0
+class Graph:
+    def start(self): pass
+    def stop(self): pass
+    def wait(self): threading.Event().wait()  # the driver never comes back
+main._run(Graph(), seconds=0.1)
+print("closed")
+"""
+
+
+def test_a_radio_that_never_closes_does_not_keep_the_program():
+    ran = subprocess.run(
+        [sys.executable, "-c", STUCK],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert ran.returncode == 1 and "closed" not in ran.stdout
+    assert "does not close" in ran.stderr
+    assert "in wait" in ran.stderr and "in _run" in ran.stderr  # where each thread stood
+
+
+def test_the_limit_ends_with_the_last_radio_that_closes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(closing, "LIMIT_S", 100.0)
+    fake = SimpleNamespace(
+        dump_traceback_later=lambda *a, **k: calls.append("set"),
+        cancel_dump_traceback_later=lambda: calls.append("off"),
+    )
+    monkeypatch.setattr(closing, "faulthandler", fake)
+    with closing.limited(), contextlib.suppress(OSError), closing.limited():
+        raise OSError
+    assert calls == ["set", "set", "off"]

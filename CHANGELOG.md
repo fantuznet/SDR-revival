@@ -50,6 +50,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - A press on a page tab counts when the row of tabs changes its size at that moment. It could move
   the tab away from under the finger or pointer, so that no page opened.
 - The planner names the ISS picture event until 8 January 2027, 16:30 UTC, as last announced.
+- A program whose radio driver does not come back on closing ends itself after a minute, says where it
+  stood, and so frees the radio. One run on Windows had kept its radio until it was ended by hand.
 - `pip install` brings the list of weather satellites at 1.7 GHz, which was missing in the package.
 - The note about HF beacons that are off the air ends by itself half a year after it was read.
 - An import of a repeater list leaves out a row without a position and says so. One such row used to

@@ -86,6 +86,8 @@ def _run(tb, seconds=None, meter=None, watches=()):
 
     import threading
 
+    from . import closing
+
     def wait():  # here alone: two threads waiting may hang on Windows (#421)
         tb.wait()
         done["flag"] = True
@@ -108,8 +110,9 @@ def _run(tb, seconds=None, meter=None, watches=()):
     for watch in watches:
         watch.tick(last=True)
     by_itself = done["flag"]
-    tb.stop()
-    waiter.join()
+    with closing.limited():
+        tb.stop()
+        waiter.join()
     return by_itself
 
 
