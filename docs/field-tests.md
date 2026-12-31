@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-30: 54 of 411 points proven.
+Compared with the issues on 2026-12-31: 54 of 411 points proven.
 
 ### The computer and its radios
 
