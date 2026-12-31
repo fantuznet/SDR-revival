@@ -69,6 +69,9 @@ their licences and sources.
 | [CodeQL](../.github/workflows/security.yml): Python, JavaScript, C and C++, workflows | every pull request, `main`, Saturdays | a merge with a new alert of high severity. C and C++ are read without building them |
 | [Dependency review](../.github/workflows/security.yml) | every pull request | that check turns red from low severity on. It is not part of the CI gate |
 | Dependabot updates: Actions, Python, containers | Mondays | nothing: it opens a pull request |
+| Dependabot alerts and security updates | when a hole in a dependency becomes known | nothing: it warns the maintainer and opens a pull request if there is a fixed version |
+| GitHub's secret scanning | every push, and the whole history | nothing: it warns the maintainer about known kinds of keys and tokens |
+| GitHub's push protection | every push | a push that holds a known kind of key or token, unless the person who pushes overrides it |
 | [Firmware pins](../.github/workflows/firmware-pins.yml), [base images](../.github/workflows/base-images.yml) | Mondays | nothing: a changed file of a vendor turns it red, a newer image opens an issue |
 | [Nightly tests](../.github/workflows/nightly.yml): random order, thousands of made-up inputs, half an hour under load | every night | nothing: a failed night opens an issue |
 | [Demo website](../.github/workflows/pages.yml) with the apt repository | every push to `main`, and after a release | its deployment: a package without the right checksum and attestation is not signed |
@@ -89,8 +92,6 @@ What the earlier reviews found is in [Security hardening review](security-review
 ## Not in place
 
 - A signature for the Windows programs ([#352](https://github.com/fantuznet/SDR-revival/issues/352)).
-- GitHub's secret scanning with push protection, and Dependabot's own security updates
-  ([#606](https://github.com/fantuznet/SDR-revival/issues/606)).
 - A malware scan of the finished files.
 - A review by an outside security firm, or any certificate.
 
