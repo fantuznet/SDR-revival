@@ -11,7 +11,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Drawings for a [helix antenna in three levels](docs/helix-antenna.md), from a drain pipe with a tin
+  lid to one for outdoors, with templates in real size, three wires and three cables to compare, and
+  the same design at other frequencies. Simulated, not built yet.
 
 ## [0.30.0] - 2026-12-31
 

@@ -84,6 +84,9 @@ a short helix in front hears more, and is the way to MetOp without gaps and to E
 
 ### A long helix, without a dish
 
+**[Drawings in three levels](helix-antenna.md)**, from a drain pipe with a tin lid to one for outdoors, with
+templates to print.
+
 Nine to eleven turns on a metal plate, held in the hand. Somebody in Europe received Meteor-M N2-3 at
 1700 MHz with it at 10 to 13 dB, down to the horizon, and MetOp-B from some 10° up. The
 carrier of Elektro-L3 was 10 dB over the noise, its LRIT only just enough
