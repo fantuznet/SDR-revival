@@ -168,13 +168,13 @@ def test_stop_ends_a_question_that_is_still_waiting_for_its_answer(tmp_path, mon
     (script.parent / "__init__.py").write_text("")
     script.write_text("import time\ntime.sleep(60)\n")
     monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(script.parents[1]))
-    started, popen = [], invent.subprocess.Popen
+    started, start = [], invent.Slot.start
 
-    def kept(*args, **kwargs):
-        started.append(popen(*args, **kwargs))
+    def kept(self, *args, **kwargs):
+        started.append(start(self, *args, **kwargs))
         return started[-1]
 
-    monkeypatch.setattr(invent.subprocess, "Popen", kept)
+    monkeypatch.setattr(invent.Slot, "start", kept)
     ext, _c = _ext(tmp_path)
     ext.start()
     try:
