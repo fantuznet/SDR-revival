@@ -24,8 +24,8 @@ satellites:
     downlinks:
       - freq: 437.55M
         modes: [sstv]
-        from: 2026-12-31T00:00:00Z
-        until: 2027-01-07T00:00:00Z
+        from: 2026-12-31T09:45:00Z
+        until: 2027-01-08T16:30:00Z
         note: ARISS SSTV Series 36, Robot 36, a picture of 36 s every two and a half minutes
         source: https://www.ariss.org/upcoming-sstv-events.html
       - {freq: 437.825M, modes: [afsk], note: "APRS digipeater of the Russian segment, RS0ISS"}

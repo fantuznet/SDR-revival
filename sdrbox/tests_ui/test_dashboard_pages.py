@@ -205,3 +205,33 @@ def test_antenna_survey_form_fits_a_phone(page):
     expect(row.locator(".sv-heading")).to_be_visible()
     second = page.locator("#sv-radios tr[data-dev]").nth(1)
     expect(second.locator(".sv-heading")).to_be_hidden()
+
+
+def test_a_press_on_a_tab_counts_when_the_row_changes_size(page):
+    """The row of tabs went back to the open page with each change of size: a press that had
+    begun on another tab ended beside it, and nothing opened (issue 592)."""
+    page.set_viewport_size({"width": 390, "height": 840})
+    log_in(page)
+    tab = page.locator('#pages a[data-page="spectrum"]')
+    tab.scroll_into_view_if_needed()
+    page.wait_for_function("document.getElementById('pages').scrollLeft > 0")
+    box = tab.bounding_box()
+    page.mouse.move(box["x"] + 12, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    # A scroll bar that appears beside the page takes this much. (A change of the window
+    # itself ends the press in Chromium.)
+    page.evaluate(
+        """async () => {
+          document.getElementById("pages").style.marginRight = "15px";
+          for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+        }"""
+    )
+    page.mouse.up()
+    expect(page.locator('#pages a[data-page="spectrum"]')).to_have_attribute("aria-current", "page")
+
+
+def test_the_open_page_stays_in_the_row_when_the_window_gets_narrow(page):
+    log_in(page)
+    go(page, "system")
+    page.set_viewport_size({"width": 390, "height": 840})
+    expect(page.locator('#pages a[data-page="system"]')).to_be_in_viewport(ratio=1)

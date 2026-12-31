@@ -267,7 +267,7 @@ def test_what_makes_a_pass_worth_recording():
     event = rate(iss, (pictures, aprs), 60, (0, 11))
     packets = rate(iss, (aprs,), 60, (0, 11))
     assert event.stars == 3 and event.worth > 4 * packets.worth
-    assert event.reasons[0].startswith("event until 07 January: ARISS")
+    assert event.reasons[0].startswith("event until 08 January: ARISS")
     assert "heard in 0 of 11 reports to AMSAT in 3 days" in packets.reasons
     # Higher is better, and so is a satellite that others hear.
     sat = satcatalog.builtin().find("RS40S")

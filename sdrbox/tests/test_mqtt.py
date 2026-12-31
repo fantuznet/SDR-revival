@@ -395,7 +395,7 @@ def test_the_service_with_a_broker(box):
     assert status["connected"] and status["openwebrx"]["modes"]["FT8"]["count"] == 1
     assert status["sensors"] == 1
     box.service.stop()
-    assert b.last("sdrbox/attic/online") == b"offline"
+    until(lambda: b.last("sdrbox/attic/online") == b"offline")  # the broker reads it a moment later
 
 
 def test_a_lost_broker_is_a_warning_after_a_while(box):

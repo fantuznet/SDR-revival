@@ -158,6 +158,20 @@ def server(tmp_path_factory):
             print(log.read_text()[-4000:])  # captured if startup or shutdown failed
 
 
+# What was pressed on the row of tabs, where the row stood and how wide it was: a press that is
+# lost now and then on GitHub's computers (issue 592) leaves a trace this way.
+PRESSES = """window.testPresses = [];
+for (const kind of ["pointerdown", "pointerup", "click", "scroll", "resize"]) {
+  addEventListener(kind, (e) => {
+    const row = document.getElementById("pages"), at = e.target.closest?.("#navigation");
+    if (!row || !(at || kind === "resize")) return;
+    window.testPresses.push([kind, e.target.dataset?.page || e.target.id || "", row.scrollLeft,
+                             row.clientWidth, Math.round(performance.now())].join(" "));
+    if (window.testPresses.length > 40) window.testPresses.shift();
+  }, true);
+}"""
+
+
 @pytest.fixture
 def page(server, request):
     with playwright.sync_playwright() as pw:
@@ -166,8 +180,11 @@ def page(server, request):
         errors = []
         pg.on("console", lambda m: m.type == "error" and errors.append(m.text))
         pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.add_init_script(PRESSES)
         pg.goto(server["url"])
         yield pg
+        with contextlib.suppress(playwright.Error):  # shown when the test failed
+            print("On the row of tabs of the last page:", pg.evaluate("window.testPresses"))
         # Kept for the CI artifact when a test fails. A busy computer may not manage it in time:
         # what the test found counts.
         with contextlib.suppress(playwright.Error):

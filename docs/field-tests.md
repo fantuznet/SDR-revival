@@ -512,7 +512,7 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 - [x] “Satellites worth recording” lists tonight's passes with reasons. *2026-12-27, Airspy R2: 89 passes of 33 satellites with their reasons, and four AMSAT reports*
 - [x] The radio goes to the satellite's frequency for a pass, and back to its station after it. *2026-12-27, Airspy R2: a night of passes, recorded and decoded without a click, and back to the network watch after each*
-- [ ] A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027.
+- [ ] A picture of the ISS on 437.550 MHz, 31 December 2026 to 8 January 2027.
 - [ ] A picture of RS40S on 437.625 MHz.
 - [ ] Packets at 9600 baud of LASARsat or GRBBeta.
 - [ ] The Morse beacon of RS-44 on 435.605 MHz.

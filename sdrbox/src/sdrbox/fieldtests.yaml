@@ -660,7 +660,7 @@ tests:
         line: "A pass by itself"
         text: "The radio goes to the satellite's frequency for a pass, and back to its station after it."
         proven: {date: 2026-12-27, with: Airspy R2, said: "a night of passes, recorded and decoded without a click, and back to the network watch after each"}
-      - {id: iss, line: "ISS pictures, 31 December", text: "A picture of the ISS on 437.550 MHz, 31 December 2026 to 6 January 2027."}
+      - {id: iss, line: "ISS pictures, 31 December", text: "A picture of the ISS on 437.550 MHz, 31 December 2026 to 8 January 2027."}
       - {id: rs40s, line: "RS40S (UmKA-1)", text: "A picture of RS40S on 437.625 MHz."}
       - {id: packets, line: "LASARsat", text: "Packets at 9600 baud of LASARsat or GRBBeta."}
       - {id: morse, line: "RS-44", text: "The Morse beacon of RS-44 on 435.605 MHz."}
