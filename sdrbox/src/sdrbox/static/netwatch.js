@@ -464,7 +464,13 @@
     for (const [k] of marks.filter((_, i) => i % every === 0)) {
       const x = k * step;
       if (x > width - 44) continue;
-      row.append(el("span", date(past.starts[k] + (past.step_h >= 24 ? DAY / 2 : 0)), null, `position:absolute;left:${x}px;border-left:1px solid var(--line);padding-left:3px;white-space:nowrap`));
+      // A translated date can exceed the spacing estimate. Let the gap
+      // shrink to fit the actual label even before the next resize redraw.
+      const tick = el("span", null, null, "position:absolute;inset:0;display:flex");
+      const label = date(past.starts[k] + (past.step_h >= 24 ? DAY / 2 : 0));
+      tick.append(el("span", null, null, `flex:0 1 ${100 * k / n}%`),
+        el("span", label, null, "flex:none;border-left:1px solid var(--line);padding-left:3px;white-space:nowrap"));
+      row.append(tick);
     }
     return row;
   }

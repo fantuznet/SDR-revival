@@ -29,6 +29,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   A simulated clock stall allows at most one fallback attempt. No device
   loader or physical watchdog is enabled.
 
+### Fixed
+
+- Keep the Doppler curve and frequencies in pass details when the orbital
+  elements give a satellite a different name, such as ISS (ZARYA) for ISS.
+- Keep the satellite planner and network history charts within their
+  columns when the Decoders page shrinks to a phone viewport.
+
 ## [0.30.0] - 2026-12-31
 
 [SDR box v0.30.0](docs/releases/v0.30.0.md) tells Home Assistant what the box hears, takes the

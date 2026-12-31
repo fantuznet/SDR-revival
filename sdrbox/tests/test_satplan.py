@@ -410,6 +410,18 @@ def test_the_web_side(sky, tmp_path):
     ext.stop()
 
 
+def test_pass_details_keep_the_catalogue_downlinks_when_the_orbit_name_differs(sky):
+    rows = json.loads(sky.read_text())
+    iss = next(row for row in rows if row["NORAD_CAT_ID"] == 25544)
+    iss["OBJECT_NAME"] = "ISS (ZARYA)"
+    sky.write_text(json.dumps(rows))
+    plan = planner(config(sky))
+    listed = next(p for p in plan.rows(24, wait=True)["passes"] if p["satellite"] == "ISS")
+    details = plan.one("ISS", listed["start"])
+    assert listed["downlinks"]
+    assert [d["freq"] for d in details["downlinks"]] == [d["freq"] for d in listed["downlinks"]]
+
+
 def test_one_pass_second_by_second(sky, tmp_path):
     conf = config(sky, amateur())
     ext = satplan.make_extension(
