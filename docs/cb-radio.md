@@ -79,6 +79,16 @@ has 10 kHz ([#633](https://github.com/fantuznet/SDR-revival/issues/633)). No CB 
 received with the box yet ([#632](https://github.com/fantuznet/SDR-revival/issues/632)), and how
 much packet radio is left on CB today is not known.
 
+### What the box does with such a call sign
+
+The Swiss call sign for data on CB is `HE`, a letter and three digits, for example `HEZ999`.
+OFCOM only says "six characters". The rest is how assigned ones look. The
+[callsign log](dashboard.md#callsign-log) lists them under Switzerland with the tag **CB data**.
+They are no amateur call signs, so the box refuses them as `licence: callsign`, for the right
+to transmit of an account, and in `tx-test`.
+
+CB call signs of other countries have no fixed shape. They count as other APRS names.
+
 ## Swiss rules for sending data on CB
 
 Read on 1 January 2027, as extracted text and not as the original files. This is a
@@ -122,6 +132,49 @@ for CB data does not make it legal to send with one. The way that the rules leav
 conforming CB set of at most 4 W with a packet modem (TNC, or a sound card with Dire Wolf)
 on its microphone and loudspeaker sockets. The box can receive what it sends.
 
+### Where such a call sign may be used
+
+Only for what it was assigned for, which is data on the CB channels. The holder may use it
+"nur für die bei der Zuteilung festgelegten Zwecke" (only for the purposes set when it was
+assigned), and a change of purpose needs OFCOM's approval
+([AEFV, article 8](https://juriup.ch/de/gesetze/aefv/aefv-2026-07-01.pdf)). OFCOM can take it
+back when it is not used mainly in Switzerland any more (article 11).
+
+| Where | With this call sign? |
+| --- | --- |
+| CB in Switzerland | Yes, data on the CB channels with a conforming set. Channels 20 to 25 are the recommended ones |
+| Amateur bands, APRS on 144.8 MHz too | No, they take an amateur call sign (article 47f) |
+| Ships, aircraft | No, they have call signs of their own (articles 47d and 47e) |
+| PMR446, 433 and 868 MHz, LoRa | It adds nothing there: these bands are open to conforming devices without a call sign, each with its own limits |
+| CB in Germany | The German rules allow data with FM and 4 W on channels 6, 7, 24, 25, 52, 53, 76 and 77 and say nothing about call signs ([Vfg. 88/2026](https://www.bundesnetzagentur.de/DE/Fachthemen/Telekommunikation/Frequenzen/Allgemeinzuteilungen/_DL/MobilfunkDectWlanCBFunk/vfg88_2026.pdf)). Near some borders there are limits |
+| CB in France and elsewhere | Not found out. Ask the regulator there first |
+
 Not settled: whether OFCOM counts packet tones as covered by the FM speech mode of
 RIR1102-02. That it assigns call signs for this use speaks for it. OFCOM answers such questions at
 <kf-fk@bakom.admin.ch>.
+
+## A test worth doing: one route, two bands
+
+How far does the same packet carry on 27 MHz and on 144.8 MHz? Both are FM at 1200 baud, so
+the same modem, packet and receiver serve for both. It shows which band fills the valleys
+better, and it is the first real signal for the CB receiver of this box.
+
+You need a conforming CB set (4 W, FM), a whip for the car, a packet modem (TNC, or a laptop
+with Dire Wolf) with a GPS, and a 27 MHz antenna at the box. For 144.8 MHz, an amateur radio
+and an amateur call sign.
+
+1. **On the table.** The CB set sends 20 numbered packets into a dummy load on channel 24
+   (27.235 MHz). The box should read all 20. If not, turn the modem's audio level down first.
+   Look in **Callsign log** whether the sender has the tag **CB data**.
+2. **On the road, in Switzerland.** One packet with number and position every 60 seconds, and
+   only while the channel is free. Use the CB data call sign on CB.
+3. **The same route on 144.8 MHz** with the amateur call sign, a similar power, and a second
+   radio of the box on that frequency. If both sets fit in the car, drive once. 144.8 MHz is a
+   shared channel, so send without digipeaters in the path.
+4. **Compare.** Packets read out of packets sent, in steps of 5 km, for each band. The
+   [traffic map](traffic-map.md) shows where each came from; **CSV** in **Messages** has the
+   numbers.
+
+Repeat step 1 with a second CB set talking on channel 25. That measures the channel filter on
+a real signal ([#633](https://github.com/fantuznet/SDR-revival/issues/633)). Nobody has done
+this test yet ([#632](https://github.com/fantuznet/SDR-revival/issues/632)).

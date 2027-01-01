@@ -590,7 +590,7 @@ def suggest(callsign: str = "", country: str = "") -> dict[str, Any]:
 
     call = callsign.strip().upper()
     if call and not callsigns.is_ham(call):
-        raise ConfigError(f"{callsign!r} does not look like an amateur call sign")
+        raise ConfigError(callsigns.not_amateur(callsign))
     own = country.strip().upper() or callsigns.licence_country(call) or ""
     if own not in callprefixes.KNOWN:
         raise ConfigError(
@@ -632,6 +632,8 @@ def licence_notes(config: Config) -> list[str]:
             f"licence: {code!r} is not an ISO country code (CH, FR, US...), so the bands "
             "of that country cannot be found"
         ]
+    if callsigns.is_cb_data(call):
+        return [f"licence: callsign: {callsigns.not_amateur(call)}"]
     own = callsigns.licence_country(call) if callsigns.is_ham(call) else None
     if own and own != callprefixes.LICENSED_BY.get(code, code):
         return [f"licence: {call} is a call from {own}, but country says {code}"]

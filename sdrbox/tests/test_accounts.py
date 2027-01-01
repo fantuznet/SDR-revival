@@ -352,6 +352,8 @@ def test_the_right_to_transmit_belongs_to_one_account(box):
     assert box.callsign(again.id) is None and box.callsign("") is None
     assert box.set_transmit("anna", "DL1ABC", io.StringIO()) == 0
     assert list(json.loads(box.transmitters.read_text())) == [again.id]
+    with pytest.raises(AccountError, match="data on CB"):
+        box.set_transmit("anna", "HEZ999", io.StringIO())
     assert box.set_transmit("anna", None, io.StringIO()) == 0
     assert box.callsign(again.id) is None
 

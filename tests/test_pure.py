@@ -272,7 +272,7 @@ def test_tx_plan_modes():
         txplan.summary("hackrf", 98.5e6, "nbfm", "HB9GUS")
     with pytest.raises(txplan.PlanError, match="limit"):
         txplan.summary("hackrf", 432.5e6, "cw", "HB9GUS", carrier_s=60, max_seconds=30)
-    for bad in ("", "HELLO", "HB9GUS-16", "HB9 GUS"):
+    for bad in ("", "HELLO", "HB9GUS-16", "HB9 GUS", "HEZ999", "HEZ999-1"):  # HE..: CB data
         with pytest.raises(txplan.PlanError, match="callsign"):
             txplan.callsign(bad)
     with pytest.raises(txplan.PlanError, match="Morse"):

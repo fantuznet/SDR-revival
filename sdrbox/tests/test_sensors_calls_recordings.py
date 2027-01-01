@@ -219,6 +219,46 @@ def test_callsign_shapes_and_countries():
     assert callsigns.base_call("hb9xyz-9") == "HB9XYZ"
 
 
+def test_swiss_call_signs_for_data_on_cb():
+    for call in ("HEZ999", "hez999-1", "HEA001-15"):
+        assert callsigns.service(call) == "cb-data", call
+        assert callsigns.country(call) == "Switzerland"
+        assert not callsigns.is_ham(call), call
+    for call in ("HE9ABC", "HB9XYZ", "F/HB9XYZ"):
+        assert callsigns.service(call) == "amateur", call
+    for name in ("HEZ99", "HEZ9999", "HE1999", "HBZ999", "CH1AAA1", "WIDE1-1", "HELLO", ""):
+        assert callsigns.service(name) is None, name
+
+
+def test_cb_data_calls_in_the_log(tmp_path, monkeypatch):
+    now = time.time()
+    packet = {"dst": "BEACON", "path": [], "info": "no 17"}
+    rows = [
+        (now - 60 * i, "aprs", {"src": s, **packet}) for i, s in enumerate(("HEZ999-1", "RELAY"))
+    ]
+    st = _store(tmp_path, rows)
+    args = SimpleNamespace(callsign_notes=str(tmp_path / "n.json"), wspr_log=str(tmp_path / "none"))
+    app = FastAPI()
+    callsigns.make_extension(args, None, SimpleNamespace(message_store=st)).routes(app)
+    c = TestClient(app)
+    res = c.get("/api/callsigns").json()
+    (e,) = res["calls"]
+    want = {"service": "cb-data", "ham": False, "country": "Switzerland", "iso": "CH"}
+    assert e["call"] == "HEZ999-1" and want.items() <= e.items()
+    assert res["others"] == 1 and res["countries"] == 1
+    assert want.items() <= c.get("/api/callsigns/HEZ999-1").json().items()
+    head, row = c.get("/api/callsigns/export.csv").text.splitlines()
+    assert head.endswith(",service") and row.endswith(",cb-data")
+    other = next(e for e in c.get("/api/callsigns?all=1").json()["calls"] if e["call"] == "RELAY")
+    assert other["service"] is None and other["country"] is None
+    monkeypatch.setenv("HOME", str(tmp_path))
+    db, w = str(tmp_path / "messages.db"), str(tmp_path / "none")
+    for argv in (["calls"], ["calls", "show", "HEZ999-1"]):
+        out = io.StringIO()
+        assert cli.main([*argv, "--db", db, "--wspr-log", w], out=out) == 0
+        assert "Switzerland (CB data)" in out.getvalue()
+
+
 WSPR = """\
 261214 0102  -12  0.2   14.097104  0  K1ABC FN42 37
 261214 0104  -25  0.1    7.040123  0  HB9XYZ JN47 23

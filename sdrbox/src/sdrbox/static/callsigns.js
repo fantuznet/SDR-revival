@@ -50,7 +50,7 @@
     sdrbox.patch($("cs-table"), res.calls.length
       ? "<tr><th></th><th>Call</th><th>Country</th><th>Last heard</th><th>Count</th><th>Heard by</th><th>" + units.far.name + "</th><th>Last message</th><th>Note</th></tr>" +
         res.calls.map((e) => `<tr data-call="${esc(e.call)}" style="cursor:pointer${open === e.call ? ";background:var(--bg)" : ""}">
-          <td>${e.star ? "★" : ""}</td><td><button type="button" class="link cs-call" style="white-space:nowrap" aria-expanded="${open === e.call}" title="Everything ${esc(e.call)} sent">${esc(e.call)}</button></td><td class="small">${esc(countryOf(e))}</td>
+          <td>${e.star ? "★" : ""}</td><td><button type="button" class="link cs-call" style="white-space:nowrap" aria-expanded="${open === e.call}" title="Everything ${esc(e.call)} sent">${esc(e.call)}</button></td><td class="small">${esc(countryOf(e))}${cbTag(e)}</td>
           <td class="small" title="first ${when(e.first)}">${when(e.last)}</td><td>${e.count}</td>
           <td class="small">${heardBy(e.sources, e.stations)}</td>
           <td>${e.km !== undefined ? units.num(e.km, 0) : ""}</td>
@@ -64,6 +64,10 @@
     const visitor = e.iso && e.licensed_in && e.iso !== e.licensed_in;
     return (e.country || "") + (visitor ? ` (licence ${e.licensed_in})` : "");
   }
+
+  // A Swiss call sign for data on CB is no amateur one.
+  const cbTag = (e) => e.service === "cb-data"
+    ? ` <span class="tag" title="Swiss call sign for data on CB radio, not an amateur call">CB data</span>` : "";
 
   // F/HB9XYZ goes out with its slash: some proxies refuse %2F. Calls come off
   // the air, so one with "", "." or ".." between slashes, which a browser or a
@@ -85,7 +89,7 @@
     const track = key ? ` <a class="small" href="/track?focus=${encodeURIComponent(key)}#p-tracks">Track on the Tracking page</a>` : "";
     const href = key && sdrboxMapLink.url(key, $("cs-window").value === "24h" ? 86400 : 604800);
     const map = href ? ` · <a class="small" href="${esc(href)}">Show on map</a>` : "";
-    $("cs-detail").innerHTML = `<h3>${esc(d.call)} <span class="muted small">${esc(countryOf(d))}</span>${track}${map}</h3>
+    $("cs-detail").innerHTML = `<h3>${esc(d.call)} <span class="muted small">${esc(countryOf(d))}</span>${cbTag(d)}${track}${map}</h3>
       <div class="row" style="align-items:center">
         <label class="small"><input type="checkbox" id="cs-star" ${d.star ? "checked" : ""}> Star</label>
         <input id="cs-note" value="${esc(d.note)}" placeholder="Note (shared by all SSIDs of ${esc(d.base)})" style="flex:1;min-width:0">
