@@ -642,6 +642,18 @@ tests:
       - {id: aws, line: "The Arctic Weather Satellite", with: [airspy, hackrf, bladerf], text: "The Arctic Weather Satellite on 1707 MHz gives a picture."}
       - {id: frames, line: '"keep: frames" deletes', text: "“keep: frames” deletes the recording and keeps the frames, from which SatDump makes the pictures again."}
       - {id: cost, line: "Time and memory", text: "How long one MetOp pass takes to decode, and how much memory."}
+  - id: helix-holder
+    issue: 609
+    area: satellites
+    title: A long helix on its printed holder
+    needs: a 3D printer or a print shop, 2 m of copper wire, a metal plate, a filtered amplifier for 1.7 GHz, and for the match a network analyser
+    with: [airspy, hackrf, bladerf, rtlsdr]
+    doc: helix-holder/README.md#building-it
+    other: ["The print files", "The guide says which point"]
+    checks:
+      - {id: printed, line: "The gauge, the mast", text: "The printed parts fit together, and the wire goes through all holes. Try the hole gauge first."}
+      - {id: match, line: "The antenna is built and tuned", text: "The match lies between 1690 and 1710 MHz, and whether the plastic beside the wire moves it."}
+      - {id: pass, line: "It hears a pass", text: "A pass of Meteor-M on 1700 MHz or of MetOp is heard with the antenna in the hand."}
   - id: amateur-satellites
     issue: 422
     area: satellites
