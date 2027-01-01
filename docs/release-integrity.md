@@ -122,8 +122,7 @@ After publication, with the new tag:
 
 A change to these pages alone needs no new release and no new build.
 
-For **v0.30.0** this was looked at on 31 December 2026: the release is immutable. The checksums of
-`RELEASE-MANIFEST.json`, the SBOM and the `sdrbox` package fit `SHA256SUMS`. GitHub holds the
-release attestation of the tag, and a build attestation from `release.yml` at that tag for the
-package and for `SHA256SUMS`. Their signatures were not checked on that day, because the computer used could
-not reach the signing service.
+For **v0.31.0** this was looked at on 1 January 2027: the release is immutable, and the digests that
+GitHub holds fit `SHA256SUMS` and the `.sha256` files for all 26 files they name. The workflow that fills the apt
+repository verified the build attestations of the five packages and signed 0.31.0 into it. Not checked that day: the
+`gh` commands for `SHA256SUMS` and the Windows setup program, and `apt-cache policy` on a box.
