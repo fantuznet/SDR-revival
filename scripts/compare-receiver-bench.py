@@ -1,4 +1,4 @@
-"""Compare two saved sdrbox bench reports offline. Change is candidate minus stock."""
+"""Compare stock and candidate sdrbox bench reports or review individual R2 runs offline."""
 
 import argparse
 import json
@@ -13,8 +13,10 @@ from sdrbox.fileio import read_regular_bytes
 
 from sdrbox import bodnar
 
-MAX_BYTES = 1 << 20  # per file, two reports and up to four clock snapshots
+MAX_BYTES = 1 << 20  # per input file
 MAX_RADIOS = 64
+MAX_STOCK_REPORTS = 64  # read one at a time
+REPORT_ERRORS = (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError)
 CLOCK_WINDOW = 120  # seconds on either side of a run
 METRICS = (
     "elapsed",
@@ -474,10 +476,64 @@ def compare(stock, candidate, check_r2=None, gpsdo=None):
     return int(any(row["status"] == "FAIL" for rows in (left, right) for row in rows.values()))
 
 
+def stock_summary(report, radios):
+    """Apply the single-run part of --check-r2. Never echo paths or labels from the file."""
+    if any((row["measurements"] or {}).get("driver") == "simulate" for row in radios.values()):
+        return 1, "SIMULATION ONLY - excluded from stock review"
+    if len(radios) != 1 or report["together"] or report["skipped"]:
+        return 1, "REVIEW - need one receiver, no parallel or skipped radios"
+    name, row = next(iter(radios.items()))
+    m = row["measurements"]
+    if not m:
+        return 1, "REVIEW - no measurements"
+    if row["driver"] != "airspy":
+        return 1, "REVIEW - expected an Airspy"
+    if any(m.get(key) is None for key in ("elapsed", "samples", "rate_measured")):
+        return 1, "REVIEW - missing elapsed time, sample count or measured rate"
+
+    if row["exit_code"]:
+        problem = "receiver returned an error"
+    elif m["freq"] != 100e6 or report["carrier"] is not None:
+        problem = "expected 100 MHz without a carrier test"
+    else:
+        problem = r2_problem(report, radios, name)
+
+    def metric(key):
+        return f"{m[key]:g}" if m.get(key) is not None else "missing"
+
+    loss = metric("lost_s") if "lost_s" in m else "omitted"
+    verdict = f"REVIEW - {problem}" if problem else "within delivery targets"
+    return int(bool(problem)), (
+        f"{m['rate'] / 1e6:.9g} MS/s requested, {m['rate_measured'] / 1e6:.7f} MS/s measured, "
+        f"{m['elapsed']:.3f} s, {m['samples']} I/Q pairs, "
+        f"overflows {metric('overflows')}, timeouts {metric('timeouts')}, "
+        f"errors {metric('errors')}, lost_s {loss} - {verdict}"
+    )
+
+
+def review_stock(paths):
+    result = 0
+    for index, path in enumerate(paths, 1):
+        try:
+            code, summary = stock_summary(*load(path))
+        except REPORT_ERRORS:
+            code, summary = 2, "unreadable or invalid bench report"
+        print(f"Report {index} - {summary}")
+        result = max(result, code)
+    print("Delivery only. Confirm R2 identity, stock firmware, clock and continuity separately.")
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stock", type=Path)
-    parser.add_argument("candidate", type=Path)
+    parser.add_argument(
+        "reports", type=Path, nargs="+", help="stock then candidate, or individual stock reports"
+    )
+    parser.add_argument(
+        "--review-r2-stock",
+        action="store_true",
+        help="screen up to 64 individual stock reports at 100 MHz, without a candidate",
+    )
     parser.add_argument(
         "--check-r2",
         metavar="NAME",
@@ -490,12 +546,21 @@ def main(argv=None):
         metavar=("STOCK_BEFORE", "STOCK_AFTER", "CANDIDATE_BEFORE", "CANDIDATE_AFTER"),
         help="check saved sdrbox clock --json snapshots for a single-radio --check-r2 trial",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)
+    if args.review_r2_stock:
+        if args.check_r2 is not None or args.gpsdo:
+            parser.error("--review-r2-stock cannot be combined with --check-r2 or --gpsdo")
+        if len(args.reports) > MAX_STOCK_REPORTS:
+            parser.error(f"at most {MAX_STOCK_REPORTS} reports per review")
+        return review_stock(args.reports)
+    if len(args.reports) != 2:
+        parser.error("comparison requires a stock report and a candidate report")
     if args.gpsdo and args.check_r2 is None:
         parser.error("--gpsdo requires --check-r2 NAME")
     try:
-        return compare(load(args.stock), load(args.candidate), args.check_r2, args.gpsdo)
-    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        stock, candidate = args.reports
+        return compare(load(stock), load(candidate), args.check_r2, args.gpsdo)
+    except REPORT_ERRORS:
         print(
             "Expected valid sdrbox bench reports and any requested clock snapshots, "
             "up to 1 MiB and 64 radios each.",

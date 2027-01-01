@@ -253,11 +253,17 @@ The in-memory rehearsal cannot authorise a real operation.
 
 ## How to measure a gain
 
+Start with the [Airspy R2 stock baseline kit](airspy-r2-stock-baseline.md).
+It can assess one saved run without a candidate or a connected receiver.
+The live commands below require separate hardware approval. Even
+`firmware status --offline` can probe radios and `bench` applies device settings.
+
 Keep the same host, cable, USB controller, driver and gain stages. Record
 firmware and driver hashes, antenna path, reference, supply, temperature,
 host CPU load and any clock override alongside each report. Keep full
-serials and host names private. Use an idle receiver and check the station's
-bias setting before opening it. A bench run uses configured device settings.
+serials and host names private. Use an idle receiver. Check its device
+bias setting before opening it. The bench uses device settings and ignores
+station overrides.
 
 For an existing R2 named `airspy`, a receive-only stock run might be
 
