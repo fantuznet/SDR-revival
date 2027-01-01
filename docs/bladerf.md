@@ -178,6 +178,16 @@ Classic reports the selected modes. Verify the signal and frequency
 separately. Hardware qualification is tracked in
 [#11](https://github.com/fantuznet/SDR-revival/issues/11).
 
+### Record a receive-only comparison
+
+Use the [Classic qualification kit](../tools/bladerf/README.md) from the source
+tree. Its `inspect` command checks the device and selected modes without
+streaming. The paired test counts samples on USB, checks FPGA timestamps
+and compares the same independent carrier before and after **manual** J71
+selection. Keep J62 disconnected. The report records the measured error
+separately from the GPSDO indicators and receiver settings. You can run
+`demo` without hardware. Keep its simulated report separate from field evidence.
+
 ## Why decoders tune beside the signal
 
 A bladeRF Classic adds a constant (a DC offset) at the frequency it is tuned
