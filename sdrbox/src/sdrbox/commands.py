@@ -299,6 +299,9 @@ def _readsb_hackrf(
         f"{int(lna) // 8 * 8}",
         "--hackrf-vgagain",
         str(vga // 2 * 2),
+        # libhackrf hands over 256 KiB at a time. readsb expects 128 and drops
+        # the rest of a larger block, so half of the signal (#652).
+        "--sdr-buffer-size=256",
         *(["--hackrf-enable-ampgain"] if st.extra.get("amp") else []),
         # Antenna port power (3.3 V, 50 mA) for a mast LNA.
         *(["--enable-biastee"] if biastee.wanted(st, spec) else []),

@@ -121,6 +121,9 @@ stations:
   antenna port (3.0-3.3 V, 50 mA max).
 - A bladeRF x115 has no bias tee, and `bladeRF_adsb` could not keep one on:
   sdrbox refuses `bias_tee: true` there; use an external bias tee.
+- sdrbox gives readsb `--sdr-buffer-size=256`, the block size of the HackRF's library. Without it readsb
+  decodes only every second half of the signal and logs "a block with an unusual size"
+  ([#652](https://github.com/fantuznet/SDR-revival/issues/652)). Add it when you start readsb by hand.
 - A HackRF is 8-bit with no front-end filter. A 1090 MHz filter in line helps
   a lot, and an RTL stick or the Airspy usually decodes more aircraft.
 - readsb's `ppm` correction only applies to RTL sticks.

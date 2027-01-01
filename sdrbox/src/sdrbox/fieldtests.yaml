@@ -288,8 +288,14 @@ tests:
       - {id: survey, line: "Antenna survey and noise map", text: "A new antenna survey and noise map work, and older results are marked and not compared with them."}
       - {id: meteor, line: "METEOR-M2-4", text: "A high pass of METEOR-M2-4 recorded with the HackRF gives a picture."}
       - {id: second, line: "A second HackRF", text: "On a second HackRF the table of gains comes out within about 2 dB."}
-      - {id: adsb, line: "1090 MHz", text: "At 1090 MHz, LNA 40 and VGA 28 are compared with what readsb has now (LNA 32, VGA 48)."}
-      - {id: wifi, line: "2.4 GHz", text: "The same table is measured at 2.4 GHz, where hackrf_sweep keeps its own start."}
+      - id: adsb
+        line: "1090 MHz"
+        text: "At 1090 MHz, LNA 40 and VGA 28 are compared with what readsb has now (LNA 32, VGA 48)."
+        proven: {date: 2027-01-01, with: HackRF One, said: "2.5 dB better by the noise; the count of aircraft messages changed too much to tell"}
+      - id: wifi
+        line: "2.4 GHz"
+        text: "The same table is measured at 2.4 GHz, where hackrf_sweep keeps its own start."
+        proven: {date: 2027-01-01, with: HackRF One, said: "12.5 dB better than LNA 32, VGA 16"}
   - id: bias-tee
     issue: 124
     area: radios

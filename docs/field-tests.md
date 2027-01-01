@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2027-01-01: 70 of 454 points proven.
+Compared with the issues on 2027-01-01: 72 of 454 points proven.
 
 ### The computer and its radios
 
@@ -226,7 +226,7 @@ It takes an antenna for the band.
 
 #### The start gain of a HackRF
 
-[Issue 651](https://github.com/fantuznet/sdr-revival/issues/651) · 2 of 10 proven · HackRF One · [how it works](gain.md#a-hackrfs-gain)
+[Issue 651](https://github.com/fantuznet/sdr-revival/issues/651) · 4 of 10 proven · HackRF One · [how it works](gain.md#a-hackrfs-gain)
 
 It takes an antenna for the band.
 
@@ -238,8 +238,8 @@ It takes an antenna for the band.
 - [ ] A new antenna survey and noise map work, and older results are marked and not compared with them.
 - [ ] A high pass of METEOR-M2-4 recorded with the HackRF gives a picture.
 - [ ] On a second HackRF the table of gains comes out within about 2 dB.
-- [ ] At 1090 MHz, LNA 40 and VGA 28 are compared with what readsb has now (LNA 32, VGA 48).
-- [ ] The same table is measured at 2.4 GHz, where hackrf_sweep keeps its own start.
+- [x] At 1090 MHz, LNA 40 and VGA 28 are compared with what readsb has now (LNA 32, VGA 48). *2027-01-01, HackRF One: 2.5 dB better by the noise; the count of aircraft messages changed too much to tell*
+- [x] The same table is measured at 2.4 GHz, where hackrf_sweep keeps its own start. *2027-01-01, HackRF One: 12.5 dB better than LNA 32, VGA 16*
 
 #### Power for an amplifier through the antenna cable (bias tee)
 

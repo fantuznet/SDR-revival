@@ -123,15 +123,16 @@ off. The numbers say how much weaker a signal may be to stand out as much as wit
 which `--gain 48` was before
 ([#645](https://github.com/fantuznet/SDR-revival/issues/645)):
 
-| LNA | VGA | 100 MHz | 433.9 MHz | 868.3 MHz |
-| --- | --- | --- | --- | --- |
-| 24 | 24 | -1.1 dB | -1.4 dB | -1.3 dB |
-| 32 | 16 | 0 | 0 | 0 |
-| 40 | 8 | 0.4 dB | 0.4 dB | 0.4 dB |
-| 40 | 16 | 3.2 dB | 6.1 dB | 6.2 dB |
-| 40 | 22 | 3.9 dB | 8.9 dB | 9.2 dB |
-| **40** | **28** | **4.2 dB** | **9.9 dB** | **10.3 dB** |
-| 40 | 34 | 4.8 dB, 28 % of the samples at full scale | 10.2 dB | 10.6 dB |
+| LNA | VGA | 100 MHz | 433.9 MHz | 868.3 MHz | 1090 MHz | 2.44 and 2.46 GHz |
+| --- | --- | --- | --- | --- | --- | --- |
+| 24 | 24 | -1.1 dB | -1.4 dB | -1.3 dB | not measured | not measured |
+| 32 | 16 | 0 | 0 | 0 | 0 | 0 |
+| 32 | 48 | not measured | not measured | not measured | 7.9 dB | 8.9 dB |
+| 40 | 8 | 0.4 dB | 0.4 dB | 0.4 dB | not measured | not measured |
+| 40 | 16 | 3.2 dB | 6.1 dB | 6.2 dB | 6.2 dB | 7.0 dB |
+| 40 | 22 | 3.9 dB | 8.9 dB | 9.2 dB | 9.3 dB | 10.6 dB |
+| **40** | **28** | **4.2 dB** | **9.9 dB** | **10.3 dB** | **10.4 dB** | **12.5 dB** |
+| 40 | 34 | 4.8 dB, 28 % of the samples at full scale | 10.2 dB | 10.6 dB | 10.8 dB | 13.2 dB |
 
 With less gain the steps of the 8-bit converter are louder than what the antenna brings. At LNA 40 and
 VGA 28 a strong FM station was just below full scale (0.002 % of the samples reached it), and a wider
@@ -139,13 +140,18 @@ view holds more stations. VGA 16 costs 1 dB there and leaves 12 dB more room.
 
 This is one radio on one antenna. Near a strong transmitter less is right: when signals appear in the wrong
 place or a noise check reports clipping, go down to `--gain 56` or `--gain 48`, or let the box
-[tune the gain](#tune-before-launch-refine-with-traffic). Not measured: 1090 MHz, where readsb keeps its LNA 32
-and VGA 48, and 2.4 GHz, where `hackrf_sweep` keeps its own start.
+[tune the gain](#tune-before-launch-refine-with-traffic).
+
+readsb keeps its LNA 32 and VGA 48 and `hackrf_sweep` its own start for now. At 1090 MHz the table puts LNA 40,
+VGA 28 2.5 dB ahead of readsb's pair, but counting aircraft messages did not settle it: in three runs of 90
+seconds each, with an RTL stick on another antenna beside it, the HackRF had 0 to 22 % of the stick's messages with
+40/28 and 1 to 43 % with 32/48.
 
 Tried with the program itself on the same HackRF One, 2027-01-01: the noise of a recording rose by
 10.2 dB at 433.9 MHz and 9.8 dB at 868.3 MHz against 0.30.0, as the table says, and a whole view at 97.6 MHz stayed
-9.4 dB below full scale with VGA 16, where VGA 28 filled it. OpenWebRX+, rtl_433, AIS-catcher, the live view and
-the surveys have only run with simulated radios so far; the list is in
+9.4 dB below full scale with VGA 16, where VGA 28 filled it. Weather sensors at 433.92 MHz, as the box runs rtl_433,
+in turns of 95 seconds: 7, 10 and 8 messages with the new start and none in three turns with the 30 dB of 0.30.0.
+OpenWebRX+, AIS-catcher, the live view and the surveys have only run with simulated radios so far; the list is in
 [#651](https://github.com/fantuznet/SDR-revival/issues/651).
 
 AIS-catcher and rtl_433 on a HackRF start at LNA 40, VGA 28 too. There and in readsb `gain:` is the LNA

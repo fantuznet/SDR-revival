@@ -32,6 +32,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Aircraft on a HackRF: readsb threw away half of the signal, because the HackRF's library hands over larger blocks
+  than it expects. sdrbox now tells it the right size. On a real HackRF One no sample was dropped any more in two
+  runs of 80 seconds, where half of them were before
+  ([#652](https://github.com/fantuznet/SDR-revival/issues/652)).
 - A HackRF's receive amplifier is off when the gain stages say `AMP=0`, also with an overall gain of
   52 dB or more, and on when they say so at a lower one. It stayed on before, and for the next
   programs too. On a HackRF with a broken amplifier that cost about 30 dB, measured on a real one
