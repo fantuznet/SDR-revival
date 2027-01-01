@@ -190,10 +190,10 @@ at the centre, where DAB has no carrier. Tested on a real HackRF One with
 two ensembles, not on a bladeRF.
 
 On a HackRF and an Airspy the check tries three gains for a moment and keeps
-the one that receives the ensemble best: 48, 40 and 30 dB on a HackRF, with
+the one that receives the ensemble best: 68, 48 and 30 dB on a HackRF, with
 the amplifier off, and 45 dB (every stage at its highest) and steps 17 and 9 of
 its [linearity preset](gain.md#an-airspy-has-no-gain-in-db) on an Airspy. A weak
-ensemble can stay below a HackRF's 8-bit steps at its default 30 dB. An Airspy
+ensemble can stay below a HackRF's 8-bit steps at 30 dB. An Airspy
 R2 on an antenna with weak signals received only noise on 10B at its default
 15 dB, and the ensemble with a quality of 0.80 at 30 dB and 0.89 at 45 dB. Those
 were overall gains. The two steps have about the same total as the 30 and 15 dB
@@ -376,12 +376,14 @@ HackRF and RTL-SDR take 8-bit samples. At low gain their own steps are
 louder than the antenna's noise, and the floor then says nothing about the
 antenna. Such a reading carries `adc_limited: true`. Signals above the floor
 still count. On one HackRF One at 8 MS/s the floor stayed at about -77.5 dBFS
-per bin from 30 to 64 dB of gain and rose only from 72 dB, with the amplifier on.
+per bin from 30 to 64 dB of gain and rose only from 72 dB, with the amplifier on. That was with
+SoapyHackRF's own shares. [LNA first](gain.md#a-hackrfs-gain) the antenna is heard from about 62 dB on.
 
 `sdrbox calibrate noise` runs `sdrdsp noisemap` on the station's radio.
 The Airspy default gains are steps 0, 5, 10, 15 and 20 of its
-[linearity preset](gain.md#an-airspy-has-no-gain-in-db), a HackRF's 0, 10, 20,
-30, 40 and 48 dB. SoapyHackRF switches the amplifier on from 52 dB. The helper queries
+[linearity preset](gain.md#an-airspy-has-no-gain-in-db), a HackRF's 0, 20,
+40, 48, 56, 62 and 68 dB, [LNA first and without the amplifier](gain.md#a-hackrfs-gain). HackRF results
+from before that name no stages and stay in separate groups. The helper queries
 the receiver for its lowest supported native sample rate. Use `--rate`
 to request a specific rate. A mismatch or interrupted capture fails the
 sweep. Compare labelled results at matching sample rates, antenna power
@@ -400,9 +402,8 @@ python3 -m sdrdsp noisemap airspy --bands 1574M:1577M --gains 10,15,20 --antenna
 
 ## Antenna ranking
 
-Sweep gains are requested values. SoapyHackRF can switch on its RF
-amplifier at overall RX gain settings of 52 dB and above. The amplifier
-and the antenna bias tee have independent controls.
+Sweep gains are requested values. On a HackRF they never switch on its RF
+amplifier. The amplifier and the antenna bias tee have independent controls.
 
 The noise floor (`floor_dbfs_hz`) is a density in dBFS/Hz. The strongest
 tone (`peak_dbfs`) uses coherent Hann-window scaling in dBFS. A tone

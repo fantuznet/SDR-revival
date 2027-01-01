@@ -310,8 +310,8 @@ device string.
 mean the same as in every other station ([gain.md](gain.md)): on an Airspy
 `gain: 14` is step 14 of the linearity preset, and `gain_stages: {LNA: 32,
 VGA: 20, AMP: 0}` sets the stages one by one. An Airspy `gain:` above 21 and
-any `gain:` on a HackRF or bladeRF is the overall gain in dB. From 52 dB
-SoapyHackRF also turns on the HackRF's RF amplifier.
+any `gain:` on a HackRF or bladeRF is the overall gain in dB. On a HackRF the LNA
+gets its share first and the amplifier [stays off](gain.md#a-hackrfs-gain).
 
 Without either, each band starts at the gain [pinned or tuned](gain.md) for that
 radio and band, if there is one. A band without one starts at a gain that
@@ -321,7 +321,7 @@ receives something:
 | --- | --- | --- |
 | RTL-SDR | the tuner's automatic gain | |
 | Airspy | linearity step 15 (LNA 9, MIX 6, VGA 11) | It covers LNA and mixer only. The VGA stays where the last program left it, at 0 after power-up, and weak signals are lost |
-| HackRF | LNA 24, VGA 20, amplifier off | The HackRF has none, and SoapyHackRF's own start of 32 dB is low for 8 bits |
+| HackRF | LNA 40, VGA 28, amplifier off. VGA 16 on the FM band | The HackRF has none, and SoapyHackRF's own start of 32 dB is low for 8 bits ([measured](gain.md#a-hackrfs-gain)) |
 | bladeRF | 30 dB | A bladeRF 1 with an FPGA image older than 0.7.0 refuses it, and OpenWebRX+ gives up on the device |
 
 These starts suit most antennas, not all. If strong broadcast stations appear

@@ -347,8 +347,8 @@ class Calls(Extension):
                     raise ValueError
             except (ValueError, TypeError, OverflowError):
                 raise CallsError("use a sample rate from 48k to 10M in steps of 20 Hz") from None
-        if gain is not None and (type(gain) not in (int, float) or not -6 <= gain <= 116):
-            raise CallsError("use a numeric receiver gain from -6 to 116")
+        if gain is not None and (type(gain) not in (int, float) or not -6 <= gain <= 102):
+            raise CallsError("use a numeric receiver gain from -6 to 102")
         if why := capabilities.why_not(self.manager, device, FEATURE):
             raise CallsError(f"{device}: {why}")
         st = Station(

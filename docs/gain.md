@@ -33,7 +33,7 @@ libbladeRF). `sdrbox gain stages <driver>` prints the same.
 | [SDRplay RSP](sdrplay.md#gain) | IFGR, RFGR | 20 to 59 dB and 0 to 27 at most, both of reduction: 0 is the most gain | the radio sets them itself; `gain: 0` to `39` is 59 minus IFGR |
 | HackRF One | AMP | off or on: about 11 dB (SoapySDR setting 0 or 14) | in front of everything: best noise figure, first to overload |
 | HackRF One | LNA | 0 to 40 dB, 8 dB steps | |
-| HackRF One | VGA | 0 to 62 dB, 2 dB steps | baseband |
+| HackRF One | VGA | 0 to 62 dB, 2 dB steps | baseband; [how the box shares a gain out](#a-hackrfs-gain) |
 | bladeRF 1 (x40/x115) | lna | 0, 3 or 6 dB (bypass, mid, max) | |
 | bladeRF 1 | rxvga1 | 5 to 30 dB | |
 | bladeRF 1 | rxvga2 | 0 to 30 dB, 3 dB steps | baseband |
@@ -79,11 +79,11 @@ FM signals were 21.8 dB weaker with the amplifier on (the middle one of all chan
 and as strong as before afterwards. A radio with a good amplifier, and the button on a
 real radio, are not tried yet.
 
-**An overall gain of 52 dB or more switches the amplifier on** (SoapyHackRF does that). In 0.31.0
-and before it stayed on even when the stages said `AMP=0`, and for the programs after it too
+**In SoapyHackRF an overall gain of 52 dB or more switches the amplifier on.** In 0.31.0
+and before the box passed such a number on, and the amplifier stayed on even when the stages said `AMP=0`, and for the programs after it too
 ([#646](https://github.com/fantuznet/SDR-revival/issues/646)). Now `AMP` in `gain_stages` or
 `SDRDSP_GAIN_ELEMENTS` decides in every `sdrdsp` tool: measured on a real HackRF One on 2027-01-01,
-in both directions.
+in both directions. A number alone [never switches it on](#a-hackrfs-gain) any more.
 
 `sdrdsp autotune hackrf` and the dashboard's tuner leave the amplifier off
 unless you ask for it. How to keep it alive:
@@ -106,6 +106,55 @@ radio itself, readsb `--gain`,
 `--hackrf-vgagain`, AIS-catcher `-gr`/`-gm`/`-gf`, bladeRF_adsb lna and
 VGAs, airspy_adsb and acarsdec the nearest linearity step), and sdrdsp
 sets each SoapySDR gain element from `$SDRDSP_GAIN_ELEMENTS`.
+
+### A HackRF's gain
+
+Without a setting, every tool of the box starts a HackRF at **LNA 40, VGA 28, amplifier off**
+(68 dB). When it looks at a part of 76 to 108 MHz, the FM band, it takes **VGA 16** (56 dB).
+
+A number is shared out the same way: the LNA gets as much of it as fits, in steps of 8 dB up to
+40, and the VGA the rest, up to 62. So `--gain 48` is LNA 40 and VGA 8, and 102 is the most. The
+amplifier stays off whatever the number is; `AMP: 14` in `gain_stages` switches it on. This is so for
+`sdrdsp` by hand, `run: sdrdsp` stations, the measuring tools and OpenWebRX+. Up to 0.31.0 the
+number went to SoapyHackRF, which gives the VGA a third of it and adds the amplifier from 52 dB on.
+
+Measured on one HackRF One on 2027-01-01, with an outdoor antenna, a 1.75 MHz filter and the amplifier
+off. The numbers say how much weaker a signal may be to stand out as much as with LNA 32, VGA 16,
+which `--gain 48` was before
+([#645](https://github.com/fantuznet/SDR-revival/issues/645)):
+
+| LNA | VGA | 100 MHz | 433.9 MHz | 868.3 MHz |
+| --- | --- | --- | --- | --- |
+| 24 | 24 | -1.1 dB | -1.4 dB | -1.3 dB |
+| 32 | 16 | 0 | 0 | 0 |
+| 40 | 8 | 0.4 dB | 0.4 dB | 0.4 dB |
+| 40 | 16 | 3.2 dB | 6.1 dB | 6.2 dB |
+| 40 | 22 | 3.9 dB | 8.9 dB | 9.2 dB |
+| **40** | **28** | **4.2 dB** | **9.9 dB** | **10.3 dB** |
+| 40 | 34 | 4.8 dB, 28 % of the samples at full scale | 10.2 dB | 10.6 dB |
+
+With less gain the steps of the 8-bit converter are louder than what the antenna brings. At LNA 40 and
+VGA 28 a strong FM station was just below full scale (0.002 % of the samples reached it), and a wider
+view holds more stations. VGA 16 costs 1 dB there and leaves 12 dB more room.
+
+This is one radio on one antenna. Near a strong transmitter less is right: when signals appear in the wrong
+place or a noise check reports clipping, go down to `--gain 56` or `--gain 48`, or let the box
+[tune the gain](#tune-before-launch-refine-with-traffic). Not measured: 1090 MHz, where readsb keeps its LNA 32
+and VGA 48, and 2.4 GHz, where `hackrf_sweep` keeps its own start.
+
+AIS-catcher and rtl_433 on a HackRF start at LNA 40, VGA 28 too. There and in readsb `gain:` is the LNA
+alone, and a station that names it keeps the VGA it had (`vga_gain:`, 40 in AIS-catcher, 48 in readsb).
+
+Other programs start elsewhere, as read from their sources on 2027-01-01:
+
+| Program | HackRF without a setting |
+| --- | --- |
+| [HackRF manual](https://hackrf.readthedocs.io/en/latest/setting_gain.html) | LNA 16, VGA 16, then up in equal steps |
+| SoapyHackRF, and so OpenWebRX | LNA 16, VGA 16 |
+| SDR++ | LNA 0, VGA 0: the user sets them |
+| AIS-catcher | LNA 8, VGA 20 |
+| rtl_433 | LNA 40, VGA 20 |
+| readsb | LNA 40, VGA 48 |
 
 ### An Airspy has no gain in dB
 
@@ -223,7 +272,7 @@ background and changes the setting only with good evidence.
 `sdrdsp autotune` keeps the radio open while walking a *ladder* of settings
 from least to most gain. The ladders raise the front-end stages first
 (they set the noise figure) and the baseband stages last: the RTL tuner
-table, Airspy linearity 0 to 21, HackRF LNA 0 to 32 then VGA then LNA 40
+table, Airspy linearity 0 to 21, HackRF LNA 0 to 40 then VGA
 (the RF amp only with `hackrf_rx_amp: true`), bladeRF lna, then rxvga1,
 then rxvga2. At each step it captures a short burst and measures:
 

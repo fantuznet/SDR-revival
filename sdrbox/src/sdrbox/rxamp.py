@@ -54,7 +54,7 @@ def switched_on(st: Station, store: dict, profiles: Iterable[Any] = ()) -> bool:
 
         bands = (store.get("openwebrx") or {}).get(openwebrx.device_id(st.device)) or {}
         written = [values[-1] for values in (bands.get("ours") or {}).values() if values]
-        gains = [stages, st.gain, *written, *(bands.get("hand") or {}).values()]
+        gains = [stages, *written, *(bands.get("hand") or {}).values()]
         gains += [p.extra.get("rf_gain") for p in profiles]
         return any(map(has_amp, gains))
     # The launcher's word for a station it set the gain of (gain.py).
@@ -63,9 +63,8 @@ def switched_on(st: Station, store: dict, profiles: Iterable[Any] = ()) -> bool:
         return has_amp(applied["setting"].get("stages"))
     if isinstance(stages, dict):
         return has_amp(stages)
-    if st.extra.get("amp"):
-        return True
-    return st.run == "sdrdsp" and has_amp(st.gain)
+    # A `gain:` number never switches it on: sdrdsp and the bridge share it over LNA and VGA.
+    return bool(st.extra.get("amp"))
 
 
 def about_to_try(store: Any, plan: dict, candidates: Iterable[dict]) -> None:

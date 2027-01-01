@@ -36,7 +36,7 @@ def test_device_queries_are_scoped(monkeypatch, capsys):
     assert "Attached now (6)" in out.out
     assert out.out.count("local radio") == 6
     assert "--setting amp=1" not in out.out
-    assert "overall RX gain" in out.out and "AMP" in out.out
+    assert "default gain 68" in out.out and "AMP=14" in out.out
     assert "--setting bias_tx=true" in out.out
     with pytest.raises(ValueError, match="at most"):
         cli.cmd_devices(parser.parse_args(["devices"] + ["--extra-driver", "lime"] * 33))

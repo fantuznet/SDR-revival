@@ -143,7 +143,14 @@ class SoapyRadio:
 
             hackrf.restore_for(spec)  # another program can have left it beside every frequency
         from . import gainenv
-        from .devices import DEVICES, OWN_RATES, check_tuning, driver_settings, native_rate
+        from .devices import (
+            DEVICES,
+            OWN_RATES,
+            check_tuning,
+            driver_settings,
+            native_rate,
+            start_gain,
+        )
         from .inventions.live import pick_rate
         from .spectrum import confirm_rate
 
@@ -183,7 +190,10 @@ class SoapyRadio:
         self.tune(first_hz)
         if dev.hasGainMode(rx, 0):
             dev.setGainMode(rx, 0, False)
-        gain = DEVICES[spec.kind].default_gain if hw.get("gain") is None else float(hw["gain"])
+        gain, tuned = hw.get("gain"), first_hz + self.up
+        if gain is None:
+            gain = start_gain(spec.kind, tuned - rate / 2, tuned + rate / 2)
+        self.gain = gain = float(gain)
         gainenv.set_overall(
             spec.kind,
             gain,

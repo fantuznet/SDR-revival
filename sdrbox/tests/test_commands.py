@@ -551,8 +551,7 @@ def test_rtl_433_names_the_gain_stages_of_a_wide_radio():
     assert _rtl_433_gain(AIR) == "LNA=9,MIX=6,VGA=11"
     assert _rtl_433_gain(HACKRF, gain=32, vga_gain=24) == "AMP=0,LNA=32,VGA=24"
     assert _rtl_433_gain(HACKRF, gain=16, vga_gain=30, amp=True) == "AMP=14,LNA=16,VGA=30"
-    # rtl_433 has a good default of its own there, and an RTL-SDR one stage.
-    assert _rtl_433_gain(HACKRF) is None
+    assert _rtl_433_gain(HACKRF) == "AMP=0,LNA=40,VGA=28"
     assert _rtl_433_gain(RTL, gain=33.8) == "33.8"
     assert _rtl_433_gain(AIR, gain=45) == "45"  # an overall gain, as in sdrdsp
 
@@ -770,7 +769,11 @@ def test_ais_catcher_drives_rtl_airspy_and_hackrf_itself(as_linux):
     st, spec = station(run="decoder", decoder="ais", freq="162M", vga_gain=21, amp=True)
     argv = commands.build(st, HACKRF, spec, S)
     assert argv[:3] == ["AIS-catcher", "-d", HACKRF.serial]
-    assert argv[3:11] == ["-gf", "LNA", "32", "VGA", "20", "PREAMP", "on", "-o"]
+    assert argv[3:11] == ["-gf", "LNA", "40", "VGA", "20", "PREAMP", "on", "-o"]
+    for gain, stages in ((None, ("40", "28")), (24, ("24", "40"))):  # a station's LNA: VGA as ever
+        st, spec = station(run="decoder", decoder="ais", freq="162M", gain=gain)
+        argv = commands.build(st, HACKRF, spec, S)
+        assert argv[3:10] == ["-gf", "LNA", stages[0], "VGA", stages[1], "PREAMP", "off"]
 
 
 def test_ais_catcher_on_a_bladerf_reads_an_sdrdsp_slice():

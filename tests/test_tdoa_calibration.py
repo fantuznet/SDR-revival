@@ -219,6 +219,7 @@ class FakeSoapy:
         dev = SimpleNamespace(spec=spec, reads=0)
         dev.setSampleRate = dev.setFrequency = dev.setGain = dev.setGainMode = lambda *a: None
         dev.hasGainMode = lambda *a: True
+        dev.listGains = lambda *a: ["LNA", "AMP", "VGA"]
         dev.setupStream = lambda *a: "s"
         dev.activateStream = dev.deactivateStream = dev.closeStream = lambda *a: None
 
@@ -820,11 +821,11 @@ def test_a_dab_capture_that_a_quiet_gap_spoiled_is_taken_again(monkeypatch, caps
         assert out["ppm"] == pytest.approx(1.3, abs=0.02)
 
 
-@pytest.mark.parametrize(("level", "best"), [(0.0012, 48), (0.4, 30)])
+@pytest.mark.parametrize(("level", "best"), [(0.0006, 68), (0.01, 48), (0.4, 30)])
 @pytest.mark.parametrize("scan", [False, True])
 def test_hackrf_dab_finds_a_usable_gain(monkeypatch, capsys, level, best, scan):
     # 8-bit samples with DC: a weak ensemble vanishes below one step at low
-    # gain, a strong one clips at high gain. The amplifier (52 dB up) stays off.
+    # gain, a strong one clips at high gain. All three leave the amplifier off.
     from sdrdsp import bench
 
     iq = dabcal.synthesize(0.5, 211.648e6, 1.3) * 5  # unit power
@@ -843,14 +844,14 @@ def test_hackrf_dab_finds_a_usable_gain(monkeypatch, capsys, level, best, scan):
     pick = ["--scan", "--only", "5C,10B"] if scan else ["10B"]
     main(["calibrate", "dab", "hackrf:serial=123", *pick, "--seconds", "0.5"])
     out = last_json(capsys)
-    assert out["channel"] == "10B" and out["gain"] == used[-1] == best and max(used) < 52
+    assert out["channel"] == "10B" and out["gain"] == used[-1] == best
     assert out["agree"] and out["ppm"] == pytest.approx(1.3, abs=0.05)
     main(["calibrate", "dab", "hackrf:serial=123", "10B", "--seconds", "0.5", "--gain", str(best)])
     assert last_json(capsys)["gain"] == used[-1] == best
     used.clear()
     with pytest.raises(SystemExit, match="no DAB ensemble"):
         main(["calibrate", "dab", "hackrf:serial=123", "--scan", "--only", "5C,5D"])
-    assert used == [48, 48, 30, 30]
+    assert used == [68, 68, 30, 30]
 
 
 @pytest.mark.parametrize("cured", [True, False])

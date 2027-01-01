@@ -1451,7 +1451,7 @@ class TxConsole:
         ConsoleError when `name` cannot tell (`failed`: the radio said so)."""
         from . import biastee
         from .gain import sdrdsp_target
-        from .survey import NOISE_GAIN
+        from .survey import noise_gain
 
         r = self.manager.resolved.get(name)
         if r is None or r.device is None:
@@ -1461,7 +1461,7 @@ class TxConsole:
         target = "simulate" if self.simulated else sdrdsp_target(r.device)
         freq = request["freq"] + int(r.spec.upconverter or 0)
         argv = [*base, "listen", target, str(freq), "--width", str(CHANNEL[request["mode"]])]
-        argv += ["--gain", f"{NOISE_GAIN[driver]:g}"]
+        argv += ["--gain", f"{noise_gain(driver, freq, freq):g}"]
         for k, v in biastee.device_settings(r.spec, driver).items():
             argv += ["--setting", f"{k}={v}"]
         lease = None

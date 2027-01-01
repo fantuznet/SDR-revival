@@ -47,7 +47,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import coverage, fileio, moving, netplan, origin, sdrdsp_jobs, surveyturns
+from . import coverage, fileio, gainmodel, moving, netplan, origin, sdrdsp_jobs, surveyturns
 from .gainmodel import stored_stages
 from .paths import native
 
@@ -73,16 +73,25 @@ JOB_BAND = {
 NEAR_FM_KM = 60.0
 NOISE_OF = {"all": JOBS}  # the bands a radio is checked on that took every source in turn
 GPS_EVERY_S = 90.0  # a GPS snapshot per sky-view radio this often while listening
-# HackRF: the highest round gain with the amplifier off (SoapyHackRF switches it on
-# from 52). At 30 dB its 8-bit steps hid every signal a real antenna brought.
+# HackRF: LNA 40, VGA 28. At 30 dB its 8-bit steps hid every signal a real antenna
+# brought, at 48 the weak ones (issue 645). Less on the FM band: noise_gain().
 NOISE_GAIN = {
     "rtlsdr": 30.0,
     "airspy": 15.0,
     "airspyhf": 0.0,
-    "hackrf": 48.0,
+    "hackrf": float(gainmodel.HACKRF_START),
     "bladerf": 30.0,
     "sdrplay": 20.0,
 }
+
+
+def noise_gain(driver: str, low: float | None = None, high: float | None = None) -> float:
+    """The gain of a noise check between low and high Hz."""
+    if driver == "hackrf":
+        return float(gainmodel.hackrf_start(low, high))
+    return NOISE_GAIN.get(driver, 20.0)
+
+
 DURATIONS = (60, 300, 900, 1800, 3600, 7200)
 MIN_S, MAX_S = 10, 86_400
 LIVE_EVERY_S = 10.0
@@ -999,8 +1008,9 @@ class Survey:
                 if skipped:
                     run["noise"][dev] = [_skipped(skipped)]
                 continue
-            text = ",".join(f"{a:.0f}:{b:.0f}" for a, b in bands)
-            gain = NOISE_GAIN.get(driver, 20.0)
+            by_gain: dict[float, list] = {}  # a HackRF takes less on the FM band
+            for band in bands:
+                by_gain.setdefault(noise_gain(driver, *band), []).append(band)
             if run["demo"]:
                 target, settings = "simulate", []
             elif r is None or r.device is None:
@@ -1034,21 +1044,26 @@ class Survey:
                 if not run["demo"] and (key != r.device.key or r != self.manager.resolved.get(dev)):
                     run["noise"][dev] = [{"error": "Receiver changed. Start a new survey."}]
                     continue
-                argv = [
-                    *_prefix(None, None),
-                    "noisemap",
-                    target,
-                    "--bands",
-                    text,
-                    "--gains",
-                    f"{gain:g}",
-                    "--dwell",
-                    "0.1",
-                    "--antenna",
-                    rx["antenna"]["label"],
-                    *settings,
-                ]
-                code, out = self.runner(argv, NOISE_TIMEOUT_S)
+                said, until = [], time.monotonic() + NOISE_TIMEOUT_S
+                for gain, some in by_gain.items():
+                    argv = [
+                        *_prefix(None, None),
+                        "noisemap",
+                        target,
+                        "--bands",
+                        ",".join(f"{a:.0f}:{b:.0f}" for a, b in some),
+                        "--gains",
+                        f"{gain:g}",
+                        "--dwell",
+                        "0.1",
+                        "--antenna",
+                        rx["antenna"]["label"],
+                        *settings,
+                    ]
+                    code, out = self.runner(argv, max(1.0, until - time.monotonic()))
+                    said.append(out)
+                    if code:
+                        break
             finally:
                 if key and lease is not None:
                     self.manager.leases.release(key, OWNER, lease)
@@ -1058,7 +1073,7 @@ class Survey:
                 ]
                 continue
             got = []
-            for line in out.splitlines():
+            for line in "\n".join(said).splitlines():
                 row = noise_row(line.strip())
                 if row is not None:
                     bias = bool(r.spec.bias_tee) if r and not run["demo"] else None

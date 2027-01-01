@@ -380,6 +380,13 @@ def test_antennas_are_not_compared_across_airspy_gain_scales():
     ]
 
 
+def test_hackrf_suggestions_from_before_the_shared_out_gain_say_so():
+    row = {"driver": "hackrf", "simulated": False}
+    assert cal._gain_words(row, 48) == "48 dB, old scale: measure again"
+    assert cal._gain_words({**row, "gain_stages": "AMP=0,LNA=40,VGA=28"}, 68) == "68 dB"
+    assert cal._gain_words({**row, "simulated": True}, 48) == "48 dB"
+
+
 def test_airspy_suggestions_name_their_scale(conf, tmp_path):
     """Before the gain steps, 15 on an Airspy left its last stage at 0."""
     log = tmp_path / "log.jsonl"

@@ -203,10 +203,10 @@ def test_readings_at_the_converter_steps_are_marked():
     assert "adc_limited" not in unknown
 
 
-def test_hackrf_sweep_reaches_the_highest_gain_without_the_amplifier(captures, capsys):
+def test_hackrf_sweep_reaches_the_gain_every_tool_starts_at(captures, capsys):
     main(["noisemap", "hackrf", "--bands", "144M:146M", "--dwell", "0.01"])
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [r["gain"] for r in rows] == [0, 10, 20, 30, 40, 48]
+    assert [r["gain"] for r in rows] == [0, 20, 40, 48, 56, 62, 68]
     assert all("adc_limited" in r for r in rows)
 
 

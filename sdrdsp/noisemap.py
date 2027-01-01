@@ -239,8 +239,8 @@ def default_gains(kind: str) -> list[float]:
         return [-24, -18, -12, -6, 0]
     if kind == "sdrplay":  # its IF gain
         return [0, 10, 20, 30, 39]
-    if kind == "hackrf":  # 48 is the highest round value with the amplifier off
-        return [0, 10, 20, 30, 40, 48]
+    if kind == "hackrf":  # 68 is LNA 40, VGA 28: the start of every tool (gainenv.py)
+        return [0, 20, 40, 48, 56, 62, 68]
     return [0, 10, 20, 30, 40]
 
 

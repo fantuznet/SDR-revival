@@ -1089,6 +1089,20 @@ def test_survey_noise_ignores_mismatched_receivers_and_releases_lease(box, monke
     assert not manager.leases.all()
 
 
+def test_a_hackrf_checks_the_fm_band_with_less_gain(box):
+    """At 68 dB a strong FM station is at the edge of its range (issue 645)."""
+    manager, eng = box(demo=False)
+    rx = [{"device": "hackrf", "job": "noise", "antenna": {"label": "roof"}}]
+    run = {"demo": False, "noise": {}, "setup": {"noise_bands": "88:92;144:146;430:440"}}
+    eng._noise(run, rx)
+    asked = [(c[c.index("--bands") + 1], c[c.index("--gains") + 1]) for c in eng.fake_runner.calls]
+    assert asked == [("88000000:92000000", "56"), ("144000000:146000000,430000000:440000000", "68")]
+    assert len(run["noise"]["hackrf"]) == 3 and manager.leases.all() == {}
+    eng.runner = lambda *_: (1, "gone")
+    eng._noise(run, rx)
+    assert "failed" in run["noise"]["hackrf"][0]["error"]
+
+
 def test_survey_noise_keeps_only_checked_readings(box):
     """A partial or malformed helper line (an older sdrdsp, a cut-off line)
     is dropped; it once raised KeyError out of the noise check."""

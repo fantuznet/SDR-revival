@@ -62,7 +62,7 @@ def _simulated(rate: float, seconds: float, busy: bool) -> np.ndarray:
 
 def _capture(args, freq: float) -> tuple[np.ndarray, float]:
     from . import bench
-    from .devices import airspy_rate, check_tuning, parse_spec
+    from .devices import airspy_rate, check_tuning, parse_spec, start_gain
     from .streamloss import ms
 
     spec = parse_spec(args.device)
@@ -77,7 +77,7 @@ def _capture(args, freq: float) -> tuple[np.ndarray, float]:
     rate = airspy_rate(spec.soapy_args()) if spec.kind == "airspy" else spec.device.default_rate
     check_tuning(spec, freq + BESIDE, rate, settings)
     want = int(rate * args.seconds)
-    gain = spec.device.default_gain if args.gain is None else args.gain
+    gain = start_gain(spec.kind, freq, freq + BESIDE) if args.gain is None else args.gain
     try:
         stats, x = bench.stream_soapy(
             spec.soapy_args(), freq + BESIDE, rate, gain, settings, args.seconds, keep=want

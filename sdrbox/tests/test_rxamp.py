@@ -44,9 +44,8 @@ def test_the_amplifier_of_a_station():
     assert on(station(amp=True), {}) and not on(station(), {})
     assert on(station(gain_stages={"AMP": 14}), {})
     assert not on(station(gain_stages={"AMP": 0}, amp=True), {})
-    # Overall dB reaches the driver in sdrdsp only; elsewhere the number is the LNA's.
-    assert on(station("sdrdsp", gain=60, command="rx"), {})
-    assert not on(station("sdrdsp", gain=30, command="rx"), {})
+    # A number is shared over LNA and VGA, or is the LNA's.
+    assert not on(station("sdrdsp", gain=60, command="rx"), {})
     assert not on(station("decoder", gain=60), {})
     assert not on(station("free", amp=True), {})
     # What the launcher set counts before what the file says.
@@ -61,7 +60,7 @@ def test_the_amplifier_of_a_station():
 def test_the_amplifier_in_openwebrx():
     on, owrx = rxamp.switched_on, station("openwebrx")
     device = "sdrbox-hackrf"
-    assert not on(owrx, {}) and on(station("openwebrx", gain=60), {})
+    assert not on(owrx, {}) and not on(station("openwebrx", gain=60), {})
     ours = {"openwebrx": {device: {"ours": {"70cm": ["AMP=14,LNA=8", "AMP=0,LNA=8"]}}}}
     assert not on(owrx, ours)  # the last one counts
     ours["openwebrx"][device]["ours"]["2m"] = ["AMP=14,LNA=8"]

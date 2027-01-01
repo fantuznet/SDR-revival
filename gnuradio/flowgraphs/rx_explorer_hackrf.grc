@@ -62,7 +62,7 @@ blocks:
   id: variable_qtgui_range
   parameters:
     label: LNA / IF gain (dB)
-    value: '24'
+    value: '40'
     start: '0'
     stop: '40'
     step: '8'
@@ -79,7 +79,7 @@ blocks:
   id: variable_qtgui_range
   parameters:
     label: VGA / baseband gain (dB)
-    value: '20'
+    value: '28'
     start: '0'
     stop: '62'
     step: '2'

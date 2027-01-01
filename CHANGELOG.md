@@ -19,6 +19,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   refused with the reason. [cb-radio.md](docs/cb-radio.md#where-such-a-call-sign-may-be-used) says
   where it may be used and describes a range test. Tested on made-up packets only.
 
+### Changed
+
+- A HackRF starts at LNA 40, VGA 28 with its amplifier off, and at VGA 16 on the FM band: in `sdrdsp`,
+  OpenWebRX+, rtl_433, AIS-catcher, `sdr-record`, surveys and noise checks. On a real one it heard signals that
+  are 4 dB (100 MHz) to 10 dB (433 and 868 MHz) weaker than at the 48 dB of the surveys before. A gain as one
+  number goes to the LNA first and never switches the amplifier on, and 102 is the most. Near a strong transmitter
+  take less, for example `--gain 48`. Noise results of a HackRF from before do not compare with new ones
+  ([gain.md](docs/gain.md#a-hackrfs-gain), [#645](https://github.com/fantuznet/SDR-revival/issues/645)).
+
 ### Fixed
 
 - A HackRF's receive amplifier is off when the gain stages say `AMP=0`, also with an overall gain of
