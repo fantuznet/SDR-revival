@@ -447,7 +447,11 @@ tests:
       - {id: dies, line: "A run whose program dies", text: "A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest."}
       - {id: two-boxes, line: "Two boxes", text: "A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole."}
       - {id: watch, line: "Network watch", text: "A network watch starts on the free radios, and the one that records joins after its run."}
-      - {id: pass, line: "A satellite pass", with: [airspy], text: "A satellite pass from start to picture on the Airspy, with the planner at work."}
+      - id: pass
+        line: "A satellite pass"
+        with: [airspy]
+        text: "A satellite pass from start to picture on the Airspy, with the planner at work."
+        proven: {date: 2027-01-01, with: Airspy R2, said: "METEOR-M2-4, 25° high: 1285 frames and pictures of all channels, decoded without a click"}
       - {id: duration, line: "How long the change of hands takes", text: "How long the change takes on each radio, after OpenWebRX+ and after a decoder."}
   - id: gpu
     issue: 335

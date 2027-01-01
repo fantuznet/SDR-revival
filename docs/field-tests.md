@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2027-01-01: 67 of 437 points proven.
+Compared with the issues on 2027-01-01: 68 of 437 points proven.
 
 ### The computer and its radios
 
@@ -336,7 +336,7 @@ It only receives, and one check takes about half a minute.
 
 #### Radio planner: a radio changes hands
 
-[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
+[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 2 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
 
 It takes a station on the radio, a schedule for the same radio, and for one point a second box.
 
@@ -345,7 +345,7 @@ It takes a station on the radio, a schedule for the same radio, and for one poin
 - [ ] A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest.
 - [ ] A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole.
 - [ ] A network watch starts on the free radios, and the one that records joins after its run.
-- [ ] A satellite pass from start to picture on the Airspy, with the planner at work.
+- [x] A satellite pass from start to picture on the Airspy, with the planner at work. *2027-01-01, Airspy R2: METEOR-M2-4, 25° high: 1285 frames and pictures of all channels, decoded without a click*
 - [ ] How long the change takes on each radio, after OpenWebRX+ and after a decoder.
 
 #### Receiving with the graphics card
