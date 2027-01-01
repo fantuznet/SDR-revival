@@ -19,6 +19,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   refused with the reason. [cb-radio.md](docs/cb-radio.md#where-such-a-call-sign-may-be-used) says
   where it may be used and describes a range test. Tested on made-up packets only.
 
+### Fixed
+
+- Release notes: the heading of a callout, such as `[!IMPORTANT]`, stays on its own line, or GitHub shows it as text.
+
 ## [0.31.0] - 2027-01-01
 
 [SDR box v0.31.0](docs/releases/v0.31.0.md) repairs eight faults that a night with a real RTL-SDR, Airspy R2
