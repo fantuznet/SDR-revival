@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2027-01-01: 64 of 437 points proven.
+Compared with the issues on 2027-01-01: 67 of 437 points proven.
 
 ### The computer and its radios
 
@@ -93,12 +93,12 @@ It takes a PC with Debian 13 or Ubuntu 26.04.
 
 #### First run of the RTL-SDR sticks
 
-[Issue 9](https://github.com/fantuznet/sdr-revival/issues/9) · 2 of 4 proven · RTL-SDR · [how it works](bringup.md)
+[Issue 9](https://github.com/fantuznet/sdr-revival/issues/9) · 3 of 4 proven · RTL-SDR · [how it works](bringup.md)
 
 - [ ] Every stick is found, each with a serial number of its own.
 - [x] “02-check-devices.sh rtlsdr” passes. *2026-12-31, RTL-SDR: 2.4 MS/s for 60 seconds without a lost sample, with the repaired script*
 - [x] The aircraft station shows aircraft in the dashboard and in the message log. *2026-12-31, RTL-SDR: 6 aircraft in the message log in 20 minutes of a quiet night, and the one in the air in the panel*
-- [ ] The 433 MHz station decodes sensors.
+- [x] The 433 MHz station decodes sensors. *2027-01-01, RTL-SDR: 25 messages of two weather sensors in three minutes*
 
 #### First run of the Airspy R2 and the SpyVerter
 
@@ -336,12 +336,12 @@ It only receives, and one check takes about half a minute.
 
 #### Radio planner: a radio changes hands
 
-[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 0 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
+[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
 
 It takes a station on the radio, a schedule for the same radio, and for one point a second box.
 
 - [ ] A program of your own gets the Airspy from its station for five minutes. The station and OpenWebRX+ come back after it.
-- [ ] A program that took a radio without booking it is named, with a warning when a run is planned.
+- [x] A program that took a radio without booking it is named, with a warning when a run is planned. *2027-01-01, HackRF One: named as a program that sdrbox does not run, with a warning within 3 seconds of planning a run, gone 8 seconds after the program ended*
 - [ ] A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest.
 - [ ] A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole.
 - [ ] A network watch starts on the free radios, and the one that records joins after its run.
@@ -671,7 +671,7 @@ It takes a Feather RP2040 RFM69 and a BME280 board with their cable, and an ante
 
 #### Point page with a real Yagi
 
-[Issue 414](https://github.com/fantuznet/sdr-revival/issues/414) · 0 of 17 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](pointing.md)
+[Issue 414](https://github.com/fantuznet/sdr-revival/issues/414) · 1 of 17 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](pointing.md)
 
 It takes a directional antenna held by hand, a phone, a radio that no station uses.
 
@@ -680,7 +680,7 @@ It takes a directional antenna held by hand, a phone, a radio that no station us
 - [ ] With the antenna at rest on a steady signal the number is steady.
 - [ ] Close to a strong transmitter the page turns the gain down by itself, neither too early nor too late.
 - [ ] A signal with pauses: the meter holds its level between two pulses, and a sweep gives a usable bearing.
-- [ ] Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal.
+- [x] Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal. *2027-01-01, RTL-SDR and HackRF One: 7 kHz beside, the page said 7.0 and 7.1 kHz, and one tap set the meter on the signal*
 - [ ] Android: the needle agrees with a map bearing, and how much the metal of the antenna pulls it.
 - [ ] iPhone: the same, lying flat and held upright.
 - [ ] The phone asks for its motion sensors, and the compass starts after a yes.

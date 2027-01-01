@@ -69,7 +69,10 @@ tests:
         line: "adsb station"
         text: "The aircraft station shows aircraft in the dashboard and in the message log."
         proven: {date: 2026-12-31, with: RTL-SDR, said: "6 aircraft in the message log in 20 minutes of a quiet night, and the one in the air in the panel"}
-      - {id: sensors, line: "ism station", text: "The 433 MHz station decodes sensors."}
+      - id: sensors
+        line: "ism station"
+        text: "The 433 MHz station decodes sensors."
+        proven: {date: 2027-01-01, with: RTL-SDR, said: "25 messages of two weather sensors in three minutes"}
   - id: airspy
     issue: 10
     area: radios
@@ -437,7 +440,10 @@ tests:
     doc: radio-plan.md
     checks:
       - {id: by-hand, line: "A program by hand", with: [airspy], text: "A program of your own gets the Airspy from its station for five minutes. The station and OpenWebRX+ come back after it."}
-      - {id: not-asked, line: "A program that did not ask", text: "A program that took a radio without booking it is named, with a warning when a run is planned."}
+      - id: not-asked
+        line: "A program that did not ask"
+        text: "A program that took a radio without booking it is named, with a warning when a run is planned."
+        proven: {date: 2027-01-01, with: HackRF One, said: "named as a program that sdrbox does not run, with a warning within 3 seconds of planning a run, gone 8 seconds after the program ended"}
       - {id: dies, line: "A run whose program dies", text: "A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest."}
       - {id: two-boxes, line: "Two boxes", text: "A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole."}
       - {id: watch, line: "Network watch", text: "A network watch starts on the free radios, and the one that records joins after its run."}
@@ -864,7 +870,10 @@ tests:
       - {id: steady, line: "Exact level (420)", text: "With the antenna at rest on a steady signal the number is steady."}
       - {id: overdriven, line: "Overdriven (420)", text: "Close to a strong transmitter the page turns the gain down by itself, neither too early nor too late."}
       - {id: pulses, line: "Signals that come and go (420)", text: "A signal with pauses: the meter holds its level between two pulses, and a sweep gives a usable bearing."}
-      - {id: beside, line: "Beside the channel (420)", text: "Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal."}
+      - id: beside
+        line: "Beside the channel (420)"
+        text: "Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal."
+        proven: {date: 2027-01-01, with: RTL-SDR and HackRF One, said: "7 kHz beside, the page said 7.0 and 7.1 kHz, and one tap set the meter on the signal"}
       - {id: android, line: "Compass, Android", text: "Android: the needle agrees with a map bearing, and how much the metal of the antenna pulls it."}
       - {id: iphone, line: "Compass, iPhone", text: "iPhone: the same, lying flat and held upright."}
       - {id: permission, line: "Permission", text: "The phone asks for its motion sensors, and the compass starts after a yes."}
