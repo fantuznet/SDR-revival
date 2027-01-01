@@ -78,6 +78,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The radio self-test (`radio-check`) no longer blames a healthy HackRF or RTL-SDR for a poor image
+  rejection when the carrier is too weak for an 8-bit converter. It says `unknown` and asks for more
+  gain (#313).
 - The pictures of the ISS go on until 8 January 2027, 16:30 UTC, as ARISS now says. The list
   of satellites ended them two days early (#604).
 - `sdrdsp doppler` looks at 400 kHz of a recording instead of 150, so the two transmitters of
