@@ -79,6 +79,12 @@ FM signals were 21.8 dB weaker with the amplifier on (the middle one of all chan
 and as strong as before afterwards. A radio with a good amplifier, and the button on a
 real radio, are not tried yet.
 
+**An overall gain of 52 dB or more switches the amplifier on** (SoapyHackRF does that). In 0.31.0
+and before it stayed on even when the stages said `AMP=0`, and for the programs after it too
+([#646](https://github.com/fantuznet/SDR-revival/issues/646)). Now `AMP` in `gain_stages` or
+`SDRDSP_GAIN_ELEMENTS` decides in every `sdrdsp` tool: measured on a real HackRF One on 2027-01-01,
+in both directions.
+
 `sdrdsp autotune hackrf` and the dashboard's tuner leave the amplifier off
 unless you ask for it. How to keep it alive:
 [transmit.md](transmit.md#do-not-break-the-hackrf).
