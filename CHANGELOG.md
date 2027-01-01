@@ -15,8 +15,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [0.31.0] - 2027-01-01
 
-[SDR box v0.31.0](docs/releases/v0.31.0.md) repairs seven faults that a night with a real RTL-SDR, Airspy R2
-and HackRF One showed, among them passes of the ISS with a readable picture that were called empty.
+[SDR box v0.31.0](docs/releases/v0.31.0.md) repairs eight faults that a night with a real RTL-SDR, Airspy R2
+and HackRF One showed, among them passes of the ISS with a readable picture that were called empty. **A HackRF
+with `allow_amp: true` now really sends with its amplifier, about 9 dB more than before.**
 It adds logins for people who share a box, five new views and updates with `apt upgrade`. These
 have run with simulated radios only.
 
