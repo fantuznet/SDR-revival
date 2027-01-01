@@ -399,3 +399,62 @@ def test_a_mixer_that_cannot_be_written_is_reported(monkeypatch):
     assert hackrf.restore_mixer(lib=broken) is False and broken.calls[-1] == "close"
     monkeypatch.setattr(hackrf.ctypes.util, "find_library", lambda name: None)
     assert hackrf.restore_mixer() is False
+
+
+class Sink:
+    """SoapyHackRF: takes an AMP gain in only while the stream runs, and says nothing."""
+
+    def __init__(self):
+        self.asked, self.amp, self.log = 0, 0.0, []
+
+    def __getattr__(self, name):
+        return lambda *a: self.log.append((name, *a))
+
+    def nitems_read(self, _port):
+        self.asked += 1
+        return 0 if self.asked < 4 else 4096
+
+    def set_gain(self, _channel, name, value=None):
+        self.log.append((name, value))
+        if name == "AMP" and self.asked >= 4:
+            self.amp = value
+
+
+@pytest.mark.parametrize(
+    ("kind", "allowed", "amp"),
+    [("hackrf", True, 14.0), ("hackrf", False, 0.0), ("bladerf", True, 0.0)],
+)
+def test_the_transmit_amplifier_comes_on_once_the_radio_sends(monkeypatch, kind, allowed, amp):
+    from sdrdsp import __main__ as cli
+    from sdrdsp import txplan
+
+    monkeypatch.setattr(cli.signal, "signal", lambda *_args: None)  # not for the test run itself
+    monkeypatch.setattr(txplan, "allowed_now", lambda *_args: lambda: None)
+    sink, log = Sink(), []
+    radio = SimpleNamespace(
+        start=lambda: log.append("start"),
+        wait=lambda: None,
+        stop=lambda: None,
+        connect=lambda *_a: None,
+    )
+    args = SimpleNamespace(allow_amp=allowed, setting=None, max_seconds=9.0, mode="aprs")
+    plan = {
+        "freq": 144.8e6,
+        "lo": 144.7e6,
+        "occupied_bw": 12e3,
+        "ppm": 20,
+        "tx_rate": 2e6,
+        "seconds": 1.0,
+    }
+    spec = SimpleNamespace(kind=kind, soapy_args=lambda: "driver=" + kind)
+    cli._transmit(args, spec, radio, None, plan, 0, SimpleNamespace(sink=lambda *_a: sink), None)
+    assert log == ["start"] and sink.amp == amp
+
+
+def test_a_radio_that_takes_no_samples_keeps_its_amplifier_off(capsys):
+    from sdrdsp import __main__ as cli
+
+    sink = Sink()
+    sink.nitems_read = lambda _port: 0
+    cli._amp_on(sink, wait=0.02)
+    assert sink.log == [] and "stays off" in capsys.readouterr().err
