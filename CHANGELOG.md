@@ -11,7 +11,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- The callsign log knows Swiss call signs for data on CB radio (`HE`, a letter and three digits). It
+  lists them with their country and the tag **CB data**, where they were hidden among APRS objects.
+  The CSV has a new last column `service`. Where an amateur call sign is asked for, such a sign is
+  refused with the reason. [cb-radio.md](docs/cb-radio.md#where-such-a-call-sign-may-be-used) says
+  where it may be used and describes a range test. Tested on made-up packets only.
 
 ## [0.31.0] - 2027-01-01
 
