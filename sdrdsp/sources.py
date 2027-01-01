@@ -192,12 +192,20 @@ def open_source(
 
     dev = spec.device
     rate = rate or dev.default_rate
-    agc = agc or (dev.own_agc and gain is None)
-    gain = dev.default_gain if gain is None else gain
+    agc = (agc or (dev.own_agc and gain is None)) and spec.kind != "hackrf"  # which has none
     if freq is None:
         raise ValueError("a frequency is needed for hardware sources")
     tuned = freq + upconverter
-    from .devices import bypass_unused_xb200, check_tuning, driver_settings, native_rate
+    from .devices import (
+        bypass_unused_xb200,
+        check_tuning,
+        driver_settings,
+        native_rate,
+        start_gain,
+    )
+
+    if gain is None:
+        gain = start_gain(spec.kind, tuned - rate / 2, tuned + rate / 2)
 
     merged = driver_settings({**dev.settings, **(settings or {})})
 

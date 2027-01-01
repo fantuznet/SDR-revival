@@ -281,7 +281,7 @@ def soapy_sweep_lines(
         import SoapySDR as soapy
 
     from .. import gainenv
-    from ..devices import DEVICES, bypass_unused_xb200, driver_settings
+    from ..devices import DEVICES, bypass_unused_xb200, driver_settings, start_gain
 
     dev = DEVICES[spec.kind]
     rate = float(hw.get("rate") or SWEEP_RATE.get(spec.kind, dev.default_rate))
@@ -293,7 +293,8 @@ def soapy_sweep_lines(
         sdr.writeSetting(k, str(v))
     bypass_unused_xb200(sdr, spec.kind, lo + up, settings)
     sdr.setSampleRate(rx, 0, rate)
-    gain = dev.default_gain if hw.get("gain") is None else float(hw["gain"])
+    gain = hw.get("gain")
+    gain = start_gain(spec.kind, lo + up, hi + up) if gain is None else float(gain)
     if sdr.hasGainMode(rx, 0):
         sdr.setGainMode(rx, 0, False)
     gainenv.set_overall(
@@ -396,9 +397,11 @@ def hackrf_sweep_command(spec, lo: float, hi: float, bin_hz: float, hw: dict) ->
     if serial:
         cmd += ["-d", serial]
     gain = hw.get("gain")
-    if gain is not None:  # Soapy's overall gain: LNA first (8 dB steps), then VGA
-        lna = min(40, int(float(gain)) // 8 * 8)
-        cmd += ["-l", str(lna), "-g", str(min(62, max(0, int(float(gain)) - lna)) // 2 * 2)]
+    if gain is not None:
+        from ..gainenv import hackrf_stages
+
+        stages = hackrf_stages(float(gain))
+        cmd += ["-l", str(stages["LNA"]), "-g", str(stages["VGA"])]
     return cmd
 
 

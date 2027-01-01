@@ -317,7 +317,7 @@ def _emit(obj: dict) -> None:
 
 def _radio(args, plan_at: Callable[[float], Plan]):
     """(radio, gain), or an exit code when sdrbox holds the radio."""
-    from .devices import DEVICES, check_tuning, parse_spec
+    from .devices import check_tuning, parse_spec
     from .inventions import live
     from .netwatch import SoapyRadio
 
@@ -337,7 +337,7 @@ def _radio(args, plan_at: Callable[[float], Plan]):
     except BaseException:
         radio.close()
         raise
-    return radio, DEVICES[spec.kind].default_gain if args.gain is None else args.gain
+    return radio, radio.gain
 
 
 def cmd_occupancy(args) -> int:

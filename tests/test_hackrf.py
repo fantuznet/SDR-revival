@@ -291,8 +291,9 @@ def test_the_start_names_a_filter_also_without_a_faster_radio(source):
             parse_spec("hackrf"), freq=392e6, rate=rate, used=used
         ).description
 
-    assert line(4e6, 0.6e6).endswith("4 MS/s, gain 30 dB (filter 1.75 MHz)")
-    assert line(10e6, None).endswith("10 MS/s, gain 30 dB")  # the one that comes with the rate
+    start = "68 dB (AMP 0, LNA 40, VGA 28)"
+    assert line(4e6, 0.6e6).endswith(f"4 MS/s, gain {start} (filter 1.75 MHz)")
+    assert line(10e6, None).endswith(f"10 MS/s, gain {start}")  # the one that comes with the rate
 
 
 def test_a_loss_is_counted_behind_the_halving(source):

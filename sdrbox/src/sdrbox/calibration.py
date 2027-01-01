@@ -93,8 +93,8 @@ SWEEP_CAPTURES = 128
 SWEEP_SAMPLES = 64 * 1024 * 1024
 SWEEP_DWELL = 0.1
 SWEEP_BINS = 1024
-SWEEP_GAIN_RANGE = {"rtlsdr": (0, 49.6), "airspy": (0, 21), "hackrf": (0, 116), "bladerf": (-6, 60)}
-MIN_GAIN, MAX_GAIN = -6.0, 116.0  # dB, over all radios; the driver limits its own
+SWEEP_GAIN_RANGE = {"rtlsdr": (0, 49.6), "airspy": (0, 21), "hackrf": (0, 102), "bladerf": (-6, 60)}
+MIN_GAIN, MAX_GAIN = -6.0, 102.0  # dB, over all radios; the driver limits its own
 REPORT_SLOTS = 2
 REPORT_BYTES = 2 * VIEW_BYTES
 REPORT_RADIOS = 256
@@ -700,9 +700,12 @@ def _noise_entry(
 
 def _gain_words(entry: dict, gain: float | None) -> str:
     """A gain as people should read it. On an Airspy it is a step of a preset;
-    results without stages are from before that, when 15 meant far less."""
+    results without stages are from before that, when 15 meant far less. A HackRF's
+    are from when the best gain was never tried (issue 645)."""
     if gain is None:
         return "-"
+    if entry.get("driver") == "hackrf" and not entry.get("simulated"):
+        return f"{gain:g} dB" + ("" if entry.get("gain_stages") else ", old scale: measure again")
     if entry.get("driver") != "airspy" or entry.get("simulated"):
         return f"{gain:g} dB"
     return f"step {gain:g}" if entry.get("gain_stages") else f"{gain:g}, old scale: measure again"
@@ -1022,7 +1025,7 @@ def _default_bands(r: cfg.Resolved) -> str:
 
 def _default_gains(r: cfg.Resolved) -> str:
     # As `sdrdsp noisemap` without --gains.
-    gains = {"airspy": "0,5,10,15,20", "hackrf": "0,10,20,30,40,48"}
+    gains = {"airspy": "0,5,10,15,20", "hackrf": "0,20,40,48,56,62,68"}
     return gains.get(r.device.driver, "0,10,20,30,40")
 
 

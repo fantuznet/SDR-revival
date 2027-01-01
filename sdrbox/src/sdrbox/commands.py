@@ -596,8 +596,8 @@ def _rtl_433_gain(st: Station, dev: Device) -> list[str]:
     elif dev.driver == "hackrf":
         named = {"LNA": st.gain, "VGA": st.extra.get("vga_gain")}
         setting = {k: v for k, v in named.items() if v is not None}
-        if not setting and not st.extra.get("amp"):
-            return []  # rtl_433 sets LNA 40, VGA 20 itself
+        if not setting:  # rtl_433 alone takes LNA 40, VGA 20
+            setting = gainmodel.hackrf_stages(gainmodel.HACKRF_START)
         setting["AMP"] = 14 if st.extra.get("amp") else 0
     else:
         return _gain(st, "-g")
@@ -955,8 +955,10 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
             *out,
         ]
     if native and dev.driver == "hackrf":
-        lna = 32.0 if st.gain is None else st.gain
-        vga = int(st.extra.get("vga_gain", 40))
+        start = gainmodel.hackrf_stages(gainmodel.HACKRF_START)
+        lna = start["LNA"] if st.gain is None else st.gain
+        # An LNA of the station's own keeps the VGA it always had.
+        vga = int(st.extra.get("vga_gain", start["VGA"] if st.gain is None else 40))
         if not 0 <= lna <= 40 or not 0 <= vga <= 62:
             raise CommandError(
                 f"station {st.name!r}: on a HackRF, gain is the LNA (0 to 40 dB) and "

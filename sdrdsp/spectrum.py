@@ -249,7 +249,14 @@ def radio(
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
     except ImportError as exc:
         raise SpectrumError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
-    from .devices import OWN_RATES, bypass_unused_xb200, driver_settings, native_rate, parse_spec
+    from .devices import (
+        OWN_RATES,
+        bypass_unused_xb200,
+        driver_settings,
+        native_rate,
+        parse_spec,
+        start_gain,
+    )
 
     spec = parse_spec(spec_text)
     settings = driver_settings(dict(settings))
@@ -285,6 +292,8 @@ def radio(
     def set_stage(name, db):
         dev.setGain(SOAPY_SDR_RX, 0, name, db)
 
+    if gain is None and spec.kind == "hackrf":  # it has no automatic gain
+        gain = start_gain(spec.kind, freq - rate / 2, freq + rate / 2)
     if gain is None:
         dev.setGainMode(SOAPY_SDR_RX, 0, True)
         gainenv.after_agc(spec.kind, set_stage)

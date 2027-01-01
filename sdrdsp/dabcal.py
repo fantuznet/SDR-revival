@@ -44,12 +44,12 @@ from .streamloss import ms
 
 RATE = 2.048e6
 AIRSPY_MAX_SECONDS = 10  # at most 30 million native complex samples
-# Gains to try when none is given. At its default 30 dB an ensemble can stay
-# below the HackRF's 8-bit steps. SoapyHackRF switches the amplifier on from 52.
+# Gains to try when none is given. At 30 dB a weak ensemble stays below the HackRF's
+# 8-bit steps, at 68 a strong one can be too much. Its amplifier is off in all three.
 # An Airspy's 45 is every stage at its end: an R2 received a weak ensemble best
 # there. 17 and 9 are steps of its preset (gainenv.py) with 31 and 15 in all, for
 # stronger ones.
-PROBE_GAINS = {"airspy": (45.0, 17.0, 9.0), "hackrf": (48.0, 40.0, 30.0)}
+PROBE_GAINS = {"airspy": (45.0, 17.0, 9.0), "hackrf": (68.0, 48.0, 30.0)}
 PROBE_SECONDS = 0.15
 SCAN_LEVEL = 0.15  # a channel below this prefix correlation holds no ensemble
 SCAN_TRIES = 3  # channels to measure when the best one gives no usable timing

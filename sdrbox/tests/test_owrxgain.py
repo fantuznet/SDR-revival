@@ -59,6 +59,19 @@ def test_each_band_gets_its_tuned_gain(store):
     assert "rf_gain" not in entry["profiles"]["70cm"]
 
 
+def test_a_hackrf_starts_the_fm_band_with_less(store):
+    """68 dB is at the edge of its range there, and 56 hears 1 dB less (issue 645)."""
+    section = {"profiles": {"fm": {"name": "FM", "low": "88M", "high": "96M", "start": "92M"}}}
+    st, spec = station({"driver": "hackrf"}, **owrx(["fm", "70cm"]))
+    args = st, spec, Device("hackrf", "S1"), ow.parse_section(section), bands(store)
+    entry = ow.render_device(*args)[0]
+    assert entry["rf_gain"] == "AMP=0,LNA=40,VGA=28"
+    assert entry["profiles"]["fm"]["rf_gain"] == "AMP=0,LNA=40,VGA=16"
+    assert "rf_gain" not in entry["profiles"]["70cm"]
+    gainstore.set_pin(store, args[2].key, "hackrf", "fm", {"stages": {"LNA": 16, "VGA": 20}})
+    assert ow.render_device(*args)[0]["profiles"]["fm"]["rf_gain"] == "AMP=0,LNA=16,VGA=20"
+
+
 def test_an_airspy_gain_of_the_older_tuner_does_not_reach_a_band(store):
     """Issue 358: it was often far too low."""
     key = Device("airspy", "S1").key

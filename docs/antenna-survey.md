@@ -170,9 +170,9 @@ radios with no configured power request the sweep explicitly switches
 the port off, even after a powered station. These checks tune the receiver
 directly and do not compensate for an external upconverter's oscillator.
 Noise comparisons match the driver, band, gain, sample rate and requested
-antenna power. A HackRF is measured at 48 dB, the highest round gain with
-its amplifier off. Earlier versions used 30 dB, so old and new HackRF floors
-do not compare. An Airspy is measured at step 15 of its
+antenna power. A HackRF is measured at 68 dB and on the FM band at 56, with
+[its amplifier off](gain.md#a-hackrfs-gain). Up to 0.31.0 it was 48 dB, shared out
+in another way, and before that 30, so old and new HackRF floors do not compare. An Airspy is measured at step 15 of its
 [linearity preset](gain.md#an-airspy-has-no-gain-in-db), named beside the gain.
 Up to version 0.23.0 the same 15 left its last stage at 0, so older Airspy
 floors are lower and do not compare either.

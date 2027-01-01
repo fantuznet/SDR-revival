@@ -8,8 +8,8 @@
 #   frequency    Hz, or with suffix: 1090M, 137.9M, 7.074M, 2.4G
 #   sample-rate  S/s, or with suffix: 2.4M, 10M, 20M
 #   seconds      length of the recording
-#   gain         device gain in dB, on an Airspy a step from 0 to 21
-#                (default: a middle value per device)
+#   gain         device gain in dB, on an Airspy a step from 0 to 21, on a HackRF
+#                the LNA (default: a middle value per device, a HackRF's LNA 40, VGA 28)
 #   label        short free text stored in the file name and metadata
 #   bias         the word bias: power the antenna port (bias tee) for an LNA or
 #                active antenna. Off otherwise (airspy_rx switches it off).
@@ -55,7 +55,11 @@ case "$dev" in
            # rtl_sdr has no bias flag: sdrbox switches it before the job starts;
            # by hand, rtl_biast -b 1 (RTL-SDR Blog V3/V4 only).
            (( bias == 0 )) || warn "rtl_sdr leaves the bias tee as it is (sdrbox or rtl_biast set it)" ;;
-  hackrf)  dtype=ci8;    bps=2; gain="${gain:-16}"; hw="HackRF One (PortaPack, Mayhem HackRF mode)" ;;
+  hackrf)  dtype=ci8;    bps=2; hw="HackRF One (PortaPack, Mayhem HackRF mode)"
+           # A gain is the LNA. Without one, as everywhere in the box: LNA 40, VGA 28,
+           # and VGA 16 on the FM band (docs/gain.md).
+           vga=20
+           [[ -n "$gain" ]] || { gain=40; vga=28; (( freq < 76000000 || freq > 108000000 )) || vga=16; } ;;
   airspy)  dtype=ci16_le; bps=4; gain="${gain:-15}"; hw="Airspy R2"
            [[ $rate == 10000000 || $rate == 2500000 ]] || die "Airspy R2 records at 10M or 2.5M only" ;;
   bladerf) dtype=ci16_le; bps=4; gain="${gain:-30}"; hw="bladeRF x115 (SC16Q11)"
@@ -64,6 +68,7 @@ case "$dev" in
 esac
 
 shown="$gain dB"; [[ "$dev" == airspy ]] && shown="step $gain"
+[[ "$dev" == hackrf ]] && shown="LNA $gain dB, VGA $vga dB"
 bytes=$((samples * bps))
 day="$SDR_DATA/iq/$(date -u +%Y-%m-%d)"; mkdir -p "$day"
 free_gb=$(df -P --block-size=1G "$day" | awk 'NR==2{print $4}')
@@ -263,7 +268,7 @@ case "$dev" in
   rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" \
              -n "$((samples % 131072 ? samples : samples - 1))" "$data" ;;
   hackrf)  stats=(); [[ "$(hackrf_transfer -h 2>&1)" != *"[-B]"* ]] || stats=(-B)
-           hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
+           hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g "$vga" \
              -p "$bias" "${stats[@]}" ;;
   # airspy_rx takes a serial number without 0x for a decimal one and refuses it.
   airspy)  airspy_rx ${serial:+-s "0x${serial#0x}"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \

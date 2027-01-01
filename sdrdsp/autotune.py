@@ -540,8 +540,9 @@ def default_ladder(kind: str) -> list[dict]:
         ]
     elif kind == "hackrf":  # its stages one by one: an overall gain from 52 dB on takes the
         # amplifier too, which overloads first and breaks easily. The same as sdrbox/gainmodel.py.
-        steps = [(lna, 16) for lna in (0, 8, 16, 24, 32)] + [(32, v) for v in range(20, 41, 4)]
-        steps += [(40, v) for v in range(40, 63, 4)] + [(40, 62)]
+        # The LNA first: at the same total it is never the worse share (issue 645).
+        steps = [(lna, 16) for lna in range(0, 41, 8)] + [(40, v) for v in range(20, 61, 4)]
+        steps += [(40, 62)]
         return [
             {
                 "elements": {"AMP": 0, "LNA": lna, "VGA": vga},

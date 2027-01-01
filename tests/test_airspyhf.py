@@ -87,7 +87,7 @@ def test_noise_and_autotune_step_through_its_own_attenuator(monkeypatch):
     gains = [c["gain"] for c in autotune.default_ladder("airspyhf")]
     assert gains == [-48, -42, -36, -30, -24, -18, -12, -6, 0, 6]
     assert noisemap.default_gains("airspyhf") == [-24, -18, -12, -6, 0]
-    assert noisemap.default_gains("hackrf")[-1] == 48
+    assert noisemap.default_gains("hackrf")[-1] == 68
     assert steady.GAINS["airspyhf"] == 0
 
 

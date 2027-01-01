@@ -190,6 +190,7 @@ def test_a_real_radio_needs_its_lease_and_reaches_the_band(monkeypatch, capsys):
 
         def __init__(self, spec, first, hw):
             super().__init__(1.024e6)
+            self.gain = hw["gain"]  # as the real one says what it took
             seen.append((spec.kind, round(first(self.rate)), hw["gain"]))
 
     seen, given = [], ["occupancy", "rtlsdr", "--span", "144M:144.6M", "--every", "5"]

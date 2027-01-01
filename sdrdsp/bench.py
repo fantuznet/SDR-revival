@@ -337,7 +337,7 @@ def summarize(
 
 
 def cmd_bench(args) -> int:
-    from .devices import airspy_rate, check_tuning, driver_settings, parse_spec
+    from .devices import airspy_rate, check_tuning, driver_settings, parse_spec, start_gain
     from .units import parse_hz
 
     freq = parse_hz(args.freq)
@@ -373,7 +373,9 @@ def cmd_bench(args) -> int:
             rate = airspy_rate(spec.soapy_args())
         else:
             rate = dev.default_rate
-        gain = dev.default_gain if args.gain is None else args.gain
+        gain = args.gain
+        if gain is None:
+            gain = start_gain(spec.kind, freq - rate / 2, freq + rate / 2)
         # Setting a bias tee does not extend the radio's tuning range.
         try:
             settings = driver_settings(settings)
