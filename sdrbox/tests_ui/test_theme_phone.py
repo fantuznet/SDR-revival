@@ -136,7 +136,9 @@ def test_night_gives_off_red_light_only(server):
                         break
                     pg.wait_for_timeout(500)
                 else:
-                    raise AssertionError(f"{path}, {part}: nothing to read at {pg.evaluate('scrollY')} px")
+                    raise AssertionError(
+                        f"{path}, {part}: nothing to read at {pg.evaluate('scrollY')} px"
+                    )
                 pg.mouse.wheel(0, 1500)
                 pg.wait_for_timeout(500)
         # A dialog lies above the page, and above what makes the page red.
