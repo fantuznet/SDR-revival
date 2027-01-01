@@ -1143,3 +1143,10 @@ def test_listening_is_said_only_where_the_receive_notes_say_it():
         )
         for word in words[code]:
             assert word.lower() in said.lower() and word.lower() in notes.lower()
+
+
+@pytest.mark.parametrize("hz", [26.965e6, 27.235e6, 27.405e6])
+def test_cb_is_never_a_band_to_transmit_on(hz):
+    """A CB call sign does not make an amateur transmitter a CB set (docs/cb-radio.md)."""
+    with pytest.raises(bands.TxNotAllowed, match="not inside one allowed band"):
+        bands.check_tx(hz, hz, 10e3, bands.DEFAULT_TX_BANDS)

@@ -65,6 +65,9 @@ features:
   watch-70cm: {label: "Watch 70 cm calling 446.000 MHz (signal events)", freq: 446M}
   acars:      {label: "Aircraft messages (ACARS 130.0-131.6 MHz, acarsdec)", freq: 131.55M,
                fields: {channels: [130.025M, 130.45M, 131.125M, 131.55M]}}
+  # Channel 9 is mostly used in AM there; packet on channel 24 is a habit of Central Europe.
+  watch-cb:   {label: "Watch CB channel 9, 27.065 MHz AM (signal events)", fields: {mode: am}}
+  cb-packet:  null
   # Experiments: sdrdsp has the same frequencies (sdrdsp/inventions/local.py).
   invent-tetra:        {freq: 460M}
   invent-dmr:          {freq: 443M}

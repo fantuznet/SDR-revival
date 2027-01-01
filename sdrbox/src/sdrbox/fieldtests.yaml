@@ -1311,3 +1311,16 @@ tests:
       - {id: back, line: "The computer of the box goes", text: "The computer of the box goes off and on again: the wall says so, and goes on by itself."}
       - {id: daily, line: "An aircraft that comes every day", text: "An aircraft that comes every day: its visits in Tracks agree with its timetable."}
       - {id: quick, line: "On a log of 30 days", text: "On a log of 30 days the visits of a busy sender appear within a few seconds."}
+  - id: cb-radio
+    issue: 632
+    area: decoders
+    title: CB radio and packet radio at 27 MHz
+    needs: an antenna for 27 MHz
+    with: [rtlsdr, airspy, hackrf]
+    doc: cb-radio.md
+    checks:
+      - {id: voice, line: "OpenWebRX+ profile cb", text: "In OpenWebRX+ with the profile cb a CB station is heard, on the channel it says it uses."}
+      - {id: watch, line: "Quick start \"Watch CB channel 9\"", text: "The quick start “Watch CB channel 9” notes a signal, and stays quiet without one."}
+      - {id: packet, line: "A packet on channel 24 or 25", text: "The quick start “CB packet radio” reads a packet on channel 24 or 25, and it stands in the message log."}
+      - {id: owrx, line: "The same packet is read by OpenWebRX+", text: "OpenWebRX+ with the profile cb-data reads the same packet."}
+      - {id: overload, line: "Short-wave broadcast does not overload", with: [rtlsdr, airspy], text: "With the CB antenna, short-wave broadcast does not overload the radio at 27 MHz."}

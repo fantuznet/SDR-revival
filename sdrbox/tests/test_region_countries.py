@@ -2,8 +2,8 @@
 
 import pytest
 
+from sdrbox import capabilities, gain, gainmodel, hamwx, openwebrx, regions, survey
 from sdrbox import config as cfg
-from sdrbox import gain, gainmodel, hamwx, openwebrx, regions, survey
 
 
 def conf(**sections):
@@ -103,3 +103,20 @@ def test_a_local_file_can_do_it_for_one_country(tmp_path, monkeypatch):
         (tmp_path / "itu3.yaml").write_text(text + f"  {bad}\n")
         with pytest.raises(regions.ConfigError, match="malformed region"):
             regions.known()
+
+
+@pytest.mark.parametrize("country, mode", [("CH", "nbfm"), ("US", "am"), ("JP", None)])
+def test_cb_quick_starts_by_country(country, mode):
+    offered = {f.id: f for f in capabilities.features_for(there(country))}
+    watch = offered.get("watch-cb")
+    assert (watch and watch.fields["mode"]) == mode
+    assert ("cb-packet" in offered) is (country == "CH")
+
+
+def test_cb_data_channels_in_switzerland():
+    swiss = conf(regions=["CH"])
+    prof = openwebrx.section_for(swiss).profiles["cb-data"]
+    assert (prof.low, prof.start_freq, prof.high) == (27_205_000, 27_235_000, 27_255_000)
+    assert prof.start_mod == "packet" and prof.group == "pmr"
+    assert "cb" in survey.local_bands(swiss)
+    assert "cb-data" not in openwebrx.section_for(conf(regions=["US"])).profiles

@@ -154,9 +154,9 @@ So far this ran on made-up radios only
 ### Bands for the noise check
 
 Each radio always checks the band of its own job. **Bands for the noise
-check** adds any of 32 presets, in groups: broadcast (FM, DAB+), aviation
+check** adds any of 33 presets, in groups: broadcast (FM, DAB+), aviation
 and marine (airband, ACARS/VDL2, marine VHF, AIS, ADS-B), amateur (6 m,
-4 m, 2 m, 70 cm, 23 cm, 13 cm), utility and ISM (PMR446, 433 MHz, 868 MHz,
+4 m, 2 m, 70 cm, 23 cm, 13 cm), utility and ISM (CB, PMR446, 433 MHz, 868 MHz,
 pagers, 2.4 GHz) and satellites (Meteor/NOAA weather 137 MHz, amateur
 satellites and the ISS on 2 m and 70 cm, GPS L1, GLONASS L1, Inmarsat,
 Iridium, HRPT) and digital networks (TETRAPOL, which is Polycom and INPT, TETRA and DMR; levels
@@ -211,7 +211,7 @@ and does not run an automatic gain search between bands.
 1. In **New survey** choose **Only a noise check** on a free receiver.
    Verify the [antenna power settings](bias-tee.md) first. Tick **noise check**
    and choose bands under **Bands for the noise check**. For a first pass try
-   FM, 2 m, 70 cm and ADS-B. For 27 MHz add `27` under **extra bands**.
+   FM, 2 m, 70 cm and ADS-B. For 27 MHz choose CB.
 2. Press **Start survey**. When finished, take **Survey JSON** from
    [Earlier surveys](#reviewing-and-downloading-a-survey) and keep it private.
    Repeat with the other antenna or box. Record which input is A and which

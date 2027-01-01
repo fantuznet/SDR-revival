@@ -61,6 +61,7 @@ Start with the task at hand, or look for a topic in the [list of all pages](#all
 | [bladerf.md](bladerf.md) | **bladeRF x40 and x115 with an XB-200**: cables, clock, first test, sending and receiving at once |
 | [sdrplay.md](sdrplay.md) | **SDRplay RSP**: the program of its maker that you install by hand, inputs, rates, gain and bias tee |
 | [more-radios.md](more-radios.md) | **More radio models**: which ones work, which could come next and what each needs, which one to buy |
+| [cb-radio.md](cb-radio.md) | **CB radio, 27 MHz**: listening and packet radio, which radio reaches it and which antenna it takes, what Swiss rules say about sending data there. The box never transmits on CB |
 | [ais-acars.md](ais-acars.md) | Ships (AIS-catcher) and aircraft messages (acarsdec) on any of the radios |
 | [bias-tee.md](bias-tee.md) | **Bias tee (antenna port power)**: which of the radios has one (voltage, current, revision), `bias_tee:` on a radio or a station, how every job gets it, safety with DC-shorted antennas |
 | [rf-frontend.md](rf-frontend.md) | Antennas and which radio gets which, filters, LNAs and bias tee, input limits, ADS-B near an airport, dish converters, scope and logic analyzer, TX guard, 10 MHz reference, grounding, interference, heat |

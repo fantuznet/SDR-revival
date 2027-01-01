@@ -35,6 +35,10 @@ tx: >-
 profiles:
   radiosonde: {name: "Radiosondes 400-406 MHz (MeteoSwiss, Payerne)", low: 400M, high: 406M,
                start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
+  # Packet radio on CB: OFCOM's page on CB (state of 2013) recommends channels 20 to
+  # 25 for data, 24 for packet contacts and 25 for links (docs/cb-radio.md).
+  cb-data:    {name: "CB data channels 20-25 (packet radio)", low: 27.205M, high: 27.255M,
+               start_freq: 27.235M, start_mod: packet, tuning_step: 10000, group: pmr}
   dcf77:      {name: "DCF77 time signal 77.5 kHz", low: 70k, high: 85k, start_freq: 77.5k,
                start_mod: am, tuning_step: 100, group: utility}
 presets:
@@ -44,6 +48,10 @@ presets:
   - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
   - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
   - {name: APRS, freq: 144.8M, how: "decoder direwolf"}
+  - {name: CB radio (voice), freq: 26.965M-27.405M, how: "profile cb, or quick start watch-cb (channel 9)",
+     note: "needs an antenna for 27 MHz (docs/cb-radio.md); 24 MHz and up needs no converter"}
+  - {name: CB packet radio, freq: 27.235M, how: "decoder direwolf, or profile cb-data",
+     note: "channel 24, link channel 25 on 27.245 MHz; receive only, this box never sends on CB"}
   - {name: FM and DAB+ broadcast, freq: 87.5M-108M, how: "profile fm"}
   - {name: DCF77 clock reference, freq: 77.5k, how: "profile dcf77 (SpyVerter or direct sampling)",
      note: "carrier steered by an atomic clock; usable to measure ppm on HF-capable setups"}

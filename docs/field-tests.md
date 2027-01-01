@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-31: 49 of 437 points proven.
+Compared with the issues on 2026-12-31: 49 of 442 points proven.
 
 ### The computer and its radios
 
@@ -666,6 +666,18 @@ It takes a Feather RP2040 RFM69 and a BME280 board with their cable, and an ante
 - [ ] The spectrum view shows its signal in the middle of 868.35 MHz, less than 200 kHz wide.
 - [ ] From the balcony or the garden it reaches the box for a day with few gaps.
 - [ ] Its small cable pulled out and put back: three blinks, then it goes on by itself.
+
+#### CB radio and packet radio at 27 MHz
+
+[Issue 632](https://github.com/fantuznet/sdr-revival/issues/632) · 0 of 5 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](cb-radio.md)
+
+It takes an antenna for 27 MHz.
+
+- [ ] In OpenWebRX+ with the profile cb a CB station is heard, on the channel it says it uses.
+- [ ] The quick start “Watch CB channel 9” notes a signal, and stays quiet without one.
+- [ ] The quick start “CB packet radio” reads a packet on channel 24 or 25, and it stands in the message log.
+- [ ] OpenWebRX+ with the profile cb-data reads the same packet.
+- [ ] With the CB antenna, short-wave broadcast does not overload the radio at 27 MHz.
 
 ### Antennas, maps and direction finding
 

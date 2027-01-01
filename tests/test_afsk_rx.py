@@ -155,6 +155,17 @@ def test_nbfm_iq_off_centre():
     assert texts(got) == texts(afsk_rx.decode_audio(audio, RATE))
 
 
+@pytest.mark.parametrize("deviation", [1500, 2000])
+def test_cb_packet_with_its_small_deviation(deviation):
+    """CB has channels of 10 kHz, so less deviation than APRS on 2 m (docs/cb-radio.md)."""
+    frames = [afsk.ax25_frame("CH1AAA", "BEACON", "Mailbox on channel 24")]
+    audio = bell202(frames)
+    phase = 2 * np.pi * deviation / np.abs(audio).max() * np.cumsum(audio) / RATE
+    noise = np.random.default_rng(5).normal(size=(2, phase.size)) * 0.05
+    iq = (np.exp(1j * phase) + noise[0] + 1j * noise[1]).astype(np.complex64)
+    assert texts(afsk_rx.decode_iq(iq, RATE)) == ["Mailbox on channel 24"]
+
+
 def test_files_sigmf_and_wav_in_blocks_find_a_frame_on_the_edge_once(tmp_path, monkeypatch):
     frames = [afsk.ax25_frame("N0CALL-9", "APRS", f">frame {i}") for i in range(6)]
     audio = bell202(frames)
