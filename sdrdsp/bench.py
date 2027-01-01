@@ -185,6 +185,9 @@ def stream_soapy(
             soapy_driver(args), gain, lambda db: sdr.setGain(rx, 0, db), set_named, known
         )
     else:
+        if soapy_driver(args) == "hackrf" and any(k.lower() == "amp" for k in gainenv.from_env()):
+            # its amplifier does not follow a name alone (gainenv.py)
+            sdr.setGain(rx, 0, float(gainenv.hackrf_total(0, gainenv.from_env())))
         stages = gainenv.apply(set_named, known=known)
     stream = sdr.setupStream(rx, soapy.SOAPY_SDR_CF32)
     mtu = int(sdr.getStreamMTU(stream))

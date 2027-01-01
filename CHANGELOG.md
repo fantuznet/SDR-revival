@@ -21,6 +21,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- A HackRF's receive amplifier is off when the gain stages say `AMP=0`, also with an overall gain of
+  52 dB or more, and on when they say so at a lower one. It stayed on before, and for the next
+  programs too. On a HackRF with a broken amplifier that cost about 30 dB, measured on a real one
+  with the old and the new code
+  ([#646](https://github.com/fantuznet/SDR-revival/issues/646)).
 - **People** on the System page: a press on a button while another change was on its way to the box was ignored without a
   word, so somebody could stay switched on. It now waits for its turn. Found by a browser test on a slow computer.
 - Release notes: the heading of a callout, such as `[!IMPORTANT]`, stays on its own line, or GitHub shows it as text.
