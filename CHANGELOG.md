@@ -11,6 +11,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.31.0] - 2027-01-01
+
+[SDR box v0.31.0](docs/releases/v0.31.0.md) repairs seven faults that a night with a real RTL-SDR, Airspy R2
+and HackRF One showed, among them passes of the ISS with a readable picture that were called empty.
+It adds logins for people who share a box, five new views and updates with `apt upgrade`. These
+have run with simulated radios only.
+
 ### Added
 
 - [bladeRF Classic receive qualification](tools/bladerf/README.md) checks USB continuity
@@ -140,7 +149,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   columns when the Decoders page shrinks to a phone viewport.
 - A press on a page tab counts when the row of tabs changes its size at that moment. It could move
   the tab away from under the finger or pointer, so that no page opened.
-- The planner names the ISS picture event until 8 January 2027, 16:30 UTC, as last announced.
 - A program whose radio driver does not come back on closing ends itself after a minute, says where it
   stood, and so frees the radio. One run on Windows had kept its radio until it was ended by hand.
 - `pip install` brings the list of weather satellites at 1.7 GHz, which was missing in the package.

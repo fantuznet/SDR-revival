@@ -5,14 +5,18 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.30.0 priorities
+## v0.31.0 priorities
 
-[SDR box v0.30.0](releases/v0.30.0.md) tells Home Assistant what the box hears, reports on each
-week and records the weather satellites at 1.7 GHz. Like most of v0.29.0, this has run with simulated
-radios only. Records from real ones come first.
+[SDR box v0.31.0](releases/v0.31.0.md) repairs what the first night of tests with three real
+radios showed, and adds logins, five views and the apt repository. The new views and the logins have run with
+simulated radios only. Records from real ones come first.
 
 | Area | Software check | Field follow-up |
 | --- | --- | --- |
+| [Logins and roles](accounts.md) | Every address of the dashboard against every role, with simulated radios and transmitters. | Share [an installed box](https://github.com/fantuznet/SDR-revival/issues/615) with a second person. |
+| [Band occupancy](band-occupancy.md), [side by side](side-by-side.md), [radio history](monitoring.md#radio-history), [wall view](kiosk.md#wall-view) | Made-up signals and simulated radios. | Watch [a real band for a day](https://github.com/fantuznet/SDR-revival/issues/611), compare [two antennas](https://github.com/fantuznet/SDR-revival/issues/612), keep [a week of history](https://github.com/fantuznet/SDR-revival/issues/613) and use [a real screen](https://github.com/fantuznet/SDR-revival/issues/614). |
+| [Apt repository](apt-repository.md) | Signature and checksums of the published site. | Update a real box with `apt upgrade`. |
+| [Helix antenna](helix-antenna.md) and its [printed holder](helix-holder/README.md) | An antenna simulation, and the shapes on the computer. | [Print, build and measure](https://github.com/fantuznet/SDR-revival/issues/609) one. |
 | [Home Assistant and OpenWebRX+ decodes](home-assistant.md) | A real broker and Home Assistant in containers, made-up decodes through OpenWebRX+'s own parsers. | Run it [for a day at home](https://github.com/fantuznet/SDR-revival/issues/589), with a real sensor and real FT8. |
 | [Weather satellites at 1.7 GHz](weather-satellites.md) | Made-up signals of all six kinds, decoded by SatDump. | Aim [a helix or a dish](https://github.com/fantuznet/SDR-revival/issues/595) at Elektro-L3 and MetOp. |
 | Two small boards | The [weather sensor's](../firmware/weather-868/README.md) signal, calculated and read by rtl_433; the [signal generator](signal-generator.md) against a simulated chip. | Build the [sensor](https://github.com/fantuznet/SDR-revival/issues/590) and the [generator](https://github.com/fantuznet/SDR-revival/issues/591). |
@@ -78,6 +82,11 @@ The [hardware milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
 tracks receiver and endurance records. Mobile geolocation, bearings from
 a real direction finder, conducted band-edge measurements and the voltage
 checks that remain need field evidence.
+
+## Baseline in v0.30.0
+
+[SDR box v0.30.0](releases/v0.30.0.md) tells Home Assistant what the box hears, takes the decodes of
+OpenWebRX+ into its log, reports on each week and records the weather satellites at 1.7 GHz.
 
 ## Baseline in v0.29.0
 
