@@ -12,7 +12,8 @@ An inactive service or missing optional package is useful information. No change
 
 ```bash
 uname -srmo
-dpkg-query -W sdr-box sdrbox sdrdsp airspy libairspy0 python3-soapysdr 'soapysdr*-module-airspy'
+dpkg-query -W sdr-box sdrbox sdrdsp
+dpkg-query -W airspy libairspy0 python3-soapysdr 'soapysdr*-module-airspy'
 systemctl is-active sdrbox
 ```
 
