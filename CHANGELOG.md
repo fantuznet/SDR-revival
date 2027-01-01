@@ -11,7 +11,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- Release notes: the heading of a callout, such as `[!IMPORTANT]`, stays on its own line, or GitHub shows it as text.
 
 ## [0.31.0] - 2027-01-01
 

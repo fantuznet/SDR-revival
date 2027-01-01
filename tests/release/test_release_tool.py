@@ -207,7 +207,7 @@ class Notes(unittest.TestCase):
         md = (
             "A wrapped\nparagraph.\n\n- item one\n  continues\n- item two\n\n"
             "| a | b |\n| --- | --- |\n\n```sh\nline 1\nline 2\n```\n\n"
-            "> quote\n> goes on\n\n## Heading\nText"
+            "> quote\n> goes on\n\n> [!NOTE]\n> first\n> second\n\n## Heading\nText"
         )
         out = release.unwrap(md)
         self.assertIn("A wrapped paragraph.", out)
@@ -215,6 +215,7 @@ class Notes(unittest.TestCase):
         self.assertIn("| a | b |\n| --- | --- |", out)
         self.assertIn("line 1\nline 2", out)
         self.assertIn("> quote goes on", out)
+        self.assertIn("> [!NOTE]\n> first second", out)
         self.assertIn("## Heading\nText", out)
 
     def test_curated_notes_win(self):
