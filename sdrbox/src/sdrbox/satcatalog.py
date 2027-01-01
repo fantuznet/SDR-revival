@@ -40,7 +40,7 @@ MODES = {
 DOPPLER = 2.6e-5  # most that a satellite of the Earth moves its frequency
 SIGNAL_HZ = 8e3  # half of the widest signal, and the transmitter's own offset
 BESIDE_HZ = 22e3  # a signal is kept at least this far from the middle
-PASSBAND = 0.4  # of the channel that sdrdsp records is flat, to each side
+PASSBAND = 0.35  # of the channel that sdrdsp records is flat, to each side (6 dB down at 0.4)
 CHANNELS = (125e3, 200e3, 250e3, 400e3, 500e3)
 MAX_ADDED = 200
 

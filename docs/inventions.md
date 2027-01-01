@@ -1922,7 +1922,9 @@ the power at the mirrored offset; phase noise is the mean level 1, 10 and
 dB above their neighbourhood. Each check passes or warns against a
 threshold (2 ppm, 30 dB image rejection, −80 dBc/Hz at 10 kHz, a DC spike
 under −20 dBFS, no clipping). A figure that only shows the noise around a weak
-carrier is `unknown`, and the verdict `incomplete`. The simulation with 1.2 ppm, a 0.3 dB / 1.5° IQ
+carrier is `unknown`, and the verdict `incomplete`. So is a poor image rejection of a carrier
+below −35 dBFS: that is only a few steps of an 8-bit converter, and a healthy HackRF then
+showed a ghost 2 dB below the 120 MHz harmonic of its GPSDO. More gain helps. The simulation with 1.2 ppm, a 0.3 dB / 1.5° IQ
 imbalance (33.3 dB rejection), known phase noise and a spur gets all of
 them to within 0.02 ppm, 1.5 dB and 2 dB.
 

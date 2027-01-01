@@ -157,9 +157,26 @@ def _cut(
         yield (y * np.exp(-2j * np.pi * np.mod(back, 1.0))).astype(np.complex64)
 
 
+def noise_shape(looks: np.ndarray, bin_hz: float) -> tuple[np.ndarray, np.ndarray]:
+    """(Hz from the middle, share of the noise) of a recording, from spectra spread over
+    it: 1 where the noise is flat, less towards the edges, where the recorder's filter
+    takes it away.
+
+    The median leaves out what is there for less than half of the time. From the middle
+    outwards the share only falls, so a signal that stays is not taken for noise either."""
+    power = np.median(looks, axis=0).astype(np.float64)
+    n = power.size
+    level = np.convolve(power, np.ones(3) / 3, "same")
+    level = np.minimum(level / (float(np.median(level[n // 4 : 3 * n // 4])) or 1.0), 1.0)
+    low, high = level[: n // 2][::-1], level[n // 2 :]
+    share = np.concatenate((np.minimum.accumulate(low)[::-1], np.minimum.accumulate(high)))
+    return (np.arange(n) - n // 2) * bin_hz, np.maximum(share, 1e-4)
+
+
 def centre(source, out, freq: float, doppler: Doppler | None = None) -> dict:
     """Cut the transmitter's channel out of a recording into `out` (ci16, about
-    48 kS/s), its Doppler shift taken off. Returns {path, rate, samples}."""
+    48 kS/s), its Doppler shift taken off. Returns {path, rate, samples, noise}, with
+    `noise(hz)` the share of the noise that the recorder let through at a frequency."""
     doppler = doppler or Doppler()
     data, meta = sigmf_io.paths(Path(out).absolute())
     if data.exists() or meta.exists():
@@ -180,7 +197,12 @@ def centre(source, out, freq: float, doppler: Doppler | None = None) -> dict:
                 f"({middle / 1e6:.4f} MHz, {rate / 1e3:.0f} kHz wide)"
             )
         bps = sigmf_io.DATATYPES[datatype][0]
-        constant = iqscan.spectrum(iq, 0, count, bps, datatype, rate)[2]
+        looks, means = zip(*iqscan.looks(iq, 0, count, bps, datatype, rate), strict=True)
+        constant = np.complex64(np.mean(means))
+        away, share = noise_shape(np.array(looks), rate / looks[0].size)
+
+        def noise(hz):
+            return np.interp(np.asarray(hz) - middle, away, share)
 
         def pieces(limit):
             return _cut(
@@ -226,7 +248,7 @@ def centre(source, out, freq: float, doppler: Doppler | None = None) -> dict:
             data.unlink(missing_ok=True)
             meta.unlink(missing_ok=True)
             raise
-    return {"path": str(meta), "rate": out_rate, "samples": length}
+    return {"path": str(meta), "rate": out_rate, "samples": length, "noise": noise}
 
 
 class Channel:
@@ -268,8 +290,11 @@ class Signal:
     levels: list[float]  # one value every LOOK_S seconds
 
 
-def listen(channel: Channel, freq: float, doppler: Doppler) -> Signal:
-    """Every LOOK_S seconds: is there a signal, how strong and where?"""
+def listen(channel: Channel, freq: float, doppler: Doppler, noise=None) -> Signal:
+    """Every LOOK_S seconds: is there a signal, how strong and where?
+
+    `noise` as from `centre`: noise that falls towards the edge of the recording would
+    count as a signal on its other side (#626)."""
     size = round(LOOK_S * channel.rate)
     window = np.hanning(NFFT).astype(np.float32)
     hz = np.fft.fftshift(np.fft.fftfreq(NFFT, 1 / channel.rate))
@@ -282,6 +307,8 @@ def listen(channel: Channel, freq: float, doppler: Doppler) -> Signal:
         rows = x.size // NFFT
         p = fastfft.power(x[: rows * NFFT].reshape(rows, NFFT) * window).mean(axis=0)
         p = np.fft.fftshift(p)[inside].astype(np.float64)
+        if noise is not None:
+            p /= noise(freq * (1 + doppler.at(a / channel.rate + LOOK_S / 2)) + hz)
         floor = float(np.percentile(p, 30)) or 1e-20
         over = np.maximum(p / floor - 1, 0)
         over[over < 0.35] = 0  # the average of 2 s of noise varies less than this
@@ -414,7 +441,7 @@ def decode(source, out, links, doppler: Doppler | None = None, keep: bool = Fals
                 base = folder / f"channel-{key / 1e3:.0f}k"
                 cut = centre(source, base, link.freq, doppler)
                 channel = Channel(cut["path"])
-                done[key] = (channel, listen(channel, link.freq, doppler), cut)
+                done[key] = (channel, listen(channel, link.freq, doppler, cut["noise"]), cut)
             channel, signal, _ = done[key]
             results.append(_one(channel, signal, link, folder, began, rows))
     finally:

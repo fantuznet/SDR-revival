@@ -211,6 +211,17 @@ def _with_heartbeat(receivers, meter):
     return report
 
 
+def _center(args, spec, freq, rate, width):
+    """Where to tune for one channel: as told with --center, or beside the radio's own constant."""
+    from .devices import beside
+
+    if args.center:
+        return parse_hz(args.center)
+    if spec.kind == "file":
+        return freq
+    return beside(spec.kind, freq, rate or spec.device.default_rate, width)
+
+
 def cmd_rx(args):
     from gnuradio import gr
 
@@ -221,17 +232,18 @@ def cmd_rx(args):
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
-    center = parse_hz(args.center) if args.center else None
+    rate = parse_hz(args.rate) if args.rate else None
+    center = _center(args, spec, freq, rate, 2 * MODES[args.mode][1])
     src = open_source(
         spec,
-        freq=center or freq,
-        rate=parse_hz(args.rate) if args.rate else None,
+        freq=center,
+        rate=rate,
         gain=args.gain,
         agc=args.agc,
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
         ppm=args.ppm,
-        used=2 * (abs(freq - (center or freq)) + MODES[args.mode][1]),
+        used=2 * (abs(freq - center) + MODES[args.mode][1]),
         throttle=args.realtime or args.out.startswith("audio") or args.out.startswith("udp"),
     )
     offset = freq - src.center
@@ -312,7 +324,6 @@ def cmd_iq(args):
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
-    center = parse_hz(args.center) if args.center else None
     out_rate = parse_hz(args.channel)
     fd = sample_fd(fd_number(args.out))
     if spec.kind == "airspy" and args.rate == "native":
@@ -321,15 +332,16 @@ def cmd_iq(args):
         rate = airspy_rate(spec.soapy_args())
     else:
         rate = parse_hz(args.rate) if args.rate else None
+    center = _center(args, spec, freq, rate, out_rate)
     src = open_source(
         spec,
-        freq=center or freq,
+        freq=center,
         rate=rate,
         gain=args.gain,
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
         ppm=args.ppm,
-        used=2 * abs(freq - (center or freq)) + out_rate,
+        used=2 * abs(freq - center) + out_rate,
         throttle=args.realtime,
     )
     tb = gr.top_block("sdrdsp iq")
@@ -816,7 +828,9 @@ def build_parser(only: str | None = None) -> argparse.ArgumentParser:
     hw(rx)
     rx.add_argument("mode", choices=["wbfm", "nbfm", "am"])
     rx.add_argument(
-        "--center", help="tune here and pick freq out of the band (several channels per device)"
+        "--center",
+        help="tune here and pick freq out of the band (several channels per device). Without it a "
+        "HackRF, bladeRF or SDRplay is tuned beside freq, away from its own constant",
     )
     rx.add_argument("--agc", action="store_true", help="device AGC instead of fixed gain")
     rx.add_argument("--squelch", type=float, help="squelch level in dB, e.g. -50")

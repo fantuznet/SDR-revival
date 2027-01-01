@@ -31,7 +31,7 @@ case "$tool" in
         echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF"
         echo "Bus 004 Device 003: ID 2cf0:5246 Nuand LLC bladeRF" ;;
       zero:2cf0:5246|pass:2cf0:5246|mixed:2cf0:5246|j62-*:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
-      fail:0bda:2838) echo "Bus 001 Device 004: ID 0bda:2838 Realtek RTL2838UHIDIR" ;;
+      fail:0bda:2838|rtl-*:0bda:2838) echo "Bus 001 Device 004: ID 0bda:2838 Realtek RTL2838UHIDIR" ;;
       fail:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
       *) exit 1 ;;                                            # fail: Airspy and HackRF missing
     esac ;;
@@ -42,6 +42,13 @@ case "$tool" in
       echo "  1:  Nooelec, NESDR SMArt v5, SN: 00000002"
     else
       echo "Found Rafael Micro R820T tuner"
+      if [[ " $* " == *" -s "* ]]; then  # a stream, until the time is up
+        echo "Reading samples in async mode..."
+        [[ $scenario == rtl-start* ]] && echo "lost at least 40 bytes"
+        [[ $scenario == rtl-start-twice ]] && echo "lost at least 64 bytes"
+        [[ $scenario == rtl-late ]] && { sleep 1.5; echo "lost at least 512 bytes"; }
+        sleep 3
+      fi
     fi ;;
   rtl_sdr)
     n=$(argval -n "$@"); out="${!#}"

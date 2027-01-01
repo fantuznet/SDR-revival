@@ -43,6 +43,10 @@ META = {
     ],
 }
 
+# Below this a carrier is only a few steps of an 8-bit converter high. I and Q then see it
+# with a gain of their own, which depends on where their offset sits between two steps, and
+# a healthy HackRF shows a ghost almost as strong as the carrier (issue 313).
+WEAK_DBFS = -35.0
 LIMITS = {"ppm": 2.0, "image_rejection_db": 30.0, "dc_spike_dbfs": -20.0, "phase_noise_10k": -80.0}
 
 CLEAN_SHARE = 0.5  # of the power within 100 kHz of a carrier that is the carrier itself
@@ -120,7 +124,8 @@ def check(x: np.ndarray, rate: float, centre: float = 0.0, ref_hz: float | None 
         out["image_rejection_db"] = 10 * math.log10(carrier / img_floor)
         out["image_below_noise"] = True
     checks["image_rejection_db"] = _grade(
-        out["image_rejection_db"] >= LIMITS["image_rejection_db"], out.get("image_below_noise")
+        out["image_rejection_db"] >= LIMITS["image_rejection_db"],
+        out.get("image_below_noise") or out["carrier_dbfs"] < WEAK_DBFS,
     )
     dc = float(p[np.abs(f) <= 2 * df].max())
     out["dc_spike_db"] = 10 * math.log10(max(dc / floor, 1e-30))
@@ -166,7 +171,9 @@ def check(x: np.ndarray, rate: float, centre: float = 0.0, ref_hz: float | None 
     found = set(checks.values())
     out["verdict"] = "warn" if "warn" in found else "incomplete" if "unknown" in found else "pass"
     if out["verdict"] == "incomplete":
-        out["hint"] = "the noise hides what is marked unknown: use a stronger carrier"
+        out["hint"] = (
+            "the carrier is too weak for what is marked unknown: use more gain or a stronger one"
+        )
     return out
 
 

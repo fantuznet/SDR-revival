@@ -76,36 +76,36 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-31: 49 of 437 points proven.
+Compared with the issues on 2027-01-01: 67 of 437 points proven.
 
 ### The computer and its radios
 
 #### The computer and its USB ports
 
-[Issue 8](https://github.com/fantuznet/sdr-revival/issues/8) · 0 of 4 proven · [how it works](bringup.md#steps-and-pass-marks)
+[Issue 8](https://github.com/fantuznet/sdr-revival/issues/8) · 2 of 4 proven · [how it works](bringup.md#steps-and-pass-marks)
 
 It takes a PC with Debian 13 or Ubuntu 26.04.
 
-- [ ] The host report names processor, memory and USB controllers.
+- [x] The host report names processor, memory and USB controllers. *2026-12-31, Debian 13: Core i5-3470 with 4 threads, 31.3 GB, one USB 3 and two USB 2 controllers*
 - [ ] After the installation “01-install.sh --check” finds nothing missing.
-- [ ] After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised.
+- [x] After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised. *2026-12-31, Debian 13: limit 0, chrony within a millisecond*
 - [ ] Which radio is on which rear port is written down (“lsusb -t”).
 
 #### First run of the RTL-SDR sticks
 
-[Issue 9](https://github.com/fantuznet/sdr-revival/issues/9) · 0 of 4 proven · RTL-SDR · [how it works](bringup.md)
+[Issue 9](https://github.com/fantuznet/sdr-revival/issues/9) · 3 of 4 proven · RTL-SDR · [how it works](bringup.md)
 
 - [ ] Every stick is found, each with a serial number of its own.
-- [ ] “02-check-devices.sh rtlsdr” passes.
-- [ ] The aircraft station shows aircraft in the dashboard and in the message log.
-- [ ] The 433 MHz station decodes sensors.
+- [x] “02-check-devices.sh rtlsdr” passes. *2026-12-31, RTL-SDR: 2.4 MS/s for 60 seconds without a lost sample, with the repaired script*
+- [x] The aircraft station shows aircraft in the dashboard and in the message log. *2026-12-31, RTL-SDR: 6 aircraft in the message log in 20 minutes of a quiet night, and the one in the air in the panel*
+- [x] The 433 MHz station decodes sensors. *2027-01-01, RTL-SDR: 25 messages of two weather sensors in three minutes*
 
 #### First run of the Airspy R2 and the SpyVerter
 
-[Issue 10](https://github.com/fantuznet/sdr-revival/issues/10) · 2 of 4 proven · Airspy R2 / Mini · [how it works](bringup.md)
+[Issue 10](https://github.com/fantuznet/sdr-revival/issues/10) · 3 of 4 proven · Airspy R2 / Mini · [how it works](bringup.md)
 
 - [x] “airspy_info” answers, and the firmware version is written down. *2026-12-20, Airspy R2: firmware v1.0.0-rc10-6*
-- [ ] “02-check-devices.sh airspy” passes.
+- [x] “02-check-devices.sh airspy” passes. *2026-12-31, Airspy R2: 10 MS/s for 60 seconds, 600 million samples in 60.0 s*
 - [ ] Short wave through a SpyVerter works in OpenWebRX+, with its power from the bias tee.
 - [x] The schedule for the Meteor satellites records a real pass. *2026-12-26, Airspy R2: Meteor-M2-3 at 45°, the full 15 minutes, and the radio given back*
 
@@ -191,10 +191,10 @@ It takes a HackRF Pro and an antenna for medium wave.
 
 #### First run of the HackRF One with a PortaPack
 
-[Issue 12](https://github.com/fantuznet/sdr-revival/issues/12) · 0 of 3 proven · HackRF One · [how it works](bringup.md)
+[Issue 12](https://github.com/fantuznet/sdr-revival/issues/12) · 2 of 3 proven · HackRF One · [how it works](bringup.md)
 
-- [ ] In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down.
-- [ ] “02-check-devices.sh hackrf” passes on a USB port of its own.
+- [x] In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down. *2026-12-31, HackRF One: Mayhem v2.4.0, switched to HackRF mode over USB, then 1d50:6089*
+- [x] “02-check-devices.sh hackrf” passes on a USB port of its own. *2026-12-31, HackRF One: 20 MS/s for 60 seconds, slowest second 39.8 MiB/s*
 - [ ] SDR++ and “sdrdsp rx hackrf” receive.
 
 #### All radios at the same time
@@ -310,38 +310,38 @@ It takes an Airspy R2 on stock firmware, a 10 MHz clock, and a small program tha
 
 #### An Airspy R2 at 6 and 4.096 MS/s
 
-[Issue 586](https://github.com/fantuznet/sdr-revival/issues/586) · 0 of 2 proven · Airspy R2 / Mini · [how it works](airspy-families.md#rates-that-the-r2-does-not-list)
+[Issue 586](https://github.com/fantuznet/sdr-revival/issues/586) · 1 of 2 proven · Airspy R2 / Mini · [how it works](airspy-families.md#rates-that-the-r2-does-not-list)
 
 It takes an Airspy R2 on stock firmware, and for one point a 10 MHz clock.
 
 - [ ] At 6 and at 4.096 MS/s a minute has the right number of samples, and no more spurs or noise than at 10 and 2.5 MS/s.
-- [ ] On a 10 MHz clock both rates are exact.
+- [x] On a 10 MHz clock both rates are exact. *2026-12-31, Airspy R2: within 0.025 ppm of a DAB+ transmitter, like 10 and 2.5 MS/s*
 
 #### Station check-up: noise, steady carriers and a leaking 10 MHz clock
 
-[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
+[Issue 453](https://github.com/fantuznet/sdr-revival/issues/453) · 3 of 8 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](checkup.md)
 
 It takes an antenna, and for some points the 10 MHz clock with its cables.
 
 It only receives, and one check takes about half a minute.
 
-- [ ] A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB.
+- [x] A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB. *2026-12-31, RTL-SDR: -106.8 and -107.4 dBFS/Hz, 17 seconds each*
 - [ ] The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power.
 - [ ] On an Airspy that runs from the 10 MHz the panel says that this alone proves nothing. Then again without the 10 MHz cable, after its USB cable was unplugged and plugged in.
-- [ ] A check at 145 MHz and one at 433.5 MHz on a HackRF One.
+- [x] A check at 145 MHz and one at 433.5 MHz on a HackRF One. *2026-12-31, HackRF One: -116.0 and -116.5 dBFS/Hz at gain 48, with the lines of the radio told from those outside*
 - [ ] A switching supply near the antenna, on and off at 145 MHz: the noise or new lines show it.
 - [ ] With the antenna taken off, the lines marked “outside” go away and those marked “radio” stay.
-- [ ] A station pauses for a check from the panel, and goes on afterwards.
+- [x] A station pauses for a check from the panel, and goes on afterwards. *2026-12-31, RTL-SDR: the aircraft station stopped and ran again, two times of two*
 - [ ] How long a check takes on a Raspberry Pi, and how much memory.
 
 #### Radio planner: a radio changes hands
 
-[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 0 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
+[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
 
 It takes a station on the radio, a schedule for the same radio, and for one point a second box.
 
 - [ ] A program of your own gets the Airspy from its station for five minutes. The station and OpenWebRX+ come back after it.
-- [ ] A program that took a radio without booking it is named, with a warning when a run is planned.
+- [x] A program that took a radio without booking it is named, with a warning when a run is planned. *2027-01-01, HackRF One: named as a program that sdrbox does not run, with a warning within 3 seconds of planning a run, gone 8 seconds after the program ended*
 - [ ] A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest.
 - [ ] A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole.
 - [ ] A network watch starts on the free radios, and the one that records joins after its run.
@@ -560,12 +560,12 @@ It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 #### What the Doppler shift of a pass tells
 
-[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 1 of 12 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
+[Issue 454](https://github.com/fantuznet/sdr-revival/issues/454) · 2 of 12 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](amateur-satellites.md#the-doppler-shift)
 
 It takes an antenna for 435 to 438 MHz outdoors, with a view of the sky.
 
 - [x] Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing. *2026-12-27, Airspy R2: ten satellites named, eight of them within 0.7 ppm of their listed frequencies*
-- [ ] In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz.
+- [x] In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz. *2027-01-01, Airspy R2: ISS picture on 437.550 MHz, -211 Hz from the curve and -196 Hz from the decoder*
 - [ ] After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same.
 - [ ] A pass on a radio with its own crystal shows the error that its calibration has.
 - [ ] “Details” says where to tune during a pass, and a second receiver tuned there hears the satellite.
@@ -589,14 +589,14 @@ It takes a patch or helix antenna for 1525 to 1660 MHz with an amplifier, and a 
 
 #### Weather balloon, FM station names and GPS interference
 
-[Issue 294](https://github.com/fantuznet/sdr-revival/issues/294) · 0 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#radiosonde)
+[Issue 294](https://github.com/fantuznet/sdr-revival/issues/294) · 1 of 8 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#radiosonde)
 
 It takes an antenna for 403 MHz, one for FM, and some hours of aircraft.
 
 - [ ] The experiment “radiosonde” hears a balloon at 403 MHz.
 - [ ] The balloon rises on the Map, where SondeHub shows it too.
 - [ ] Its temperature appears after about a minute.
-- [ ] “Find stations” at 98 MHz names the local FM stations within a minute.
+- [x] “Find stations” at 98 MHz names the local FM stations within a minute. *2026-12-31, RTL-SDR: four stations within a minute, the two strong ones with their names*
 - [ ] With the register on the RF map, distances and transmitters look right.
 - [ ] The time of the last scan moves on every few seconds, also on a Raspberry Pi.
 - [ ] GPS interference stays green on a normal day.
@@ -671,7 +671,7 @@ It takes a Feather RP2040 RFM69 and a BME280 board with their cable, and an ante
 
 #### Point page with a real Yagi
 
-[Issue 414](https://github.com/fantuznet/sdr-revival/issues/414) · 0 of 17 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](pointing.md)
+[Issue 414](https://github.com/fantuznet/sdr-revival/issues/414) · 1 of 17 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](pointing.md)
 
 It takes a directional antenna held by hand, a phone, a radio that no station uses.
 
@@ -680,7 +680,7 @@ It takes a directional antenna held by hand, a phone, a radio that no station us
 - [ ] With the antenna at rest on a steady signal the number is steady.
 - [ ] Close to a strong transmitter the page turns the gain down by itself, neither too early nor too late.
 - [ ] A signal with pauses: the meter holds its level between two pulses, and a sweep gives a usable bearing.
-- [ ] Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal.
+- [x] Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal. *2027-01-01, RTL-SDR and HackRF One: 7 kHz beside, the page said 7.0 and 7.1 kHz, and one tap set the meter on the signal*
 - [ ] Android: the needle agrees with a map bearing, and how much the metal of the antenna pulls it.
 - [ ] iPhone: the same, lying flat and held upright.
 - [ ] The phone asks for its motion sensors, and the compass starts after a yes.
@@ -764,7 +764,7 @@ It takes some days of aircraft from the box's own antenna; a second radio, a bal
 
 #### Known senders judge the antenna
 
-[Issue 577](https://github.com/fantuznet/sdr-revival/issues/577) · 0 of 10 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#known-senders)
+[Issue 577](https://github.com/fantuznet/sdr-revival/issues/577) · 1 of 10 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](inventions.md#known-senders)
 
 It takes one radio, and for each check an antenna for that band.
 
@@ -777,15 +777,15 @@ It takes one radio, and for each check an antenna for that band.
 - [ ] After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land.
 - [ ] With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon.
 - [ ] The Inmarsat satellite in the south is heard.
-- [ ] An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right.
+- [x] An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right. *2026-12-31, RTL-SDR: 12 sources, each for the planned seconds*
 
 #### Every band, and one radio for every source in turn
 
-[Issue 520](https://github.com/fantuznet/sdr-revival/issues/520) · 0 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](antenna-survey.md#every-source-in-turn)
+[Issue 520](https://github.com/fantuznet/sdr-revival/issues/520) · 1 of 9 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](antenna-survey.md#every-source-in-turn)
 
 It takes a wideband antenna and a radio for a quarter of an hour; for some checks a second survey after a change.
 
-- [ ] “Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end.
+- [x] “Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end. *2026-12-31, RTL-SDR: 12 sources in 15 minutes, and the aircraft station came back by itself after a second survey*
 - [ ] The seconds under each band agree with the plan, and a change takes a few seconds.
 - [ ] Two surveys with a known change between them: the sentence about the steady senders fits.
 - [ ] A side behind a wall is named for several bands, a side that one antenna misses for one.

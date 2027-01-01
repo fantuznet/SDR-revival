@@ -856,10 +856,12 @@ class SpectrumExtension(Extension):
                 quiet = 0.0
                 while True:
                     item = await asyncio.to_thread(viewer.get, 1.0)
+                    # Ask each time: a busy feed has no quiet second, and uvicorn drops
+                    # what is sent to a closed connection without an error.
+                    if await request.is_disconnected():
+                        return
                     if item is None:
                         quiet += 1.0
-                        if await request.is_disconnected():
-                            return
                         if quiet >= 15:
                             quiet = 0.0
                             yield ": keep-alive\n\n"

@@ -35,7 +35,7 @@ info "USB controllers"
 if have lspci; then
   lspci | grep -i 'usb controller' | sed 's/^/  /'
   n_xhci=$(lspci | grep -ci 'xhci\|usb 3')
-  n_ehci=$(lspci | grep -ci 'ehci\|usb2')
+  n_ehci=$(lspci | grep -ci 'ehci\|usb2\|enhanced host')
   echo "  USB 3 (xHCI) controllers: $n_xhci   USB 2 (EHCI) controllers: $n_ehci"
   [[ $n_xhci -ge 1 ]] || warn "No USB 3 controller: bladeRF limited to about 8 to 10 MS/s; a PCIe USB 3 card fixes this"
 else

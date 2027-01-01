@@ -17,7 +17,7 @@
 #   proven  only when the issue says so: {date, with, said}
 # `python3 scripts/ci/field_tests.py compare` compares this file with the issues.
 # An id is stored with the results on a box, so it never changes and is never reused.
-checked: 2026-12-31
+checked: 2027-01-01
 
 areas:
   radios: The computer and its radios
@@ -43,9 +43,15 @@ tests:
     with: []
     doc: bringup.md#steps-and-pass-marks
     checks:
-      - {id: report, line: "./scripts/00-host-report.sh", text: "The host report names processor, memory and USB controllers."}
+      - id: report
+        line: "./scripts/00-host-report.sh"
+        text: "The host report names processor, memory and USB controllers."
+        proven: {date: 2026-12-31, with: Debian 13, said: "Core i5-3470 with 4 threads, 31.3 GB, one USB 3 and two USB 2 controllers"}
       - {id: install, line: "Install on Debian 13", text: "After the installation “01-install.sh --check” finds nothing missing."}
-      - {id: workstation, line: "04-workstation.sh", text: "After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised."}
+      - id: workstation
+        line: "04-workstation.sh"
+        text: "After “04-workstation.sh” the USB buffer limit is 0 and the computer's clock is synchronised."
+        proven: {date: 2026-12-31, with: Debian 13, said: "limit 0, chrony within a millisecond"}
       - {id: ports, line: "Note which rear port", text: "Which radio is on which rear port is written down (“lsusb -t”)."}
   - id: rtlsdr
     issue: 9
@@ -55,9 +61,18 @@ tests:
     doc: bringup.md
     checks:
       - {id: serials, line: "Both detected", text: "Every stick is found, each with a serial number of its own."}
-      - {id: device, line: "./scripts/02-check-devices.sh rtlsdr", text: "“02-check-devices.sh rtlsdr” passes."}
-      - {id: aircraft, line: "adsb station", text: "The aircraft station shows aircraft in the dashboard and in the message log."}
-      - {id: sensors, line: "ism station", text: "The 433 MHz station decodes sensors."}
+      - id: device
+        line: "./scripts/02-check-devices.sh rtlsdr"
+        text: "“02-check-devices.sh rtlsdr” passes."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "2.4 MS/s for 60 seconds without a lost sample, with the repaired script"}
+      - id: aircraft
+        line: "adsb station"
+        text: "The aircraft station shows aircraft in the dashboard and in the message log."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "6 aircraft in the message log in 20 minutes of a quiet night, and the one in the air in the panel"}
+      - id: sensors
+        line: "ism station"
+        text: "The 433 MHz station decodes sensors."
+        proven: {date: 2027-01-01, with: RTL-SDR, said: "25 messages of two weather sensors in three minutes"}
   - id: airspy
     issue: 10
     area: radios
@@ -69,7 +84,10 @@ tests:
         line: "airspy_info"
         text: "“airspy_info” answers, and the firmware version is written down."
         proven: {date: 2026-12-20, with: Airspy R2, said: "firmware v1.0.0-rc10-6"}
-      - {id: device, line: "./scripts/02-check-devices.sh airspy", text: "“02-check-devices.sh airspy” passes."}
+      - id: device
+        line: "./scripts/02-check-devices.sh airspy"
+        text: "“02-check-devices.sh airspy” passes."
+        proven: {date: 2026-12-31, with: Airspy R2, said: "10 MS/s for 60 seconds, 600 million samples in 60.0 s"}
       - {id: spyverter, line: "HF via SpyVerter", text: "Short wave through a SpyVerter works in OpenWebRX+, with its power from the bias tee."}
       - id: meteor
         line: "Meteor recorder"
@@ -171,8 +189,14 @@ tests:
     doc: bringup.md
     other: ["Do not flash stock"]
     checks:
-      - {id: mode, line: "Mayhem version noted", text: "In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down."}
-      - {id: device, line: "./scripts/02-check-devices.sh hackrf", text: "“02-check-devices.sh hackrf” passes on a USB port of its own."}
+      - id: mode
+        line: "Mayhem version noted"
+        text: "In its HackRF mode the PC sees the radio as 1d50:6089, and the Mayhem version is written down."
+        proven: {date: 2026-12-31, with: HackRF One, said: "Mayhem v2.4.0, switched to HackRF mode over USB, then 1d50:6089"}
+      - id: device
+        line: "./scripts/02-check-devices.sh hackrf"
+        text: "“02-check-devices.sh hackrf” passes on a USB port of its own."
+        proven: {date: 2026-12-31, with: HackRF One, said: "20 MS/s for 60 seconds, slowest second 39.8 MiB/s"}
       - {id: listen, line: "SDR++ and sdrdsp rx", text: "SDR++ and “sdrdsp rx hackrf” receive."}
   - id: together
     issue: 13
@@ -371,7 +395,10 @@ tests:
     other: ["If good"]
     checks:
       - {id: samples, line: "On a real R2 with stock firmware", text: "At 6 and at 4.096 MS/s a minute has the right number of samples, and no more spurs or noise than at 10 and 2.5 MS/s."}
-      - {id: exact, line: "The same on a 10 MHz reference", text: "On a 10 MHz clock both rates are exact."}
+      - id: exact
+        line: "The same on a 10 MHz reference"
+        text: "On a 10 MHz clock both rates are exact."
+        proven: {date: 2026-12-31, with: Airspy R2, said: "within 0.025 ppm of a DAB+ transmitter, like 10 and 2.5 MS/s"}
   - id: station-checkup
     issue: 453
     area: radios
@@ -383,13 +410,24 @@ tests:
     panel: p-station-check-up
     doc: checkup.md
     checks:
-      - {id: stick, line: "sdrbox checkup <stick>", with: [rtlsdr], text: "A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB."}
+      - id: stick
+        line: "sdrbox checkup <stick>"
+        with: [rtlsdr]
+        text: "A check at 1090 MHz runs through on an RTL-SDR, and two checks one after the other give the same noise within about 1 dB."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "-106.8 and -107.4 dBFS/Hz, 17 seconds each"}
       - {id: clock, line: "The same with the USB cable of the GPS clock", with: [rtlsdr], text: "The panel says that carriers sit on the multiples of 10 MHz when the GPS clock leaks. They are weaker with a short shielded USB cable, and gone when the clock has no power."}
       - {id: own-clock, line: "The same on an Airspy", with: [airspy], text: "On an Airspy that runs from the 10 MHz the panel says that this alone proves nothing. Then again without the 10 MHz cable, after its USB cable was unplugged and plugged in."}
-      - {id: hackrf, line: "On a HackRF One", with: [hackrf], text: "A check at 145 MHz and one at 433.5 MHz on a HackRF One."}
+      - id: hackrf
+        line: "On a HackRF One"
+        with: [hackrf]
+        text: "A check at 145 MHz and one at 433.5 MHz on a HackRF One."
+        proven: {date: 2026-12-31, with: HackRF One, said: "-116.0 and -116.5 dBFS/Hz at gain 48, with the lines of the radio told from those outside"}
       - {id: supply, line: "A switching supply", text: "A switching supply near the antenna, on and off at 145 MHz: the noise or new lines show it."}
       - {id: antenna, line: "With the antenna taken off", text: "With the antenna taken off, the lines marked “outside” go away and those marked “radio” stay."}
-      - {id: pause, line: "A station pauses for a check", text: "A station pauses for a check from the panel, and goes on afterwards."}
+      - id: pause
+        line: "A station pauses for a check"
+        text: "A station pauses for a check from the panel, and goes on afterwards."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "the aircraft station stopped and ran again, two times of two"}
       - {id: pi, line: "On a Raspberry Pi", text: "How long a check takes on a Raspberry Pi, and how much memory."}
   - id: radio-plan
     issue: 451
@@ -402,7 +440,10 @@ tests:
     doc: radio-plan.md
     checks:
       - {id: by-hand, line: "A program by hand", with: [airspy], text: "A program of your own gets the Airspy from its station for five minutes. The station and OpenWebRX+ come back after it."}
-      - {id: not-asked, line: "A program that did not ask", text: "A program that took a radio without booking it is named, with a warning when a run is planned."}
+      - id: not-asked
+        line: "A program that did not ask"
+        text: "A program that took a radio without booking it is named, with a warning when a run is planned."
+        proven: {date: 2027-01-01, with: HackRF One, said: "named as a program that sdrbox does not run, with a warning within 3 seconds of planning a run, gone 8 seconds after the program ended"}
       - {id: dies, line: "A run whose program dies", text: "A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest."}
       - {id: two-boxes, line: "Two boxes", text: "A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole."}
       - {id: watch, line: "Network watch", text: "A network watch starts on the free radios, and the one that records joins after its run."}
@@ -700,7 +741,10 @@ tests:
       - id: named
         text: "Satellites of recorded passes are found by the curve of their frequency, also when the decoder reads nothing."
         proven: {date: 2026-12-27, with: Airspy R2, said: "ten satellites named, eight of them within 0.7 ppm of their listed frequencies"}
-      - {id: decoded, line: "Decoded pass", text: "In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz."}
+      - id: decoded
+        line: "Decoded pass"
+        text: "In a pass with packets or a picture, the curve and the decoder give the same frequency within 500 Hz."
+        proven: {date: 2027-01-01, with: Airspy R2, said: "ISS picture on 437.550 MHz, -211 Hz from the curve and -196 Hz from the decoder"}
       - {id: own-error, line: "Radio's own error", text: "After passes of three satellites the panel says how far off the radio is, and its calibration or the GPS clock says the same."}
       - {id: crystal, line: "Radio without a reference", with: [rtlsdr, hackrf], text: "A pass on a radio with its own crystal shows the error that its calibration has."}
       - {id: during, line: "During a pass", text: "“Details” says where to tune during a pass, and a second receiver tuned there hears the satellite."}
@@ -736,7 +780,10 @@ tests:
       - {id: balloon, line: "Start the experiment radiosonde", text: "The experiment “radiosonde” hears a balloon at 403 MHz."}
       - {id: balloon-map, line: "The balloon is on the Map", text: "The balloon rises on the Map, where SondeHub shows it too."}
       - {id: balloon-temp, line: "The temperature appears", text: "Its temperature appears after about a minute."}
-      - {id: fm, line: "Press Find stations", text: "“Find stations” at 98 MHz names the local FM stations within a minute."}
+      - id: fm
+        line: "Press Find stations"
+        text: "“Find stations” at 98 MHz names the local FM stations within a minute."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "four stations within a minute, the two strong ones with their names"}
       - {id: fm-register, line: "With the Swiss register", text: "With the register on the RF map, distances and transmitters look right."}
       - {id: fm-speed, line: "The last scan time", text: "The time of the last scan moves on every few seconds, also on a Raspberry Pi."}
       - {id: gps, line: "The dot is green", text: "GPS interference stays green on a normal day."}
@@ -823,7 +870,10 @@ tests:
       - {id: steady, line: "Exact level (420)", text: "With the antenna at rest on a steady signal the number is steady."}
       - {id: overdriven, line: "Overdriven (420)", text: "Close to a strong transmitter the page turns the gain down by itself, neither too early nor too late."}
       - {id: pulses, line: "Signals that come and go (420)", text: "A signal with pauses: the meter holds its level between two pulses, and a sweep gives a usable bearing."}
-      - {id: beside, line: "Beside the channel (420)", text: "Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal."}
+      - id: beside
+        line: "Beside the channel (420)"
+        text: "Tuned 5 to 10 kHz off, the page says so, and one tap puts the meter on the signal."
+        proven: {date: 2027-01-01, with: RTL-SDR and HackRF One, said: "7 kHz beside, the page said 7.0 and 7.1 kHz, and one tap set the meter on the signal"}
       - {id: android, line: "Compass, Android", text: "Android: the needle agrees with a map bearing, and how much the metal of the antenna pulls it."}
       - {id: iphone, line: "Compass, iPhone", text: "iPhone: the same, lying flat and held upright."}
       - {id: permission, line: "Permission", text: "The phone asks for its motion sensors, and the compass starts after a yes."}
@@ -935,7 +985,10 @@ tests:
       - {id: orbcomm, line: "Orbcomm: after an hour", text: "After an hour on 137.5 MHz “Every band” says which Orbcomm satellites were heard above the land."}
       - {id: iridium, line: "Iridium on 1626.27 MHz", text: "With an antenna for 1.6 GHz, the Iridium satellites heard are those that a pass list shows above the horizon."}
       - {id: inmarsat, line: "Inmarsat on 1537.1", text: "The Inmarsat satellite in the south is heard."}
-      - {id: turns, line: "An antenna survey", text: "An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right."}
+      - id: turns
+        line: "An antenna survey"
+        text: "An antenna survey with “Every source in turn” has a turn for each of the ticked ones, and the time in the result is right."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "12 sources, each for the planned seconds"}
   - id: every-band
     issue: 520
     area: antennas
@@ -946,7 +999,10 @@ tests:
     panel: p-antenna-survey
     doc: antenna-survey.md#every-source-in-turn
     checks:
-      - {id: round, line: "A survey with every source", text: "“Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end."}
+      - id: round
+        line: "A survey with every source"
+        text: "“Every source in turn” for 15 minutes: every source gets its turn, and the radio is free at the end."
+        proven: {date: 2026-12-31, with: RTL-SDR, said: "12 sources in 15 minutes, and the aircraft station came back by itself after a second survey"}
       - {id: time, line: "The time of a round", text: "The seconds under each band agree with the plan, and a change takes a few seconds."}
       - {id: two, line: "Two surveys", text: "Two surveys with a known change between them: the sentence about the steady senders fits."}
       - {id: house, line: "Antenna or house", text: "A side behind a wall is named for several bands, a side that one antenna misses for one."}

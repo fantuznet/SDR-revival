@@ -201,6 +201,20 @@ def test_radio_check_says_what_a_weak_carrier_cannot_show():
     assert res["verdict"] == "incomplete" and "stronger" in res["hint"]
 
 
+@pytest.mark.parametrize(
+    ("level_db", "verdict"), [(-58, "incomplete"), (-45, "incomplete"), (-20, "pass")]
+)
+def test_radio_check_blames_no_8_bit_radio_for_a_weak_carrier(level_db, verdict):
+    # Issue 313, seen on a HackRF: I rests near a whole step of the converter, Q between two.
+    x, rate = _carrier(level_db, noise=(0.3 / 128) ** 2)
+    x = x * 128 + 1.9 - 4.5j
+    res = radio_check.check((np.round(x.real) + 1j * np.round(x.imag)) / 128, rate, 100e6)
+    assert res["verdict"] == verdict
+    if verdict == "incomplete":
+        assert res["image_rejection_db"] < 30 and res["checks"]["image_rejection_db"] == "unknown"
+        assert "more gain" in res["hint"]
+
+
 def test_radio_check_refuses_a_station_that_carries_sound():
     rate, n = 2.5e6, 1_250_000
     sound = np.random.default_rng(2).normal(size=n // 100).repeat(100)

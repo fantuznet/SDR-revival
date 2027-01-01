@@ -77,9 +77,39 @@ cut one: [docs/releasing.md](docs/releasing.md).
   loader or physical watchdog is enabled.
 - [Security and release integrity](docs/release-integrity.md): how to verify a download, what
   is signed on each platform, which checks run and which are missing. Linked from the README.
+- The unlisted sample rates of the Airspy R2 were tried on a radio: 6 and 4.096 MS/s are
+  exact, but the radio adds lines of its own, most of them at 4.096 MS/s
+  ([docs/airspy-families.md](docs/airspy-families.md#rates-that-the-r2-does-not-list), #586).
 
 ### Fixed
 
+- A live spectrum or the Point page kept its radio after the page was closed, for as long as the radio
+  delivered: no station and no transmission could start on it. The box now notices within a second
+  that nobody watches (#631).
+- The radio self-test (`radio-check`) no longer blames a healthy HackRF or RTL-SDR for a poor image
+  rejection when the carrier is too weak for an 8-bit converter. It says `unknown` and asks for more
+  gain (#313).
+- The pictures of the ISS go on until 8 January 2027, 16:30 UTC, as ARISS now says. The list
+  of satellites ended them two days early (#604).
+- `sdrdsp doppler` looks at 400 kHz of a recording instead of 150, so the two transmitters of
+  the ISS get their curve. It needs less memory than before (#627).
+- A pass of the ISS with readable pictures was called "empty". The recording was too narrow
+  for its two transmitters, and the edge of its filter counted as a signal and moved the
+  decoder 6 kHz away. The box now records 500 kHz instead of 400, and `sdrdsp downlink`
+  follows the shape of the noise, so it also reads recordings made before (#626).
+- `sdrdsp rx` and `sdrdsp iq` on a HackRF, a bladeRF or an SDRplay tune beside the channel when
+  no `--center` is given. They tuned exactly to it, where these radios have a constant of
+  their own, and a strong FM station was only hiss. The detectors of the radio menu that wait
+  for a signal on 145.5, 433.5 and 121.5 MHz used the same way (#625).
+- `sdrbox schedule list` shows the satellite passes that the box records. It rated them by
+  height alone, and left out the passes chosen by hand. Of two passes that promise the same,
+  the box takes the higher one, not the later one (#621).
+- The satellite passes in the plan are the same for every number of hours one asks for. With
+  12 hours, as in the radio planner, or 48, other passes were announced than the box
+  records (#624).
+- `02-check-devices.sh rtlsdr` and the daily health check no longer call every RTL-SDR faulty
+  for the few bytes that `rtl_test` reports as lost at each start. A loss later still
+  fails (#620). `00-host-report.sh` counts the USB 2 controllers of Intel computers.
 - The Spectrum & RF page sometimes opened with a panel that listed no radios. Two panels ask for the
   radios and recordings together, and the second one got an error (500) while the first was looking through the
   recordings. It now gets the radios and the last list of recordings.

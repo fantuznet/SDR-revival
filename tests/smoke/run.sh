@@ -197,7 +197,7 @@ check "usb_all_busy: nothing plugged in is not busy" bash -c "! SDRBOX_SYSFS_USB
 devcheck() { # devcheck <args...> -> RC, OUT (02-check-devices.sh with the stubs)
   RUN=$((RUN + 1)); OUT="$W/out-$RUN.txt"; LAST_OUT="$OUT"; : > "$W/calls-$RUN.log"
   env -i HOME="$W" PATH="$BIN" SMOKE_SCENARIO="${DEV_SCENARIO:-pass}" SMOKE_CALLS="$W/calls-$RUN.log" SMOKE_HANG="${HANG:-}" \
-    SDRBOX_SYSFS_USB="$USYS" SDRBOX_LOG_DIR="$W/log" SDRBOX_TEST_SECS=1 SDRBOX_TOOL_TIMEOUT=1 SDRBOX_STREAM_SLACK=1 \
+    SDRBOX_SYSFS_USB="$USYS" SDRBOX_LOG_DIR="$W/log" SDRBOX_TEST_SECS="${DEV_SECS:-1}" SDRBOX_TOOL_TIMEOUT=1 SDRBOX_STREAM_SLACK=1 \
     SDRBOX_BLADERF_RATE=8192 SDRBOX_AIRSPY_RATE=8192 SDRBOX_HACKRF_RATE=8192 bash "$CHECK" "$@" > "$OUT" 2>&1
   RC=$?
 }
@@ -215,6 +215,12 @@ check "busy RTL sticks are not opened" bash -c "! grep -q '^rtl_test' '$W/calls-
 rm "$USYS/1-2/1-2:1.0/driver"
 devcheck rtlsdr
 check "one free RTL stick of two is still tested" grep -q '^rtl_test -t' "$W/calls-$RUN.log"
+DEV_SCENARIO=rtl-start devcheck rtlsdr
+check "RTL: the loss that rtl_test always reports at its start is named, not a FAIL" bash -c "[[ $RC == 0 ]] && grep -q 'stream: no lost samples .*40 bytes at the start' '$OUT'"
+DEV_SCENARIO=rtl-start-twice devcheck rtlsdr
+check "RTL: a second loss at the start is a FAIL" bash -c "[[ $RC == 1 ]] && grep -q 'stream: 1 loss events' '$OUT'"
+DEV_SECS=3 DEV_SCENARIO=rtl-late devcheck rtlsdr
+check "RTL: a loss later in the stream is a FAIL" bash -c "[[ $RC == 1 ]] && grep -q 'stream: 1 loss events' '$OUT'"
 start=$SECONDS; HANG=airspy_info devcheck airspy
 check "a hung airspy_info is stopped and FAILs" bash -c "[[ $RC == 1 && $((SECONDS - start)) -lt 15 ]] && grep -q 'airspy identify: airspy_info could not open' '$OUT'"
 DEV_SCENARIO=two-airspys devcheck airspy --together

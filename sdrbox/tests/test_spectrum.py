@@ -470,6 +470,45 @@ def test_api_header_send_failure_releases_spectrum_viewer(setup):
     assert ext._viewers == set()
 
 
+def test_a_viewer_who_leaves_while_rows_flow_frees_the_radio(setup):
+    """uvicorn says spec 2.4 and then drops what it sends to a closed
+    connection without an error, so the stream itself has to ask."""
+    _m, ext = setup
+    app = FastAPI()
+    ext.routes(app)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/spectrum/stream",
+        "raw_path": b"/api/spectrum/stream",
+        "query_string": b"source=device%3Artl",
+        "root_path": "",
+        "headers": [(b"host", b"testserver")],
+        "client": ("127.0.0.1", 1234),
+        "server": ("127.0.0.1", 80),
+    }
+
+    async def call():
+        gone = asyncio.Event()
+
+        async def receive():
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if b"event: row" in message.get("body", b""):
+                gone.set()
+
+        await asyncio.wait_for(app(scope, receive, send), 10)
+
+    asyncio.run(call())
+    assert ext._viewers == set()
+    assert wait_for(lambda: not ext.feeds, 5)
+
+
 def test_cancelled_open_eventually_releases_worker_result(setup):
     """Cancelling a to-thread waiter cannot orphan its later viewer/lease."""
     _m, ext = setup

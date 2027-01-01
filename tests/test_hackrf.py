@@ -318,12 +318,12 @@ class Opened(Exception):
 @pytest.mark.parametrize(
     ("argv", "used", "radio"),
     [
-        ("rx hackrf 145M nbfm --rate 2M", 13e3, (2, 1.75e6)),
+        # tuned 200 kHz beside the channel, or as far as the channel is wide (#487, #625)
+        ("rx hackrf 145M nbfm --rate 2M", 413e3, (2, 1.75e6)),
         ("rx hackrf 145M nbfm --center 146M --rate 4M", 2.013e6, (2, 2.5e6)),
-        ("iq hackrf 145M --rate 2M --channel 250k --out fd:3", 250e3, (2, 1.75e6)),
+        ("iq hackrf 145M --rate 2M --channel 250k --out fd:3", 750e3, (2, 1.75e6)),
         ("iq hackrf 145M --center 145.25M --channel 250k --out fd:3", 750e3, (1, 1.75e6)),
         ("record hackrf 145M --rate 4M --seconds 1", None, (2, 5e6)),
-        # tuned 200 kHz beside the channel (#487)
         ("record hackrf 145M --channel 48k --seconds 1", 448e3, (1, 1.75e6)),
         ("adsb hackrf", 2e6, (1, 2.5e6)),
         ("invent live meteors hackrf --seconds 1", 508e3, (2, 1.75e6)),

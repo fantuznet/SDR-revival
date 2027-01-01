@@ -122,6 +122,29 @@ def test_a_carrier_on_the_ground_is_no_satellite(tmp_path):
     assert meta["raw"]["global"]["sdrbox:doppler_removed"] is True
 
 
+def test_the_edge_of_a_recording_is_no_signal(tmp_path):
+    """The noise falls by 25 dB across the channel, as at the edge of the recorder's filter.
+    With the ISS on 31 December 2026 that slope counted as a signal for the whole pass and
+    moved a clear picture 6 kHz away (#626)."""
+    x = sky([(30, "fm", sstv.sound(sstv.encode(picture(), "Robot 36", FM), FM))])
+    hz = np.fft.fftfreq(x.size, 1 / RATE)
+    past = np.clip((np.abs(hz) - (SENT - TUNED) + 8e3) / 20e3, 0, 1)  # flat to 8 kHz below it
+    path = record(tmp_path, np.fft.ifft(np.fft.fft(x) * 10 ** (-25 / 20 * past)))
+    links, doppler = downlink.read_plan(plan(tmp_path, [{"freq": SENT, "modes": ["sstv"]}]))
+    (one,) = downlink.decode(path, tmp_path / "out", links, doppler)["downlinks"]
+    assert abs(one["offset_hz"] - 300) < 1000 and one["signal_s"] < 50
+    assert [p["mode"] for p in one["pictures"]] == ["Robot 36"]
+
+
+def test_a_signal_is_not_taken_for_the_shape_of_the_noise():
+    power = np.ones(512)
+    power[100:110] = 50  # a strong one that stands still
+    power[:40] = np.linspace(0.01, 1, 40)
+    hz, share = downlink.noise_shape(power[None], 100.0)
+    assert hz[256] == 0 and share[60:500] == pytest.approx(1)
+    assert share[20] == pytest.approx(power[20], rel=0.1)
+
+
 def test_what_is_refused(tmp_path):
     path = record(tmp_path, np.zeros(RATE, np.complex64) + 0.01)
     good = downlink.Downlink(SENT, ("sstv",))

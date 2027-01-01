@@ -83,18 +83,33 @@ rtlsdr_identify() {
   fi
 }
 
+# rtl_losses <file>: "<loss events> <bytes at the start>". rtl_test reports one small
+# loss about 50 ms after it began to read, on a healthy stick too (seen in every run on a
+# real one): what the stick still held from before. Only that one, in the first second,
+# is not counted. Each line of the file starts with the time in microseconds.
+rtl_losses() {
+  awk '/Reading samples/ && !began { began = $1 }
+    /lost at least/ {
+      if (began && !start && $1 - began <= 1000000) { start = $(NF - 1); next }
+      n++ }
+    END { print n + 0, start + 0 }' "$1"
+}
+
 rtl_stream_one() { # index
-  local i=$1 out="$TMP/rtl$1.txt"
-  timeout --signal=INT --kill-after=10 "$SECS" rtl_test -d "$i" -s "$RTL_RATE" >"$out" 2>&1
-  if grep -q 'lost at least' "$out"; then
-    record "rtlsdr#$i" stream FAIL "$(grep -c 'lost at least' "$out") loss events at $RTL_RATE S/s over ${SECS}s"
+  local i=$1 out="$TMP/rtl$1.txt" line lost start
+  timeout --signal=INT --kill-after=10 "$SECS" stdbuf -oL rtl_test -d "$i" -s "$RTL_RATE" 2>&1 |
+    while IFS= read -r line; do printf '%s %s\n' "${EPOCHREALTIME//[!0-9]/}" "$line"; done >"$out"
+  read -r lost start < <(rtl_losses "$out")
+  if [[ $lost -gt 0 ]]; then
+    record "rtlsdr#$i" stream FAIL "$lost loss events at $RTL_RATE S/s over ${SECS}s"
   elif grep -q 'usb_claim_interface' "$out" && usb_any_busy "$USB_RTLSDR" "$USB_RTLSDR_ALT"; then
     # Several sticks, some used by stations: rtl_test cannot claim those.
     record "rtlsdr#$i" stream WARN "in use by another program (an sdrbox station, OpenWebRX+ or SDR++); not tested"
   elif grep -qiE 'Failed|No supported devices|usb_claim_interface' "$out"; then
-    record "rtlsdr#$i" stream FAIL "$(grep -iE 'Failed|No supported|usb_claim' "$out" | head -n1)"
+    record "rtlsdr#$i" stream FAIL "$(grep -iE 'Failed|No supported|usb_claim' "$out" | head -n1 | cut -d' ' -f2-)"
   else
-    record "rtlsdr#$i" stream PASS "no lost samples at $RTL_RATE S/s over ${SECS}s"
+    [[ $start == 0 ]] && start="" || start=" ($start bytes at the start, as rtl_test always reports)"
+    record "rtlsdr#$i" stream PASS "no lost samples at $RTL_RATE S/s over ${SECS}s$start"
   fi
 }
 
