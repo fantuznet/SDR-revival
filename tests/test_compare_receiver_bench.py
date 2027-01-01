@@ -166,6 +166,127 @@ def r2(when, rate=2.5e6, ppm=None):
     return data
 
 
+REVIEW = "--review-r2-stock"
+
+
+def review_stock(tmp_path, *reports):
+    paths = []
+    for index, data in enumerate(reports):
+        path = tmp_path / f"private-path-{index}.json"
+        path.write_text(data if isinstance(data, str) else json.dumps(data))
+        paths.append(str(path))
+    return main([REVIEW, *paths])
+
+
+def test_stock_review_treats_each_file_independently_and_redacts_it(tmp_path, capsys):
+    fast, slow = r2(2000, 10e6), r2(1000)
+    fast["results"][0]["device"] = "private-radio"
+    fast["results"][0]["checks"].append(("level", "INFO", "private-detail"))
+    slow["results"][0]["measurements"]["lost_s"] = 0
+    assert review_stock(tmp_path, fast, slow) == 0
+    out, err = capsys.readouterr()
+    first, second = out.split("Report 2")
+    assert "Report 1" in first and "10 MS/s requested" in first and "600000000 I/Q pairs" in first
+    assert "2.5 MS/s requested" in second and "150000000 I/Q pairs" in second
+    assert "lost_s omitted" in first and "lost_s 0" in second
+    assert out.count("within delivery targets") == 2
+    assert "private-" not in out + err and "ab12" not in (out + err).lower()
+
+
+@pytest.mark.parametrize(
+    "section,changes",
+    [
+        ("report", {"together": True}),
+        ("report", {"skipped": ["private-radio: missing"]}),
+        ("result", {"exit_code": 1}),
+        ("result", {"status": "WARN"}),
+        ("result", {"checks": []}),
+        ("result", {"measurements": None}),
+        ("measurements", {"device": None}),
+        ("measurements", {"freq": 99e6}),
+        ("measurements", {"gain_stages": None}),
+        ("measurements", {"elapsed": None}),
+        ("measurements", {"samples": 123}),
+        ("measurements", {"rate_measured": 2.4e6}),
+        ("measurements", {"overflows": 1}),
+        ("measurements", {"timeouts": None}),
+        ("measurements", {"lost_s": 0.0001}),
+    ],
+)
+def test_stock_review_excludes_partial_or_inconsistent_runs(tmp_path, capsys, section, changes):
+    data = r2(1000)
+    row = data["results"][0]
+    sections = {"report": data, "result": row, "measurements": row["measurements"]}
+    sections[section].update(changes)
+    assert review_stock(tmp_path, data) == 1
+    out, err = capsys.readouterr()
+    assert "REVIEW" in out and "within delivery targets" not in out
+    assert "private-" not in out + err and "ab12" not in (out + err).lower()
+
+
+def test_stock_review_requires_one_airspy_at_a_stock_rate_for_60s_without_carrier(tmp_path, capsys):
+    multiple, other, short, carrier = r2(1000), r2(2000), r2(3000), r2(4000, ppm=0.1)
+    extra = r2(1000)["results"][0]
+    extra["device"] = "another"
+    extra["measurements"]["device"] = "airspy:serial=ffee"
+    multiple["results"].append(extra)
+    other["results"][0]["driver"] = other["results"][0]["measurements"]["driver"] = "rtlsdr"
+    short["seconds"] = 59
+    short["results"][0]["measurements"].update(elapsed=59, samples=147500000)
+    assert review_stock(tmp_path, multiple, other, short, carrier, r2(5000, 3e6)) == 1
+    out = capsys.readouterr().out
+    assert out.count("REVIEW") == 5 and "within delivery targets" not in out
+
+
+def test_stock_review_preserves_reported_loss_even_on_failure(tmp_path, capsys):
+    data = r2(1000)
+    row = data["results"][0]
+    row["status"] = "FAIL"
+    row["measurements"].update(overflows=2, timeouts=3, errors=4, lost_s=0.005)
+    assert review_stock(tmp_path, data) == 1
+    out = capsys.readouterr().out
+    for item in ("overflows 2", "timeouts 3", "errors 4", "lost_s 0.005", "REVIEW"):
+        assert item in out
+
+
+def test_stock_review_labels_simulation_and_keeps_later_results(tmp_path, capsys):
+    simulated = r2(1000)
+    simulated["results"][0]["measurements"].update(driver="simulate", device="simulate")
+    assert review_stock(tmp_path, simulated, r2(2000)) == 1
+    first, second = capsys.readouterr().out.split("Report 2")
+    assert "SIMULATION ONLY" in first and "within delivery targets" not in first
+    assert "within delivery targets" in second
+
+
+def test_stock_review_reports_bad_inputs_without_disclosing_paths(tmp_path, capsys):
+    missing = tmp_path / "private-missing.json"
+    assert main([REVIEW, str(missing)]) == 2
+    data = r2(1000)
+    raw = json.dumps(data)
+    data["results"][0]["measurements"]["samples"] = True
+    for bad in ["{", '{"seconds":60,' + raw[1:], raw.ljust((1 << 20) + 1), data]:
+        assert review_stock(tmp_path, bad, r2(2000)) == 2
+        out, err = capsys.readouterr()
+        assert "Report 2" in out and "within delivery targets" in out
+        assert "private-" not in out + err
+
+
+def test_stock_review_bounds_and_mode_conflicts(tmp_path):
+    path = tmp_path / "report.json"
+    raw = json.dumps(r2(1000))
+    path.write_text(raw.ljust(1 << 20))
+    assert main([REVIEW, str(path)]) == 0
+    path.write_text(raw)
+    paths = [str(path)] * 64
+    assert main([REVIEW, *paths]) == 0
+    for args in [[], [*paths, str(path)], [str(path), *R2], [str(path), "--gpsdo", *paths[:4]]]:
+        with pytest.raises(SystemExit, match="2"):
+            main([REVIEW, *args])
+    for count in (1, 3):
+        with pytest.raises(SystemExit, match="2"):
+            main(paths[:count])
+
+
 @pytest.mark.parametrize("rate", [2.5e6, 10e6])
 def test_r2_check_uses_bench_rounding_and_omitted_loss(tmp_path, capsys, rate):
     stock, candidate = r2(1000, rate), r2(2000, rate)
