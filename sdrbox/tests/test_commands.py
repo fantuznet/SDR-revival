@@ -167,6 +167,7 @@ def test_readsb_on_a_hackrf_uses_its_own_driver():
     assert argv[argv.index("--hackrf-vgagain") + 1] == "48"
     assert "--hackrf-enable-ampgain" not in argv and "--enable-biastee" not in argv
     assert "--ppm" not in argv  # readsb applies ppm to RTL sticks only
+    assert "--sdr-buffer-size=256" in argv  # libhackrf's block; else half is dropped
     assert argv[argv.index("--net-bo-port") + 1] == "30005"
     st, spec = station(
         run="decoder", decoder="readsb", freq="1090M", gain=27, vga_gain=31, amp=True, bias_tee=True
