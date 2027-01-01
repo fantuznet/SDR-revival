@@ -199,6 +199,16 @@ FEATURES: tuple[Feature, ...] = (
         needs="decoders",
     ),
     Feature(
+        "cb-packet",
+        "CB packet radio, channel 24, 27.235 MHz (Dire Wolf)",
+        "Decode",
+        "decoder",
+        27.235e6,
+        {"decoder": "direwolf"},
+        needs="decoders",
+        hint="needs an antenna for 27 MHz",
+    ),
+    Feature(
         "ais",
         "Ships (AIS 162 MHz, AIS-catcher)",
         "Decode",
@@ -251,6 +261,16 @@ FEATURES: tuple[Feature, ...] = (
         121.5e6,
         {"command": "rx", "mode": "am", "events": "signal"},
         sdrdsp=True,
+    ),
+    Feature(
+        "watch-cb",
+        "Watch CB channel 9, 27.065 MHz FM (signal events)",
+        "Listen",
+        "sdrdsp",
+        27.065e6,
+        {"command": "rx", "mode": "nbfm", "events": "signal"},
+        sdrdsp=True,
+        hint="needs an antenna for 27 MHz",
     ),
     Feature(
         "hunt-433",

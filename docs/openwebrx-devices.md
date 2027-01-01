@@ -397,7 +397,7 @@ the Pacific, sdrbox changes them to the plan there
 | `broadcast` | `lw mw 120m 90m 75m 60m-bc 49m 41m 31m 25m 22m 19m 16m 15m-bc 13m 11m fm-low fm fm-high dab` |
 | `aviation` | `hf-aero airband airband-high acars adsb` |
 | `marine` | `marine` (VHF channels and AIS) |
-| `pmr` | `cb pmr446` |
+| `pmr` | `cb pmr446`, in Switzerland also [`cb-data`](cb-radio.md) |
 | `ism` | `ism433 ism868 ism2400 ism5800` |
 | `satellite` | `wxsat 2m-sat 70cm-sat lband-wx` |
 | `utility` | from the [regions](regions.md#built-in-regions): `radiosonde`, time signals (`dcf77`, `als162`, `msf`, `wwv`...), `wxradio` (US) |

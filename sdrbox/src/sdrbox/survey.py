@@ -115,6 +115,7 @@ NOISE_BANDS: dict[str, tuple[str, str, float, float]] = {
     "70cm": ("Amateur", "70 cm 430-440 MHz", 430e6, 440e6),
     "23cm": ("Amateur", "23 cm 1240-1300 MHz", 1240e6, 1300e6),
     "13cm": ("Amateur", "13 cm 2300-2450 MHz", 2300e6, 2450e6),
+    "cb": ("Utility and ISM", "CB 26.96-27.41 MHz", 26.96e6, 27.41e6),
     "pmr446": ("Utility and ISM", "PMR446 446.0-446.2 MHz", 446e6, 446.2e6),
     "ism433": ("Utility and ISM", "ISM 433.05-434.79 MHz", 433.05e6, 434.79e6),
     "ism868": ("Utility and ISM", "SRD 863-870 MHz", 863e6, 870e6),

@@ -146,7 +146,7 @@ def test_region_2_band_plan(sections):
     assert jobs["aprs"].freq == 144.39e6 and "144.390" in jobs["aprs"].label
     assert jobs["ism915"].freq == 915e6 and "ism868" not in jobs
     assert jobs["hunt-915"].fields == {"command": "hunt", "band": "915"}
-    assert len(jobs) == len(capabilities.FEATURES)
+    assert len(jobs) == len(capabilities.FEATURES) - 1  # no packet radio on CB
     assert "915" in capabilities.names(c)["ism915"]["label"]
 
 
@@ -170,7 +170,9 @@ def test_sensors_in_region_3(country, pid, low, high, hz):
     hunt = jobs["hunt-" + pid[3:]]
     assert jobs[pid].freq == hunt.freq == hz * 1e6 and f"{hz:g} MHz" in jobs[pid].label
     assert hunt.fields == {"command": "hunt", "band": pid[3:]}
-    assert jobs["ism"].freq == 433.92e6 and len(jobs) == len(capabilities.FEATURES)
+    assert jobs["ism"].freq == 433.92e6
+    assert {f.id for f in capabilities.FEATURES} - set(jobs) >= {"watch-cb", "cb-packet"}
+    assert len(jobs) == len(capabilities.FEATURES) - 2  # CB is another band there
 
 
 @pytest.mark.parametrize("sections", [{"licence": {"country": "TH"}}, {"regions": ["ITU3"]}])

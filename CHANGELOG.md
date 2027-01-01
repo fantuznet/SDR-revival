@@ -18,6 +18,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   The report separates selected mode from measured frequency error. Tests use
   a simulated radio. Physical checks remain open in
   [#11](https://github.com/fantuznet/SDR-revival/issues/11).
+- CB radio at 27 MHz in more places: quick starts for channel 9 and for packet radio on channel 24,
+  a band in the noise check, and for Switzerland the OpenWebRX+ profile `cb-data` with the packet
+  decoder on. [cb-radio.md](docs/cb-radio.md) says which radio and antenna it takes and what Swiss
+  rules say about data on CB. Receiving only, tested on made-up packets
+  ([#632](https://github.com/fantuznet/SDR-revival/issues/632),
+  [#633](https://github.com/fantuznet/SDR-revival/issues/633)).
 - Band occupancy: a radio can now watch a whole band for days (`sdrdsp occupancy`, panel on the
   Spectrum & RF page). A heat map shows which channels are in use at which hours, with the busiest
   in a table, and hours when nobody listened are hatched. Tested on made-up signals only
