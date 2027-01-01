@@ -13,6 +13,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- [bladeRF Classic receive qualification](tools/bladerf/README.md) checks USB continuity
+  and compares a carrier before and after manual selection of the J71 reference.
+  The report separates selected mode from measured frequency error. Tests use
+  a simulated radio. Physical checks remain open in
+  [#11](https://github.com/fantuznet/SDR-revival/issues/11).
 - Band occupancy: a radio can now watch a whole band for days (`sdrdsp occupancy`, panel on the
   Spectrum & RF page). A heat map shows which channels are in use at which hours, with the busiest
   in a table, and hours when nobody listened are hatched. Tested on made-up signals only
