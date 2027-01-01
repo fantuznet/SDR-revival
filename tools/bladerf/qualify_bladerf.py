@@ -2,6 +2,7 @@
 """Standalone bladeRF Classic + XB-200 receive qualification. Run with --help."""
 
 import argparse
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -9,15 +10,21 @@ import math
 import os
 import platform
 import re
+import selectors
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
 
 REV = "de508425c909a3b0c8c12018244700fac508a4b4"
 BASE = "https://github.com/fantuznet/SDR-revival"
+SESSION_BYTES = 64 * 1024
+DIAGNOSTIC_BYTES = 64 * 1024
 RATE = 2_000_000
 SECONDS = 4
 OFFSET = 125_000
@@ -290,7 +297,13 @@ def check_config(cfg):
     }
     lo, hi = ranges[cfg["filter"]]
     check(type(hz) is int and lo * 1e6 <= hz <= hi * 1e6, f"Choose {lo}–{hi} MHz for this path")
-    check(cfg["seconds"] in (10, 60) and 5 <= cfg["gain"] <= 60, "Invalid duration/gain")
+    check(
+        type(cfg["seconds"]) is int
+        and type(cfg["gain"]) is int
+        and cfg["seconds"] in (10, 60)
+        and 5 <= cfg["gain"] <= 60,
+        "Invalid duration/gain",
+    )
     check(0 < cfg["limit"] <= 10 and 0 <= cfg["uncertainty"] <= 5000, "Invalid tolerance")
     check(
         cfg["source"].isprintable() and 2 <= len(cfg["source"]) <= 150 and cfg["source"].strip(),
@@ -344,6 +357,51 @@ def parse(raw):
     return log
 
 
+def helper(args, *, input_text, cwd, env, timeout):
+    """Share one deadline and byte budget across the child and both output pipes."""
+    deadline = time.monotonic() + timeout
+    remaining = DIAGNOSTIC_BYTES
+    # A small regular file avoids blocking on stdin while the child writes diagnostics.
+    with tempfile.TemporaryFile(dir=cwd) as src, selectors.DefaultSelector() as poll:
+        src.write(input_text.encode())
+        src.seek(0)
+        with subprocess.Popen(
+            args,
+            stdin=src,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            cwd=cwd,
+            env=env,
+        ) as proc:
+            try:
+                out, err = bytearray(), bytearray()
+                poll.register(proc.stdout, selectors.EVENT_READ, out)
+                poll.register(proc.stderr, selectors.EVENT_READ, err)
+                while poll.get_map():
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not (events := poll.select(left)):
+                        raise subprocess.TimeoutExpired(args, timeout)
+                    for key, _ in events:
+                        chunk = os.read(key.fd, min(8192, remaining + 1))
+                        if not chunk:
+                            poll.unregister(key.fd)
+                            continue
+                        remaining -= len(chunk)
+                        check(remaining >= 0, "Helper output exceeds 64 KiB")
+                        key.data.extend(chunk)
+                status = proc.wait(timeout=max(0, deadline - time.monotonic()))
+                return subprocess.CompletedProcess(
+                    args, status, out.decode(), err.decode(errors="replace")
+                )
+            except BaseException:
+                # The compiler may have started an assembler or linker.
+                if proc.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                raise
+
+
 def capture(exe, folder, cfg, phase, serial, cmd, record, env):
     mode = {"before": "0", "after": "2", "inspect": "-1"}[phase]
     if phase == "inspect":
@@ -358,11 +416,9 @@ def capture(exe, folder, cfg, phase, serial, cmd, record, env):
         str(cfg["seconds"]),
     ]
     try:
-        proc = subprocess.run(
+        proc = helper(
             args,
-            input=cmd + "\n",
-            text=True,
-            capture_output=True,
+            input_text=cmd + "\n",
             timeout=2 * cfg["seconds"] + 90,
             cwd=folder,
             env=env,
@@ -404,7 +460,7 @@ def live(cfg, phase, serial, record):
             TMPDIR=str(folder),
         )
         exe = folder / "read_rx"
-        proc = subprocess.run(
+        proc = helper(
             [
                 "/usr/bin/cc",
                 "-std=c11",
@@ -417,9 +473,7 @@ def live(cfg, phase, serial, record):
                 str(exe),
                 "-lbladeRF",
             ],
-            text=True,
-            input=C,
-            capture_output=True,
+            input_text=C,
             cwd=folder,
             env=env,
             timeout=45,
@@ -708,8 +762,20 @@ def save(path, data):
     with tempfile.NamedTemporaryFile(
         dir=path.parent, mode="w", encoding="utf-8", delete=False
     ) as f:
-        f.write(data)
-    os.replace(f.name, path)
+        try:
+            f.write(data)
+            f.flush()
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
+def read_session(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+        check(stat.S_ISREG(os.fstat(src.fileno()).st_mode), "Expected a regular session file")
+        raw = src.read(SESSION_BYTES + 1)
+    check(len(raw) <= SESSION_BYTES, "Session exceeds 64 KiB")
+    return json.loads(raw)
 
 
 def run():
@@ -772,7 +838,7 @@ def run():
         data = dict(kind="live", config=cfg, id=ident, host=host, rev=REV)
     else:
         check(path.is_file() and not path.is_symlink(), "Missing live session")
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = read_session(path)
         check(
             data["kind"] == "live"
             and data["rev"] == REV
@@ -781,10 +847,10 @@ def run():
             and data["before"]["ok"],
             "Need matching successful live baseline",
         )
-        validate(data["before"]["log"], data["config"], "before")
         check(not data.get("after", {}).get("ok"), "Already complete. Use a new directory")
         cfg = data["config"]
         check_config(cfg)
+        validate(data["before"]["log"], cfg, "before")
     r = data[mode] = dict(ok=False, start=now())
     save(path, json.dumps(data, indent=2))
     save(report, markdown(data))
@@ -814,5 +880,12 @@ def run():
 if __name__ == "__main__":
     try:
         sys.exit(run())
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        RecursionError,
+        subprocess.SubprocessError,
+    ) as exc:
         sys.exit(f"STOP {exc}")

@@ -2,7 +2,9 @@
 
 import contextlib
 import io
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +62,34 @@ class Qualification(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             q.capture(self.exe, Path(td), CFG, phase, SERIAL, cmd, r, env)
         return r
+
+    def test_helper_budgets_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as td:
+
+            def execute(code, timeout=5):
+                return q.helper(
+                    [sys.executable, "-c", code], input_text="", cwd=td, env={}, timeout=timeout
+                )
+
+            with self.assertRaisesRegex(ValueError, "output exceeds"):
+                execute("import os; os.write(1,b'a'*40000); os.write(2,b'b'*40000)")
+            with self.assertRaises(subprocess.TimeoutExpired):
+                execute("import time; time.sleep(20)", timeout=0.15)
+            self.assertEqual(execute("print(42)").stdout.strip(), "42")
+            self.assertEqual(list(Path(td).iterdir()), [])
+
+    def test_session_limits_and_atomic_cleanup(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "session.json"
+            path.write_bytes(b"x" * (q.SESSION_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                q.read_session(path)
+            with patch.object(os, "replace", side_effect=OSError), self.assertRaises(OSError):
+                q.save(path, "{}")
+            self.assertEqual(list(Path(td).iterdir()), [path])
+            self.assertEqual(path.stat().st_size, q.SESSION_BYTES + 1)
+            q.save(path, "{}")
+            self.assertEqual(q.read_session(path), {})
 
     def test_c_path(self):
         for phase, error, fault in [("before", 83.5, "x40"), ("after", 1.2, "")]:
