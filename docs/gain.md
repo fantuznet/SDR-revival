@@ -140,7 +140,9 @@ view holds more stations. VGA 16 costs 1 dB there and leaves 12 dB more room.
 This is one radio on one antenna. Near a strong transmitter less is right: when signals appear in the wrong
 place or a noise check reports clipping, go down to `--gain 56` or `--gain 48`, or let the box
 [tune the gain](#tune-before-launch-refine-with-traffic). Not measured: 1090 MHz, where readsb keeps its LNA 32
-and VGA 48, and 2.4 GHz, where `hackrf_sweep` keeps its own start.
+and VGA 48, and 2.4 GHz, where `hackrf_sweep` keeps its own start. The program itself was
+tried with simulated radios only: what is left to check on a real one is in
+[#651](https://github.com/fantuznet/SDR-revival/issues/651).
 
 AIS-catcher and rtl_433 on a HackRF start at LNA 40, VGA 28 too. There and in readsb `gain:` is the LNA
 alone, and a station that names it keeps the VGA it had (`vga_gain:`, 40 in AIS-catcher, 48 in readsb).
