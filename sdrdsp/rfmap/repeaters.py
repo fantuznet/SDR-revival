@@ -33,6 +33,9 @@ _DCS = re.compile(
     r"(?:DTCS|DCS|DPL|D)[ -]?([0-7]{3})[ -]?([NIR]?)|([0-7]{3})[ -]?(?:DPL|DCS)", re.I
 )
 _NO_TONE = ("-", "0", "0.0", "0.00", "none")
+# ukrepeater.net's download says yes or no for each mode, in a column of its own.
+_MODE_COLUMNS = {"analog": "FM", "dmr": "DMR", "dstar": "D-STAR", "fusion": "C4FM"}
+_NO = ("", "0", "-", "n", "no", "f", "false", "none", "n/a", "off")
 
 
 def access_tone(value) -> str:
@@ -118,6 +121,15 @@ def _csv_details(fields: dict, freq: int) -> dict:
 
 def parse(text: str) -> list[dict]:
     """A small regional CSV with the repeater output (listener frequency) in MHz."""
+    return read(text)[0]
+
+
+def read(text: str) -> tuple[list[dict], int]:
+    """parse(), and how many rows were left out.
+
+    A row without any position is left out. A file with ukrepeater.net's mode columns is
+    a download, which nobody can be asked to correct: its unclear rows are left out too.
+    """
     if len(text.encode()) > MAX_BYTES:
         raise ValueError("repeater directory exceeds 2 MiB")
     reader = csv.reader(io.StringIO(text.lstrip("\ufeff")), strict=True)
@@ -138,7 +150,7 @@ def parse(text: str) -> list[dict]:
         "color_code": "cc",
         "colour_code": "cc",
     }
-    rows = []
+    rows, left_out = [], 0
     try:
         head = [s.strip().lower() for s in next(reader, [])]
         # Prefer canonical columns, e.g. "name" may be a town in a callsign list.
@@ -147,6 +159,7 @@ def parse(text: str) -> list[dict]:
                 head[head.index(alias)] = field
         if not all(head.count(k) == 1 for k in ("callsign", "lat", "lon", "freq_mhz")):
             raise ValueError("expected CSV columns callsign,lat,lon,freq_mhz[,mode]")
+        flags = _MODE_COLUMNS if "mode" not in head and set(_MODE_COLUMNS) <= set(head) else {}
         for row in reader:
             if not row:
                 continue
@@ -154,8 +167,15 @@ def parse(text: str) -> list[dict]:
                 raise ValueError(f"at most {MAX_ROWS} repeaters per directory")
             try:
                 fields = dict(zip(head, row, strict=True))
+                if not fields["lat"].strip() and not fields["lon"].strip():
+                    left_out += 1
+                    continue
                 name = fields["callsign"].strip()
                 mode = fields.get("mode", "").strip()
+                if flags:
+                    on = [m for k, m in flags.items() if fields[k].strip().lower() not in _NO]
+                    mode = "/".join(on)
+                    fields["tone"] = access_tone(fields.get("tone", ""))
                 lat, lon = float(fields["lat"]), float(fields["lon"])
                 freq = float(fields["freq_mhz"])
                 beacon = fields.get("kind", "").strip().lower() == "beacon"
@@ -171,6 +191,9 @@ def parse(text: str) -> list[dict]:
                 hz = round(freq * 1e6)
                 extra = _csv_details(fields, hz)
             except (ValueError, OverflowError):
+                if flags:
+                    left_out += 1
+                    continue
                 raise ValueError(
                     f"invalid repeater on line {reader.line_num}. Check columns, callsign, "
                     "coordinates, output frequency in MHz, shift and tone"
@@ -179,8 +202,8 @@ def parse(text: str) -> list[dict]:
     except csv.Error as exc:
         raise ValueError(f"invalid repeater CSV on line {reader.line_num}") from exc
     if not rows:
-        raise ValueError("no repeaters in this file")
-    return rows
+        raise ValueError("no repeaters with a position in this file")
+    return rows, left_out
 
 
 def key(row: dict) -> tuple:

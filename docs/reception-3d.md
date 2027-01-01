@@ -650,7 +650,7 @@ the box listened and with which gain. Under it each source has a small compass:
 | GPS satellites | their orbit | satellites that stood above the land |
 | Weather and amateur satellites | the orbit, for recorded passes | steps of 10 s with the satellite above the land |
 | Weather balloons | their own position | in [their own chapter](#weather-balloons) |
-| WSPR, FT8 and FT4 | the locator in the message | |
+| WSPR, FT8, FT4 and the like | the locator in the message, from the logs of WSJT-X, JTDX and wsprd and from [OpenWebRX+](home-assistant.md#decodes-from-openwebrx-into-the-message-log). A station that both have within a quarter of an hour counts once | |
 
 Above the cards stand sentences that need several bands:
 

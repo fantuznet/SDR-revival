@@ -54,6 +54,8 @@ class Manager:
         self.supervisor.on_line = self._on_line
         self.supervisor.on_lost = self._on_lost
         self.feed: deque = deque(maxlen=1000)
+        # Lines with this "event" go to one feature only: no feed, no message log.
+        self.takers: dict[str, Callable[[str, dict], None]] = {}
         # Functions (station, received, data) -> dict that describe a decode
         # for the live feed (tracks.py: kind, sender, level, n-th time heard).
         self.annotators: list[Callable[[str, float, dict], dict]] = []
@@ -199,9 +201,10 @@ class Manager:
         if asked.kind == "box":
             if boot is None or boot.name != runs.name:
                 raise RadioKept(f"{device} runs {runs.name} since {since}", radio=device)
-        elif who is not None and who.kind in origin.ASKS and who.where != asked.where:
+        elif who is not None and who.kind in origin.ASKS and who.who != asked.who:
+            started = f"by {who.name}" if who.account else f"from {who.where or who.text()}"
             raise RadioKept(
-                f"{device} runs {runs.name} since {since}, started from {who.where or who.text()}",
+                f"{device} runs {runs.name} since {since}, started {started}",
                 radio=device,
             )
 
@@ -731,6 +734,9 @@ class Manager:
 
     # -- views -----------------------------------------------------------
     def _on_message(self, job: Job, msg: dict) -> None:
+        if (take := self.takers.get(str(msg.get("event")))) is not None:
+            take(job.name, msg)
+            return
         self.publish(job.name, msg)
 
     def publish(self, station: str, data: dict, received: float | None = None) -> None:

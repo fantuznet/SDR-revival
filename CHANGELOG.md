@@ -11,6 +11,48 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Band occupancy: a radio can now watch a whole band for days (`sdrdsp occupancy`, panel on the
+  Spectrum & RF page). A heat map shows which channels are in use at which hours, with the busiest
+  in a table, and hours when nobody listened are hatched. Tested on made-up signals only
+  ([band-occupancy.md](docs/band-occupancy.md)).
+- Radio history on the System page: for each radio what it did, lost samples, USB errors, restarts,
+  absences and clock error over the last day, 7, 30 or 90 days on one time axis. It is kept in
+  `radiohistory.db` beside the messages and is part of the backup
+  ([monitoring.md](docs/monitoring.md#radio-history)).
+- Side by side: two free radios on one band at once, in dB over their own noise, with the signals
+  that each hears better and how much of that comes from the antenna. Tried with simulated radios
+  only ([side-by-side.md](docs/side-by-side.md)).
+- Every visit of a sender: **Tracks** can search the whole message log, and shows on which days and
+  at which hours an aircraft, ship, callsign or sensor was heard, how long it stayed and how strong
+  it was. Tyre sensors are left out ([tracks.md](docs/tracks.md#every-visit-of-a-sender)).
+- A wall view for a spare screen, `/kiosk?mode=wall`: map, radios, problems and newest decodes at
+  once, with nothing to press. It opens no radio ([kiosk.md](docs/kiosk.md#wall-view)).
+- A [signed apt repository](docs/apt-repository.md) with the packages of the last five releases, on the
+  project's website: Debian and Ubuntu boxes get new versions with `apt upgrade`. The Raspberry Pi
+  and live images have it on, other boxes turn it on with two files.
+- Drawings for a [helix antenna in three levels](docs/helix-antenna.md), from a drain pipe with a tin
+  lid to one for outdoors, with templates in real size, three wires and three cables to compare, and
+  the same design at other frequencies. Simulated, not built yet.
+- A [holder for that antenna from a 3D printer](docs/helix-holder/README.md): print files for 9 to 11
+  turns and wire of 1.8, 2.5 and 3 mm, with a drill template and the steps. The website's front
+  page and the README show it. Checked on the computer, not printed yet: what is still to be tried is on
+  the list of [field tests](docs/field-tests.md).
+- **Logins and roles for people who share a box** ([accounts.md](docs/accounts.md)):
+  viewer, operator and admin, with a People panel on the System page and
+  `sudo sdrbox user`. Viewers do not get pager texts and recorded calls.
+  Transmitting is a right of one person, given on the box with their callsign,
+  and the audit log names them. A box without accounts works as before. With
+  the first account the shared token no longer transmits; it still opens
+  everything else. Tested with simulated radios only.
+- The antenna survey and the band chapters of the 3D reception map count the FT8 and WSPR spots of
+  OpenWebRX+ from the message log, also without a log file. A spot in both counts once.
+- *Nearby repeaters* on the Ham radio page also lists the repeaters that OpenStreetMap knows, from
+  each area fetched in RF Map, and RF Map imports the CSV that you download from ukrepeater.net
+  ([ham-info.md](docs/ham-info.md#nearby-repeaters)). The import was tried on made-up files only.
+- An empty pass of a Meteor-M or MetOp satellite names the second frequency on which it sends at times.
+
 ### Changed
 
 - In the [Airspy R2 firmware lab](firmware/airspy-r2/README.md),
@@ -57,6 +99,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `02-check-devices.sh rtlsdr` and the daily health check no longer call every RTL-SDR faulty
   for the few bytes that `rtl_test` reports as lost at each start. A loss later still
   fails (#620). `00-host-report.sh` counts the USB 2 controllers of Intel computers.
+- The Spectrum & RF page sometimes opened with a panel that listed no radios. Two panels ask for the
+  radios and recordings together, and the second one got an error (500) while the first was looking through the
+  recordings. It now gets the radios and the last list of recordings.
+- Closing the dashboard ends a space weather question of the Ham page that
+  still waits for its answer. Before, closing took 5 seconds longer and the
+  question could run on for up to 150 seconds.
+- The packages give the same installed size wherever they are built. It used to depend on the file
+  system, and apt would have replaced a package built on the box with the released one of the same version.
+- Dashboard, with the older web packages that Debian and Ubuntu ship: a request for very many
+  parts of a file no longer keeps it busy (CVE-2025-62727), the login check reads the same path as
+  the router (CVE-2026-48710), and on Windows a file name can't make it connect to another
+  computer (CVE-2026-48818). [What was looked at](docs/security-review.md#code-scanning-alerts).
+- Dependabot also watches the Python package of the Airspy R2 firmware tests, and proposes a new
+  version only once it is a week old. Security updates don't wait.
 - The Airspy R2 simulator stops on descriptor damage during capture,
   rejects contradictory recovery evidence and prevents repeated automatic
   restarts. The [offline trace report](firmware/airspy-r2/QUALIFICATION.md#read-the-clock-report)
@@ -65,6 +121,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   elements give a satellite a different name, such as ISS (ZARYA) for ISS.
 - Keep the satellite planner and network history charts within their
   columns when the Decoders page shrinks to a phone viewport.
+- A press on a page tab counts when the row of tabs changes its size at that moment. It could move
+  the tab away from under the finger or pointer, so that no page opened.
+- The planner names the ISS picture event until 8 January 2027, 16:30 UTC, as last announced.
+- A program whose radio driver does not come back on closing ends itself after a minute, says where it
+  stood, and so frees the radio. One run on Windows had kept its radio until it was ended by hand.
+- `pip install` brings the list of weather satellites at 1.7 GHz, which was missing in the package.
+- The note about HF beacons that are off the air ends by itself half a year after it was read.
+- An import of a repeater list leaves out a row without a position and says so. One such row used to
+  refuse the whole file.
 - Docs: the list of guides names all of them. What real radios showed for satellites and
   DMR is up to date, and Vulkan is no longer described as working on real graphics cards.
 

@@ -98,7 +98,8 @@ What a profile holds:
 
 What it never holds: passwords or password hashes. The dashboard login token
 (`/etc/sdrbox/token`, and any `*token*`, `*.key`, `*.pem`, `*secret*`,
-`*password*` or `*.psk` file under `/etc/sdrbox`) and OpenWebRX+'s users file (password hashes) are left out
+`*password*` or `*.psk` file under `/etc/sdrbox`) the [accounts](accounts.md) of people
+who log in by name, and OpenWebRX+'s users file (password hashes) are left out
 unless you ask with `--with-secrets`; keep such a file private. The
 decoded-message database comes only with `--with-data`.
 
@@ -216,7 +217,7 @@ the card or lose at power-off (`SDR_OFFLOAD=auto` in `/etc/sdr-box.conf`;
 | What | On the data disk | Without it |
 | --- | --- | --- |
 | Recordings, decoder output, captures | the data folder itself | the system disk, card or RAM |
-| Decoded-message database, and beside it `reception.db` ([3D reception map](reception-3d.md)) and `networks.db` ([network history](network-watch.md#history-over-days)) | `state/<hostname>/messages.db` (copied from the old one the first time) | `/var/lib/sdrbox/messages.db` |
+| Decoded-message database, and beside it `reception.db` ([3D reception map](reception-3d.md)), `networks.db` ([network history](network-watch.md#history-over-days)), `occupancy.db` ([band occupancy](band-occupancy.md)) and `radiohistory.db` ([radio history](monitoring.md#radio-history)) | `state/<hostname>/messages.db` (copied from the old one the first time) | `/var/lib/sdrbox/messages.db` |
 | System journal | `state/<hostname>/journal`, on ext4, xfs, btrfs or f2fs | RAM |
 
 The journal moves only where `/var/log/journal` links to

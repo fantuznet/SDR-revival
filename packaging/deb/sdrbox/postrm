@@ -63,6 +63,17 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
   systemctl --system daemon-reload >/dev/null || true
 fi
 
+# The key of the apt repository goes with this package (docs/apt-repository.md).
+# A source that names a missing key makes every later `apt update` fail.
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  source_file=$root/etc/apt/sources.list.d/sdr-box.sources
+  key=/usr/share/keyrings/sdr-box-archive-keyring.asc
+  if [ ! -e "$root$key" ] && grep -qsx "Signed-By: $key" "$source_file"; then
+    rm -f -- "$source_file"
+    echo "sdrbox: removed $source_file, its key is gone with the package" >&2
+  fi
+fi
+
 if [ "$1" = purge ]; then
   if command -v deb-systemd-helper >/dev/null 2>&1; then
     deb-systemd-helper purge 'sdrbox.service' 'sdrbox-firstboot.service' 'sdrbox-profile.service' 'sdrbox-profile-packages.service' 'sdrbox-gpu.service' 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-find-radios.path' 'sdrbox-clean.timer' 'sdrbox-clean.service' 'sdr-box-firewall.service' 'sdrbox-archive.socket' 'sdrbox-backup.timer' >/dev/null || true
@@ -80,8 +91,9 @@ if [ "$1" = purge ]; then
   remove_managed_tls "$root/etc/sdrbox"
   rm -f "$root"/etc/sdrbox/.configured "$root"/etc/sdrbox/stations.yaml.*.bak "$root"/etc/sdrbox/.stations.yaml.*
   # The dashboard's login token (sdrbox.service makes it) and the keys of paired
-  # boxes (sdrbox fleet share / join): secrets that nothing here uses any more.
-  rm -f "$root/etc/sdrbox/token" "$root/etc/sdrbox/fleet.key"
+  # boxes (sdrbox fleet share / join): secrets that nothing here uses any more. Who may
+  # transmit goes with the accounts in /var/lib/sdrbox.
+  rm -f "$root/etc/sdrbox/token" "$root/etc/sdrbox/fleet.key" "$root/etc/sdrbox/transmitters.json"
   if safe_root_directory "$root/etc/sdrbox/fleet"; then
     rm -f "$root"/etc/sdrbox/fleet/*.key
     rmdir --ignore-fail-on-non-empty "$root/etc/sdrbox/fleet" 2>/dev/null || true

@@ -668,12 +668,16 @@ class Decoder:
         (folder / "satdump.log").write_text(words, encoding="utf-8")
         shown, count = pictures(work), frames(work, known.frame if known else CADU)
         note.pop("warning", None)
+        tuned = how.freq or centre
+        hint = weathersats.elsewhere(str(note.get("satellite") or ""), how.pipeline, tuned or 0)
         if not shown and got.returncode:
             last = next((w for w in reversed(words.splitlines()) if w.strip()), "")
             why = f"SatDump ended with exit code {got.returncode}: {last}"[:300]
             if not count:
-                raise PictureError(why)
+                raise PictureError(f"{why}. {hint}" if hint else why)
             note["warning"] = why  # it received something, and could not draw it
+        elif not shown and not count and hint:
+            note["warning"] = hint
         # Only now does an older result of this pass go.
         shutil.rmtree(folder / "satdump", ignore_errors=True)
         work.rename(folder / "satdump")

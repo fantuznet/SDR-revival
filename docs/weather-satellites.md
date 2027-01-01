@@ -20,7 +20,7 @@ it under **Weather satellites** with the radios of the box that fit.
 | --- | --- | --- | --- |
 | Meteor-M N2-4, N2-3 | LRPT, 137.9 MHz (at times 137.1) | simple, need not turn | any |
 | Meteor-M N2-4, N2-3 | HRPT, 1700 MHz (at times 1705) | dish of 60 cm, better 80, that follows | any that reaches 1.7 GHz, from 2.4 MS/s |
-| MetOp-B, MetOp-C | AHRPT, 1701.3 MHz | dish of 70 cm, better 80, that follows | from 4 MS/s: Airspy R2, HackRF, bladeRF |
+| MetOp-B, MetOp-C | AHRPT, 1701.3 MHz (at times 1707) | dish of 70 cm, better 80, that follows | from 4 MS/s: Airspy R2, HackRF, bladeRF |
 | Arctic Weather Satellite | 1707 MHz | dish of 60 cm, better 80, that follows | from 3 MS/s |
 | Elektro-L3 | LRIT, 1691 MHz, at 00:42 UTC and every 3 hours | dish of 80 cm, better 100, that stands still | any that reaches 1.7 GHz |
 | Elektro-L3 | HRIT, 1691 MHz, at 00:12 UTC and every 3 hours | dish of 100 cm, better 125, that stands still | from 2 MS/s |
@@ -84,14 +84,17 @@ a short helix in front hears more, and is the way to MetOp without gaps and to E
 
 ### A long helix, without a dish
 
+**[Drawings in three levels](helix-antenna.md)**, from a drain pipe with a tin lid to one for outdoors, with
+templates to print, and [a holder for a 3D printer](helix-holder/README.md). None of them has been built yet.
+
 Nine to eleven turns on a metal plate, held in the hand. Somebody in Europe received Meteor-M N2-3 at
 1700 MHz with it at 10 to 13 dB, down to the horizon, and MetOp-B from some 10° up. The
 carrier of Elektro-L3 was 10 dB over the noise, its LRIT only just enough
 ([how it was built](https://blog.metislair.com/docs/Radio/Improving%20the%20direct%20reception%20helix.html),
 and [the first version](https://blog.metislair.com/docs/Radio/Creating%20a%20helix%20for%20direct%20satrx.html)).
 
-- Diameter, spacing, wire, socket and tuning are those of the feed below. Nine turns take 1.7 m
-  of wire and are some 25 cm long.
+- The drawings have all sizes. Diameter and wire are those of the feed below, with 28 mm from turn to turn. Nine turns
+  take 1.7 m of wire and are some 25 cm long.
 - **It is wound to the right**, as a normal screw: no dish mirrors the wave here.
 - The plate is 17 by 17 cm or larger. Edges bent up by a few centimetres gave 1.5 dB more.
 - The height over the ground matters: move it up and down by half a metre and stay where it is
@@ -114,13 +117,14 @@ waves. A dish mirrors them, so its feed must be **left-handed**.
 | From turn to turn | 25 to 30 mm |
 | Turns | 5 to 5.5 for a TV dish (offset, the arm comes from below), 3 to 3.5 for a round one with the feed in front of its middle |
 | Plate behind it | metal, round or square, 13 cm or more |
-| Hole for the socket | 27.5 mm from the middle of the plate |
+| Hole for the socket | 27.5 mm from the middle of the plate, below the inner edge of the wire |
 
 1. Wind the wire around a tube of 50 to 55 mm. It springs open a little.
 2. Pull it to its length. Look at it from the end where the socket will be: going away from
    you, the wire turns **to the left**, against a normal screw. Wound the other way it hears
    almost nothing through a dish.
-3. Hold the turns with a plastic rod or a printed holder with a hole for each turn. No metal.
+3. Hold the turns with a plastic rod or a printed holder with a hole for each turn. No metal. The
+   [holder in this repository](helix-holder/README.md) is for the long helix and turns the other way: it does not fit here.
 4. Drill the plate, screw in an N or SMA socket and solder the wire to its pin. The first
    quarter turn runs flat, some millimetres above the plate, and rises only then.
 5. Tune it with that first quarter turn: closer to the plate or farther from it. On a network
@@ -242,6 +246,10 @@ chosen. A chosen pass then goes to the dish. One radio cannot do both at a time.
 Roughly, over the noise in the width of the signal: HRPT needs 0.5 to 1 dB, LRIT 2, HRIT 3 and MetOp 4 dB.
 A few dB more give a picture without lines. The meter can show less than there is while the
 dish is not yet in the beam, and phone masts can look like a satellite: a real one follows the page.
+
+A Meteor-M or MetOp satellite can change over to its second frequency. The box does not
+notice that by itself. After a pass without a single frame the result names the other frequency:
+set the `freq` of the station to it for the next pass.
 
 `sdrbox weathersats passes` lists the passes of the next 24 hours in a terminal.
 

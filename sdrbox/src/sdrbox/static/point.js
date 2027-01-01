@@ -1109,7 +1109,7 @@
     return {sat: q.get("sat")};
   }
 
-  fetch("/api/auth").then((r) => r.json()).then((a) => { $("logout").hidden = !a.required; }).catch(() => {});
+  dashboardAuth().then((a) => { $("logout").hidden = !a.required; }).catch(() => {});
   $("logout").onclick = async () => { stop("Logged out."); try { await api("/api/logout", {method: "POST"}); } catch { /* the form shows */ } $("login").hidden = false; };
 
   let timers = [], tried = 0;

@@ -1,0 +1,11 @@
+partdown 3
+part "Broomstick" {
+  material "Beech" (density: 700 kg/m3)
+  color "#d2a86c"
+  made by saw
+  param stick_d = 24 mm in 18..30 mm "Diameter"
+  param long = 250 mm in 150..1200 mm "Length"
+  sketch plan on xy { outline = circle(d: stick_d) }
+  stick = extrude(plan, long, down: true)
+  frame top = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

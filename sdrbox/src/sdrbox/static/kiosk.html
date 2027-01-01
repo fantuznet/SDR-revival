@@ -11,6 +11,7 @@
   seconds without a touch, a screensaver cycles live data; a tap wakes it.
   URL options (the kiosk service builds them from /etc/sdr-box/kiosk.conf):
     mode=ui | screensaver | ui-only    idle=120 (seconds)   slide=12 (seconds)
+    mode=wall: map, radios and newest decodes together on a large screen, nothing to press
     slides=overview,decodes,map,waterfall,activity,system   control=1|0
     dim=23-7 (hours the screensaver dims)   cursor=0 (hide the pointer)
     #token=...  (logs in once)
@@ -134,6 +135,36 @@
   .bars .row em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
   .spark { width: 100%; height: 30%; margin-top: auto; }
 
+  /* The wall view: everything at once for a screen nobody touches. Sizes follow the
+     screen, so that it can be read from across the room. */
+  #wall { --u: clamp(11px, min(1.05vw, 1.9vh), 34px); position: fixed; inset: 0; z-index: 10; background: #000; color: #dfe5ee; padding: calc(var(--u) * 1.2); display: grid; gap: var(--u); font-size: var(--u); cursor: none;
+          grid-template: "top top" auto "map side" minmax(0, 1fr) / minmax(0, 1.9fr) minmax(0, 1fr); transition: transform 2s, opacity 2s; }
+  #wall.dim { opacity: .35; }
+  #wall .top { grid-area: top; display: flex; align-items: baseline; gap: calc(var(--u) * 2.2); white-space: nowrap; overflow: hidden; }
+  #wall .top b { font-size: 1.9em; font-weight: 300; font-variant-numeric: tabular-nums; }
+  #wall .top .time { font-size: 3.4em; font-weight: 200; line-height: 1; }
+  #wall .top .sp { flex: 1; }
+  #wall .map-wrap { grid-area: map; height: auto; min-height: 0; background: #0a0d12; }
+  #wall .side { grid-area: side; min-height: 0; display: flex; flex-direction: column; gap: var(--u); }
+  #wall h2 { margin: 0 0 .4em; font-size: .85em; letter-spacing: .5px; color: var(--muted); font-weight: 600; text-transform: uppercase; }
+  #wall .box { background: #0d1118; border: 1px solid #1d2430; border-radius: 12px; padding: calc(var(--u) * .8); overflow: hidden; flex: none; }
+  #wall .box.rest { flex: 1; min-height: 4em; }
+  #wall .st { padding: .28em 0; gap: .6em; border-color: #1a2029; }
+  #wall .st:first-of-type { border-top: 0; }
+  #wall .st .what { display: flex; gap: .6em; align-items: baseline; overflow: hidden; }
+  #wall .st .what b { flex: none; } #wall .st .what span { font-size: .9em; }
+  #wall .st em { font-style: normal; flex: none; font-size: .9em; }
+  #wall .dot { width: .75em; height: .75em; }
+  #wall .msg { padding: .35em 0; gap: .6em; border-color: #1a2029; }
+  #wall .msg time { font-size: .9em; } #wall .msg .k { width: .7em; height: .7em; }
+  #wall .msg .body { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #wall .tag { font-size: .8em; }
+  #wall-gone { grid-area: map; align-self: center; justify-self: center; z-index: 2; background: #3a1f1f; border: 2px solid var(--fail); border-radius: 12px; padding: .8em 1.4em; font-size: 1.6em; text-align: center; }
+  @media (max-aspect-ratio: 1/1) {
+    #wall { --u: clamp(11px, min(2vw, 1.5vh), 34px); grid-template: "top" auto "map" minmax(0, 1fr) "side" minmax(0, 1fr) / minmax(0, 1fr); }
+    #wall .top { flex-wrap: wrap; row-gap: .3em; }
+  }
+
   #login { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; align-items: center; justify-content: center; }
   #login form { max-height: 96vh; overflow: auto; overflow-wrap: anywhere; width: min(460px, 92vw); display: grid; gap: 14px; }
   #login input { min-width: 0; font: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
@@ -228,6 +259,17 @@
   <div class="foot"><span id="ss-clock"></span><span class="sp" id="ss-title"></span><span class="small">tap to wake</span><span class="pips" id="pips"></span></div>
 </div>
 
+<div id="wall" hidden>
+  <div class="top"><b class="time" data-clock></b><span id="wall-date" class="muted"></span><span class="sp"></span><span id="wall-counts" style="display:contents"></span><span id="wall-host" class="muted"></span></div>
+  <div class="map-wrap"><svg id="wall-tiles" class="tiles" aria-hidden="true"></svg><svg id="wall-map" role="img" aria-label="Map of the positions heard"></svg></div>
+  <div id="wall-gone" role="status" hidden></div>
+  <div class="side">
+    <div class="box"><h2>Radios</h2><div id="wall-radios"></div></div>
+    <div class="box" id="wall-bad" hidden><h2>Needs a look</h2><div id="wall-problems"></div></div>
+    <div class="box rest"><h2>Newest decodes</h2><div id="wall-feed"></div></div>
+  </div>
+</div>
+
 <div id="login" hidden>
   <form id="login-form">
     <b style="font-size:22px">sdrbox kiosk</b>
@@ -266,13 +308,14 @@ const Q = new URLSearchParams(location.search);
 const num = (k, d, lo, hi) => { const v = Number(Q.get(k)); return Q.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
 const ALL_SLIDES = ["overview", "decodes", "map", "waterfall", "activity", "system"];
 const OPT = {
-  mode: ["ui", "screensaver", "ui-only"].includes(Q.get("mode")) ? Q.get("mode") : "ui",
+  mode: ["ui", "screensaver", "ui-only", "wall"].includes(Q.get("mode")) ? Q.get("mode") : "ui",
   idle: num("idle", 120, 0, 86400),
   slide: num("slide", 12, 3, 600),
   slides: (Q.get("slides") || ALL_SLIDES.join(",")).split(",").map((s) => s.trim()).filter((s) => ALL_SLIDES.includes(s)),
-  control: Q.get("control") !== "0",
+  control: Q.get("control") !== "0" && Q.get("mode") !== "wall",
   dim: /^\d{1,2}-\d{1,2}$/.test(Q.get("dim") || "") ? Q.get("dim").split("-").map(Number) : null,
 };
+const WALL = OPT.mode === "wall";
 if (!OPT.slides.length) OPT.slides = ALL_SLIDES.slice();
 if (Q.get("cursor") === "0") document.body.classList.add("nocursor");
 
@@ -521,9 +564,9 @@ $("map-out").addEventListener("click", () => zoomMap(1));
 $("map-fit").addEventListener("click", () => { mapRing = null; drawMapTab(); });
 $("map").addEventListener("click", (e) => { const g = e.target.closest("[data-id]"); mapPick = g ? g.dataset.id : null; drawMapTab(); });
 $("map-info").addEventListener("click", () => { mapPick = null; drawMapTab(); });
-window.addEventListener("resize", () => { if (tab === "map" && !saverOn) drawMapTab(); });
+window.addEventListener("resize", () => { if (WALL) drawWallMap(); else if (tab === "map" && !saverOn) drawMapTab(); });
 
-const mapVisible = () => (saverOn ? !!$("stage").querySelector(".slide.on[data-slide=map]") : tab === "map");
+const mapVisible = () => (WALL ? true : saverOn ? !!$("stage").querySelector(".slide.on[data-slide=map]") : tab === "map");
 let trafficBusy = false;
 async function loadTraffic() {
   if (trafficBusy || !$("login").hidden) return;
@@ -531,7 +574,7 @@ async function loadTraffic() {
   const deadline = requestDeadline(STATUS_TIMEOUT_MS);
   try {
     S.traffic = await getJSON(`/api/map/traffic?window=3600&layers=${MAP_LAYERS}`, deadline.signal);
-    if (saverOn) refreshSlide(); else if (tab === "map") drawMapTab();
+    if (WALL) drawWallMap(); else if (saverOn) refreshSlide(); else if (tab === "map") drawMapTab();
   } catch (e) { /* the last positions stay */ }
   finally { deadline.close(); trafficBusy = false; }
 }
@@ -857,7 +900,7 @@ function refreshSlide() {
   else if (name !== "waterfall") el.innerHTML = SLIDES[name].html();
 }
 function startSaver() {
-  if (saverOn || OPT.mode === "ui-only") return;
+  if (saverOn || OPT.mode === "ui-only" || WALL) return;
   saverOn = true; slideIdx = -1;
   liveStop();
   $("saver").hidden = false;
@@ -884,24 +927,86 @@ for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) document.add
 $("saver-btn").addEventListener("click", () => { if (OPT.mode !== "ui-only") startSaver(); });
 if (OPT.mode === "ui-only") $("saver-btn").hidden = true;
 
+// ---------------------------------------------------------------- wall view
+// One picture for a spare screen. It only reads: it has no button, and never opens a radio.
+const drawWallMap = () => drawMap($("wall-map"), $("wall-tiles"), false);
+let goneSince = null;
+// Everybody in the room can read a wall: what somebody wrote to somebody stays off it.
+const PRIVATE = ["message", "text", "msg_text"];
+function unread(m) {
+  const kind = kindOf(m), data = Object.fromEntries(Object.entries(m.data || {}).filter(([k]) => !PRIVATE.includes(k)));
+  return {...m, kind, data: kind === "pager" ? {...data, message: "(a message)"} : kind === "error" ? m.data : data};
+}
+function renderWall() {
+  const s = S.status, now = Date.now() / 1000;
+  $("wall-date").textContent = new Date().toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long"});
+  $("wall-host").textContent = S.kiosk ? S.kiosk.host : "";
+  $("wall").classList.toggle("dim", isDim());
+  if (!s) return;
+  const stations = Object.fromEntries(s.stations.map((x) => [x.name, x]));
+  // The log is read now and then; what came after it is in the feed.
+  const read = S.messages.reduce((a, m) => Math.max(a, m.time), now - 3600);
+  const hour = S.messages.filter((m) => m.time >= now - 3600).length + S.feed.filter((m) => m.received > read).length;
+  const counts = [[`${s.devices.filter((d) => d.present).length}/${s.devices.length}`, "radios"],
+    [s.stations.filter((x) => ACTIVE.includes(x.state)).length, "stations"], [mapTracks().length, "on the map"],
+    [hour + (S.messages.length >= 1000 ? "+" : ""), "decodes in an hour"]];
+  sdrboxPatch($("wall-counts"), counts.map(([n, what]) => `<span><b>${esc(n)}</b> <span class="muted">${what}</span></span>`).join(""));
+  sdrboxPatch($("wall-radios"), s.devices.map((d) => {
+    const st = stations[d.active] || d.stations.map((n) => stations[n]).find((x) => x && x.state === "failed");
+    const dot = !d.present ? "fail" : st ? dotFor(st.state) : "";
+    const says = !d.present ? d.problem || "not found" : st ? `${st.name}: ${describe(st)}` : "";
+    const state = !d.present ? "missing" : st ? sdrboxState(st.state) : "free";
+    return `<div class="st"><span class="dot ${dot}"></span><div class="what"><b>${esc(d.name)}</b><span>${esc(says)}</span></div><em class="${dot === "fail" ? "" : "muted"}">${esc(state)}</em></div>`;
+  }).join("") || `<div class="muted">No radios yet.</div>`);
+  const bad = (s.health || []).filter((h) => h.status !== "PASS").sort((a, b) => (a.status === "FAIL" ? 0 : 1) - (b.status === "FAIL" ? 0 : 1));
+  $("wall-bad").hidden = !bad.length;
+  sdrboxPatch($("wall-problems"), bad.slice(0, 4).map((h) => `<div class="st"><span class="dot ${h.status === "FAIL" ? "fail" : "warn"}"></span><div class="what"><b>${esc(h.device)}</b><span>${esc(h.check)}: ${esc(h.detail)}</span></div></div>`).join("") +
+    (bad.length > 4 ? `<div class="muted">and ${bad.length - 4} more</div>` : ""));
+  sdrboxPatch($("wall-feed"), S.feed.slice(0, 40).map((m) => msgRow(unread(m))).join("") || `<div class="muted">Nothing decoded yet.</div>`);
+}
+// Old data on a wall looks like new data: say it when the box no longer answers.
+function wallGone(on) {
+  if (!WALL) return;
+  goneSince = on ? null : goneSince || Date.now();
+  $("wall-gone").hidden = on || Date.now() - goneSince < 15000;
+  if (goneSince) $("wall-gone").textContent = `No connection to the box since ${hm(new Date(goneSince))}`;
+}
+function startWall() {
+  $("wall").hidden = false;
+  for (const el of [$("bar"), $("tabs"), document.querySelector("main")]) el.hidden = true;
+  drawWallMap();
+  setInterval(() => {
+    renderWall();
+    if (goneSince) wallGone(false);
+  }, 10000);
+  // Against burn-in the picture moves by some pixels every five minutes.
+  const some = () => Math.round(Math.random() * 12 - 6);
+  setInterval(() => { $("wall").style.transform = `translate(${some()}px, ${some()}px)`; }, 300000);
+  // Browsers allow this over https only. Else the computer's own settings decide.
+  const awake = () => { if (!document.hidden) navigator.wakeLock?.request("screen").catch(() => {}); };
+  document.addEventListener("visibilitychange", awake);
+  awake();
+}
+
 // ---------------------------------------------------------------- loading
 function render() {
   if (S.status) sdrboxUnits.use(S.status.units);
   configureOpenWebRX();
   if (S.kiosk) $("host").textContent = S.kiosk.host;
+  if (WALL) { renderWall(); return; }
   // The waterfall and the map are redrawn only when they have something new.
   if (saverOn) { if (!mapVisible()) refreshSlide(); }
   else if (tab !== "spectrum" && tab !== "map") renderTab();
 }
 let live = null, poller = null;
-function setLive(text, on) { $("live").textContent = text; $("live").classList.toggle("on", on); }
+function setLive(text, on) { $("live").textContent = text; $("live").classList.toggle("on", on); wallGone(on); }
 async function load() {
   const deadline = requestDeadline(STATUS_TIMEOUT_MS);
   try {
     const [status, feed] = await Promise.all([
       getJSON("/api/status", deadline.signal), getJSON("/api/feed?limit=120", deadline.signal),
     ]);
-    S.status = status; S.feed = feed; render();
+    S.status = status; S.feed = feed; wallGone(true); render();
   } catch (e) { setLive("offline", false); }
   finally { deadline.close(); }
 }
@@ -920,7 +1025,7 @@ function startLive() {
   source.onerror = async () => {
     if (live !== source) return;
     setLive("reconnecting", false);
-    const auth = await fetch("/api/auth").then((r) => r.json()).catch(() => ({}));
+    const auth = await dashboardAuth().catch(() => ({}));
     if (live !== source) return;
     if (auth.required && !auth.ok) { showLogin(); return; }
     if (source.readyState === EventSource.CLOSED) { live = null; setTimeout(startLive, 5000); }
@@ -996,7 +1101,7 @@ function begin() {
     if (!$("login").hidden) return;
     startLive();
     const wb = S.status && S.status.workbench;
-    if (!wb || wb.captures !== 0 || wb.capture_catalog_partial !== false) loadWaterfall();
+    if (!WALL && (!wb || wb.captures !== 0 || wb.capture_catalog_partial !== false)) loadWaterfall();
   });
   loadSlow();
   loadTraffic();
@@ -1005,8 +1110,8 @@ function begin() {
     setInterval(loadSlow, 30000);
     setInterval(() => { if (mapVisible()) loadTraffic(); }, 10000);
     setInterval(() => { if (!mapVisible()) loadTraffic(); }, 60000);
-    setInterval(loadWaterfall, 300000);
-    if (OPT.mode === "screensaver") startSaver(); else armIdle();
+    if (!WALL) setInterval(loadWaterfall, 300000);
+    if (WALL) startWall(); else if (OPT.mode === "screensaver") startSaver(); else armIdle();
   }
 }
 
@@ -1019,7 +1124,7 @@ function begin() {
     await postDashboardToken(decodeURIComponent(m[1])).catch(() => false);
     history.replaceState(null, "", location.pathname + location.search);
   }
-  const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+  const auth = await dashboardAuth();
   if (auth.required && !auth.ok) { showLogin(); return; }
   begin();
 })();

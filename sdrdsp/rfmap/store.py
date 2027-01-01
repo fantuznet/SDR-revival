@@ -3,6 +3,8 @@
     <folder>/areas/<id>.json        one Overpass answer per fetched area
     <folder>/areas/<id>.meta.json   its box (south, west, north, east), centre,
                                     radius, when, from where, and what it held
+    <folder>/areas/<id>.repeaters.json  its amateur repeaters with a known output,
+                                    for the Ham radio page
     <folder>/overpass.json          a single area from older versions, or an
                                     imported Overpass file: still read
     <folder>/transmitters.json      imported transmitter lists (merged)
@@ -79,6 +81,27 @@ def _rows(path: Path) -> list:
     return rows if isinstance(rows, list) else []
 
 
+def _write_area(folder: Path, meta: dict, data: dict) -> None:
+    base = folder / "areas" / meta["id"]
+    _write(base.with_name(base.name + ".json"), data)
+    _write(base.with_name(base.name + ".meta.json"), meta)
+    _write_repeaters(folder, meta["id"], data)
+
+
+def _write_repeaters(folder: Path, ident: str, data: dict) -> None:
+    sites = sources.parse_overpass(data).get("repeaters", [])
+    _write(folder / "areas" / f"{ident}.repeaters.json", [s for s in sites if "freq" in s])
+
+
+def list_repeaters(folder: Path) -> None:
+    """The repeaters of areas kept by a version that did not write them apart."""
+    for meta in areas(folder):
+        ident = meta["id"]
+        if ident != "overpass" and not (folder / "areas" / f"{ident}.repeaters.json").exists():
+            data = _read(folder / "areas" / f"{ident}.json", {})
+            _write_repeaters(folder, ident, data if isinstance(data, dict) else {})
+
+
 def _counts(data: dict) -> dict:
     parsed = sources.parse_overpass(data)
     return {k: len(v) for k, v in parsed.items()}
@@ -127,8 +150,7 @@ def fetch_area(
         "source": getattr(data, "server", "") or "overpass",
         "counts": _counts(data),
     }
-    _write(folder / "areas" / f"{ident}.json", data)
-    _write(folder / "areas" / f"{ident}.meta.json", meta)
+    _write_area(folder, meta, data)
     return meta
 
 
@@ -260,7 +282,7 @@ def import_file(folder: Path, kind: str, path: Path, replace: bool = False) -> d
 
 def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> dict:
     """Add a file's records to the store (or replace that kind's records).
-    Returns {"kind", "added", "total", "file"}."""
+    Returns {"kind", "added", "total", "file"}, and "left_out" when rows were."""
     if kind not in IMPORT_KINDS or kind in registers.BY_HAND:
         raise ValueError(f"import type is one of {', '.join(IMPORT_KINDS)}, not {kind!r}")
     if kind == "overpass":
@@ -293,8 +315,7 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
             "source": "imported file",
             "counts": counts,
         }
-        _write(folder / "areas" / f"{ident}.json", data)
-        _write(folder / "areas" / f"{ident}.meta.json", meta)
+        _write_area(folder, meta, data)
         return {"kind": kind, "added": n, "total": n, "file": f"areas/{ident}.json"}
     if kind == "measurements":
         from . import measured
@@ -306,8 +327,10 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
             )
         total = add_points(folder, pts, replace=replace)
         return {"kind": kind, "added": len(pts), "total": total, "file": "measurements.json"}
+    left_out = 0
     if kind == "repeaters":
-        recs, name, key = repeaters.parse(text), "repeaters.json", repeaters.key
+        recs, left_out = repeaters.read(text)
+        name, key = "repeaters.json", repeaters.key
     elif kind == "transmitters":
         recs, name, key = sources.parse_transmitters(text), "transmitters.json", _own_key
     elif kind == "opencellid":
@@ -323,7 +346,8 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
     if kind == "repeaters" and len(merged) > repeaters.MAX_ROWS:
         raise ValueError(f"at most {repeaters.MAX_ROWS} repeaters in the local directory")
     _write(folder / name, merged)
-    return {"kind": kind, "added": len(recs), "total": len(merged), "file": name}
+    done = {"kind": kind, "added": len(recs), "total": len(merged), "file": name}
+    return {**done, "left_out": left_out} if left_out else done
 
 
 def add_wifi_count(folder: Path, lat: float, lon: float, count: int) -> dict:
@@ -460,7 +484,8 @@ def remove(folder: Path, what: str) -> bool:
     if not _ID.match(what):
         raise ValueError(f"not an area name: {what!r}")
     gone = False
-    for p in (folder / "areas" / f"{what}.json", folder / "areas" / f"{what}.meta.json"):
+    for kind in ("json", "meta.json", "repeaters.json"):
+        p = folder / "areas" / f"{what}.{kind}"
         if p.is_file():
             p.unlink()
             gone = True

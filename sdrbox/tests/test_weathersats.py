@@ -372,3 +372,12 @@ def test_the_self_test_counts_frames(monkeypatch):
     assert code == 0, text
     assert text.count("7 frames") == 2 and text.count("works") == 2
     assert seen == [("elektro_lrit", 2.5e6), ("elektro_hrit", 2.5e6)]
+
+
+def test_a_pass_without_a_signal_names_the_second_frequency():
+    say = weathersats.elsewhere
+    assert "METOP-B sends on 1707 MHz at times" in say("METOP B", "metop_ahrpt", 1701.3e6)
+    assert "on 1701.3 MHz" in say("METOP-B", "metop_ahrpt", 1706.5e6)  # tuned beside it
+    assert "on 137.1 MHz" in say("METEOR-M2-4", "meteor_m2-x_lrpt", 137.9e6)
+    assert say("AWS", "aws_pfm", 1707e6) == ""  # it has one
+    assert say("METOP-B", "metop_ahrpt", 0) == say("NOBODY", "metop_ahrpt", 1.7e9) == ""

@@ -1,3 +1,5 @@
+# A new version waits a week, so that one which is broken or was tampered with is mostly
+# found before it is proposed. Security updates don't wait.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -6,23 +8,32 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
   - package-ecosystem: pip
     directories:
       - /.github
       - /sdrbox
+      - /firmware/airspy-r2/tests
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker-compose
     directory: /openwebrx
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker-compose
     directory: /adsb
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7

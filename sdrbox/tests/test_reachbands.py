@@ -357,7 +357,7 @@ def test_the_logs_of_short_wave_are_read_once(tmp_path, monkeypatch):
         eng.parts_tick()
     out = told(eng)
     s = source(out, "wspr")
-    twenty = next(s for s in row(out, "20m", "WSPR log")["sources"])
+    twenty = next(s for s in row(out, "20m", "WSPR spots")["sources"])
     # As if each had sent with 1 W (30 dBm): -25 and -20 dB.
     assert (twenty["n"], twenty["who"], twenty["level"]) == (2, 2, -25.0)
     assert 5500 < twenty["km"] < 6700 and twenty["ways"][way_of(295)]["n"] == 1
@@ -369,6 +369,61 @@ def test_the_logs_of_short_wave_are_read_once(tmp_path, monkeypatch):
     now += 1200
     eng.parts_tick()
     assert next(s for s in row(told(eng), "20m")["sources"])["n"] == 3
+    eng.close()
+
+
+def ham(ts, call, locator, mhz=14.0745, mode="FT8", snr=-10, **more):
+    data = {"type": "ham_spot", "callsign": call, "locator": locator, "mode": mode, "freq": mhz}
+    return ts, "OpenWebRX+", data | {"snr": snr} | more, "ham"
+
+
+def test_the_spots_of_openwebrx_count_without_a_log(tmp_path):
+    eng = engine([
+        ham(NOW - 3000, "K1ABC", "FN42"),
+        ham(NOW - 2985, "K1ABC", "FN42"),  # the same quarter of an hour
+        ham(NOW - 2000, "DL1ZZ", "JO62", 7.0745, snr=-4),
+        ham(NOW - 1900, "DL2ZZ", None, 7.0745),  # sent no locator
+        ham(NOW - 1800, "G4ABC", "IO91", 14.0971, "WSPR", -18, dbm=37),
+        ham(NOW - 200_000, "G4OLD", "IO91"),  # before the last day
+    ], supervisor=SimpleNamespace(jobs=dict))  # fmt: skip
+    for _step in range(3):
+        part(eng)._read_logs = -1e9
+        eng.catch_up(HOME)
+        eng.parts_tick()
+    out = told(eng)
+    assert source(out, "ft8")["n"] == 1 and row(out, "20m", "FT8 spots")["log"] is True
+    assert [s["n"] for s in row(out, "40m")["sources"]] == [1]
+    wspr = source(out, "wspr")
+    assert (wspr["n"], wspr["level"]) == (1, -25.0)  # as if sent with 1 W
+    assert "OpenWebRX+" in SOURCES["ft8"].start and "OpenWebRX+" in SOURCES["wspr"].start
+    eng.close()
+
+
+@pytest.mark.parametrize("first", ["log", "messages"])
+def test_a_spot_in_the_log_and_the_messages_counts_once(tmp_path, first):
+    """Whichever of the two the box reads first, also when the other one follows later."""
+    import time as clock
+
+    log = tmp_path / "ALL.TXT"
+    stamp = clock.strftime("%y%m%d_%H%M%S", clock.gmtime(NOW - 60))
+    now = [NOW]
+    store_row = ham(NOW - 58, "K1ABC", "FN42")
+    eng = engine([store_row] if first == "messages" else [], clock=lambda: now[0],
+                 supervisor=SimpleNamespace(jobs=dict))  # fmt: skip
+    line = f"{stamp}    14.074 Rx FT8    -12  0.1 1234 CQ K1ABC FN42\n"
+    log.write_text(line if first == "log" else "")
+    part(eng).logs = (tmp_path / "none", tmp_path)
+    eng.catch_up(HOME)
+    eng.parts_tick()
+    assert source(told(eng), "ft8")["n"] == 1
+    log.write_text(line)
+    if first == "log":
+        eng.store().add(store_row[1], store_row[2], store_row[0], "ham")
+    eng.store().add(*(lambda r: (r[1], r[2], r[0], r[3]))(ham(NOW - 50, "K2ABC", "FN42")))
+    now[0] += 700
+    eng.parts_tick()
+    got = source(told(eng), "ft8")
+    assert (got["n"], got["who"]) == (2, 2)
     eng.close()
 
 
@@ -802,3 +857,18 @@ def test_vor_and_transmitters_of_dab_are_in_the_list():
     assert (vor["due"], vor["heard"], vor["who"], vor["counts"]) == (
         2, 1, 1, "looks that found one")  # fmt: skip
     assert row(out, "air")["seconds"] == 10
+
+
+def test_a_silent_source_does_not_make_each_reading_longer():
+    now = [NOW]
+    eng = engine([], clock=lambda: now[0], supervisor=SimpleNamespace(jobs=dict))
+    eng.catch_up(HOME)
+    eng.parts_tick()
+    asked, rows = [], eng.store().rows
+    eng.store().rows = lambda *a, **k: asked.append(a[1]) or rows(*a, **k)
+    for _day in range(5):
+        now[0] += 86400
+        asked.clear()
+        part(eng).read_logs(now[0])
+    assert now[0] - asked[0] <= 2 * 86400 + 900
+    eng.close()

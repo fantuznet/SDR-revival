@@ -50,6 +50,8 @@ def test_default_items_follow_the_stations_file(box, monkeypatch):
     assert items["messages"].path == box.db and items["messages"].kind == "sqlite"
     assert items["reception"].path == box.db.with_name("reception.db")
     assert items["networks"].path == box.db.with_name("networks.db")
+    assert items["occupancy"].path == box.db.with_name("occupancy.db")
+    assert items["radio-history"].path == box.db.with_name("radiohistory.db")
     assert items["openwebrx"].path == box.owrx
     assert items["stations"].path == box.stations
     broken = box.root / "broken.yaml"
@@ -119,6 +121,13 @@ def test_restore_ownership_uses_local_service_accounts(tmp_path, monkeypatch):
     backup._restore_permissions(13, db, 0o777)
     ops.fchown.assert_called_once_with(13, 987, 89)
     ops.fchmod.assert_called_once_with(13, 0o600)
+    # Who may transmit stays with root, whatever the archive says; the people log in with
+    # a file of the dashboard's.
+    for path, uid, mode in ((backup._TRANSMITTERS, 0, 0o640), (backup._ACCOUNTS, 987, 0o600)):
+        ops.reset_mock()
+        backup._restore_permissions(13, path, 0o777)
+        ops.fchown.assert_called_once_with(13, uid, 89)
+        ops.fchmod.assert_called_once_with(13, mode)
 
     ops.reset_mock()
     backup._restore_permissions(14, tmp_path / "offline/etc/sdrbox/token", 0o4600)

@@ -1892,7 +1892,7 @@
     if (j) {
       $("rm-import-file").value = "";
       $("rm-import").hidden = true;
-      $("rm-note").textContent = `Imported ${j.added} ${j.kind} records (${j.total} kept).`;
+      $("rm-note").textContent = `Imported ${j.added} ${j.kind} records (${j.total} kept).${j.left_out ? ` ${j.left_out} rows without a position or a clear frequency were left out.` : ""}`;
       load();
     }
   });

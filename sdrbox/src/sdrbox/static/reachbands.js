@@ -70,7 +70,7 @@ window.sdrboxBands = {
     function card(r, d, T) {
       const a = r.antenna, on = r.seconds == null ? "" : `Listened ${long(r.seconds)}`;
       const gain = r.gains.length === 1 ? `, gain ${esc(r.gains[0].gain)}` : r.gains.length ? `, gain ${r.gains.map((g) => `${esc(g.gain)} (${long(g.seconds)})`).join(", ")}` : "";
-      const antenna = r.log ? "from a log, which does not name the radio" : a.answered ? `${esc(a.label.split(" (")[0])}${a.heading == null ? "" : ` toward ${num(a.heading)}° (${compass(a.heading)})`}, ${units.tall(a.height_m)}, ${PLACE[a.place] || ""}` : "antenna not described yet";
+      const antenna = r.log ? "from logs or OpenWebRX+, which do not name the radio" : a.answered ? `${esc(a.label.split(" (")[0])}${a.heading == null ? "" : ` toward ${num(a.heading)}° (${compass(a.heading)})`}, ${units.tall(a.height_m)}, ${PLACE[a.place] || ""}` : "antenna not described yet";
       return `<section class="card" data-band="${r.band}" data-device="${esc(r.device)}" style="padding:10px;margin:0 0 10px;break-inside:avoid"><div><b style="font-size:1.05em">${esc(r.name)}</b> <span class="muted">${esc(r.device)}</span></div>
         <div class="muted">${antenna}</div>${on ? `<div class="muted">${on}${gain}</div>` : ""}
         ${r.sources.length ? r.sources.map((s) => source(s, d, T)).join("") : `<div style="margin-top:6px">Nothing with a place, a direction or a level came from it.</div>`}</section>`;

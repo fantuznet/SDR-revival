@@ -7,6 +7,7 @@ import random
 import signal
 import socket
 import threading
+import time
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -325,9 +326,18 @@ def test_on_for_a_time(run, chip):
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="needs Linux")
 def test_a_killed_program_leaves_silence(run, chip):
     before = signal.getsignal(signal.SIGTERM)
-    timer = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGTERM))
-    timer.start()
-    got = run("on", "10M", "--attenuator", "60")
+
+    def kill():  # once the signal is on: before, it would end the tests themselves
+        until = time.monotonic() + 30
+        while not chip.heard and time.monotonic() < until:
+            time.sleep(0.01)
+        if signal.getsignal(signal.SIGTERM) != before:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    killer = threading.Thread(target=kill, daemon=True)
+    killer.start()
+    got = run("on", "10M", "--attenuator", "60", "--time", "60s")
+    killer.join(5)
     assert got.code == 0 and chip.heard and chip.output() is None
     assert signal.getsignal(signal.SIGTERM) == before
 

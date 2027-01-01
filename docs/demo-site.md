@@ -133,8 +133,9 @@ pictures. `_site/` is not kept in git.
 
 [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) builds the
 site on every push to main, with its pictures, opens every page in Chromium
-(`sdrbox/tests_ui/test_site.py`) and deploys it to GitHub Pages. Pull
-requests run the same browser test on a quicker build in the CI job
+(`sdrbox/tests_ui/test_site.py`) and deploys it to GitHub Pages.
+The same deployment carries the [apt repository](apt-repository.md#how-it-is-published) at `/apt`;
+without it nothing is deployed. Pull requests run the same browser test on a quicker build in the CI job
 "Dashboard in a browser". One-time setting for a repository admin:
 **Settings > Pages > Build and deployment > Source: GitHub Actions**.
 

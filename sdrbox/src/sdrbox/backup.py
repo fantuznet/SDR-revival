@@ -52,6 +52,9 @@ from .paths import native
 
 FORMAT = 1
 _TOKEN = native("/etc/sdrbox/token")
+# who may transmit, and who logs in (sdrbox/accounts.py)
+_TRANSMITTERS = native("/etc/sdrbox/transmitters.json")
+_ACCOUNTS = native("/var/lib/sdrbox/accounts.json")
 _MESSAGES = native("/var/lib/sdrbox/messages.db")
 
 # Restore input is normally a local backup, but profiles can arrive on removable
@@ -201,6 +204,10 @@ def default_items(config_path: Path) -> list[Item]:
     items.append(Item("reception", db.with_name("reception.db"), "sqlite"))
     # DMR and TETRA networks per hour (sdrbox/nethistory.py)
     items.append(Item("networks", db.with_name("networks.db"), "sqlite"))
+    # how much of the time each channel was in use, per hour (sdrbox/occupancy.py)
+    items.append(Item("occupancy", db.with_name("occupancy.db"), "sqlite"))
+    # lost samples, USB errors and absences of each radio (sdrbox/radiohistory.py)
+    items.append(Item("radio-history", db.with_name("radiohistory.db"), "sqlite"))
     items.append(Item("calibration", native("/var/lib/sdrbox/calibration"), "dir"))
     items.append(Item("tdoa-fixes", native("/var/lib/sdrbox/tdoa"), "dir"))
     items.append(Item("tx-audit", native("/var/lib/sdrbox/tx-audit.jsonl"), "file"))
@@ -210,6 +217,8 @@ def default_items(config_path: Path) -> list[Item]:
     items.append(Item("field-tests", native("/var/lib/sdrbox/fieldtests.json"), "file"))
     # when health checks failed and when nothing ran (sdrbox/report.py)
     items.append(Item("report", native("/var/lib/sdrbox/report.json"), "file"))
+    # who logs in by name; who may transmit is in /etc/sdrbox
+    items.append(Item("accounts", _ACCOUNTS, "file"))
     # whether the box may ask anything online by itself (sdrbox/online.py)
     items.append(Item("online", native("/var/lib/sdrbox/online"), "dir"))
     if owrx is not None:
@@ -1400,7 +1409,8 @@ def _restore_permissions(
 ) -> None:
     """Use the destination's owners, never numeric IDs from another box."""
     logical = target if logical is None else logical
-    if logical in (_TOKEN, _MESSAGES):
+    of_root = logical in (_TOKEN, _TRANSMITTERS)  # the service only reads these
+    if of_root or logical in (_MESSAGES, _ACCOUNTS):
         mode = 0o600
     elif logical in _ROOT_CONFIGS:
         mode = 0o644
@@ -1412,7 +1422,7 @@ def _restore_permissions(
                 existing = None
         if logical in _ROOT_CONFIGS:
             os.fchown(fd, 0, 0)
-        elif logical in (_TOKEN, _MESSAGES):
+        elif of_root or logical in (_MESSAGES, _ACCOUNTS):
             # These identities are policy, not archive metadata and not the
             # ownership of a possibly misconfigured existing file.
             try:
@@ -1420,12 +1430,12 @@ def _restore_permissions(
                 import pwd
 
                 gid = grp.getgrnam("plugdev").gr_gid
-                uid = 0 if logical == _TOKEN else pwd.getpwnam("sdr").pw_uid
+                uid = 0 if of_root else pwd.getpwnam("sdr").pw_uid
             except (ImportError, KeyError):
                 pass  # Offline roots may have different account IDs.
             else:
                 os.fchown(fd, uid, gid)
-                mode = 0o640 if logical == _TOKEN else 0o600
+                mode = 0o640 if of_root else 0o600
         elif existing is not None and existing is not _UNSET and stat.S_ISREG(existing.st_mode):
             os.fchown(fd, existing.st_uid, existing.st_gid)
         elif parent is not None and stat.S_ISDIR(parent.st_mode):

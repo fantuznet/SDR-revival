@@ -9,6 +9,9 @@ time, and only when every one of these holds:
   the login, the dashboard is otherwise open to the whole LAN
 - `licence: {country: CH, callsign: HB9GUS}` in the stations file: every
   transmission identifies with that callsign, which nobody can type over
+- on a box with accounts (accounts.py): the person who asks may transmit, which only
+  `sudo sdrbox user transmit` can say. The shared token does not transmit there. Who arms
+  is who fires, and what is on the air stops when they lose that right
 - the last GPS fix does not put the box in another country than its saved
   position (gpsplace.py), or a person has dismissed that fix here:
   POST /api/tx/gps/dismiss {"time": <time of the fix>}
@@ -60,7 +63,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import callprefixes, fileio, gpsplace, location, oscompat, txbeacon, units
+from . import (
+    access,
+    accounts,
+    callprefixes,
+    fileio,
+    gpsplace,
+    location,
+    origin,
+    oscompat,
+    txbeacon,
+    units,
+)
 from .config import ConfigError
 from .leases import DeviceBusy, Lease
 from .paths import native
@@ -123,6 +137,8 @@ TX_CHECK_TIMEOUT = 60.0
 LISTEN_TIMEOUT = 20.0  # opening the radio and one second of listening
 CHANNEL = {"cw": 1_000, "aprs": 12_500, "nbfm": 12_500}  # Hz a mode needs free
 TX_CONTROL_JOBS = 2
+PERSON, PERSON_CALL = accounts.NAME, re.compile(r"[A-Z0-9/]{3,20}")
+NO_RIGHT_NOW = "who started this may not transmit any more"
 
 # Stand-in for sdrdsp under --simulate: says what it would do, sends nothing.
 SIMULATED = r"""
@@ -255,6 +271,10 @@ def _audit_summary(data: Any) -> dict | None:
         row["amp"] = data["amp"]
     if data.get("stopped"):
         row["stopped"] = True
+    for key, shape in (("person", PERSON), ("person_callsign", PERSON_CALL)):
+        value = data.get(key)
+        if isinstance(value, str) and shape.fullmatch(value):
+            row[key] = value
     return row
 
 
@@ -287,6 +307,18 @@ def _bounded_json_text(text: str, maximum: int) -> str:
     return text[:low] + suffix
 
 
+@dataclass(frozen=True)
+class Sender:
+    """The person who transmits, on a box with accounts."""
+
+    account: str
+    name: str
+    callsign: str  # their own; the station's is on the air
+
+    def logged(self) -> dict:
+        return {"person": self.name, "person_callsign": self.callsign}
+
+
 @dataclass
 class Armed:
     id: str
@@ -302,6 +334,7 @@ class Armed:
     warning: str | None = None  # it falls on an emergency frequency
     place: tuple[float, float] | None = None  # whose country's rules it was checked with
     gps: tuple | None = None  # gpsplace.stamp() at that time
+    by: Sender | None = None  # the person, on a box with accounts
 
 
 @dataclass
@@ -326,6 +359,7 @@ class Transmission:
         return {
             "id": self.armed.id,
             "device": self.armed.device,
+            "by": self.armed.by.name if self.armed.by else None,
             "mode": r["mode"],
             "freq": r["freq"],
             "gain": r["gain"],
@@ -451,9 +485,11 @@ class TxConsole:
         clock: Callable[[], float] = time.time,
         simulate: bool | None = None,
         off: str = "",
+        accounts: Any = None,
     ):
         self.manager = manager
         self.guard = guard
+        self.accounts = accounts  # accounts.Accounts, None: nobody logs in by name here
         self.off = off  # why nothing transmits, whatever the switch says
         self.conf = conf
         self.allow_tx = allow_tx
@@ -551,6 +587,27 @@ class TxConsole:
         if lost := getattr(getattr(self.manager, "gps", None), "place_error", None):
             out.append(f"the last GPS position cannot be kept, so it cannot be compared: {lost}")
         return out
+
+    def sender(self, client: str = "", body: Any = None) -> Sender | None:
+        """The person who asks now. Refuses whoever may not transmit; None on a box
+        without accounts, where the login by token is enough."""
+        if self.accounts is None or not self.accounts.active:
+            return None
+        asked = origin.current()
+        call = self.accounts.callsign(asked.account)
+        if call is not None:
+            return Sender(asked.account, asked.name, call)
+        self._audit_refusal("refused", client, body, "no right to transmit")
+        raise ConsoleError(access.NEEDS[access.TRANSMIT], 403)
+
+    def transmits(self, account: str) -> bool:
+        return self.accounts is not None and self.accounts.callsign(account) is not None
+
+    def still_may(self, by: Sender | None) -> bool:
+        """Whether what this person started may go on, or be fired."""
+        if self.accounts is None or not self.accounts.active:
+            return by is None  # the accounts went: nobody answers for it now
+        return by is not None and self.accounts.callsign(by.account) == by.callsign
 
     @property
     def gps_refused(self) -> str | None:
@@ -945,6 +1002,7 @@ class TxConsole:
             del self.armed[aid]
 
     def arm(self, body: Any, client: str) -> dict:
+        by = self.sender(client, body)
         try:
             place, gps = self._place(), gpsplace.stamp()
             request, argv, r = self._validate(body)
@@ -986,8 +1044,10 @@ class TxConsole:
             warning=warning,
             place=place,
             gps=gps,
+            by=by,
         )
         asked = {"every": repeat.every} if repeat else {"warning": warning} if warning else {}
+        asked |= by.logged() if by else {}
         self.audit("armed", client=client, arm_id=armed.id, **request, **asked, plan=plan)
         with self._lock:
             self._expire()
@@ -1094,7 +1154,13 @@ class TxConsole:
         with contextlib.suppress(TypeError, ValueError):  # else logged as typed
             req["freq"] = int(parse_freq(req["freq"])) if req.get("freq") is not None else None
         with contextlib.suppress(ConsoleError):
-            self.audit(event, client=client, reason=reason, **req)
+            self.audit(event, client=client, reason=reason, **self._asker(), **req)
+
+    @staticmethod
+    def _asker() -> dict:
+        """For the audit line of a stop, which anybody who is logged in may ask for."""
+        asked = origin.current()
+        return {"person": asked.name} if asked.account else {}
 
     def disarm(self, client: str) -> dict:
         with self._lock:
@@ -1102,25 +1168,30 @@ class TxConsole:
             self.armed.clear()
         if ids:
             with contextlib.suppress(ConsoleError):
-                self.audit("disarmed", client=client, arm_id=ids[0])
+                self.audit("disarmed", client=client, arm_id=ids[0], **self._asker())
         return {"disarmed": ids}
 
     def fire(self, body: Any, client: str) -> dict:
         if not isinstance(body, dict):
             raise ConsoleError("body must be a JSON object", 400)
+        by = self.sender(client, body)
         with self._transition_lock:
-            armed = self._take_arm(body, client)
+            armed = self._take_arm(body, client, by)
             if armed.beacon is not None:
                 return self._start_beacon(armed, client)
             return self._start(armed, client)
 
-    def _take_arm(self, body: dict, client: str) -> Armed:
+    def _take_arm(self, body: dict, client: str, by: Sender | None = None) -> Armed:
         with self._lock:
             self._expire()
             armed = self.armed.get(str(body.get("arm_id", "")))
             if armed is None:
                 self._audit_refusal("refused", client, {}, "not armed, or the arm expired")
                 raise ConsoleError("not armed, or the arm expired: arm again", 409)
+            if armed.by != by:
+                self._audit_refusal("refused", client, armed.request, "armed by somebody else")
+                who = armed.by.name if armed.by else "somebody else"
+                raise ConsoleError(f"{who} armed this: only they can send it. Arm your own", 403)
             if str(body.get("confirm", "")).strip().upper() not in _calls(armed):
                 self._audit_refusal("refused", client, armed.request, "confirmation mismatch")
                 raise ConsoleError("type your callsign exactly to confirm", 422)
@@ -1173,6 +1244,7 @@ class TxConsole:
 
     def dismiss_gps(self, body: Any, client: str) -> dict:
         """A person says that the GPS fix is wrong and the saved position right."""
+        by = self.sender(client)
         if not self.token_set:
             raise ConsoleError(
                 "the dashboard has no login, so anybody could say this: "
@@ -1197,9 +1269,10 @@ class TxConsole:
             client=client,
             gps={k: gps[k] for k in ("lat", "lon", "time", "name")},
             saved=place,
+            **(by.logged() if by else {}),
         )
         try:
-            gpsplace.dismiss(fix, place, f"dashboard, {client}")
+            gpsplace.dismiss(fix, place, f"{by.name if by else 'dashboard'}, {client}")
         except (OSError, ValueError) as exc:
             raise ConsoleError(
                 f"cannot keep that the GPS position was dismissed: {exc}", 503
@@ -1222,6 +1295,7 @@ class TxConsole:
         except ConsoleError as exc:
             self._audit_refusal("refused", client, armed.request, str(exc))
             raise
+        beacon.by = armed.by
         view = beacon.view()
         keep = ("every", "minute", "window", "unattended", "listen")
         # The audit line comes first, as for a single transmission.
@@ -1233,6 +1307,7 @@ class TxConsole:
             until=_now_iso(beacon.until),
             **armed.request,
             **{k: view[k] for k in keep},
+            **(armed.by.logged() if armed.by else {}),
         )
         self.beacon = beacon
         self.manager.publish("sdrbox", {"event": "tx", "state": "beacon on", **view})
@@ -1250,6 +1325,8 @@ class TxConsole:
 
     def beacon_fire(self, beacon: txbeacon.Beacon, due: float) -> Transmission | None:
         """One transmission of a beacon, checked like a new request."""
+        if not self.still_may(beacon.by):
+            raise ConsoleError(NO_RIGHT_NOW, 403)
         body = {**beacon.request, "dummy_load": True}
         try:
             place = self._place()
@@ -1283,6 +1360,7 @@ class TxConsole:
             client="beacon",
             expires=self.clock(),
             place=place,
+            by=beacon.by,
         )
         ears = beacon.plan.listen
         guarded = bool(ears) and not self._ears_free(ears, request, plan)
@@ -1433,13 +1511,18 @@ class TxConsole:
 
     def _start(self, armed: Armed, client: str, guarded: bool = False) -> dict:
         """guarded: _guard() has paused the receivers already."""
+        if not self.still_may(armed.by):
+            if guarded:
+                self.guard.end("TX console: no right to transmit", console_arm_id=armed.id)
+            raise ConsoleError(NO_RIGHT_NOW, 403)
         req = armed.request
+        who = armed.by.logged() if armed.by else {}
         seconds = float(armed.plan.get("seconds") or self.conf.max_seconds)
         r = self.manager.resolved[armed.device]
         argv = self._run_argv(armed.argv, req, r, seconds)
         # The audit line comes first: if it cannot be written, nothing is sent.
         try:
-            self.audit("fire", client=client, arm_id=armed.id, argv=argv, **req)
+            self.audit("fire", client=client, arm_id=armed.id, argv=argv, **who, **req)
         except ConsoleError:
             if guarded:
                 self.guard.end("TX console: no audit log", console_arm_id=armed.id)
@@ -1568,6 +1651,8 @@ class TxConsole:
                 moved = self._moved(tx.armed)
                 if tx.stop_reason is None and not self.switched_on():
                     self.stop("switch", "switched off (sudo sdrbox tx off)")
+                elif tx.stop_reason is None and not self.still_may(tx.armed.by):
+                    self.stop("accounts", NO_RIGHT_NOW)
             except Exception as exc:  # what cannot be checked does not stay on the air
                 log.exception("a check of the transmission failed")
                 moved = False
@@ -1680,7 +1765,9 @@ class TxConsole:
                     tx.stop_reason = reason
                 self._signal(tx, signal.SIGINT)
                 try:
-                    self.audit("stop", client=client, arm_id=tx.armed.id, reason=reason)
+                    self.audit(
+                        "stop", client=client, arm_id=tx.armed.id, reason=reason, **self._asker()
+                    )
                 except ConsoleError as exc:
                     # Stopping is the safety-critical action, so an unavailable
                     # audit disk must not prevent it. Keep that loss visible in
@@ -1741,6 +1828,7 @@ class TxConsole:
                 {
                     "arm_id": armed.id,
                     "expires_in": round(max(0.0, armed.expires - now), 1),
+                    "by": armed.by.name if armed.by else None,
                     "request": armed.request,
                     "plan": armed.plan,
                     "beacon": self._armed_beacon(armed),
@@ -1804,7 +1892,11 @@ class TxConsole:
 
         @app.get("/api/tx/console")
         def console_state():
-            return self.state()
+            may = access.rights(access.asking(), self.transmits(access.asking().id))
+            return {
+                **self.state(),
+                "refused_you": None if access.TRANSMIT in may else access.NEEDS[access.TRANSMIT],
+            }
 
         @app.get("/api/tx/audit")
         def tx_audit(limit: int = 50):

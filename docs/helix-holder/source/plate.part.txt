@@ -1,0 +1,15 @@
+partdown 3
+part "Metal plate" {
+  material "6061-T6"
+  color "#b9bec6"
+  made by shear then drill
+  param side = 170 mm in 170..250 mm "Side of the plate"
+  param thick = 2 mm in 0.5..4 mm "Thickness"
+  param socket_r = 27.5 mm in 25..32 mm "Socket hole from the middle"
+  sketch plan on xy { outline = rect(side, side, corner: 6 mm) }
+  sheet = extrude(plan, thick, down: true)
+  screw_holes = hole(sheet.top, at: [[19.5 mm * cos(135 deg), 19.5 mm * sin(135 deg)], [19.5 mm * cos(195 deg), 19.5 mm * sin(195 deg)], [19.5 mm * cos(315 deg), 19.5 mm * sin(315 deg)]], d: 3.4 mm)
+  socket_hole = hole(sheet.top, at: [socket_r, 0], d: 4.5 mm)
+  frame front = place(origin: [0, 0, 0], z: [0, 0, 1])
+  frame back = place(origin: [0, 0, -thick], z: [0, 0, 1])
+}

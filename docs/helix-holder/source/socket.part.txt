@@ -1,0 +1,17 @@
+partdown 3
+part "SMA socket" {
+  material "360 brass"
+  color "#c9a227"
+  bought
+  designation "SMA flange socket with a long pin"
+  param plate_t = 2 mm in 0.5..4 mm "Plate thickness"
+  param reach = 2 mm in 0.5..8 mm "Pin in front of the plate"
+  // rough: a typical flange socket, without its two flange screws.
+  sketch flange_plan on xy(-plate_t) { outline = rect(12.7 mm, 12.7 mm, corner: 1 mm) }
+  flange = extrude(flange_plan, 1.6 mm, down: true)
+  sketch barrel_plan on flange.bottom { outline = circle(d: 6.3 mm) }
+  barrel = extrude(barrel_plan, 9 mm)
+  sketch pin_plan on xy(-plate_t - 1 mm) { outline = circle(d: 1.3 mm) }
+  pin = extrude(pin_plan, plate_t + 1 mm + reach)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1])
+}

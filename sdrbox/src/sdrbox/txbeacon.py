@@ -270,6 +270,7 @@ class Beacon:
         if self.next is None or self.next >= self.until:
             raise Refused("no transmission falls into this run before it ends")
         self.on = True
+        self.by: Any = None  # the person who answers for it (txconsole.Sender)
         self.ended_why = ""
         self.broken = False  # ended by a fault, not by a person or the clock
         self.sent = self.failed = self.skipped = 0
@@ -299,6 +300,9 @@ class Beacon:
             return
         self._count()
         now = self.console.clock()
+        if self._tx is None and not self.console.still_may(self.by):
+            self.end("who started it may not transmit any more")
+            return
         if self._row >= GIVE_UP:
             self.end(f"the transmission failed {GIVE_UP} times in a row", broken=True)
         elif self._tx is not None:
@@ -371,6 +375,7 @@ class Beacon:
         return {
             "on": self.on,
             "device": r["device"],
+            "by": self.by.name if self.by else None,
             "freq": r["freq"],
             "mode": r["mode"],
             "every": p.every,

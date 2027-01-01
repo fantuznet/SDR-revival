@@ -72,7 +72,7 @@
     // A whole-recording waterfall would give the wrong time scale for a zoom.
     if (path.endsWith("/waterfall") && /[?&](start|seconds)=/.test(url)) return undefined;
     // Another place's terrain, another sender or filter would be a wrong answer here.
-    if (path.startsWith("/api/reception") || path.startsWith("/api/point/pass") || path === "/api/satplan/pass" || path === "/api/tracks/one") return undefined;
+    if (path.startsWith("/api/reception") || path.startsWith("/api/point/pass") || path === "/api/satplan/pass" || path.startsWith("/api/tracks/")) return undefined;
     // Same path, other query (message filters, log lengths): the closest we have.
     for (let k = i; k >= 0; k--) {
       for (const u of Object.keys(rec.frames[k].get)) if (u.split("?")[0] === path) return live(rec.frames[k].get[u]);

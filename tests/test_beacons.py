@@ -85,3 +85,11 @@ def test_command_without_a_position(capsys, monkeypatch):
     cli.main()
     out = capsys.readouterr().out
     assert "4U1UN" in out and " km " not in out
+
+
+def test_the_note_about_silent_beacons_ends_by_itself():
+    noted = beacons.view(None, NOON)
+    assert sum(b["off"] for b in noted["beacons"]) == len(beacons.OFF_AIR)
+    later = beacons.view(None, NOON + 200 * 86400)
+    assert not any(b["off"] for b in later["beacons"]) and later["status_date"] is None
+    assert "status of" not in beacons.text_report(later, NOON + 200 * 86400)

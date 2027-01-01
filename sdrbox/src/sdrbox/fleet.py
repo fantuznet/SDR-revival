@@ -61,7 +61,18 @@ from typing import Any
 
 import yaml
 
-from . import __version__, faults, fleetcall, fleetlog, fleetnode, nearby, online, origin, remotes
+from . import (
+    __version__,
+    access,
+    faults,
+    fleetcall,
+    fleetlog,
+    fleetnode,
+    nearby,
+    online,
+    origin,
+    remotes,
+)
 from .extensions import Extension
 from .fleetnode import (
     BOX_PREFIX,
@@ -567,6 +578,24 @@ class Watcher:
         finally:
             self._asking.release()
             self._soon.set()
+
+
+def for_viewers(page: dict) -> dict:
+    """The page without pagers and calls, and without the last words of a decoder."""
+
+    def quiet(report: dict | None) -> dict | None:
+        if not report:
+            return report
+        return {**report, "stations": [{**s, "error": ""} for s in report.get("stations") or []]}
+
+    return {
+        **page,
+        "boxes": [{**b, "report": quiet(b.get("report"))} for b in page["boxes"]],
+        # decode_row() writes a call as "event=call  src=..."
+        "heard": [
+            d for d in page["heard"] if d["kind"] != "pager" and "event=call" not in d["text"]
+        ],
+    }
 
 
 def _question(kept: dict) -> dict:
@@ -1522,7 +1551,8 @@ class FleetExtension(Extension):
 
         @app.get("/api/fleet")
         def fleet():
-            return self.fleet.page()
+            page = self.fleet.page()
+            return page if access.sees_private() else for_viewers(page)
 
         @app.get("/api/fleet/nearby")
         def around():

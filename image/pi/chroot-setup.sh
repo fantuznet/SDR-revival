@@ -143,6 +143,9 @@ fi
 # Security updates by themselves, on Raspberry Pi OS as on Ubuntu. Without
 # packages in the image, the first boot sets this up too (below).
 [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]] && "$SRC/image/common/security-updates.sh"
+# New releases of the SDR box come with `apt upgrade` (docs/apt-repository.md).
+[[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]] &&
+  install -D -m 0644 /usr/share/sdrbox/sdr-box.sources /etc/apt/sources.list.d/sdr-box.sources
 # SD-card low-write mode: journal and /tmp in RAM, commit=60, no swap file
 # (scripts/09-sd-card.sh; `sudo sdr-sd-card remove` undoes it). The journal,
 # the decoded-message database and recordings go to a USB disk labelled
@@ -162,6 +165,7 @@ Type=oneshot
 Environment=SDRBOX_YES=1 SDRBOX_USER=$USERNAME "SDRBOX_SKIP_EXTRAS=$(pi_component_skips)"
 ExecStart=$SRC/scripts/01-install.sh --edge --with-debs
 ExecStartPost=-$SRC/image/common/security-updates.sh
+ExecStartPost=-/usr/bin/install -D -m 0644 /usr/share/sdrbox/sdr-box.sources /etc/apt/sources.list.d/sdr-box.sources
 ExecStartPost=/bin/sh -c 'mkdir -p /var/lib/sdr-box && touch /var/lib/sdr-box/image-firstboot.done'
 ExecStartPost=/bin/systemctl --no-block start sdrbox-firstboot.service
 StandardOutput=append:/var/log/sdr-box/firstboot.log

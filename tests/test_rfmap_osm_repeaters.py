@@ -86,3 +86,18 @@ def test_negative_tags_and_aggregate_budget(monkeypatch):
         ]
     }
     assert [s["freq"] for s in sources.parse_overpass(data)["repeaters"]] == [147000000, 148000000]
+
+
+def test_the_ham_page_gets_the_outputs_of_every_area(tmp_path):
+    here = {REPEATER: "TEST-1", OUTPUT: "145625000"}
+    data = {"elements": [node(here), {**node({REPEATER: "TEST-2"}), "id": 2}]}
+    store.import_text(tmp_path, "overpass", json.dumps(data))
+    (area,) = store.areas(tmp_path)
+    kept = tmp_path / "areas" / f"{area['id']}.repeaters.json"
+    (site,) = json.loads(kept.read_text())  # an unknown output helps nobody there
+    assert site["name"] == "TEST-1" and site["freq"] == 145625000
+    # An area from before has none: the next look at the map writes it.
+    kept.unlink()
+    panel.rfmap(145e6, 46.5, 7, 15_000, 21, 3, 1000, tmp_path, False)
+    assert json.loads(kept.read_text()) == [site]
+    assert store.remove(tmp_path, area["id"]) and not kept.exists()

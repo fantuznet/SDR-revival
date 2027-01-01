@@ -24,6 +24,7 @@ time it is heard, and which other stations heard it in the last minutes.
 
     GET /api/tracks?window=6h&kind=&q=&limit=200
     GET /api/tracks/one?kind=adsb&ident=4b1805&window=24h
+    GET /api/tracks/find, /api/tracks/history       the whole log (senderhistory.py)
 
 Everything is read from the message store; nothing is sent anywhere.
 """
@@ -39,9 +40,9 @@ from collections import OrderedDict, defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from . import boxconf, positions
+from . import access, boxconf, positions
 from .fileio import FileBoundaryError, read_tail_lines
-from .store import KINDS, classify
+from .store import KINDS, NO_CALLS, classify
 
 MAX_WINDOW = 7 * 86400
 MAX_ROWS = 200_000
@@ -665,6 +666,7 @@ def window_s(text: str | None, default: float = 6 * 3600) -> float:
 
 
 def make_extension(args, config, manager):
+    from . import senderhistory
     from .extensions import Extension
 
     class Tracks(Extension):
@@ -756,7 +758,10 @@ def make_extension(args, config, manager):
                 if kind and kind not in KINDS:
                     raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
                 now = time.time()
-                rows = _rows(store, [kind] if kind else KINDS, now - w, MAX_ROWS)
+                kinds = [kind] if kind else list(KINDS)
+                if not access.sees_private():  # a pager's track carries its last text
+                    kinds = [k for k in kinds if k != "pager"]
+                rows = _rows(store, kinds, now - w, MAX_ROWS)
                 catches = [c for c in read_catches(self._hunt_dir()) if c.get("time", 0) >= now - w]
                 res = build(rows, now, catches, q, min(max(1, limit), 1000))
                 res.update(available=True, window_s=w, rows=len(rows), capped=len(rows) >= MAX_ROWS)
@@ -769,6 +774,8 @@ def make_extension(args, config, manager):
                     raise HTTPException(404, "the message store is off")
                 if kind not in KINDS:
                     raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
+                if kind == "pager" and not access.sees_private():
+                    raise HTTPException(403, access.NEEDS[access.OPERATE])
                 try:
                     w = window_s(window, 86400)
                 except ValueError as exc:
@@ -781,6 +788,33 @@ def make_extension(args, config, manager):
                 res["stations"] = {
                     n: self._station_info(n) for n in {r[1] for r in rows if r[3] == ident}
                 }
+                return res
+
+            @app.get("/api/tracks/find")
+            def find_senders(q: str, kind: str | None = None):
+                store = self._store()
+                if store is None:
+                    raise HTTPException(404, "the message store is off")
+                if kind and kind not in KINDS:
+                    raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
+                if not access.sees_private():  # the words of a page or a call lead to it, too
+                    asked = [kind] if kind else KINDS
+                    kind = ",".join([*(k for k in asked if k != "pager"), NO_CALLS])
+                return senderhistory.find(store, q, kind or None)
+
+            @app.get("/api/tracks/history")
+            def get_history(kind: str, ident: str):
+                store = self._store()
+                if store is None:
+                    raise HTTPException(404, "the message store is off")
+                if kind not in KINDS:
+                    raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
+                if kind == "pager" and not access.sees_private():
+                    raise HTTPException(403, access.NEEDS[access.OPERATE])
+                here = getattr(getattr(self.manager, "settings", None), "location", None)
+                res = senderhistory.history(store, kind, ident, here)
+                if res is None:
+                    raise HTTPException(404, f"{kind} {ident} is not in the message log")
                 return res
 
     return Tracks()

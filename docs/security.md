@@ -113,7 +113,10 @@ rerun the edge installer to apply the new policy.
   verified. `sdrbox serve` refuses non-loopback token authentication over
   plain HTTP unless `--allow-plaintext-auth` explicitly accepts that risk.
   The TX page (`--allow-tx`, [transmit.md](transmit.md)) stays off without a
-  token, and so does dismissing a GPS position that stops transmitting. HSTS is deliberately not emitted for a self-signed/private service,
+  token, and so does dismissing a GPS position that stops transmitting.
+  With [accounts](accounts.md) people log in by name, with a role, and only a
+  person with the right to transmit can do either. The token then still opens
+  everything else, so keep it to those who look after the box. HSTS is deliberately not emitted for a self-signed/private service,
   so a mistaken trust decision does not pin an unusable origin in a browser.
 - Another box of yours: a [fleet key](fleet.md#who-trusts-whom), not the
   dashboard token. It opens a report and, if you allow it, start and stop of
@@ -135,7 +138,7 @@ The OpenWebRX+ image is pinned to a release and digest in
 `openwebrx/docker-compose.yml` instead of `:latest` (the map in
 `adsb/docker-compose.yml` by digest), so an upstream change
 never arrives unannounced. Dependabot proposes the update as a pull request
-every Monday; to update by hand, change the tag and run `docker compose pull
+on a Monday, once the new version is a week old; to update by hand, change the tag and run `docker compose pull
 && docker compose up -d`.
 
 For the OS, `unattended-upgrades` installs security updates by itself:
@@ -153,7 +156,8 @@ The images take updates only from the distribution's security archive
 and never restart the box. A service can restart, which interrupts a recording
 that uses it. Restart the box yourself when `/var/run/reboot-required` exists.
 SDR box, the decoders built from source and the containers are not part of
-these updates.
+these updates. New releases of SDR box come with `apt upgrade`, when you run it, from its
+[signed apt repository](apt-repository.md#what-the-signature-covers).
 
 ## Verify release downloads
 
@@ -189,8 +193,8 @@ the stations file and the rest of `/etc/sdrbox` (dashboard token and TLS
 private key included, so the archive is readable by its owner only),
 `/etc/sdr-box.conf`, the TX band
 list, OpenWebRX+'s settings and users, your [field test](field-tests.md) results, and
-consistent copies of the databases with messages, reception and networks. Recordings are left
-out; they have their own retention.
+consistent copies of the databases with messages, reception, networks, band occupancy
+and radio history. Recordings are left out; they have their own retention.
 
 ```bash
 sudo sdrbox backup                                  # into the current folder
@@ -260,7 +264,7 @@ box now and then: a backup on the same disk does not survive the disk.
 
 A profile (`sdrbox profile export`) carries no password or password hash;
 the dashboard token, other `*token*`/`*.key`/`*.pem`/`*secret*`/`*password*`/`*.psk`
-files under `/etc/sdrbox` and OpenWebRX+'s users file are left out unless you add
+files under `/etc/sdrbox`, the [accounts](accounts.md) and OpenWebRX+'s users file are left out unless you add
 `--with-secrets`. It does carry SSH public keys, which grant logins: only
 apply profiles you made. A profile is applied as root and can change
 stations (which start programs), so an installed box applies profiles from

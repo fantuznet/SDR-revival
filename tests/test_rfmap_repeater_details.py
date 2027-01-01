@@ -2,7 +2,7 @@
 
 import pytest
 
-from sdrdsp.rfmap import repeaters, sources
+from sdrdsp.rfmap import repeaters, sources, store
 
 HEAD = "callsign,lat,lon,freq_mhz,mode,shift_mhz,tone,tone_out,cc,kind\n"
 REPEATER = "communication:amateur_radio:repeater"
@@ -72,6 +72,41 @@ def test_csv_details_and_beacons():
 def test_csv_refuses_a_detail_it_cannot_read(row):
     with pytest.raises(ValueError, match=r"line 2.*shift and tone"):
         repeaters.parse(HEAD + row + "\n")
+
+
+UK = (
+    '"CALL","BAND","CHAN","txMHz","rxMHz","CTCSS","QTHR","WHERE","lat","lon",'
+    '"ANALOG","DMR","DSTAR","FUSION"\n'
+)
+
+
+@pytest.mark.parametrize("yes,no", [("Y", "N"), ("1", "0"), ("YES", "no"), ("X", "")])
+def test_the_download_of_ukrepeater_net(yes, no, tmp_path):
+    """Its columns as described by others who read it: the yes and no were not seen."""
+    text = UK + (
+        f'"TT0AA","2M","RV53","145.6625","145.0625","88.5","","TOWN",51.5,-0.1,{yes},{no},{no},{yes}\n'
+        f'"TT0BB","70CM","","439.35","430.35","","","TOWN",51.6,-0.2,{no},{yes},{yes},{no}\n'
+        f'"TT0CC","70CM","","430.9","438.5","not applicable","","",51.7,-0.3,{no},{no},{no},{no}\n'
+        f'"TT0DD","2M","","145.7","145.1","77.0","","","","",{yes},{no},{no},{no}\n'
+        f'"TT0EE","2M","","","145.1","77.0","","",51.7,-0.3,{yes},{no},{no},{no}\n'
+    )
+    (a, b, c), left_out = repeaters.read(text)
+    assert left_out == 2  # no place, no output
+    assert (a["freq"], a["input"], a["tone"]) == (145_662_500, 145_062_500, "88.5")
+    assert (a["mode"], b["mode"], c["mode"]) == ("FM/C4FM", "DMR/D-STAR", "")
+    assert "tone" not in c
+    done = store.import_text(tmp_path, "repeaters", text)
+    assert done["added"] == 3 and done["left_out"] == 2
+
+
+def test_only_a_row_without_a_place_may_be_missing_from_your_own_list():
+    good = "A,46.5,7,145.625,FM,,,,,\n"
+    assert repeaters.read(HEAD + good + "B,,,145.6,FM,,,,,\n")[1] == 1
+    for bad in ("B,46.5,,145.6,FM,,,,,", "B,46.5,7,,FM,,,,,"):
+        with pytest.raises(ValueError, match="line 3"):
+            repeaters.parse(HEAD + good + bad + "\n")
+    with pytest.raises(ValueError, match="with a position"):
+        repeaters.parse(HEAD + "B,,,145.6,FM,,,,,\n")
 
 
 def osm(**tags):

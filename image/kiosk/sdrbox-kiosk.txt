@@ -41,6 +41,7 @@
 # ui: touch screens, screensaver after `idle` seconds without a touch
 # screensaver: show only the rolling data (a display, not a control panel)
 # ui-only: never start the screensaver
+# wall: map, radios and newest decodes together, for a large screen without touch
 #mode=ui
 #idle=120
 #slide_seconds=12
