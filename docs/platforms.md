@@ -123,12 +123,14 @@ operation.
 | ISM sensors 433 MHz (rtl_433) | yes | yes | no | yes | yes | yes |
 | ISM sensors 868 MHz (rtl_433) | yes | yes | no | yes | yes | yes |
 | APRS 144.800 MHz (Dire Wolf) | yes | yes | yes | yes | yes | with XB-200 |
+| CB packet radio, channel 24, 27.235 MHz (Dire Wolf) | yes | yes | yes | yes | yes | with XB-200 |
 | Ships (AIS 162 MHz, AIS-catcher) | yes | yes | yes | yes | yes | with XB-200 |
 | Aircraft messages (ACARS 131.5-131.8 MHz, acarsdec) | yes | yes | yes | yes | yes | with XB-200 |
 | Pagers, DAPNET 439.9875 MHz (multimon-ng) | yes | yes | no | yes | yes | yes |
 | Watch 2 m calling 145.500 MHz (signal events) | yes | yes | yes | yes | yes | with XB-200 |
 | Watch 70 cm 433.500 MHz (signal events) | yes | yes | no | yes | yes | yes |
 | Airband guard 121.500 MHz (AM, signal events) | yes | yes | yes | yes | yes | with XB-200 |
+| Watch CB channel 9, 27.065 MHz FM (signal events) | yes | yes | yes | yes | yes | with XB-200 |
 | Burst hunter 433 MHz (gadget hunt) | yes | yes | no | yes | yes | yes |
 | Burst hunter 868 MHz (gadget hunt) | yes | yes | no | yes | yes | yes |
 | Record Meteor-M LRPT pass (137.9 MHz, 15 min) | yes | yes | yes | yes | yes | with XB-200 |

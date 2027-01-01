@@ -301,7 +301,7 @@ licences) and ECC/REC (05)06 (novice licences) and the national rules:
 | Code | Country | Extra profiles | Regulator |
 | --- | --- | --- | --- |
 | AT | Austria | `radiosonde`, `dcf77` | [Fernmeldebüro](https://www.fb.gv.at) |
-| CH | Switzerland | `radiosonde` (MeteoSwiss, Payerne), `dcf77` | [OFCOM (BAKOM)](https://www.bakom.admin.ch) |
+| CH | Switzerland | `radiosonde` (MeteoSwiss, Payerne), `dcf77`, `cb-data` ([packet radio on CB](cb-radio.md)) | [OFCOM (BAKOM)](https://www.bakom.admin.ch) |
 | DE | Germany | `radiosonde`, `dcf77`, `freenet`, `cb-de` (80 channels) | [Bundesnetzagentur](https://www.bundesnetzagentur.de/DE/Fachthemen/Telekommunikation/Frequenzen/start.html) |
 | ES | Spain | `radiosonde`, `als162` | [SETSI](https://avance.digital.gob.es) |
 | FR | France | `radiosonde` (Meteo-France), `als162` (Allouis time signal) | [ANFR](https://www.anfr.fr), [ARCEP](https://www.arcep.fr) |

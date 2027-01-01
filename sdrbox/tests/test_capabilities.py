@@ -145,6 +145,15 @@ def test_every_radio_gets_the_whole_menu(client):
         assert not wspr["ok"] and "outside this radio's range" in wspr["why"]
 
 
+def test_cb_needs_no_converter_on_an_airspy(client):
+    """27 MHz lies inside the Airspy's own range, which starts at 24 MHz."""
+    menu = caps.menu(client.manager)
+    for radio in ("airspy", "hackrf"):
+        f = by_id(menu, radio)
+        assert f["cb-packet"]["ok"] and f["watch-cb"]["ok"], radio
+        assert "antenna" in f["cb-packet"]["why"]
+
+
 def test_bladerf_without_xb200_cannot_hear_2m(client):
     from dataclasses import replace
 

@@ -384,9 +384,10 @@ What is missing is in [issue 423](https://github.com/fantuznet/SDR-revival/issue
 
 ## Limits
 
-- **From real passes only Morse was read so far**: the names of ARICA-2 and ORIGAMISAT-2 and
+- **From real passes only Morse and one part of a picture were read so far**: the names of ARICA-2 and ORIGAMISAT-2 and
   a line of MARINA's values, on 27 December 2026 with an Airspy R2 and an antenna that does
-  not follow the satellite. Fades cost letters even 15 dB over the noise. Packets and pictures
+  not follow the satellite. Fades cost letters even 15 dB over the noise. On 1 January 2027 came 63
+  lines of a Robot 36 picture from the ISS, read from the recording with the repaired decoder. Packets
   are still to come: [what to check on the box](https://github.com/fantuznet/SDR-revival/issues/422).
 - The frequency of a satellite can be some kHz off its list, and old crystals drift with
   the temperature. The decoders look 3 kHz (Morse) to 6 kHz around it.

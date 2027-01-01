@@ -11,6 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.31.0] - 2027-01-01
+
+[SDR box v0.31.0](docs/releases/v0.31.0.md) repairs eight faults that a night with a real RTL-SDR, Airspy R2
+and HackRF One showed, among them passes of the ISS with a readable picture that were called empty. **A HackRF
+with `allow_amp: true` now really sends with its amplifier, about 9 dB more than before.**
+It adds logins for people who share a box, five new views and updates with `apt upgrade`. These
+have run with simulated radios only.
+
 ### Added
 
 - [bladeRF Classic receive qualification](tools/bladerf/README.md) checks USB continuity
@@ -18,6 +28,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   The report separates selected mode from measured frequency error. Tests use
   a simulated radio. Physical checks remain open in
   [#11](https://github.com/fantuznet/SDR-revival/issues/11).
+- CB radio at 27 MHz in more places: quick starts for channel 9 and for packet radio on channel 24,
+  a band in the noise check, and for Switzerland the OpenWebRX+ profile `cb-data` with the packet
+  decoder on. [cb-radio.md](docs/cb-radio.md) says which radio and antenna it takes and what Swiss
+  rules say about data on CB. Receiving only, tested on made-up packets
+  ([#632](https://github.com/fantuznet/SDR-revival/issues/632),
+  [#633](https://github.com/fantuznet/SDR-revival/issues/633)).
 - Band occupancy: a radio can now watch a whole band for days (`sdrdsp occupancy`, panel on the
   Spectrum & RF page). A heat map shows which channels are in use at which hours, with the busiest
   in a table, and hours when nobody listened are hatched. Tested on made-up signals only
@@ -83,6 +99,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The HackRF's transmit amplifier never came on, although the TX page and `--allow-amp` said so: its
+  driver ignores the setting until the radio sends. On a real HackRF One it now adds about 9 dB
+  (#637).
 - A live spectrum or the Point page kept its radio after the page was closed, for as long as the radio
   delivered: no station and no transmission could start on it. The box now notices within a second
   that nobody watches (#631).
@@ -134,7 +153,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   columns when the Decoders page shrinks to a phone viewport.
 - A press on a page tab counts when the row of tabs changes its size at that moment. It could move
   the tab away from under the finger or pointer, so that no page opened.
-- The planner names the ISS picture event until 8 January 2027, 16:30 UTC, as last announced.
 - A program whose radio driver does not come back on closing ends itself after a minute, says where it
   stood, and so frees the radio. One run on Windows had kept its radio until it was ended by hand.
 - `pip install` brings the list of weather satellites at 1.7 GHz, which was missing in the package.

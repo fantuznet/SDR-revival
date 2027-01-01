@@ -55,6 +55,8 @@ sensors:
   VN: {low: 918.4M, high: 923M, freq: 920.7M}     # Circular 08/2021/TT-BTTTT
 features:
   ism868:   null    # Europe's band
+  watch-cb:  null   # CB differs from country to country there
+  cb-packet: null
   hunt-868: null
   # Experiments: sdrdsp has the same frequencies (sdrdsp/inventions/local.py).
   invent-sid:     {freq: 19.8k}    # NWC, Australia

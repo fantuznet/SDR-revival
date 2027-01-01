@@ -71,12 +71,14 @@ def _settings(pairs):
     return out
 
 
-def _run(tb, seconds=None, meter=None, watches=()):
+def _run(tb, seconds=None, meter=None, watches=(), started=None):
     """Run a flowgraph until it ends, Ctrl-C, or `seconds` pass. watches: of the
-    radios in it (sources.watch_losses), None for a recording. True when it ended
-    by itself, as a recording does."""
+    radios in it (sources.watch_losses), None for a recording. started: called once
+    it runs. True when it ended by itself, as a recording does."""
     watches = [w for w in watches if w is not None]
     tb.start()
+    if started:
+        started()
     stop = {"now": False}
     signal.signal(signal.SIGINT, lambda *_: stop.update(now=True))
     signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
@@ -671,12 +673,25 @@ def cmd_tx_test(args):
                 print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
 
 
+def _amp_on(sink, wait=2.0):
+    """Switch the HackRF's TX amplifier on, once the radio takes samples. SoapyHackRF only
+    notes an AMP that is set before the stream runs, and never passes it on."""
+    end = time.monotonic() + wait
+    while not sink.nitems_read(0):
+        if time.monotonic() > end:
+            print("the radio takes no samples: the amplifier stays off", file=sys.stderr)
+            return
+        time.sleep(0.005)
+    sink.set_gain(0, "AMP", 14.0)
+    print("amplifier on", file=sys.stderr)
+
+
 def _transmit(args, spec, tb, bb, plan, gain, soapy, began):
     sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     sink.set_sample_rate(0, plan["tx_rate"])
     sink.set_frequency(0, plan["lo"])
     if spec.kind == "hackrf":
-        sink.set_gain(0, "AMP", 14.0 if args.allow_amp else 0.0)
+        sink.set_gain(0, "AMP", 0.0)
         sink.set_gain(0, "VGA", float(gain))
     else:
         sink.set_gain(0, float(gain))
@@ -691,7 +706,8 @@ def _transmit(args, spec, tb, bb, plan, gain, soapy, began):
         if not moved:
             print("transmitting; Ctrl-C stops", file=sys.stderr)
             # Never longer than the plan said (plus the radio's start-up), whatever happens.
-            _run(tb, min(plan["seconds"] + 1.0, args.max_seconds + 1.0))
+            amp = (lambda: _amp_on(sink)) if spec.kind == "hackrf" and args.allow_amp else None
+            _run(tb, min(plan["seconds"] + 1.0, args.max_seconds + 1.0), started=amp)
     if moved:
         raise SystemExit(f"stopped: {moved[0]}")
 

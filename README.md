@@ -110,11 +110,11 @@ radios and open the dashboard. You can keep changes on the stick or on a
 ### Install it on a Linux PC
 
 On Debian 13 or Ubuntu 26.04, from a release tag. Take the newest one from the
-[releases](https://github.com/fantuznet/SDR-revival/releases) in place of `v0.30.0`. On Ubuntu,
+[releases](https://github.com/fantuznet/SDR-revival/releases) in place of `v0.31.0`. On Ubuntu,
 first run `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.30.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.31.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box

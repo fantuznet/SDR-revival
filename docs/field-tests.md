@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2027-01-01: 67 of 437 points proven.
+Compared with the issues on 2027-01-01: 68 of 442 points proven.
 
 ### The computer and its radios
 
@@ -336,7 +336,7 @@ It only receives, and one check takes about half a minute.
 
 #### Radio planner: a radio changes hands
 
-[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 1 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
+[Issue 451](https://github.com/fantuznet/sdr-revival/issues/451) · 2 of 7 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](radio-plan.md)
 
 It takes a station on the radio, a schedule for the same radio, and for one point a second box.
 
@@ -345,7 +345,7 @@ It takes a station on the radio, a schedule for the same radio, and for one poin
 - [ ] A radio unplugged during a planned run and plugged in after a minute: the run says why it waits, and records the rest.
 - [ ] A station started from another box while this one records: the question comes up there, and “Leave it” leaves the recording whole.
 - [ ] A network watch starts on the free radios, and the one that records joins after its run.
-- [ ] A satellite pass from start to picture on the Airspy, with the planner at work.
+- [x] A satellite pass from start to picture on the Airspy, with the planner at work. *2027-01-01, Airspy R2: METEOR-M2-4, 25° high: 1285 frames and pictures of all channels, decoded without a click*
 - [ ] How long the change takes on each radio, after OpenWebRX+ and after a decoder.
 
 #### Receiving with the graphics card
@@ -666,6 +666,18 @@ It takes a Feather RP2040 RFM69 and a BME280 board with their cable, and an ante
 - [ ] The spectrum view shows its signal in the middle of 868.35 MHz, less than 200 kHz wide.
 - [ ] From the balcony or the garden it reaches the box for a day with few gaps.
 - [ ] Its small cable pulled out and put back: three blinks, then it goes on by itself.
+
+#### CB radio and packet radio at 27 MHz
+
+[Issue 632](https://github.com/fantuznet/sdr-revival/issues/632) · 0 of 5 proven · RTL-SDR, Airspy R2 / Mini or HackRF One · [how it works](cb-radio.md)
+
+It takes an antenna for 27 MHz.
+
+- [ ] In OpenWebRX+ with the profile cb a CB station is heard, on the channel it says it uses.
+- [ ] The quick start “Watch CB channel 9” notes a signal, and stays quiet without one.
+- [ ] The quick start “CB packet radio” reads a packet on channel 24 or 25, and it stands in the message log.
+- [ ] OpenWebRX+ with the profile cb-data reads the same packet.
+- [ ] With the CB antenna, short-wave broadcast does not overload the radio at 27 MHz.
 
 ### Antennas, maps and direction finding
 

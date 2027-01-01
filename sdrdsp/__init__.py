@@ -11,4 +11,4 @@ import os
 # instead of 23 %. It reads this once, when NumPy is loaded.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
-__version__ = "0.30.0"
+__version__ = "0.31.0"
