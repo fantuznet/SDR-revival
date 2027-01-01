@@ -13,6 +13,11 @@ An Airspy has no overall gain in dB. SoapyAirspy spreads a number over LNA,
 mixer and VGA in that order, so 15 leaves the VGA at 0 (-12 dB) and weak
 signals below the ADC's steps. `set_overall` reads 0 to 21 as a step of
 libairspy's linearity preset instead, as airspy_adsb and sdrbox do.
+
+A HackRF's amplifier follows the overall gain: SoapyHackRF switches it on above
+51 dB. Measured on a real HackRF One: AMP=0 by name, set before the samples
+start, does not switch it off again, and it stays on for the next programs too.
+`set_overall` therefore gives an overall gain that agrees with a named AMP first.
 """
 
 from __future__ import annotations
@@ -32,6 +37,9 @@ AIRSPY_TOP = 21
 # The Airspy's AGC covers LNA and mixer only: the VGA keeps what the last
 # program set, 0 after power-up. This is the VGA of linearity step 15.
 AIRSPY_AGC_VGA = 11
+# SoapyHackRF's overall gain: up to 51 dB without the amplifier, above it with.
+HACKRF_TOP_AMP_OFF = 48
+HACKRF_LEAST_AMP_ON = 52
 
 
 def parse(text: str | None) -> dict[str, float]:
@@ -80,6 +88,14 @@ def airspy_stages(step: float) -> dict[str, int]:
     return {name: table[index] for name, table in AIRSPY_LINEARITY.items()}
 
 
+def hackrf_total(gain: float, elements: dict[str, float]) -> float:
+    """The overall gain to set before the stages, so that the amplifier is as they say."""
+    amp = next((v for k, v in elements.items() if k.lower() == "amp"), None)
+    if amp is None:
+        return gain
+    return max(gain, HACKRF_LEAST_AMP_ON) if amp > 0 else min(gain, HACKRF_TOP_AMP_OFF)
+
+
 def set_overall(kind: str, gain: float, set_total, set_named, known=None) -> dict[str, float]:
     """Set a radio's overall gain, then sdrbox's per-stage gains, which win.
 
@@ -95,6 +111,8 @@ def set_overall(kind: str, gain: float, set_total, set_named, known=None) -> dic
     if kind == "sdrplay":  # both stages are reductions: SoapySDR's spreading works backwards
         reduction = min(59, max(20, 59 - round(gain)))
         return apply(set_named, {"IFGR": reduction, **from_env()}, known)
+    if kind == "hackrf":
+        gain = hackrf_total(gain, from_env())
     set_total(float(gain))
     return apply(set_named, known=known)
 

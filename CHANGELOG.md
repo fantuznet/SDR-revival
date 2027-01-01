@@ -19,6 +19,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   refused with the reason. [cb-radio.md](docs/cb-radio.md#where-such-a-call-sign-may-be-used) says
   where it may be used and describes a range test. Tested on made-up packets only.
 
+### Fixed
+
+- A HackRF's receive amplifier is off when the gain stages say `AMP=0`, also with an overall gain of
+  52 dB or more, and on when they say so at a lower one. It stayed on before, and for the next
+  programs too. On a HackRF with a broken amplifier that cost about 30 dB, measured on a real one
+  with the old and the new code
+  ([#646](https://github.com/fantuznet/SDR-revival/issues/646)).
+
 ## [0.31.0] - 2027-01-01
 
 [SDR box v0.31.0](docs/releases/v0.31.0.md) repairs eight faults that a night with a real RTL-SDR, Airspy R2
