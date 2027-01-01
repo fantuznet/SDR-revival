@@ -21,7 +21,7 @@
     </div>`;
   document.getElementById("panels-main").append(box);
   const $ = (id) => box.querySelector("#" + id);
-  let data = null, last = 0, busy = false, sure = "", sureTimer = 0;
+  let data = null, last = 0, queue = Promise.resolve(), sure = "", sureTimer = 0;
 
   async function ask(url, opts) {
     const r = await api(url, opts);
@@ -59,10 +59,10 @@
   }
 
   // The password is shown once, here, and is nowhere else: the box keeps only its hash.
-  function first(answer) {
+  function first(answer, seen) {
     const note = $("pe-first");
-    note.hidden = !answer.password;
-    if (!answer.password) return;
+    if (!answer.password) { if (seen) note.hidden = true; return; }
+    note.hidden = false;
     note.innerHTML = `Password for the first login of <b>${esc(answer.name)}</b>: <code id="pe-password" style="font-size:15px">${esc(answer.password)}</code>
       <button class="small" type="button" id="pe-copy">Copy</button> <button class="small" type="button" id="pe-done">Done</button>
       <div class="small muted">It is shown only now. Give it to them in person or by phone: they choose their own at that login.</div>`;
@@ -73,18 +73,27 @@
     };
   }
 
-  async function change(url, opts) {
-    if (busy) return false;
-    busy = true;
-    $("pe-err").textContent = "";
+  // Changes go to the box one after the other. A press while another one is under way waits for
+  // its turn: ignored, it would leave somebody switched on whom the admin believes to be off.
+  const waiting = new Set();
+  function change(url, opts) {
+    const key = JSON.stringify([url, opts]);
+    if (waiting.has(key)) return Promise.resolve(false);  // a double press is one change
+    if (!waiting.size) $("pe-err").textContent = "";
+    waiting.add(key);
+    const seen = !$("pe-first").hidden;  // a password that came after this press stays to be read
+    return queue = queue.then(() => send(url, opts, key, seen));
+  }
+
+  async function send(url, opts, key, seen) {
     try {
       const wasEmpty = data && !data.people.length;
       data = await ask(url, opts);
-      first(data);
+      first(data, seen);
       if (wasEmpty) dashboardAuth().catch(() => {});  // from now on the page shows who is there
       return true;
     } catch (e) { $("pe-err").textContent = e.message; return false; }
-    finally { busy = false; show(); }
+    finally { waiting.delete(key); if (data) show(); }
   }
 
   $("pe-form").addEventListener("submit", async (e) => {
@@ -110,7 +119,7 @@
   });
 
   sdrbox.panels.push({async render() {
-    if (busy || Date.now() - last < 15000 || box.contains(document.activeElement)) return;
+    if (waiting.size || Date.now() - last < 15000 || box.contains(document.activeElement)) return;
     last = Date.now();
     try { data = await ask("/api/people"); $("pe-err").textContent = ""; show(); }
     catch (e) { $("pe-err").textContent = e.message; }
