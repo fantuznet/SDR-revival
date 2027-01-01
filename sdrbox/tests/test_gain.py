@@ -92,9 +92,9 @@ def test_ladders_rise_and_put_the_front_end_first(driver):
     totals = [gainmodel.total_db(driver, r) for r in rungs]
     assert totals == sorted(totals) and len(set(totals)) == len(totals)
     if driver == "hackrf":
-        # LNA climbs to 32 before the VGA moves; the RF amp only when allowed
+        # LNA climbs to the top before the VGA moves; the RF amp only when allowed
         first_vga_move = next(i for i, r in enumerate(rungs) if r["stages"]["VGA"] != 16)
-        assert rungs[first_vga_move - 1]["stages"]["LNA"] == 32
+        assert rungs[first_vga_move - 1]["stages"]["LNA"] == 40
         assert not any(r["stages"]["AMP"] for r in rungs)
         assert any(r["stages"]["AMP"] for r in gainmodel.ladder("hackrf", rx_amp=True))
 

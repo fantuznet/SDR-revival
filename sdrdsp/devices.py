@@ -89,14 +89,14 @@ DEVICES = {
         rx_range=(1e6, 6000e6),
         rates=(2e6, 4e6, 8e6, 10e6, 16e6, 20e6),
         default_rate=8e6,
-        default_gain=30,
-        gain_range=(0, 116),  # Soapy control range, including the nominal 14 dB AMP step
+        default_gain=68,  # LNA 40, VGA 28 (gainenv.py); less on the FM band: start_gain()
+        gain_range=(0, 102),  # LNA and VGA; the amplifier only by name
         tx=True,
         tx_gain_range=(0, 47),  # VGA only; the amp (about 11 dB) needs --allow-amp
         tx_default_gain=0,
         tx_ppm=20,  # a plain crystal; boards with a TCXO or a clock at CLKIN do better
-        notes="SoapyHackRF can enable the RF amplifier at overall RX gain 52 or higher. "
-        "Per-stage sweeps control AMP separately (0 off, 14 on). "
+        notes="An overall gain fills the LNA (40 dB), then the VGA (62 dB). The RF amplifier "
+        "is on only with AMP=14 in $SDRDSP_GAIN_ELEMENTS. "
         "Antenna power is independent (3.0-3.3 V, 50 mA max): --setting bias_tx=true.",
     ),
     "bladerf": Device(
@@ -423,6 +423,19 @@ def parse_spec(text: str) -> DeviceSpec:
     if kind not in DEVICES:
         raise ValueError(f"unknown device {kind!r}; use one of {', '.join(DEVICES)} or file:<path>")
     return DeviceSpec(kind, args)
+
+
+# On the FM band a HackRF's 68 dB is at the edge of its range and 56 (VGA 16) hears only
+# 1 dB less, measured on a real one (issue 645). The same as sdrbox/gainmodel.py.
+HACKRF_FM_GAIN = 56
+HACKRF_FM_HZ = (76e6, 108e6)  # Japan's too
+
+
+def start_gain(kind: str, low: float, high: float) -> float:
+    """The gain when nobody names one, for a radio that looks at low to high Hz."""
+    if kind == "hackrf" and low < HACKRF_FM_HZ[1] and high > HACKRF_FM_HZ[0]:
+        return HACKRF_FM_GAIN
+    return DEVICES[kind].default_gain
 
 
 MAX_SELECTOR_BYTES = 256

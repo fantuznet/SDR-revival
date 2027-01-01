@@ -186,7 +186,7 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
     except ImportError as exc:
         raise GadgetError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
     from .. import gainenv, hackrf
-    from ..devices import bypass_unused_xb200, driver_settings, parse_spec
+    from ..devices import bypass_unused_xb200, driver_settings, parse_spec, start_gain
 
     spec = parse_spec(spec_text)
     settings = driver_settings(dict(settings))
@@ -203,6 +203,8 @@ def radio_blocks(spec_text, freq, rate, gain, block, settings=(), seconds=None):
     def set_stage(name, db):
         dev.setGain(SOAPY_SDR_RX, 0, name, db)
 
+    if gain is None and spec.kind == "hackrf":  # it has no automatic gain
+        gain = start_gain(spec.kind, freq - rate / 2, freq + rate / 2)
     if gain is None:
         dev.setGainMode(SOAPY_SDR_RX, 0, True)
         gainenv.after_agc(spec.kind, set_stage)

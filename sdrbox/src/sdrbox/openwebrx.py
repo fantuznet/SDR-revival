@@ -352,11 +352,11 @@ RTL_DIRECT = (500_000, 28_800_000)  # RTL-SDR Blog V3 direct sampling (Q branch)
 BLADERF_GAIN = 30  # dB, the same start as sdrdsp
 # Where the connector's AGC does not do the job. A bladeRF 1 with an FPGA older
 # than 0.7.0 refuses it and the connector gives up. SoapyHackRF has none and
-# stays at 32 dB, too little for its 8 bits (44 dB sits in the 40 to 48 dB that
-# received DAB+). An Airspy's covers LNA and mixer and leaves the VGA at 0.
+# stays at 32 dB, too little for its 8 bits (issue 645). An Airspy's covers LNA
+# and mixer and leaves the VGA at 0.
 START_GAIN: dict[str, Any] = {
     "bladerf": BLADERF_GAIN,
-    "hackrf": {"AMP": 0, "LNA": 24, "VGA": 20},
+    "hackrf": gainmodel.hackrf_stages(gainmodel.HACKRF_START),
     "airspy": {"preset": "linearity", "step": 15},
 }
 # Drivers OpenWebRX+ corrects the crystal of, in whole ppm. For the others,
@@ -425,6 +425,8 @@ def _rf_gain(st: Station, driver: str, warnings: list[str]) -> float | str | Non
         setting = START_GAIN.get(driver)
     if driver == "airspyhf" and isinstance(setting, int | float):
         return _hf_stages(setting)
+    if driver == "hackrf" and isinstance(setting, int | float):  # the amplifier stays off
+        setting = gainmodel.hackrf_stages(setting)
     if driver == "sdrplay" and isinstance(setting, int | float):  # as in sdrdsp/gainenv.py
         return f"IFGR={min(59, max(20, 59 - round(setting)))}"
     if setting is None or (isinstance(setting, int | float) and not _is_step(driver, setting)):
@@ -977,7 +979,13 @@ def render_device(
         if gains is not None and dev is not None and not owrxgain.owner_decides(st):
             path = gainmodel.path_tag(offset, biastee.radio_settings(st, spec, driver))
             where = ((prof.low + prof.high) / 2, prof.start_freq)
-            best = gains.setting(dev.key, driver, where, path, rate, START_GAIN.get(driver))
+            start = START_GAIN.get(driver)
+            if driver == "hackrf":  # less on the FM band
+                view = gainmodel.hackrf_start(tuned - rate / 2, tuned + rate / 2)
+                start = gainmodel.hackrf_stages(view)
+            best = gains.setting(dev.key, driver, where, path, rate, start)
+            if best is None and start != START_GAIN.get(driver):
+                best = start
             if best is not None:
                 out["rf_gain"] = _written(driver, best)
         if v4:

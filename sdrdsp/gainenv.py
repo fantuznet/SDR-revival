@@ -18,6 +18,9 @@ A HackRF's amplifier follows the overall gain: SoapyHackRF switches it on above
 51 dB. Measured on a real HackRF One: AMP=0 by name, set before the samples
 start, does not switch it off again, and it stays on for the next programs too.
 `set_overall` therefore gives an overall gain that agrees with a named AMP first.
+It also shares a HackRF's gain out itself: LNA first, then VGA, and the amplifier
+only when it is named. SoapyHackRF gives the VGA a third of the number, and the
+noise of the radio then stays below the steps of its 8-bit converter (issue 645).
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ AIRSPY_AGC_VGA = 11
 # SoapyHackRF's overall gain: up to 51 dB without the amplifier, above it with.
 HACKRF_TOP_AMP_OFF = 48
 HACKRF_LEAST_AMP_ON = 52
+HACKRF_TOP = 102  # LNA 40 and VGA 62
 
 
 def parse(text: str | None) -> dict[str, float]:
@@ -88,6 +92,14 @@ def airspy_stages(step: float) -> dict[str, int]:
     return {name: table[index] for name, table in AIRSPY_LINEARITY.items()}
 
 
+def hackrf_stages(gain: float) -> dict[str, int]:
+    """A HackRF's stages for an overall gain: as much LNA as fits (8 dB steps), the rest
+    VGA (2 dB steps), the amplifier off. The same as sdrbox/gainmodel.py."""
+    left = min(HACKRF_TOP, max(0, int(gain)))
+    lna = min(40, left // 8 * 8)
+    return {"AMP": 0, "LNA": lna, "VGA": (left - lna) // 2 * 2}
+
+
 def hackrf_total(gain: float, elements: dict[str, float]) -> float:
     """The overall gain to set before the stages, so that the amplifier is as they say."""
     amp = next((v for k, v in elements.items() if k.lower() == "amp"), None)
@@ -112,7 +124,10 @@ def set_overall(kind: str, gain: float, set_total, set_named, known=None) -> dic
         reduction = min(59, max(20, 59 - round(gain)))
         return apply(set_named, {"IFGR": reduction, **from_env()}, known)
     if kind == "hackrf":
-        gain = hackrf_total(gain, from_env())
+        named = {name.upper(): db for name, db in from_env().items()}
+        stages = {**hackrf_stages(gain), **named}
+        set_total(float(hackrf_total(0, stages)))
+        return apply(set_named, stages, known)
     set_total(float(gain))
     return apply(set_named, known=known)
 

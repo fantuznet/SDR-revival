@@ -202,7 +202,7 @@ def radio(tmp_path):
         (fake / name).write_text(RADIO.replace("{python}", sys.executable))
         (fake / name).chmod(0o755)
 
-    def run(device, rate, seconds, code=0, **say):
+    def run(device, rate, seconds, code=0, freq="137.9M", gain="", **say):
         env = {
             **os.environ,
             "PATH": f"{fake}:{os.environ['PATH']}",
@@ -215,7 +215,7 @@ def radio(tmp_path):
             "CODE": str(code),
             **say,
         }
-        cmd = [str(SCRIPT), device, "137.9M", rate, str(seconds)]
+        cmd = [str(SCRIPT), device, freq, rate, str(seconds), gain]
         res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, check=False)
         assert res.returncode == code, res.stdout + res.stderr
         metas = list((tmp_path / "data").rglob("*.sigmf-meta"))
@@ -250,6 +250,16 @@ def test_the_hackrfs_own_count_is_kept_and_not_shown(radio):
     assert about["sdrbox:overflows"] == 2 and "sdrbox:lost_s" not in about
     assert err == f"{line}\n{line}\nExiting...\nno end"
     assert "WARN" not in out and "less than 0.1 s" in out and "2 overrun" in out
+
+
+@pytest.mark.parametrize(
+    ("freq", "gain", "lna", "vga"),
+    [("433.92M", "", 40, 28), ("98M", "", 40, 16), ("433.92M", "24", 24, 20)],
+)
+def test_a_hackrf_records_with_the_gain_the_box_starts_at(radio, freq, gain, lna, vga):
+    about, out, _, calls = radio("hackrf", "8M", 1, HELP="[-B]", freq=freq, gain=gain)
+    assert f" -l {lna} -g {vga} " in calls.splitlines()[-1]
+    assert f"gain LNA {lna} dB, VGA {vga} dB" in about["core:description"] and "gain LNA" in out
 
 
 def test_a_clean_hackrf_recording_is_no_loss_for_sdrbox(radio):

@@ -699,14 +699,14 @@ def cmd_checkup(args: Any, out: Any = None, runner: Callable | None = None) -> i
     if r.device is None or r.device.remote or not r.device.selectable_by_serial:
         out.write(f"error: {args.device}: {r.problem or 'not a radio of this computer'}\n")
         return 1
-    from .survey import NOISE_GAIN
+    from .survey import noise_gain
 
     if r.spec.bias_tee:
         out.write(
             f"{args.device} powers its antenna during the check, as the stations file says.\n"
         )
     settings = {} if args.simulate else options(r, conf)
-    gain = NOISE_GAIN.get(r.device.driver, 20.0) if args.gain is None else args.gain
+    gain = noise_gain(r.device.driver, freq, freq) if args.gain is None else args.gain
     target = "simulate" if args.simulate else sdrdsp_jobs.target(r.device, r.spec.options)
     argv = command(target, freq, gain, settings)
     _, said = (runner or bench.run)(argv, TIMEOUT_S)

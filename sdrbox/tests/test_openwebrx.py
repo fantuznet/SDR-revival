@@ -432,7 +432,7 @@ def test_radios_without_a_useful_agc_start_with_a_fixed_gain():
     # No gain means AGC to the connector. An old bladeRF FPGA refuses it, a
     # HackRF has none, and an Airspy's leaves the VGA at 0.
     assert rendered("bladerf")[0]["rf_gain"] == ow.BLADERF_GAIN == 30
-    assert rendered("hackrf")[0]["rf_gain"] == "AMP=0,LNA=24,VGA=20"
+    assert rendered("hackrf")[0]["rf_gain"] == "AMP=0,LNA=40,VGA=28"
     assert rendered("airspy")[0]["rf_gain"] == "LNA=9,MIX=6,VGA=11"
     assert "rf_gain" not in rendered("rtlsdr")[0]  # its tuner AGC works
 
@@ -442,7 +442,7 @@ def test_gain_agc_is_honoured_where_the_radio_has_one():
         entry, _ = rendered(driver, gain="agc")
         assert "rf_gain" not in entry, driver
     entry, warnings = rendered("hackrf", gain="agc")
-    assert entry["rf_gain"] == "AMP=0,LNA=24,VGA=20"
+    assert entry["rf_gain"] == "AMP=0,LNA=40,VGA=28"
     assert any("no automatic gain" in w for w in warnings)
     _, warnings = rendered("airspy", gain="agc")
     assert any("VGA" in w for w in warnings)
@@ -452,6 +452,11 @@ def test_an_airspy_gain_is_the_same_preset_step_as_in_every_other_station():
     assert rendered("airspy", gain=14)[0]["rf_gain"] == "LNA=9,MIX=6,VGA=10"
     assert rendered("airspy", gain=30)[0]["rf_gain"] == 30  # more than the preset has: a sum
     assert rendered("bladerf", gain=42)[0]["rf_gain"] == 42
+
+
+def test_a_number_on_a_hackrf_never_switches_its_amplifier_on():
+    assert rendered("hackrf", gain=50)[0]["rf_gain"] == "AMP=0,LNA=40,VGA=10"
+    assert rendered("hackrf", gain=60)[0]["rf_gain"] == "AMP=0,LNA=40,VGA=20"
 
 
 @pytest.mark.parametrize(

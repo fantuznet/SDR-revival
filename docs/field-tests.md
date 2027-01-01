@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2027-01-01: 68 of 444 points proven.
+Compared with the issues on 2027-01-01: 70 of 454 points proven.
 
 ### The computer and its radios
 
@@ -223,6 +223,23 @@ It takes an antenna for the band.
 - [ ] OpenWebRX+ starts the bladeRF with 30 dB and shows a normal waterfall.
 - [ ] With its “ppm:” set, a radio that does not run on the GPS clock shows a known carrier in OpenWebRX+ where it should be.
 - [x] When the aircraft map is stopped, the ADS-B receivers panel says so, and the note goes away after its start. *2026-12-26, Debian 13: reported off after 22 seconds, running again after 31*
+
+#### The start gain of a HackRF
+
+[Issue 651](https://github.com/fantuznet/sdr-revival/issues/651) · 2 of 10 proven · HackRF One · [how it works](gain.md#a-hackrfs-gain)
+
+It takes an antenna for the band.
+
+- [x] The noise of a recording rises by about 10 dB at 433 and 868 MHz against the start before, and the amplifier stays off. *2027-01-01, HackRF One: 10.2 dB at 433.9 MHz and 9.8 dB at 868.3 MHz, as the table of gains says*
+- [ ] Away from the FM band a HackRF starts at 68 dB (AMP 0, LNA 40, VGA 28), and a weak signal stands out more than with a gain of 48.
+- [x] A view that holds strong FM stations starts at 56 dB, and nothing is at full scale. *2027-01-01, HackRF One: 9.4 dB below full scale at 97.6 MHz; a gain of 68 filled it*
+- [ ] In OpenWebRX+, bands outside the FM band start at LNA 40 and VGA 28 and show a clean waterfall.
+- [ ] With the HackRF, rtl_433 and AIS-catcher hear at least as much as with the LNA and VGA they had before.
+- [ ] A new antenna survey and noise map work, and older results are marked and not compared with them.
+- [ ] A high pass of METEOR-M2-4 recorded with the HackRF gives a picture.
+- [ ] On a second HackRF the table of gains comes out within about 2 dB.
+- [ ] At 1090 MHz, LNA 40 and VGA 28 are compared with what readsb has now (LNA 32, VGA 48).
+- [ ] The same table is measured at 2.4 GHz, where hackrf_sweep keeps its own start.
 
 #### Power for an amplifier through the antenna cable (bias tee)
 

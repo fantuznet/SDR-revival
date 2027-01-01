@@ -127,11 +127,33 @@ TX_STAGES: dict[str, tuple[Stage, ...]] = {
 AGC_NOTE = {
     "rtlsdr": "tuner AGC (the programs' 'auto')",
     "airspy": "LNA + mixer AGC (the programs' 'auto')",
-    "hackrf": "no AGC: programs default to LNA 32, VGA 40-48",
+    "hackrf": "no AGC: programs start at LNA 40, VGA 28 (readsb: LNA 32, VGA 48)",
     "bladerf": "fixed defaults: lna max, vga1 10, vga2 6",
 }
 
 DRIVERS = tuple(RX_STAGES)
+
+# A HackRF's overall gain when nothing is set: LNA 40, VGA 28. On a real one it heard 4 dB
+# (100 MHz) to 10 dB (433, 868 MHz) weaker signals than LNA 32, VGA 16 (issue 645). On the
+# FM band VGA 16 costs 1 dB and leaves 12 dB more room. The same as sdrdsp/devices.py.
+HACKRF_START, HACKRF_START_FM = 68, 56
+HACKRF_FM_HZ = (76e6, 108e6)  # Japan's too
+
+
+def hackrf_start(low: float | None = None, high: float | None = None) -> int:
+    """The overall gain a HackRF starts with when it looks at low to high."""
+    if low is None or high is None:
+        return HACKRF_START
+    fm = low < HACKRF_FM_HZ[1] and high > HACKRF_FM_HZ[0]
+    return HACKRF_START_FM if fm else HACKRF_START
+
+
+def hackrf_stages(gain: float) -> dict[str, int]:
+    """An overall gain as sdrdsp/gainenv.py shares it out: LNA first, then VGA, the
+    amplifier off."""
+    left = min(102, max(0, int(gain)))
+    lna = min(40, left // 8 * 8)
+    return {"AMP": 0, "LNA": lna, "VGA": (left - lna) // 2 * 2}
 
 
 class GainError(ValueError):
@@ -332,10 +354,10 @@ def ladder(driver: str, *, airspy_preset: str = "linearity", rx_amp: bool = Fals
     if driver == "airspy":
         return [{"preset": airspy_preset, "step": n} for n in range(AIRSPY_STEPS)]
     if driver == "hackrf":
-        steps = [(lna, 16) for lna in (0, 8, 16, 24, 32)]
-        steps += [(32, v) for v in range(20, 41, 4)]
-        steps += [(40, v) for v in range(40, 63, 4)] + [(40, 62)]
-        out = [{"stages": {"AMP": 0, "LNA": a, "VGA": b}} for a, b in dict.fromkeys(steps)]
+        # The LNA first: at the same total it is never the worse share (issue 645).
+        steps = [(lna, 16) for lna in range(0, 41, 8)]
+        steps += [(40, v) for v in range(20, 61, 4)] + [(40, 62)]
+        out = [{"stages": {"AMP": 0, "LNA": a, "VGA": b}} for a, b in steps]
         if rx_amp:  # the amp sits in front: big noise figure gain, big overload risk
             out += [
                 {"stages": {"AMP": 14, "LNA": a, "VGA": b}}

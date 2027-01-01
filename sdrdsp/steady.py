@@ -57,7 +57,7 @@ GAINS = {
     "rtlsdr": 30.0,
     "airspy": 15.0,
     "airspyhf": 0.0,
-    "hackrf": 48.0,
+    "hackrf": 68.0,
     "bladerf": 30.0,
     "sdrplay": 20.0,
 }

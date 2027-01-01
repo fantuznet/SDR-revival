@@ -152,7 +152,7 @@ class Measurer:
     def radios(self, freq: float | None = None) -> list[dict]:
         """Every configured radio: free or not, and whether it reaches freq."""
         from .capabilities import ranges
-        from .survey import NOISE_GAIN
+        from .survey import NOISE_GAIN, noise_gain
 
         out = []
         for name, r in (getattr(self.manager, "resolved", None) or {}).items():
@@ -195,7 +195,9 @@ class Measurer:
                 {
                     "device": name,
                     "driver": driver,
-                    "gain": NOISE_GAIN.get(driver, 20.0),
+                    "gain": noise_gain(
+                        driver, *((freq - SPAN_HZ / 2, freq + SPAN_HZ / 2) if freq else ())
+                    ),
                     "bias_control": can_switch,
                     "bias": bool(r.spec.bias_tee),
                     "receiver_id": self._receiver_id(name, r, stations) if dev else None,

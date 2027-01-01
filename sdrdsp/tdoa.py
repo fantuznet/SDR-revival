@@ -1108,7 +1108,7 @@ def capture_all(
     import threading
 
     from . import gainenv
-    from .devices import DEVICES, bypass_unused_xb200, rate_problem, soapy_driver
+    from .devices import DEVICES, bypass_unused_xb200, rate_problem, soapy_driver, start_gain
 
     # All radios share one rate: each must take it (checked for real radios;
     # tests hand in a fake Soapy running at toy rates).
@@ -1132,7 +1132,10 @@ def capture_all(
         sdr.setFrequency(rx, 0, freq)
         kind = soapy_driver(spec)
         # Left alone, an Airspy keeps the stages of the program before, or none at all.
-        want = DEVICES["airspy"].default_gain if gain is None and kind == "airspy" else gain
+        # A HackRF has no automatic gain either.
+        want = gain
+        if gain is None and kind in ("airspy", "hackrf"):
+            want = start_gain(kind, freq - rate / 2, freq + rate / 2)
         if want is not None:
             if sdr.hasGainMode(rx, 0):
                 sdr.setGainMode(rx, 0, False)

@@ -43,7 +43,7 @@ def test_more_than_the_preset_has_stays_a_sum_of_stages():
     assert set_overall("airspy", 45) == ([45.0], {})
 
 
-@pytest.mark.parametrize("kind", ["rtlsdr", "hackrf", "bladerf"])
+@pytest.mark.parametrize("kind", ["rtlsdr", "bladerf"])
 def test_other_radios_take_the_number_in_db(kind):
     assert set_overall(kind, 15) == ([15.0], {})
 
