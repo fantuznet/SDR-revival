@@ -83,6 +83,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- A live spectrum or the Point page kept its radio after the page was closed, for as long as the radio
+  delivered: no station and no transmission could start on it. The box now notices within a second
+  that nobody watches (#631).
 - The radio self-test (`radio-check`) no longer blames a healthy HackRF or RTL-SDR for a poor image
   rejection when the carrier is too weak for an 8-bit converter. It says `unknown` and asks for more
   gain (#313).
