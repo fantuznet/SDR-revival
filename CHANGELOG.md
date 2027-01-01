@@ -83,6 +83,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The HackRF's transmit amplifier never came on, although the TX page and `--allow-amp` said so: its
+  driver ignores the setting until the radio sends. On a real HackRF One it now adds about 9 dB
+  (#637).
 - A live spectrum or the Point page kept its radio after the page was closed, for as long as the radio
   delivered: no station and no transmission could start on it. The box now notices within a second
   that nobody watches (#631).
