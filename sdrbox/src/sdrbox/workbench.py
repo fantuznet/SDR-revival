@@ -126,7 +126,7 @@ class WorkbenchError(ValueError):
     pass
 
 
-class _CatalogBusy(WorkbenchError):
+class CatalogBusy(WorkbenchError):
     pass
 
 
@@ -484,7 +484,7 @@ class Catalog:
     @contextlib.contextmanager
     def _reserve_scan(self):
         if not self._scan_lock.acquire(blocking=False):
-            raise _CatalogBusy("capture catalogue scan in progress, retry shortly")
+            raise CatalogBusy("capture catalogue scan in progress, retry shortly")
         try:
             yield
         finally:
@@ -1676,7 +1676,7 @@ class WorkbenchExtension(Extension):
         if scanned is None or time.monotonic() - scanned[0] > STATUS_SCAN_S:
             try:
                 count = len(self.scan())
-            except _CatalogBusy:
+            except CatalogBusy:
                 busy = True
         return {
             "captures": count,
@@ -1712,7 +1712,7 @@ class WorkbenchExtension(Extension):
         def capture(cid: str) -> dict:
             try:
                 c = self.catalog.get(cid)
-            except _CatalogBusy as exc:
+            except CatalogBusy as exc:
                 raise HTTPException(429, str(exc), headers={"Retry-After": "1"}) from None
             if c is None:
                 if self.catalog.partial:
@@ -1728,7 +1728,7 @@ class WorkbenchExtension(Extension):
         def list_captures():
             try:
                 items = self.scan()
-            except _CatalogBusy as exc:
+            except CatalogBusy as exc:
                 raise HTTPException(429, str(exc), headers={"Retry-After": "1"}) from None
             return {
                 "dirs": [str(d) for d in self.catalog.dirs],

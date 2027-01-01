@@ -63,6 +63,8 @@ from .sdrdsp_jobs import target as radio_target
 from .units import parse_freq, parse_hz
 
 OWNER = "spectrum view"
+# How long the list of sources waits for another look through the recordings, the first time.
+CAPTURES_WAIT_S = 2.5
 # Tuning range without converters (Hz) and a sample rate that suits a view.
 RANGE = {
     "rtlsdr": (24e6, 1766e6),
@@ -413,6 +415,7 @@ class SpectrumExtension(Extension):
         self.max_viewers = max(0, max_viewers)
         self.linger = linger
         self._catalog = catalog
+        self._captures: list[dict] | None = None  # as last listed
         self.feeds: dict[str, Feed] = {}
         self._viewers: set[Viewer] = set()
         self._lock = threading.RLock()
@@ -542,27 +545,42 @@ class SpectrumExtension(Extension):
                 if s.freq
             ]
             devices.append(item)
-        try:
-            caps = [
-                {
-                    "id": c["id"],
-                    "name": c["name"],
-                    "frequency": c.get("frequency"),
-                    "sample_rate": c.get("sample_rate"),
-                    "seconds": c.get("seconds"),
-                }
-                for c in self.catalog.scan()
-                if c.get("sample_rate")
-            ]
-        except OSError:
-            caps = []
         return {
             "simulated": sim,
             "devices": devices,
-            "captures": caps,
+            "captures": self._recordings(),
             "bins": list(BINS),
             "bands": bands(self.manager.config),
         }
+
+    def _recordings(self) -> list[dict]:
+        """The recordings to choose from. Only one request at a time may walk through them: two
+        panels of a page ask together, and the second one gets the last list instead."""
+        from .workbench import CatalogBusy
+
+        end = time.monotonic() + CAPTURES_WAIT_S
+        while True:
+            try:
+                found = self.catalog.scan()
+                break
+            except CatalogBusy:
+                if self._captures is not None or time.monotonic() >= end:
+                    return self._captures or []
+                time.sleep(0.05)
+            except OSError:
+                return []
+        self._captures = [
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "frequency": c.get("frequency"),
+                "sample_rate": c.get("sample_rate"),
+                "seconds": c.get("seconds"),
+            }
+            for c in found
+            if c.get("sample_rate")
+        ]
+        return self._captures
 
     def _recorded(self, job: Any) -> dict | None:
         """Frequency and rate of what a station records right now, None if it does not."""
@@ -622,7 +640,12 @@ class SpectrumExtension(Extension):
                 )
         kind, _, ref = source.partition(":")
         if kind == "capture":
-            c = self.catalog.get(ref)
+            from .workbench import CatalogBusy
+
+            try:
+                c = self.catalog.get(ref)
+            except CatalogBusy as exc:
+                raise SpectrumError(str(exc), 429) from None
             if c is None:
                 raise SpectrumError(f"no capture {ref}", 404)
             argv = [*self._base(), "--source", f"file:{c['path']}", "--loop", *common]

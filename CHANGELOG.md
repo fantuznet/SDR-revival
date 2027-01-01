@@ -75,6 +75,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The Spectrum & RF page sometimes opened with a panel that listed no radios. Two panels ask for the
+  radios and recordings together, and the second one got an error (500) while the first was looking through the
+  recordings. It now gets the radios and the last list of recordings.
 - Closing the dashboard ends a space weather question of the Ham page that
   still waits for its answer. Before, closing took 5 seconds longer and the
   question could run on for up to 150 seconds.

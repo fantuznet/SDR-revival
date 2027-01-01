@@ -581,3 +581,45 @@ def test_a_meter_for_a_wide_signal_takes_a_rate_that_holds_it(setup):
     # A stick takes 2.4 MS/s and no more.
     _, argv, _ = ext.plan("device:rtl", {"freq": "1700.25M", "near": "1700M:2.7M"})
     assert argv[argv.index("--near") + 1] == "1700000000:1680000"
+
+
+def test_two_panels_ask_for_the_sources_at_the_same_time(setup):
+    """The Spectrum page asks twice as it opens. Only one may walk through the recordings, but both
+    get the radios, and the recordings too."""
+    _, ext = setup
+    first = ext.sources()["captures"]
+    assert first
+    with ext.catalog._reserve_scan():  # the other one is at it
+        res = ext.sources()
+    assert res["devices"] and res["captures"] == first
+
+
+def test_sources_wait_for_the_first_look_at_the_recordings(setup):
+    _, ext = setup
+    held, let_go = threading.Event(), threading.Event()
+
+    def other():
+        with ext.catalog._reserve_scan():
+            held.set()
+            let_go.wait(10)
+
+    worker = threading.Thread(target=other)
+    worker.start()
+    assert held.wait(5)
+    threading.Timer(0.2, let_go.set).start()
+    try:
+        assert ext.sources()["captures"]
+    finally:
+        let_go.set()
+        worker.join(5)
+
+
+def test_sources_do_not_wait_for_ever_for_the_recordings(setup, monkeypatch):
+    _, ext = setup
+    monkeypatch.setattr(sp, "CAPTURES_WAIT_S", 0.1, raising=False)
+    with ext.catalog._reserve_scan():
+        res = ext.sources()
+        with pytest.raises(sp.SpectrumError) as busy:
+            ext.plan("capture:unknown", {})
+    assert res["devices"] and res["captures"] == []
+    assert busy.value.status == 429
