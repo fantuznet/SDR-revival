@@ -52,6 +52,7 @@ Start with the task at hand, or look for a topic in the [list of all pages](#all
 | [kiosk.md](kiosk.md) | **Touch kiosk**: the dashboard full screen on a Pi touch screen (official 7", HDMI or SPI panels) or any monitor, with an idle screensaver of live data, and a wall view for a spare screen; settings from the SD card |
 | [adsb.md](adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
 | [airspy-families.md](airspy-families.md) | **Airspy models**: how to tell them apart, their firmware, and which take a GPS clock |
+| [Airspy R2 stock baseline](airspy-r2-stock-baseline.md) | Check Debian records, review saved runs and simulate 2.5 and 10 MS/s without opening a receiver |
 | [airspy-report.md](airspy-report.md) | **Airspy interruptions**: compare the logs of two Debian setups with `scripts/airspy-report.py` |
 | [airspy-community-firmware.md](airspy-community-firmware.md) | **Community firmware for the Airspy R2**: what two others built, what it shows about lost samples, why SDR box does not install it |
 | [airspy-r2-upstream.md](airspy-r2-upstream.md) | **Airspy R2 upstream comparison** of packing modes, tuner precision and clock settings after rc10-6 |

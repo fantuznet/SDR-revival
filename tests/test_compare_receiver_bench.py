@@ -190,6 +190,7 @@ def test_stock_review_treats_each_file_independently_and_redacts_it(tmp_path, ca
     assert "2.5 MS/s requested" in second and "150000000 I/Q pairs" in second
     assert "lost_s omitted" in first and "lost_s 0" in second
     assert out.count("within delivery targets") == 2
+    assert out.isascii()  # also usable when redirected to an ASCII stream
     assert "private-" not in out + err and "ab12" not in (out + err).lower()
 
 
@@ -238,6 +239,17 @@ def test_stock_review_requires_one_airspy_at_a_stock_rate_for_60s_without_carrie
     assert out.count("REVIEW") == 5 and "within delivery targets" not in out
 
 
+def test_stock_review_preserves_precision_at_the_delivery_limit(tmp_path, capsys):
+    # sdrdsp rounds the percentage to 0.001% but keeps the rate to 0.1 S/s.
+    data = r2(1000)
+    m = data["results"][0]["measurements"]
+    m.update(rate_measured=2512500, rate_error_pct=0.5, samples=150750000)
+    assert review_stock(tmp_path, data) == 0
+    m.update(rate_measured=2512500.1, samples=150750006)
+    assert review_stock(tmp_path, data) == 1
+    assert "2.5125001 MS/s measured" in capsys.readouterr().out
+
+
 def test_stock_review_preserves_reported_loss_even_on_failure(tmp_path, capsys):
     data = r2(1000)
     row = data["results"][0]
@@ -268,6 +280,7 @@ def test_stock_review_reports_bad_inputs_without_disclosing_paths(tmp_path, caps
         assert review_stock(tmp_path, bad, r2(2000)) == 2
         out, err = capsys.readouterr()
         assert "Report 2" in out and "within delivery targets" in out
+        assert out.isascii()
         assert "private-" not in out + err
 
 

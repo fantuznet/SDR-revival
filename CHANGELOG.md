@@ -13,6 +13,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- [Airspy R2 stock baseline kit](docs/airspy-r2-stock-baseline.md) for Debian. Review saved
+  bench reports with `--review-r2-stock` and rehearse both standard rates without opening a radio.
 - The callsign log knows Swiss call signs for data on CB radio (`HE`, a letter and three digits). It
   lists them with their country and the tag **CB data**, where they were hidden among APRS objects.
   The CSV has a new last column `service`. Where an amateur call sign is asked for, such a sign is

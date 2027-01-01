@@ -13,7 +13,7 @@ from sdrbox.fileio import read_regular_bytes
 
 from sdrbox import bodnar
 
-MAX_BYTES = 1 << 20  # per file, two reports and up to four clock snapshots
+MAX_BYTES = 1 << 20  # per input file
 MAX_RADIOS = 64
 MAX_STOCK_REPORTS = 64  # read one at a time
 REPORT_ERRORS = (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError)
@@ -479,17 +479,17 @@ def compare(stock, candidate, check_r2=None, gpsdo=None):
 def stock_summary(report, radios):
     """Apply the single-run part of --check-r2. Never echo paths or labels from the file."""
     if any((row["measurements"] or {}).get("driver") == "simulate" for row in radios.values()):
-        return 1, "SIMULATION ONLY — excluded from stock review"
+        return 1, "SIMULATION ONLY - excluded from stock review"
     if len(radios) != 1 or report["together"] or report["skipped"]:
-        return 1, "REVIEW — need one receiver, no parallel or skipped radios"
+        return 1, "REVIEW - need one receiver, no parallel or skipped radios"
     name, row = next(iter(radios.items()))
     m = row["measurements"]
     if not m:
-        return 1, "REVIEW — no measurements"
+        return 1, "REVIEW - no measurements"
     if row["driver"] != "airspy":
-        return 1, "REVIEW — expected an Airspy"
+        return 1, "REVIEW - expected an Airspy"
     if any(m.get(key) is None for key in ("elapsed", "samples", "rate_measured")):
-        return 1, "REVIEW — missing elapsed time, sample count or measured rate"
+        return 1, "REVIEW - missing elapsed time, sample count or measured rate"
 
     if row["exit_code"]:
         problem = "receiver returned an error"
@@ -502,12 +502,12 @@ def stock_summary(report, radios):
         return f"{m[key]:g}" if m.get(key) is not None else "missing"
 
     loss = metric("lost_s") if "lost_s" in m else "omitted"
-    verdict = f"REVIEW — {problem}" if problem else "within delivery targets"
+    verdict = f"REVIEW - {problem}" if problem else "within delivery targets"
     return int(bool(problem)), (
-        f"{m['rate'] / 1e6:g} MS/s requested, {m['rate_measured'] / 1e6:.6f} MS/s measured, "
+        f"{m['rate'] / 1e6:.9g} MS/s requested, {m['rate_measured'] / 1e6:.7f} MS/s measured, "
         f"{m['elapsed']:.3f} s, {m['samples']} I/Q pairs, "
         f"overflows {metric('overflows')}, timeouts {metric('timeouts')}, "
-        f"errors {metric('errors')}, lost_s {loss} — {verdict}"
+        f"errors {metric('errors')}, lost_s {loss} - {verdict}"
     )
 
 
@@ -518,7 +518,7 @@ def review_stock(paths):
             code, summary = stock_summary(*load(path))
         except REPORT_ERRORS:
             code, summary = 2, "unreadable or invalid bench report"
-        print(f"Report {index} — {summary}")
+        print(f"Report {index} - {summary}")
         result = max(result, code)
     print("Delivery only. Confirm R2 identity, stock firmware, clock and continuity separately.")
     return result
