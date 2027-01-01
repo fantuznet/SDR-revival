@@ -209,6 +209,27 @@ def test_an_admin_adds_and_removes_people(club, browser):
     expect(pg.locator("#pe-err")).to_contain_text("sudo sdrbox user password bert")
 
 
+def test_a_press_during_another_change_is_not_lost(club, browser):
+    """On a slow box the answer to a new role can take longer than the way to the next button."""
+    name = f"hugo-{browser.width}"
+    club.people.add(name, "operator")
+    pg = browser.open("/system", "anna")
+    row = people_panel(pg).locator("tr", has_text=name)
+    held = []
+    pg.route(f"**/api/people/{name}/role", held.append)
+    row.locator("select").select_option("viewer")
+    off = row.get_by_role("button", name="Switch off")
+    off.click()
+    off.click()  # impatient: the same change is sent once
+    sent = []
+    pg.on("request", lambda r: r.method == "POST" and sent.append(r.url.rsplit("/", 1)[1]))
+    assert held
+    held[0].continue_()
+    expect(row).to_contain_text("switched off")
+    expect(row.locator("select")).to_have_value("viewer")
+    assert sent == ["off"]
+
+
 def test_a_change_of_role_reaches_an_open_page(club, browser):
     name = f"fred-{browser.width}"
     first = club.people.add(name, "operator")

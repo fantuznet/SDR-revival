@@ -26,6 +26,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   programs too. On a HackRF with a broken amplifier that cost about 30 dB, measured on a real one
   with the old and the new code
   ([#646](https://github.com/fantuznet/SDR-revival/issues/646)).
+- **People** on the System page: a press on a button while another change was on its way to the box was ignored without a
+  word, so somebody could stay switched on. It now waits for its turn. Found by a browser test on a slow computer.
+- Release notes: the heading of a callout, such as `[!IMPORTANT]`, stays on its own line, or GitHub shows it as text.
 
 ## [0.31.0] - 2027-01-01
 

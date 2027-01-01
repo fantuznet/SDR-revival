@@ -27,11 +27,18 @@ choice). `stick-socket-24mm` and `drill-template` fit all of them.
 `all-parts-2.5mm-wire-10-turns.3mf` has the four parts for 2.5 mm wire and 10 turns, with print settings.
 GitHub shows an `.stl` in 3D when you click it.
 
-| Folder | Wire |
-| --- | --- |
-| `wire-1.8mm` | house wire of 2.5 mm², stripped |
-| `wire-2.5mm` | bare copper, 2.5 mm thick: the guide's choice |
-| `wire-3.0mm` | 3 mm |
+**If you have no wire yet, buy 2 m of bare copper, 2.5 mm thick, and print `wire-2.5mm`.** That is the standard case:
+it keeps its shape by itself and still bends by hand. The same print also takes a solid 4 mm² earth wire, if that is easier to get.
+
+| Wire | Folder | Copper used, 10 turns | Stiffness | Good to know |
+| --- | --- | --- | --- | --- |
+| **bare copper, 2.5 mm** | `wire-2.5mm` | 80 g | 1 | the standard |
+| solid earth wire of 4 mm², stripped (2.3 mm) | `wire-2.5mm` | 68 g | 0.7 | sits a little looser in the holes |
+| solid house wire of 2.5 mm², stripped (1.8 mm) | `wire-1.8mm` | 41 g | 0.3 | easiest to bend, needs the mast to keep its shape |
+| copper of 3 mm, bare or silver-plated | `wire-3.0mm` | 117 g | 2 | hard to wind and springs back more; silver gains next to nothing here |
+
+The figures are calculated. The thickness hardly changes the signal: in the guide's simulation, wires of 1 mm and 5 mm
+differ by 0.4 dB. So choose by what you can get and what holds its shape.
 
 Print `hole-gauge` first (a few grams). It has holes with 0.3, 0.6 and 0.9 mm of play, marked by one, two and three
 notches. The masts have 0.6. If the wire doesn't slide through the hole with two notches, the masts need more play:

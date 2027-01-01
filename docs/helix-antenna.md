@@ -113,7 +113,7 @@ glass of water for half a minute. If it stays cold, it is good.
 | --- | --- | --- |
 | Homemade | house wire 2.5 mm², stripped (1.8 mm) | in every drawer, easy to bend, needs a pipe to hold it |
 | Better | bare copper of 2.5 mm, or earth wire of 4 mm² stripped (2.3 mm) | stands by itself |
-| Professional | silver-plated copper of 3 mm | stiff, does not turn dark outdoors |
+| Professional | copper of 3 mm, silver-plated if you like | stiff; the silver also tarnishes outdoors and gains next to nothing here |
 
 The simulation shows 0.4 dB between a wire of 1 mm and one of 5 mm. Choose by what holds its shape.
 

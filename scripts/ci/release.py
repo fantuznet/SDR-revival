@@ -511,7 +511,9 @@ def unwrap(md: str) -> str:
             continue
         if s.startswith(">") and out and out[-1].lstrip().startswith(">") and s[1:].strip():
             prev = out[-1].rstrip()
-            if prev.strip() != ">" and not fence:
+            # The mark of a callout, "> [!NOTE]", has to stay alone on its line.
+            callout = re.fullmatch(r">\s*\[![A-Z]+\]", prev.strip())
+            if prev.strip() != ">" and not callout and not fence:
                 out[-1] = prev + " " + s[1:].strip()
                 continue
         joinable = (

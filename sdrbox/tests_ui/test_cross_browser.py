@@ -148,6 +148,8 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             page.click('a[data-page="spectrum"]')
             survey = page.locator('#jump a[href="#p-antenna-survey"]')
             survey.click()
+            # The link to the tiles comes with the panel's first picture (#641).
+            show(page, "#sv-wizard")
             page.click("#sv-wizard > summary")  # on a phone the questions wait to be opened
             page.click("#sv-tiles")
             expect(page.locator("#rm-terrain-tools summary")).to_be_focused()
