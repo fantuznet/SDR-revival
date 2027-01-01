@@ -76,7 +76,7 @@ receiver, TETRA and DMR).
 
 <!-- field tests: begin -->
 
-Compared with the issues on 2026-12-31: 49 of 434 points proven.
+Compared with the issues on 2026-12-31: 49 of 437 points proven.
 
 ### The computer and its radios
 
@@ -529,6 +529,16 @@ It takes a dish with a helix feed or a long helix, and a filtered amplifier for 
 - [ ] The Arctic Weather Satellite on 1707 MHz gives a picture.
 - [ ] “keep: frames” deletes the recording and keeps the frames, from which SatDump makes the pictures again.
 - [ ] How long one MetOp pass takes to decode, and how much memory.
+
+#### A long helix on its printed holder
+
+[Issue 609](https://github.com/fantuznet/sdr-revival/issues/609) · 0 of 3 proven · RTL-SDR, Airspy R2 / Mini, HackRF One or bladeRF x115 · [how it works](helix-holder/README.md#building-it)
+
+It takes a 3D printer or a print shop, 2 m of copper wire, a metal plate, a filtered amplifier for 1.7 GHz, and for the match a network analyser.
+
+- [ ] The printed parts fit together, and the wire goes through all holes. Try the hole gauge first.
+- [ ] The match lies between 1690 and 1710 MHz, and whether the plastic beside the wire moves it.
+- [ ] A pass of Meteor-M on 1700 MHz or of MetOp is heard with the antenna in the hand.
 
 #### Amateur satellites and the ISS
 

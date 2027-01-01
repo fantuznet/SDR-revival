@@ -117,7 +117,7 @@ waves. A dish mirrors them, so its feed must be **left-handed**.
 | From turn to turn | 25 to 30 mm |
 | Turns | 5 to 5.5 for a TV dish (offset, the arm comes from below), 3 to 3.5 for a round one with the feed in front of its middle |
 | Plate behind it | metal, round or square, 13 cm or more |
-| Hole for the socket | 27.5 mm from the middle of the plate |
+| Hole for the socket | 27.5 mm from the middle of the plate, below the inner edge of the wire |
 
 1. Wind the wire around a tube of 50 to 55 mm. It springs open a little.
 2. Pull it to its length. Look at it from the end where the socket will be: going away from
