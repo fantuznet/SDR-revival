@@ -140,8 +140,12 @@ view holds more stations. VGA 16 costs 1 dB there and leaves 12 dB more room.
 This is one radio on one antenna. Near a strong transmitter less is right: when signals appear in the wrong
 place or a noise check reports clipping, go down to `--gain 56` or `--gain 48`, or let the box
 [tune the gain](#tune-before-launch-refine-with-traffic). Not measured: 1090 MHz, where readsb keeps its LNA 32
-and VGA 48, and 2.4 GHz, where `hackrf_sweep` keeps its own start. The program itself was
-tried with simulated radios only: what is left to check on a real one is in
+and VGA 48, and 2.4 GHz, where `hackrf_sweep` keeps its own start.
+
+Tried with the program itself on the same HackRF One, 2027-01-01: the noise of a recording rose by
+10.2 dB at 433.9 MHz and 9.8 dB at 868.3 MHz against 0.30.0, as the table says, and a whole view at 97.6 MHz stayed
+9.4 dB below full scale with VGA 16, where VGA 28 filled it. OpenWebRX+, rtl_433, AIS-catcher, the live view and
+the surveys have only run with simulated radios so far; the list is in
 [#651](https://github.com/fantuznet/SDR-revival/issues/651).
 
 AIS-catcher and rtl_433 on a HackRF start at LNA 40, VGA 28 too. There and in readsb `gain:` is the LNA
