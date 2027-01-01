@@ -10,9 +10,10 @@ last said it was and how far that is, and your own note. Sources:
            locators, best SNR, bands
     FT8, WSPR and more that OpenWebRX+ decoded (message store, kind ham, see mqtt.py)
 
-Ham callsigns are told apart from APRS objects and tactical names (WIDE1,
+Callsigns are told apart from APRS objects and tactical names (WIDE1,
 RELAY, BEACON) by their shape; the dashboard shows only real callsigns
-unless asked. Notes and stars live in /var/lib/sdrbox/callsigns.json, keyed
+unless asked. Besides amateur ones these are the Swiss call signs for data on
+CB (HEZ999). They are no amateur licence and never count as one. Notes and stars live in /var/lib/sdrbox/callsigns.json, keyed
 by the callsign without SSID, so HB9XYZ-9 and HB9XYZ share one note.
 
     GET  /api/callsigns?window=7d&q=HB9&all=0
@@ -39,6 +40,9 @@ from . import callprefixes, positions
 from .sensors import window_seconds
 
 HAM = re.compile(r"^(?:[A-Z0-9]{1,4}/)?[A-Z0-9]{0,2}[A-Z][0-9]{1,2}[A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$")
+# What OFCOM assigns for data on CB (AEFV, article 47c: six characters). No official
+# text found gives the shape: HE, a letter and three digits is how assigned ones look.
+CB_DATA = re.compile(r"^HE[A-Z][0-9]{3}$")
 MAX_CALL = 20  # characters of a call in an address or with a note
 PORTABLE = {"P", "M", "MM", "AM", "QRP", "A", "R"}
 
@@ -75,6 +79,38 @@ def split_call(call: str) -> tuple[str, str | None]:
 
 def is_ham(call: str) -> bool:
     return bool(HAM.match(base_call(call)))
+
+
+def is_cb_data(call: str) -> bool:
+    """A Swiss call sign for data on CB, such as HEZ999-1."""
+    return bool(CB_DATA.match(base_call(call)))
+
+
+def service(call: str) -> str | None:
+    """What a call sign is for: "amateur", "cb-data", or None for any other name."""
+    return "amateur" if is_ham(call) else "cb-data" if is_cb_data(call) else None
+
+
+def not_amateur(call: str) -> str:
+    """Why a call is refused where an amateur licence is asked for."""
+    if is_cb_data(call):
+        return (
+            f"{call!r} is a Swiss call sign for data on CB, not an amateur one: "
+            "it gives no right to send on amateur bands, and this box never sends on CB"
+        )
+    return f"{call!r} does not look like an amateur call sign"
+
+
+def identity(call: str) -> dict[str, Any]:
+    """The service and country of a call, for the table and the history."""
+    kind = service(call)
+    return {
+        "service": kind,
+        "ham": kind == "amateur",
+        "country": country(call) if kind else None,
+        "iso": station_in(call) if kind else None,
+        "licensed_in": licensed_in(call) if kind else None,
+    }
 
 
 def country(call: str) -> str | None:
@@ -251,7 +287,7 @@ class Callsigns:
         self.home = home
 
     def table(
-        self, window_s: float, q: str = "", hams_only: bool = True, now: float | None = None
+        self, window_s: float, q: str = "", known_only: bool = True, now: float | None = None
     ) -> dict:
         now = time.time() if now is None else now
         since = now - window_s
@@ -266,17 +302,14 @@ class Callsigns:
         notes = self.notes.load()
         out, others = [], 0
         for call, e in entries.items():
-            ham = is_ham(call)
-            if hams_only and not ham:
+            who = identity(call)
+            if known_only and not who["service"]:
                 others += 1
                 continue
             n = notes.get(base_call(call)) or {}
             e.update(
                 base=base_call(call),
-                ham=ham,
-                country=country(call) if ham else None,
-                iso=station_in(call) if ham else None,
-                licensed_in=licensed_in(call) if ham else None,
+                **who,
                 note=n.get("note", ""),
                 star=bool(n.get("star")),
             )
@@ -346,10 +379,7 @@ class Callsigns:
         return {
             "call": call,
             "base": base_call(call),
-            "ham": is_ham(call),
-            "country": country(call) if is_ham(call) else None,
-            "iso": station_in(call) if is_ham(call) else None,
-            "licensed_in": licensed_in(call) if is_ham(call) else None,
+            **identity(call),
             "note": n.get("note", ""),
             "star": bool(n.get("star")),
             "items": items[:limit],
@@ -362,7 +392,7 @@ def to_csv(rows: list[dict]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     cols = ["call", "country", "first", "last", "count", "sources", "stations", "locator", "km"]
-    w.writerow([*cols, "best_snr", "note", "last_text"])
+    w.writerow([*cols, "best_snr", "note", "last_text", "service"])
     for e in rows:
         vals = []
         for c in cols:
@@ -372,7 +402,7 @@ def to_csv(rows: list[dict]) -> str:
             elif isinstance(v, list):
                 v = " ".join(v)
             vals.append(v)
-        vals += [e.get("best_snr", ""), e.get("note", ""), e.get("last_text", "")]
+        vals += [e.get("best_snr", ""), e.get("note", ""), e.get("last_text", ""), e.get("service")]
         w.writerow([Store._csv_cell(str(v if v is not None else "")) for v in vals])
     return buf.getvalue()
 
@@ -424,11 +454,11 @@ def make_extension(args, config, manager):
 
             @app.get("/api/callsigns")
             def list_calls(window: str = "7d", q: str = "", all: bool = False):
-                return self.calls.table(win(window), q, hams_only=not all)
+                return self.calls.table(win(window), q, known_only=not all)
 
             @app.get("/api/callsigns/export.csv")
             def export(window: str = "30d", q: str = "", all: bool = False):
-                rows = self.calls.table(win(window), q, hams_only=not all)["calls"]
+                rows = self.calls.table(win(window), q, known_only=not all)["calls"]
                 return Response(
                     to_csv(rows),
                     media_type="text/csv",
@@ -495,6 +525,10 @@ def _cli_calls(args) -> Callsigns:
     return Callsigns(lambda: store, wspr, JsonFile(box_file("callsigns.json")), None)
 
 
+def _place(e: dict) -> str:
+    return (e["country"] or "") + (" (CB data)" if e["service"] == "cb-data" else "")
+
+
 def _when(ts: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
 
@@ -505,7 +539,7 @@ def cmd_list(args, out) -> int:
     except ValueError as exc:
         out.write(f"error: {exc}\n")
         return 2
-    res = _cli_calls(args).table(w, args.search, hams_only=not args.all)
+    res = _cli_calls(args).table(w, args.search, known_only=not args.all)
     if args.csv:
         out.write(to_csv(res["calls"]))
         return 0
@@ -519,7 +553,7 @@ def cmd_list(args, out) -> int:
         rows.append(
             [
                 ("* " if e["star"] else "") + e["call"],
-                e.get("country") or "",
+                _place(e),
                 _when(e["last"]),
                 str(e["count"]),
                 ",".join(e["sources"]),
@@ -540,7 +574,7 @@ def cmd_show(args, out) -> int:
         out.write(f"error: {exc}\n")
         return 2
     res = _cli_calls(args).history(args.call, w)
-    out.write(f"{res['call']}  {res['country'] or ''}  {res['note']}\n")
+    out.write(f"{res['call']}  {_place(res)}  {res['note']}\n")
     if not res["items"]:
         out.write("Not heard in that window.\n")
         return 1

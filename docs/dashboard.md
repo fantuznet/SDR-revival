@@ -623,7 +623,10 @@ the prefix, for every country the ITU gives call signs to: `HB9` Switzerland,
 last position was (with `sdrbox serve --radio-home lat:lon`; the place of an
 APRS object it sent does not count as its own), its last
 message and the digipeater it came through, or for WSPR its locator, best
-SNR and bands. APRS objects and tactical names (`WIDE1`, `RELAY`, `BEACON`)
+SNR and bands. A Swiss call sign for data on CB radio (`HE`, a letter and three
+digits, such as `HEZ999`) is listed with the tag **CB data**: it is a real call sign,
+but no amateur one, and the box accepts it nowhere as one
+([cb-radio.md](cb-radio.md#what-the-box-does-with-such-a-call-sign)). APRS objects and tactical names (`WIDE1`, `RELAY`, `BEACON`)
 are counted but only listed when **APRS objects and tactical names** is
 ticked.
 

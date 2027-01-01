@@ -598,7 +598,7 @@ class Accounts:
         else:
             call = callsign.strip().upper()
             if not callsigns.is_ham(call):
-                raise AccountError(f"{callsign!r} does not look like an amateur call sign")
+                raise AccountError(callsigns.not_amateur(callsign))
             grants[row["id"]] = call
         known = {r["id"] for r in self.rows()}
         text = json.dumps({k: v for k, v in sorted(grants.items()) if k in known})

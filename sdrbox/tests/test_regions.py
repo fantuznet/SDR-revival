@@ -433,6 +433,8 @@ def test_licence_notes():
     assert notes(country="FR", callsign="HB9XYZ") == [
         "licence: HB9XYZ is a call from CH, but country says FR"
     ]
+    (note,) = notes(country="CH", callsign="HEZ999")
+    assert "data on CB" in note and "amateur bands" in note
 
 
 @pytest.mark.parametrize(
@@ -462,7 +464,12 @@ def test_suggest_from_a_callsign(call, country, want):
 
 @pytest.mark.parametrize(
     "call,country,msg",
-    [("beacon", "", "does not look like"), ("QQ1ABC", "", "--country"), ("", "XY", "unknown")],
+    [
+        ("beacon", "", "does not look like"),
+        ("HEZ999", "", "data on CB"),
+        ("QQ1ABC", "", "--country"),
+        ("", "XY", "unknown"),
+    ],
 )
 def test_suggest_refuses(call, country, msg):
     with pytest.raises(cfg.ConfigError, match=msg):
