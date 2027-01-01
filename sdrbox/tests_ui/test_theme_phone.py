@@ -128,9 +128,15 @@ def test_night_gives_off_red_light_only(server):
             expect(pg.locator("#pages a[aria-current=page]")).to_be_visible()
             pg.wait_for_timeout(1200)  # the first panels draw
             for part in ("top", "further down"):
-                red, green, blue = brightest(browser, pg.screenshot())
-                assert red > 150, f"{path}, {part}: nothing to read"
-                assert max(green, blue) <= 2, f"{path}, {part}: green {green}, blue {blue}"
+                # After a jump a busy computer can take its picture before the page is painted.
+                for _ in range(20):
+                    red, green, blue = brightest(browser, pg.screenshot())
+                    assert max(green, blue) <= 2, f"{path}, {part}: green {green}, blue {blue}"
+                    if red > 150:
+                        break
+                    pg.wait_for_timeout(500)
+                else:
+                    raise AssertionError(f"{path}, {part}: nothing to read at {pg.evaluate('scrollY')} px")
                 pg.mouse.wheel(0, 1500)
                 pg.wait_for_timeout(500)
         # A dialog lies above the page, and above what makes the page red.

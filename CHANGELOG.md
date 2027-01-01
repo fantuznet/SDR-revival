@@ -19,6 +19,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   refused with the reason. [cb-radio.md](docs/cb-radio.md#where-such-a-call-sign-may-be-used) says
   where it may be used and describes a range test. Tested on made-up packets only.
 
+### Fixed
+
+- **People** on the System page: a press on a button while another change was on its way to the box was ignored without a
+  word, so somebody could stay switched on. It now waits for its turn. Found by a browser test on a slow computer.
+
 ## [0.31.0] - 2027-01-01
 
 [SDR box v0.31.0](docs/releases/v0.31.0.md) repairs eight faults that a night with a real RTL-SDR, Airspy R2
